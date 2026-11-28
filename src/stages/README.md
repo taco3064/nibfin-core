@@ -295,8 +295,7 @@ cache, and continues to W2 only while the Issue still derives `ineligible (pendi
 and `readRepairNeed` still says resume for the same `pending` digest; a person
 removing `pending`, `pause`, closing, or a new stop ends it without a write. Resume
 skips W1 and goes to the step its action names (a wait sleeps for the time left;
-`amend` releases like `retry`; `agent`, `amend` and `rerun` are under Repair
-agent).
+`agent`, `amend` and `rerun` are under Repair agent).
 After W2 the route reads the Issue again and dispatches what it calls for once.
 Every write is idempotent (R4.35): a crash after W1 resumes, a crash after W2 is an
 Issue without `pending`. The wait holds the route Job and the Issue's concurrency
@@ -323,9 +322,9 @@ Its next line is the state line:
   options).
 - `action`: `retry`, `wait` (with `reset`), `advice`, and for the repair agent (#778)
   `agent` (dispatched, working), `rerun` (failed CI jobs re-run), `amend` (the Issue
-  was changed and read back, and `pending` is being removed) and `options`. **Contract change:** `agent`, `rerun`, `amend` and
-  `options` are new to gh-nibfin; a reader that rejects an unknown action shows
-  `needs-person` until it accepts them.
+  was changed and read back, and `pending` is being removed) and `options`.
+  **Contract change:** `agent`, `rerun`, `amend` and `options` are new to gh-nibfin;
+  a reader that rejects an unknown action shows `needs-person` until it accepts them.
 - `handled`: comma-separated codes already handled automatically on this Issue,
   carried over from the previous record (possibly empty). A stop without a code is
   `NONE`.

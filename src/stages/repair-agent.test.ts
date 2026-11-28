@@ -725,7 +725,6 @@ const unusedDispatcher = {
   waitingRun: () => Promise.reject(new Error("not read")),
 };
 
-/** Routes acme/app#9 and the native Blocked by edge #1 ← #9. */
 /**
  * After a failed amendment the record is still the earlier `agent` one, so it
  * claims no change, and `pending` stays: the route ends the stop (R4.5, R4.50).
@@ -740,6 +739,7 @@ function assertNoClaimedChange(world: RepairWorld) {
   assert.equal(world.reroutes, 0);
 }
 
+/** Routes acme/app#9 and the native Blocked by edge #1 ← #9. */
 function routeBlocker(world: RepairWorld, blocker: FakeIssue) {
   const { github, blockers, main } = world.issues;
   routeIssue(github, blocker, []);
