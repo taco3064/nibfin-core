@@ -85,6 +85,7 @@ describe("requestPerson", () => {
         "TOOL_INSTALL_FAILED",
         "AGENT_RUN_FAILED",
         "STAGE_RESULT_INVALID",
+        "GITHUB_RATE_LIMITED",
       ],
     );
   });

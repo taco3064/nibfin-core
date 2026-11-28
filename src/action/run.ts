@@ -1,5 +1,5 @@
-// The Action's commands (#776). Rules live in their Core modules; this file only
-// connects them to the inputs and the log.
+// The Action's commands: each connects one command's inputs and the Job log to the
+// Core module that holds its rules (#776).
 import { readFileSync } from "node:fs";
 import {
   type ActingClient,
@@ -7,6 +7,7 @@ import {
   connectClient,
   type LogLine,
 } from "../github/client.ts";
+import { readExhaustedLimit } from "../github/rate-limit.ts";
 import { formatIssue } from "../github/repo.ts";
 import { realWait, type Wait } from "../github/retry.ts";
 import { dispatchRepository } from "../github/workflow-dispatch.ts";
@@ -14,7 +15,12 @@ import { runWake } from "../route/wake.ts";
 import { type Age, createAge } from "../runner-request/age.ts";
 import { answerRequest } from "../runner-request/answer.ts";
 import { required } from "../stages/context.ts";
-import { askPersonOnce, describeFailure, JobFailedError } from "../stages/pending.ts";
+import {
+  askPersonOnce,
+  describeFailure,
+  JobFailedError,
+  RateLimitedJobError,
+} from "../stages/pending.ts";
 import {
   type ActionCommand,
   inputName,
@@ -75,14 +81,23 @@ const lineLog = (io: ActionIo) => (line: string) => void io.stdout.write(`${line
 
 /**
  * `job-failed`: the last step of a route, finish or stage Job that failed. It adds
- * `pending` with `JOB_FAILED` unless Core already reported for the Issue
- * (`askPersonOnce`).
+ * `pending` unless Core already reported for the Issue (`askPersonOnce`): with
+ * `GITHUB_RATE_LIMITED` when the Nibfin account's GitHub rate limit is exhausted
+ * (`readExhaustedLimit`), so the repair stage runs the stage again by itself; with
+ * `JOB_FAILED` otherwise. While the limit is exhausted, the client's later calls wait
+ * for its reset inside this Job.
  */
 async function jobFailed(io: ActionIo, deps: ActionDeps): Promise<number> {
   const inputs = readJobFailedInputs(deps.env);
-  const client = await deps.connect(inputs.token, lineLog(io));
+  const log = lineLog(io);
+  const client = await deps.connect(inputs.token, log);
   const { issue, stage, url } = inputs;
-  const wrote = await askPersonOnce(client, issue, new JobFailedError(stage), url, stage);
+  const limit = await readExhaustedLimit(client, log);
+  const cause =
+    limit === undefined
+      ? new JobFailedError(stage)
+      : new RateLimitedJobError(stage, limit);
+  const wrote = await askPersonOnce(client, issue, cause, url, stage);
   const name = formatIssue(issue);
   io.stdout.write(
     wrote

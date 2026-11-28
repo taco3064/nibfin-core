@@ -5,6 +5,8 @@ import {
   failure,
   fakeGitHub,
   paged,
+  rateLimitAnswer,
+  rateLimitRoute,
   type Route,
   sequence,
 } from "../github/fake-github.test.ts";
@@ -87,6 +89,38 @@ describe("runAction job-failed", () => {
     assert.equal(cause.run, url);
     assert.ok(comment.body.includes("The `deliver` Job failed"));
     assert.ok(issues.main.labels.includes("pending"));
+  });
+
+  it("adds pending with GITHUB_RATE_LIMITED while the limit is exhausted", async () => {
+    const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
+    // 2026-11-28T17:45:00Z
+    const limited = rateLimitAnswer({ core: 0 }, 1795887900);
+    issues.github.routes.set(rateLimitRoute, limited);
+    const { deps } = depsFor(issues.github.client);
+    const result = await capture(deps);
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, "GET /user\nAdded pending to acme/app#1\n");
+    const [comment] = issues.marked("pending");
+    const cause = readPendingCause(comment.body);
+    assert.equal(cause.code, "GITHUB_RATE_LIMITED");
+    assert.equal(cause.run, url);
+    assert.equal(cause.temporary, true);
+    assert.ok(
+      comment.body.includes(
+        "`core` rate limit was exhausted; it resets at `2026-11-28T17:45:00.000Z`",
+      ),
+    );
+    assert.ok(issues.main.labels.includes("pending"));
+  });
+
+  it("still adds JOB_FAILED when the rate limit cannot be read", async () => {
+    const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
+    issues.github.routes.set(rateLimitRoute, failure(500));
+    const { deps } = depsFor(issues.github.client);
+    const result = await capture(deps);
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /\nCould not read the rate limit \(read the rate /);
+    assert.equal(readPendingCause(issues.marked("pending")[0].body).code, "JOB_FAILED");
   });
 
   it("leaves a standing stop as it is and exits 0", async () => {
