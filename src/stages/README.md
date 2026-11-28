@@ -195,6 +195,10 @@ and the new attempt failed) is reported again: the run URL names no attempt.
 
 Cases that can still end silently or that need a person:
 
+- The `ended` job is not in `nibfin-shared-runner.yml` yet: it is added to the
+  template by hand (a protected path), and a user's execution repository gets it only
+  with `gh nibfin upgrade`, together with the pinned Action that has `run-ended`.
+  Until then no run gets this check.
 - GitHub does not start `ended` (a GitHub-hosted runner outage), does not start a
   waiting `needs` job after a cancel, or force-cancels the run; or the run never starts
   its jobs (`startup_failure`).
@@ -212,6 +216,9 @@ Cases that can still end silently or that need a person:
   `JOB_FAILED`; a second rate-limit stop on the same Issue falls under R4.47.
 - A route Job killed while it held the Issue's repair keeps `pending` and its cause
   comment; only a later wake while `pending` stands resumes the record.
+- A repair agent Job (`agent` or `amend`) that ended without a result gets the R4.50
+  comment (``- Stage: `repair` ``) and keeps `pending` for a person, as today (see
+  Repair stage below).
 
 ## Repair stage
 
