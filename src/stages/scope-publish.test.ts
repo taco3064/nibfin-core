@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { failure, type FakeRequest } from "../github/fake-github.test.ts";
+import { operationOf } from "../github/fake-issue-record.test.ts";
 import { fakeWorld, type FakeWorld, type WorldIssue } from "../github/fake-world.test.ts";
 import { codeOf } from "./pending.ts";
 import {
@@ -545,6 +546,194 @@ describe("publishRequestPlan", () => {
       assert.equal(t.request.state, "open");
       assert.deepEqual(t.world.get("acme/lib#51").labels, ["scope"]);
     });
+  });
+});
+
+describe("publishRequestPlan moves the request's Blocked by", () => {
+  const url = (path: string) => `https://github.com/acme/${path}`;
+
+  /** acme/app#20 and #21 wait on the request; #21 is closed and is not moved. */
+  function waiting() {
+    const t = setup();
+    const moved = t.world.add({ repo: "app", number: 20, blockedBy: ["acme/app#1"] });
+    const closed = t.world.add({
+      repo: "app",
+      number: 21,
+      state: "closed",
+      stateReason: "not_planned",
+      blockedBy: ["acme/app#1"],
+    });
+    return { ...t, moved, closed };
+  }
+
+  it("moves them onto every open published Issue before the close", async () => {
+    const t = waiting();
+    const own = t.world.add({
+      repo: "lib",
+      number: 7,
+      title: "Earlier",
+      body: bodyOf("E"),
+      blockedBy: ["acme/app#1"],
+    });
+    const done = t.world.add({
+      repo: "lib",
+      number: 8,
+      title: "Done",
+      body: bodyOf("D"),
+      state: "closed",
+      stateReason: "completed",
+      labels: ["delivered"],
+    });
+    const outcome = await t.publish([
+      fresh("parser", "acme/lib", "Add the X parser"),
+      fresh("cli", "acme/app", "Use the X parser", ["parser", "done"]),
+      reuse("own", t.world.url(own)),
+      reuse("done", t.world.url(done)),
+    ]);
+    assert.equal(outcome.kind, "published");
+    // Every open published Issue, never the closed reused one or the request.
+    assert.deepEqual(t.moved.blockedBy, ["acme/lib#51", "acme/app#22", "acme/lib#7"]);
+    assert.deepEqual(t.closed.blockedBy, ["acme/app#1"]);
+    // The plan's own Issue is not moved.
+    assert.deepEqual(own.blockedBy, ["acme/app#1"]);
+    assert.equal(t.request.state, "closed");
+    const writes = t.writes();
+    const removal = writes.indexOf(
+      `DELETE /repos/acme/app/issues/20/dependencies/blocked_by/${t.request.id}`,
+    );
+    assert.deepEqual(writes.slice(removal - 3, removal + 3), [
+      "POST /repos/acme/app/issues/20/dependencies/blocked_by",
+      "POST /repos/acme/app/issues/20/dependencies/blocked_by",
+      "POST /repos/acme/app/issues/20/dependencies/blocked_by",
+      writes[removal],
+      "POST /repos/acme/app/issues/1/comments",
+      "PATCH /repos/acme/app/issues/1",
+    ]);
+    const moved = url("app/issues/20");
+    assert.ok(
+      t.request.comments[0].body.endsWith(
+        `- done: ${url("lib/issues/8")}\n\nMoved Blocked by:\n- ${moved}`,
+      ),
+    );
+    assert.ok(t.logs.includes(`Moved the request's Blocked by of ${moved}`));
+  });
+
+  it("is blocked before any write without an open published Issue", async () => {
+    const t = waiting();
+    const done = t.world.add({
+      repo: "lib",
+      number: 8,
+      title: "Done",
+      body: bodyOf("D"),
+      state: "closed",
+      stateReason: "completed",
+      labels: ["delivered"],
+    });
+    const outcome = person(await t.publish([reuse("done", t.world.url(done))]));
+    assert.equal(outcome.verdict, "PUBLICATION_BLOCKED");
+    assert.equal(
+      outcome.reason,
+      `The request blocks ${url("app/issues/20")}, but no open published Issue ` +
+        "exists for them to wait on.",
+    );
+    assert.deepEqual(t.writes(), []);
+    assert.deepEqual(t.moved.blockedBy, ["acme/app#1"]);
+  });
+
+  it("is blocked before any write for a cycle through a URL blocker", async () => {
+    const t = waiting();
+    t.world.add({ repo: "app", number: 30, blockedBy: ["acme/app#20"] });
+    t.world.get("acme/lib#50").blockedBy.push("acme/app#30");
+    const outcome = person(
+      await t.publish([
+        fresh("parser", "acme/lib", "P", [url("lib/issues/50")]),
+        fresh("cli", "acme/app", "C", ["parser"]),
+      ]),
+    );
+    assert.equal(outcome.verdict, "PUBLICATION_BLOCKED");
+    assert.equal(
+      outcome.reason,
+      `${url("app/issues/20")} is already upstream of parser (new) along open ` +
+        "Blocked by edges, so moving the request's Blocked by onto it would make a " +
+        "cycle.",
+    );
+    assert.deepEqual(t.writes(), []);
+  });
+
+  it("is blocked before any write for a cycle through a reused Issue", async () => {
+    const t = waiting();
+    const own = t.world.add({
+      repo: "lib",
+      number: 7,
+      title: "Earlier",
+      body: bodyOf("E"),
+      blockedBy: ["acme/app#20"],
+    });
+    const outcome = person(await t.publish([reuse("own", t.world.url(own))]));
+    assert.match(outcome.reason, /issues\/20 is already upstream of .*issues\/7 along/);
+    assert.deepEqual(t.writes(), []);
+  });
+
+  it("follows no closed Issue and reads each Issue once", async () => {
+    const t = waiting();
+    const own = t.world.add({ repo: "lib", number: 7, title: "E", body: bodyOf("E") });
+    // lib#50 leads back to the reused Issue and to a closed Issue blocked by #20.
+    t.world.add({
+      repo: "app",
+      number: 31,
+      state: "closed",
+      stateReason: "completed",
+      blockedBy: ["acme/app#20"],
+    });
+    t.world.get("acme/lib#50").blockedBy.push("acme/lib#7", "acme/app#31");
+    // A closed URL blocker of the plan is read, but its own edges are not followed.
+    t.world.add({
+      repo: "app",
+      number: 32,
+      state: "closed",
+      stateReason: "completed",
+      blockedBy: ["acme/app#20"],
+    });
+    const outcome = await t.publish([
+      fresh("parser", "acme/lib", "P", [url("lib/issues/50"), url("app/issues/32")]),
+      reuse("own", t.world.url(own), [url("lib/issues/50")]),
+    ]);
+    assert.equal(outcome.kind, "published");
+    const records = (repo: string, number: number) =>
+      t.world.github.calls.filter((call) => {
+        const variables = (call.body as { variables?: Record<string, unknown> })
+          ?.variables;
+        return (
+          operationOf(call.body) === "IssueRecord" &&
+          variables?.repo === repo &&
+          variables.number === number
+        );
+      }).length;
+    assert.equal(records("lib", 50), 1);
+    assert.equal(records("app", 31), 0);
+    assert.deepEqual(t.moved.blockedBy, ["acme/lib#51", "acme/lib#7"]);
+  });
+
+  it("stays open after a refused removal and moves the rest on a redo", async () => {
+    const t = waiting();
+    const plan = [fresh("parser", "acme/lib", "P")];
+    failWhen(t.world, (request) => request.method === "DELETE");
+    const first = person(await t.publish(plan));
+    assert.equal(first.verdict, "PARTIAL_PUBLICATION");
+    assert.match(first.reason, /remove .*app\/issues\/1 from the Blocked by of .*\/20/);
+    assert.equal(t.request.state, "open");
+    assert.deepEqual(t.moved.blockedBy, ["acme/app#1", "acme/lib#51"]);
+    t.world.hook = (_request, apply) => apply();
+    const before = t.writes().length;
+    const second = await t.publish([reuse("parser", url("lib/issues/51"))]);
+    assert.equal(second.kind, "published");
+    assert.deepEqual(t.moved.blockedBy, ["acme/lib#51"]);
+    assert.deepEqual(t.writes().slice(before), [
+      `DELETE /repos/acme/app/issues/20/dependencies/blocked_by/${t.request.id}`,
+      "POST /repos/acme/app/issues/1/comments",
+      "PATCH /repos/acme/app/issues/1",
+    ]);
+    assert.match(t.request.comments[0].body, /Moved Blocked by:\n- .*issues\/20$/);
   });
 });
 
