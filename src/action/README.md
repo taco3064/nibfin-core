@@ -19,8 +19,7 @@ environment, with no `@actions/core`.
 - `job-failed` (inputs `token`, `repo`, `issue`, `stage`): the last step of a route,
   finish or stage Job that failed. For a `repair` Job it calls `askPersonOnce` with
   `JOB_FAILED` at once: a cause naming the repair stage never starts the repair stage
-  again (R4.50), and only `JOB_FAILED` keeps the amendment note under an `amend`
-  record. For every other Job it first reads the Nibfin account's rate limit
+  again (R4.50). For every other Job it first reads the Nibfin account's rate limit
   (`readExhaustedLimit`: `GET /rate_limit`, which does not count against the limit;
   a failed read is logged and counts as not exhausted). While the REST (`core`) or
   GraphQL limit has no requests left, it calls `askPersonOnce` with
