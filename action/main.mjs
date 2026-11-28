@@ -7572,9 +7572,6 @@ const pendingCommentKey = "pending";
 const scopeRequestCommentKey = "scope-request";
 /** The comment key of the repair record (`<!-- nibfin:repair -->`). */
 const repairCommentKey = "repair";
-/** What a stop says when a repair Job under an `amend` record ended unfinished. */
-const amendmentNote = "The amendment in the repair record may be partly applied: check the Issue body " +
-    "and its Blocked by.";
 const statuses = [
     "repairing",
     "waiting-for-choice",
@@ -7963,23 +7960,17 @@ async function readRepairInput(client, issue, hasPendingLabel) {
 class JobFailedError extends Error {
     code = "JOB_FAILED";
     stage;
-    amendment;
     result;
-    /**
-     * With `amendment`, the message adds that the repair's amendment may be partial;
-     * with `result`, it names how the Job ended.
-     */
-    constructor(stage, amendment = false, result) {
-        const note = amendment ? ` ${amendmentNote}` : "";
+    /** With `result`, the message names how the Job ended. */
+    constructor(stage, result) {
         const what = result === undefined
             ? `The \`${stage}\` Job failed before Nibfin could report a cause (checkout, ` +
                 "image pull, container start or clean up)"
             : `The \`${stage}\` Job ended as \`${result}\` without a report from ` +
                 "Nibfin (failed last step, cancelled, timed out or lost runner)";
-        super(`${what}; see the run log.${note}`);
+        super(`${what}; see the run log.`);
         this.name = "JobFailedError";
         this.stage = stage;
-        this.amendment = amendment;
         this.result = result;
     }
 }
@@ -8003,8 +7994,6 @@ class RateLimitedJobError extends Error {
         this.stage = stage;
     }
 }
-/** The repair actions whose Job is still doing its step (the route resumes both). */
-const repairInProgress = new Set(["agent", "amend"]);
 /**
  * Asks a person once after a failure that Core may already have reported (#776): the
  * failed Job's last step (`stage` is the Job's stage) and a failed wake (no `stage`).
@@ -8012,13 +8001,14 @@ const repairInProgress = new Set(["agent", "amend"]);
  *
  * 1. Not `repair` and `pending` is there: nothing; the standing stop's comment stays.
  *    For `repair` it goes on only while Nibfin's repair record covers the current
- *    cause comment as `repairing` `agent` or `amend` (the repair has not done its
- *    step); otherwise nothing, so a late failure never undoes the repair's result.
+ *    cause comment as `repairing` `agent` (the repair has not done its step);
+ *    otherwise nothing, so a late failure never undoes the repair's result. Under
+ *    `amend` the Issue change is already applied and read back, and the route
+ *    resumes the record to remove `pending`.
  * 2. The current cause comment (`currentCause`) names this run (`readCause`; a Scope
  *    comment only after a failed write): only `pending` is added, so Core's specific
  *    cause is never overwritten.
- * 3. Otherwise `requestPerson`, naming the repair stage for `repair`. Under an `amend`
- *    record a `JobFailedError` adds that the amendment may be partly applied.
+ * 3. Otherwise `requestPerson`, naming the repair stage for `repair`.
  *
  * Returns whether it wrote.
  */
@@ -8031,16 +8021,12 @@ async function askPersonOnce(client, issue, error, url, stage) {
         return false;
     }
     const input = await readRepairInput(client, issue, hasPendingLabel);
-    let failure = error;
     if (repair) {
         const { record } = input;
         if (!recordApplies(input) ||
             record.status !== "repairing" ||
-            !repairInProgress.has(record.action)) {
+            record.action !== "agent") {
             return false;
-        }
-        if (record.action === "amend" && error instanceof JobFailedError) {
-            failure = new JobFailedError(error.stage, true, error.result);
         }
     }
     const comment = input.pendingComment;
@@ -8051,7 +8037,7 @@ async function askPersonOnce(client, issue, error, url, stage) {
         await addPendingLabel(client, issue);
         return true;
     }
-    return requestPerson(client, issue, failure, url, repair ? "repair" : undefined);
+    return requestPerson(client, issue, error, url, repair ? "repair" : undefined);
 }
 
 /** The execution repository's workflow that runs every route and stage Job. */
@@ -8734,7 +8720,7 @@ async function loggedRateLimit(client, runRepo, runId) {
 /**
  * The cause of a run that ended without a report. A `repair` run always gets
  * `JOB_FAILED`: a cause naming the repair stage never starts the repair stage again
- * (R4.50), and only `JOB_FAILED` carries the amendment note under an `amend` record.
+ * (R4.50), so `GITHUB_RATE_LIMITED` would gain nothing there.
  * Otherwise a failed job's log that shows the account's rate limit makes it
  * `GITHUB_RATE_LIMITED`, with the limit while it is still exhausted, so the repair
  * stage runs the stage again even when the limit has reset since; anything else is
@@ -8745,7 +8731,7 @@ async function causeOf(client, input, log) {
     if (stage !== "repair" && (await loggedRateLimit(client, runRepo, runId))) {
         return new RateLimitedJobError(stage, await readExhaustedLimit(client, log));
     }
-    return new JobFailedError(stage, undefined, result);
+    return new JobFailedError(stage, result);
 }
 /**
  * Checks the ended run from GitHub's state, in this order:
@@ -9087,8 +9073,7 @@ const lineLog = (io) => (line) => void io.stdout.write(`${line}\n`);
  * `JOB_FAILED` otherwise. While the limit is exhausted, the client's later calls wait
  * for its reset inside this Job. A `repair` Job always gets `JOB_FAILED` without a
  * read: a cause naming the repair stage never starts the repair stage again (R4.50),
- * so `GITHUB_RATE_LIMITED` gains nothing there, and only `JOB_FAILED` carries the
- * amendment note under an `amend` record.
+ * so `GITHUB_RATE_LIMITED` gains nothing there.
  */
 async function jobFailed(io, deps) {
     const inputs = readJobFailedInputs(deps.env);

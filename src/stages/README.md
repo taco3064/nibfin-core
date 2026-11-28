@@ -117,8 +117,10 @@ at most once per stop:
 1. For any Job but `repair`, an Issue that already has `pending` is left as it is: a
    stop stands and its comment (cause, repair record digest) stays. A `repair` Job goes
    on only while Nibfin's repair record covers the current cause comment
-   (`recordApplies`) as `repairing` with action `agent` or `amend`, so the repair has
-   not done its step; otherwise nothing is written and the repair's result stands.
+   (`recordApplies`) as `repairing` with action `agent`, so the repair has not done
+   its step; otherwise nothing is written and the repair's result stands. Under an
+   `amend` record the Issue change is already applied and read back, and the route
+   resumes the record to remove `pending`.
 2. When the current cause comment (`currentCause`, see Reader rule) names this run
    (`readCause`), Core already wrote this stop's cause and only the label write
    failed: only `pending` is added. A `pending` comment names its run on `- Run:`;
@@ -128,15 +130,12 @@ at most once per stop:
 3. Otherwise `requestPerson` with that cause (for `JOB_FAILED`: "The `<stage>` Job
    failed before Nibfin could report a cause …; see the run log."), naming
    ``- Stage: `repair` `` for a `repair` Job, so that stop ends at once (R4.50).
-   Under an `amend` record a `JOB_FAILED` message adds that the amendment may be
-   partly applied, as `STAGE_REPAIR_ENDED` does.
 
 `JOB_FAILED` is not temporary: the repair stage hands it to the repair agent, which
-reads the failed run's job logs. `JobFailedError(stage, amendment, result)` with a
+reads the failed run's job logs. `JobFailedError(stage, result)` with a
 result says instead that the Job "ended as `<result>` without a report from Nibfin
 (failed last step, cancelled, timed out or lost runner)"; the check of an ended run
-writes it (see "Ended runs" below). Under an `amend` record `askPersonOnce` keeps the
-result next to the amendment note.
+writes it (see "Ended runs" below).
 
 `GITHUB_RATE_LIMITED` (`RateLimitedJobError`) is temporary: the comment carries the
 temporary note, so the repair stage removes `pending` and dispatches the stage again
@@ -185,7 +184,7 @@ only be queued. `checkEndedRun` (`run-ended.ts`) decides from GitHub's state, in
 It never dispatches a run, so a route Job that keeps failing cannot loop; it starts
 work only by adding `pending`, which the repair stage handles under its own bounds
 (R4.42, R4.47). With `pending` standing it writes nothing, except the R4.50 comment for
-a `repair` Job under a `repairing` `agent` or `amend` record. That includes a route Job
+a `repair` Job under a `repairing` `agent` record. That includes a route Job
 killed while it held the Issue's repair: the cause comment and its digest stay, so a
 later wake while `pending` stands resumes the record (`readRepairNeed`), and a person
 removing `pending` re-runs the Issue through the normal route (R4.4, R4.52). When the
@@ -216,7 +215,7 @@ Cases that can still end silently or that need a person:
   `JOB_FAILED`; a second rate-limit stop on the same Issue falls under R4.47.
 - A route Job killed while it held the Issue's repair keeps `pending` and its cause
   comment; only a later wake while `pending` stands resumes the record.
-- A repair agent Job (`agent` or `amend`) that ended without a result gets the R4.50
+- A repair agent Job (`agent`) that ended without a result gets the R4.50
   comment (``- Stage: `repair` ``) and keeps `pending` for a person, as today (see
   Repair stage below).
 
@@ -296,7 +295,8 @@ cache, and continues to W2 only while the Issue still derives `ineligible (pendi
 and `readRepairNeed` still says resume for the same `pending` digest; a person
 removing `pending`, `pause`, closing, or a new stop ends it without a write. Resume
 skips W1 and goes to the step its action names (a wait sleeps for the time left;
-`agent`, `amend` and `rerun` are under Repair agent).
+`amend` releases like `retry`; `agent`, `amend` and `rerun` are under Repair
+agent).
 After W2 the route reads the Issue again and dispatches what it calls for once.
 Every write is idempotent (R4.35): a crash after W1 resumes, a crash after W2 is an
 Issue without `pending`. The wait holds the route Job and the Issue's concurrency
@@ -323,7 +323,7 @@ Its next line is the state line:
   options).
 - `action`: `retry`, `wait` (with `reset`), `advice`, and for the repair agent (#778)
   `agent` (dispatched, working), `rerun` (failed CI jobs re-run), `amend` (the Issue
-  is being amended) and `options`. **Contract change:** `agent`, `rerun`, `amend` and
+  was changed and read back, and `pending` is being removed) and `options`. **Contract change:** `agent`, `rerun`, `amend` and
   `options` are new to gh-nibfin; a reader that rejects an unknown action shows
   `needs-person` until it accepts them.
 - `handled`: comma-separated codes already handled automatically on this Issue,
@@ -392,8 +392,8 @@ concurrency group and has no post-stage route:
 4. It reads the Issue again. `pending` removed, or a new stop → no write. Paused or
    closed → a `needs-person` record with the agent's class, summary and proposal, not
    applied. `AMEND` with a body that changed meanwhile → a `needs-person` record.
-5. It acts. The record is always written first (W1), and `handled` gains the stop's
-   key only for `RERUN` and `AMEND`:
+5. It acts. The record is written first (W1) for every outcome but `AMEND`, and
+   `handled` gains the stop's key only for `RERUN` and `AMEND`:
    - `RERUN` class C with failed required checks that GitHub Actions created on the
      open pull request's head → record `repairing rerun`, then
      `POST …/actions/jobs/{id}/rerun` for each (`rerunJob`). `pending` stays; the CI
@@ -401,9 +401,14 @@ concurrency group and has no post-stage route:
      check is pending (or no pull request is open) and routes the Issue;
    - any other `RERUN` → record `repairing retry`, remove `pending`, route once
      (`rerouteIssue`);
-   - `AMEND` → record `repairing amend` with the change summary and the Blocked by it
-     adds, then `updateIssueBody` (read back exactly) when the body differs,
-     `addBlockedBy` per URL, remove `pending`, route once;
+   - `AMEND` → the Issue changes first (R4.44): `updateIssueBody` (read back exactly)
+     when the body differs, then `addBlockedBy` per URL (read back on both sides).
+     Only then the record `repairing amend` says in the past tense what changed: the
+     body with the change summary, each Blocked by added and each already present,
+     or that nothing differed. Then remove `pending`, route once. A failed or
+     unconfirmed Issue write throws before the record, so the record stays the
+     earlier `agent` one ("being classified") and claims no change, and `pending`
+     stays (R4.5, R4.50);
    - `DECIDE` → record `waiting-for-choice options` with the numbered options, the
      recommended one marked, and the advice to reply with an option number or in
      one's own words (or use the Dashboard), then remove `pending`; `pending` stays;
@@ -414,11 +419,15 @@ concurrency group and has no post-stage route:
 Core performs every write; the agent holds no credential and must leave its workspace
 unchanged. A failure Core catches in the repair Job (an invalid result, a usage limit,
 a login or write failure) rewrites the `pending` comment with ``- Stage: `repair` ``
-(R4.50). When the route resumes an `agent` or `amend` record and no repair run of the
-Issue is waiting to start, the repair Job ended without a result (or was never
-dispatched): `STAGE_REPAIR_ENDED` goes to R4.50 the same way, and the agent never runs
-twice for one stop. Until the job workflow wakes the Issue on such an end, it is
-detected on the Issue's next wake; until then the reader shows `repairing`.
+(R4.50). When the route resumes an `agent` record and no repair run of the Issue is
+waiting to start, the repair Job ended without a result (or was never dispatched):
+`STAGE_REPAIR_ENDED` goes to R4.50 the same way, and the agent never runs twice for
+one stop. That includes a crash between an `AMEND` Issue write and its record; the
+Issue's edit history and timeline show what was applied. Until the job workflow wakes
+the Issue on such an end, it is detected on the Issue's next wake; until then the
+reader shows `repairing`. When the route resumes an `amend` record (a crash after
+the record but before the release), the change is done: it removes `pending` and
+dispatches, as for `retry`.
 
 ### Reader rule
 
