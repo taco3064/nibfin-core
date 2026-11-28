@@ -200,7 +200,10 @@ or closed. A merge older than the page gets nothing around it.
 `deriveStage(snapshot)` checks, in order: `ineligible` (`closed`, `no-scope`, `paused`,
 `pending` (#674: Nibfin needs a person; removing the label resumes), `blocked` by an
 Issue that is not Closed + `delivered`, `no-assignee`), then `shape` without
-`shaped`, then `deliveryOutcome(snapshot)` on the current branch:
+`shaped`, then `deliveryOutcome(snapshot)` on the current branch (below).
+`undeliveredBlockers(blockers)` lists the blockers closed without `delivered`, which
+can never clear (the route stops their Issue with `pending`, see `src/route`).
+The delivery outcome on the current branch:
 
 | Current branch                         | Stage                                      |
 | -------------------------------------- | ------------------------------------------ |
@@ -344,6 +347,12 @@ The Scope stage publishes a request's plan with these (`issue-writes.ts`, #736):
   again; a 4xx is recovered by reading the edge back. Afterwards both directions must
   read back (the blocked Issue's Blocked by and the blocker's blocking, compared by
   URL without case), else `GITHUB_WRITE_UNCONFIRMED`.
+- `removeBlockedBy(client, blocked, blocker)`: the mirror of `addBlockedBy`,
+  `DELETE …/issues/{n}/dependencies/blocked_by/{issue_id}` with the blocker's REST id
+  (the Scope stage moves a request's blocking edges with it). An edge already gone is
+  not written; a 4xx (such as a 404 for an edge removed meanwhile) is recovered by
+  reading the edge back. Afterwards both directions must read back as gone, else
+  `GITHUB_WRITE_UNCONFIRMED`.
 - `addAssignees(client, issue, logins)`: `POST …/issues/{n}/assignees` with only the
   logins that are not yet Assignees (compared without case); others stay. GitHub
   silently ignores an Assignee it cannot add, so every login must read back, else

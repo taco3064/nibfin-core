@@ -324,6 +324,9 @@ For a request, Plan also:
   cancel, reassign or block any other existing Issue is `PLAN_BLOCKED`; an overlap with an
   existing Issue is handled by such an edge or listed as an overlap, never by moving work
   into it.
+- does not plan the request's own blocking edges (the Issues the request blocks): after
+  publication, Core moves them onto the open published Issues before it closes the
+  request, so they are not edges that block another existing Issue.
 - gives every Issue `scope`, the request's Assignees and the origin line, and every new
   Issue a title that exactly matches no other Issue in its repository. The origin line is
   `Origin: ` followed by the request's full URL, as plain text outside any code
