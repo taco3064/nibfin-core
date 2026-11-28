@@ -80,3 +80,14 @@ export function parseAcceptorResult(finalMessage: string): AcceptorResult {
   }
   return { outcome: "defects", defects: defects as string[] };
 }
+
+/** The file a scripted Writer adds when the Issue's script names no files. */
+export function scriptedWriterFile(issue: number): string {
+  return `scripted/issue-${issue}.md`;
+}
+
+/** The scripted Writer's result when the Issue's script sets none. */
+export const defaultWriterResult = { outcome: "done" };
+
+/** The scripted Acceptor's result when the Issue's script sets none. */
+export const defaultAcceptorResult = { outcome: "pass" };

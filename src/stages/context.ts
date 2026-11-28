@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import { type Provider, providers } from "../agent/index.ts";
+import { jobProviders, type Provider, providers } from "../agent/index.ts";
 import type { Repo } from "../github/index.ts";
 import { StageError } from "./errors.ts";
 import { parseMemory } from "./host-memory.ts";
@@ -107,9 +107,13 @@ export function readRepo(value: string | undefined, field: string): Repo {
   return { owner: match[1], repo: match[2] };
 }
 
+/**
+ * A provider the Job accepts. The error names only the providers users are offered;
+ * the test provider `scripted` is accepted without being listed.
+ */
 function readProvider(value: string | undefined): Provider {
   const name = required(value, "--provider");
-  const provider = providers.find((candidate) => candidate === name);
+  const provider = jobProviders.find((candidate) => candidate === name);
   if (provider === undefined) {
     throw invalid("--provider", `must be one of ${providers.join(", ")}`);
   }

@@ -50,6 +50,20 @@ describe("readJobContext", () => {
     assert.equal("actor" in context, false);
   });
 
+  it("accepts the test provider scripted without naming it in errors", () => {
+    for (const stage of ["scope", "shape", "deliver", "review", "repair"]) {
+      const options = ["--stage", stage, "--repo", "a/b", "--issue", "1"];
+      const context = readJobContext([...options, "--provider", "scripted"], env);
+      assert.equal(context.provider, "scripted");
+    }
+    const unknown = ["--repo", "a/b", "--issue", "1", "--provider", "Scripted"];
+    assert.throws(
+      () => readJobContext(unknown, env),
+      (error: unknown) =>
+        error instanceof StageError && !/scripted/i.test(error.message),
+    );
+  });
+
   it("takes an optional model", () => {
     const context = readJobContext([...withProvider, "--model", "sonnet"], env);
     assert.equal(context.model, "sonnet");

@@ -12,7 +12,7 @@ import {
   parentSecrets,
   withParentEnvironment,
 } from "./fake-cli.test.ts";
-import type { Provider } from "./provider.ts";
+import type { CliProvider } from "./provider.ts";
 import { runAgent } from "./run.ts";
 
 let root: string;
@@ -23,7 +23,7 @@ after(() => rm(root, { recursive: true, force: true }));
 
 const homeVariables = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" };
 
-async function setup(provider: Provider, scenario: FakeScenario, model?: string) {
+async function setup(provider: CliProvider, scenario: FakeScenario, model?: string) {
   const workspace = await makeWorkspace(root);
   const home = join(workspace, "..", `${provider}-home-${Date.now()}-${Math.random()}`);
   const fake = await createFakeCli(root, {

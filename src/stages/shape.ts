@@ -21,6 +21,8 @@ import { pendingChoice, readChoice } from "./choice.ts";
 import { applyChoice } from "./shape-choice.ts";
 import { blockShape, notAtShape, publishShape } from "./shape-publish.ts";
 import {
+  defaultAuthorResult,
+  defaultValidatorResult,
   parseAuthorResult,
   parseValidatorResult,
   shapeAuthorRole,
@@ -151,7 +153,8 @@ async function author(job: StageJob, issue: IssueRef, state: RoundState) {
   if (report !== undefined) {
     sections.push(reasonSection(report));
   }
-  const message = await runStageAgent(job, shapeAuthorRole, sections);
+  const defaults = defaultAuthorResult(issue.number);
+  const message = await runStageAgent(job, shapeAuthorRole, sections, defaults);
   const result = parseAuthorResult(message);
   if (result.outcome === "blocked") {
     return block(job, issue, shapeAuthorRole, result.reason);
@@ -187,7 +190,8 @@ async function validate(job: StageJob, state: RoundState, shape: string) {
   if (report !== undefined) {
     sections.push(reasonSection(report));
   }
-  const message = await runStageAgent(job, shapeValidatorRole, sections);
+  const defaults = defaultValidatorResult;
+  const message = await runStageAgent(job, shapeValidatorRole, sections, defaults);
   return parseValidatorResult(message);
 }
 

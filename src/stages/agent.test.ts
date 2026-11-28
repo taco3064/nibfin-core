@@ -29,6 +29,7 @@ const reader: StageRole = {
 };
 const writer: StageRole = { ...reader, name: "writer", title: "Writer", readOnly: false };
 const sections = [{ title: "Task", body: "Read." }];
+const defaults = { outcome: "done" };
 
 let workspace: string;
 before(async () => {
@@ -70,7 +71,7 @@ async function job(steps: Parameters<typeof fakeDeps>[0], dir = workspace) {
 describe("runStageAgent", () => {
   it("runs the role with its skill text and returns the final message", async () => {
     const t = await job(["Finished."]);
-    assert.equal(await runStageAgent(t.job, reader, sections), "Finished.");
+    assert.equal(await runStageAgent(t.job, reader, sections, defaults), "Finished.");
     const [run] = t.fake.runs;
     assert.equal(run?.provider, "claude");
     assert.equal("model" in run, false);
@@ -90,14 +91,14 @@ describe("runStageAgent", () => {
       ],
       dir,
     );
-    assert.equal(await runStageAgent(t.job, writer, sections), "Wrote.");
+    assert.equal(await runStageAgent(t.job, writer, sections, defaults), "Wrote.");
   });
 
   it("refuses a read-only role in a workspace with changes", async () => {
     const dir = await makeCommittedWorkspace("stage-dirty-");
     await writeFile(join(dir, "left.txt"), "x");
     const t = await job(["unused"], dir);
-    const error = await rejection(runStageAgent(t.job, reader, sections));
+    const error = await rejection(runStageAgent(t.job, reader, sections, defaults));
     assert.ok(error instanceof StageError);
     assert.equal(error.code, "STAGE_WORKSPACE_MODIFIED");
     assert.equal(error.message, "The workspace has changes before Reader:\n?? left.txt");
@@ -113,7 +114,7 @@ describe("runStageAgent", () => {
       await options.beforeStart?.();
       return { exitCode: 0, finalMessage: "Read." };
     };
-    assert.equal(await runStageAgent(t.job, reader, sections), "Read.");
+    assert.equal(await runStageAgent(t.job, reader, sections, defaults), "Read.");
   });
 
   for (const [where, file] of [
@@ -132,7 +133,7 @@ describe("runStageAgent", () => {
         ],
         dir,
       );
-      const error = await rejection(runStageAgent(t.job, reader, sections));
+      const error = await rejection(runStageAgent(t.job, reader, sections, defaults));
       assert.ok(error instanceof StageError);
       assert.equal(error.code, "STAGE_WORKSPACE_MODIFIED");
       assert.equal(error.message, `Reader changed the workspace:\n+ !! ${file}`);
@@ -147,7 +148,7 @@ describe("runStageAgent", () => {
       [() => rm(join(dir, "cache"), { recursive: true }).then(() => "")],
       dir,
     );
-    const error = await rejection(runStageAgent(t.job, reader, sections));
+    const error = await rejection(runStageAgent(t.job, reader, sections, defaults));
     assert.ok(error instanceof StageError);
     assert.equal(error.message, "Reader changed the workspace:\n- !! cache/kept.md");
   });
@@ -155,7 +156,7 @@ describe("runStageAgent", () => {
   it("fails closed when the workspace was not recorded", async () => {
     const t = await job([]);
     t.fake.deps.runAgent = () => Promise.resolve({ exitCode: 0, finalMessage: "x" });
-    const error = await rejection(runStageAgent(t.job, reader, sections));
+    const error = await rejection(runStageAgent(t.job, reader, sections, defaults));
     assert.ok(error instanceof StageError);
     assert.equal(error.code, "STAGE_WORKSPACE_MODIFIED");
     assert.equal(error.message, "The workspace was not recorded before Reader started");
@@ -163,7 +164,7 @@ describe("runStageAgent", () => {
 
   it("does not record the workspace for a writing role", async () => {
     const t = await job(["Wrote."]);
-    await runStageAgent(t.job, writer, sections);
+    await runStageAgent(t.job, writer, sections, defaults);
     assert.equal("beforeStart" in t.fake.runs[0], false);
   });
 
@@ -187,7 +188,7 @@ describe("runStageAgent", () => {
       ],
       dir,
     );
-    const error = await rejection(runStageAgent(t.job, reader, sections));
+    const error = await rejection(runStageAgent(t.job, reader, sections, defaults));
     assert.ok(error instanceof StageError);
     assert.equal(error.code, "STAGE_WORKSPACE_MODIFIED");
     assert.match(error.message, /^Reader moved HEAD from [0-9a-f]+ to [0-9a-f]+$/);
@@ -196,7 +197,8 @@ describe("runStageAgent", () => {
   it("rethrows other agent failures without a login comment", async () => {
     const failure = new AgentError("AGENT_RUN_FAILED", "boom", { exitCode: 2 });
     const t = await job([failure]);
-    assert.equal(await rejection(runStageAgent(t.job, reader, sections)), failure);
+    const run = runStageAgent(t.job, reader, sections, defaults);
+    assert.equal(await rejection(run), failure);
     assert.deepEqual(t.issues.github.writes(), []);
   });
 
@@ -214,18 +216,18 @@ describe("runStageAgent", () => {
       (await readIssueRecord(client, { owner: "acme", repo: "app", number: 1 })).labels;
     assert.deepEqual(await labels(), ["scope"]);
     t.issues.main.labels.push("shaped");
-    await runStageAgent(t.job, reader, sections);
+    await runStageAgent(t.job, reader, sections, defaults);
     assert.deepEqual(await labels(), ["scope", "shaped", "pause"]);
     t.issues.main.labels.splice(0);
-    await rejection(runStageAgent(t.job, reader, sections));
+    await rejection(runStageAgent(t.job, reader, sections, defaults));
     assert.deepEqual(await labels(), []);
   });
 
   it("settles the login comment once per Job", async () => {
     const t = await job(["one", "two"]);
     seedComment(t.issues, t.issues.main, "<!-- nibfin:agent-login -->\nLogin expired.");
-    await runStageAgent(t.job, reader, sections);
-    await runStageAgent(t.job, reader, sections);
+    await runStageAgent(t.job, reader, sections, defaults);
+    await runStageAgent(t.job, reader, sections, defaults);
     // The Issue record before the write (shared by find and upsert), then its read-back.
     const reads = t.issues.github.calls.filter((call) => call.path === "/graphql");
     assert.equal(reads.length, 2);
@@ -273,7 +275,7 @@ describe("prepareStageJob", () => {
       skills,
     );
     assert.deepEqual(fake.skillReads, ["shape", "accept"]);
-    assert.equal(await runStageAgent(prepared, reader, sections), "Done.");
+    assert.equal(await runStageAgent(prepared, reader, sections, defaults), "Done.");
     assert.deepEqual(fake.skillReads, ["shape", "accept"]);
   });
 
@@ -295,7 +297,7 @@ describe("prepareStageJob", () => {
     ]);
     // Like checking out a PR head cut before the extension existed.
     await rm(join(dir, "docs"), { recursive: true });
-    assert.equal(await runStageAgent(prepared, writer, sections), "Done.");
+    assert.equal(await runStageAgent(prepared, writer, sections, defaults), "Done.");
     assert.match(fake.runs[0]?.prompt ?? "", /\n\nBASE EXTENSION/);
   });
 });
@@ -304,7 +306,7 @@ describe("runStageAgent without a resolved skill", () => {
   it("refuses a role whose skill the stage did not resolve", async () => {
     const t = await job(["unused"]);
     const shaper: StageRole = { ...reader, skill: "shape" };
-    const error = await rejection(runStageAgent(t.job, shaper, sections));
+    const error = await rejection(runStageAgent(t.job, shaper, sections, defaults));
     assert.ok(error instanceof StageError);
     assert.equal(error.code, "STAGE_INPUT_INVALID");
     assert.equal(error.message, "The shape skill was not resolved for Reader");

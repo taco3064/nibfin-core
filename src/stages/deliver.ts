@@ -35,6 +35,8 @@ import {
 } from "./deliver-prompts.ts";
 import {
   acceptorRole,
+  defaultAcceptorResult,
+  defaultWriterResult,
   parseAcceptorResult,
   parseWriterResult,
   writerRole,
@@ -265,7 +267,8 @@ class DeliverRun {
     const watcher = saving ? await this.startWatcher() : undefined;
     let message: string;
     try {
-      message = await runStageAgent(this.job, writerRole, sections);
+      const defaults = defaultWriterResult;
+      message = await runStageAgent(this.job, writerRole, sections, defaults);
     } catch (error) {
       watcher?.close();
       if (saving) {
@@ -372,8 +375,9 @@ class DeliverRun {
       diff: await diffAgainstBase(this.git, this.base),
       fix: this.fix,
     });
+    const defaults = defaultAcceptorResult;
     const verdict = parseAcceptorResult(
-      await runStageAgent(this.job, acceptorRole, sections),
+      await runStageAgent(this.job, acceptorRole, sections, defaults),
     );
     if (verdict.outcome === "blocked") {
       return this.block(acceptorRole.title, verdict.reason);

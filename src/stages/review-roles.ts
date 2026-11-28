@@ -55,3 +55,8 @@ export function parseReviewerResult(finalMessage: string, head: string): Reviewe
   }
   return { outcome: "problems", reviewedHead, problems: problems as string[] };
 }
+
+/** The scripted reviewer's result when the Issue's script sets none: clean at `head`. */
+export function defaultReviewerResult(head: string) {
+  return { outcome: "clean", reviewedHead: head };
+}

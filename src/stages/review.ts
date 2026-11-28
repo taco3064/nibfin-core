@@ -19,6 +19,7 @@ import { checkoutReviewedHead, Git } from "./git.ts";
 import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
 import { mergeReviewed } from "./review-merge.ts";
 import {
+  defaultReviewerResult,
   parseReviewerResult,
   type ReviewerResult,
   reviewerRole,
@@ -114,7 +115,8 @@ async function review(
       results: stage.results,
     });
     deps.log(`Reviewing ${pull.url} at ${head}`);
-    const message = await runStageAgent(job, reviewerRole, sections);
+    const defaults = defaultReviewerResult(head);
+    const message = await runStageAgent(job, reviewerRole, sections, defaults);
     const verdict = parseReviewerResult(message, head);
     return { verdict, shapeVersion: requirements.shapeVersion };
   } finally {

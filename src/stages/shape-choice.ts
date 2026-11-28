@@ -28,7 +28,11 @@ import { redactToken } from "./git.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
 import { parseIssueUrl } from "./repair-roles.ts";
 import { blockShape } from "./shape-publish.ts";
-import { parseChoiceResult, shapeChoiceRole } from "./shape-roles.ts";
+import {
+  defaultChoiceResult,
+  parseChoiceResult,
+  shapeChoiceRole,
+} from "./shape-roles.ts";
 import {
   issueTextChanged,
   readShapeSources,
@@ -146,7 +150,8 @@ export async function applyChoice(
     const sources = await readShapeSources(client, before);
     deps.log(`${describeChoice(choice)}: ${shapeChoiceRole.title}`);
     const sections = choiceSections(choice, sources);
-    const message = await runStageAgent(job, shapeChoiceRole, sections);
+    const defaults = defaultChoiceResult;
+    const message = await runStageAgent(job, shapeChoiceRole, sections, defaults);
     const result = parseChoiceResult(message, sources.issue.body);
     if (result.outcome === "blocked") {
       const reason = redact(result.reason);

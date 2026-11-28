@@ -1,3 +1,4 @@
+import { scriptedWriterFile } from "./deliver-roles.ts";
 import type { StageRole } from "./prompt.ts";
 import { type IssueAmendment, parseIssueAmendment, strings } from "./repair-roles.ts";
 import {
@@ -137,3 +138,34 @@ export function parseChoiceResult(
   const notApplied = strings(result, "notApplied", finalMessage, true);
   return { outcome: "amend", ...amendment, notApplied };
 }
+
+/**
+ * The scripted Shape Author's result when the Issue's script sets none: a short fixed
+ * Shape for Issue `issue` that names the file the scripted Writer adds by default.
+ */
+export function defaultAuthorResult(issue: number) {
+  const shape = [
+    "## Goal",
+    "",
+    `Add the file \`${scriptedWriterFile(issue)}\` for Issue #${issue}.`,
+    "",
+    "Proposal rules: none",
+    "",
+    "## Implementation plan",
+    "",
+    `1. Add \`${scriptedWriterFile(issue)}\` with one line naming the Issue.`,
+  ].join("\n");
+  return { outcome: "ready", shape };
+}
+
+/** The scripted Shape Validator's result when the Issue's script sets none. */
+export const defaultValidatorResult = { outcome: "approved" };
+
+/** The scripted choice role's result when the Issue's script sets none: no change. */
+export const defaultChoiceResult = {
+  outcome: "amend",
+  body: null,
+  blockedBy: [],
+  changeSummary: "The scripted run leaves the Issue as it is.",
+  notApplied: [],
+};

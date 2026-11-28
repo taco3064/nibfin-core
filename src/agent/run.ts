@@ -15,7 +15,7 @@ import {
 } from "./process.ts";
 import {
   loginCommand,
-  type Provider,
+  type CliProvider,
   providerSpecs,
   type ProviderSpec,
 } from "./provider.ts";
@@ -23,10 +23,10 @@ import { resolveCommand } from "./resolve-command.ts";
 import { generateAgentConfig } from "./rulesync.ts";
 import type { UsageLimitReport } from "./stream.ts";
 
-export type AgentExecutables = Record<Provider | "rulesync", Command>;
+export type AgentExecutables = Record<CliProvider | "rulesync", Command>;
 
 export interface RunAgentOptions {
-  provider: Provider;
+  provider: CliProvider;
   /** The repository checkout the CLI works in. */
   workspace: string;
   /** Sent on stdin, never as an argument. */
@@ -93,7 +93,7 @@ async function loginStatusFails(spec: ProviderSpec, base: ProcessRequest) {
   return status.exitCode === 1;
 }
 
-function loginRequired(provider: Provider, status: ExitStatus): AgentError {
+function loginRequired(provider: CliProvider, status: ExitStatus): AgentError {
   const name = providerSpecs[provider].displayName;
   const login = loginCommand(provider);
   const exit = describeExit(status);
@@ -104,12 +104,15 @@ function loginRequired(provider: Provider, status: ExitStatus): AgentError {
   });
 }
 
-function usageLimitReached(
-  provider: Provider,
+/**
+ * The `AGENT_USAGE_LIMIT` error of agent `name` that ended with `status` at the limit
+ * `report` names, with the reset when it is known.
+ */
+export function usageLimitError(
+  name: string,
   status: ExitStatus,
-  report: UsageLimitReport,
+  report: Pick<UsageLimitReport, "type" | "reset">,
 ): AgentError {
-  const name = providerSpecs[provider].displayName;
   const limit = report.type === undefined ? "its" : `its ${report.type}`;
   const exit = describeExit(status);
   const { reset } = report;
@@ -126,7 +129,7 @@ function usageLimitReached(
 }
 
 async function failure(
-  provider: Provider,
+  provider: CliProvider,
   status: ExitStatus,
   observation: Observation,
   base: ProcessRequest,
@@ -139,7 +142,7 @@ async function failure(
   }
   // Known before the login-status command, so that command does not run for it.
   if (observation.usageLimit?.rejected === true) {
-    return usageLimitReached(provider, status, observation.usageLimit);
+    return usageLimitError(name, status, observation.usageLimit);
   }
   if (await loginStatusFails(spec, base)) {
     return loginRequired(provider, status);
