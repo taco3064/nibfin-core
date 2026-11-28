@@ -4,6 +4,7 @@ import {
   inputName,
   readCommand,
   readJobFailedInputs,
+  readPullImageInputs,
   readRepositoryDispatchInputs,
   readRunnerRequestInputs,
   readWakeInputs,
@@ -37,8 +38,9 @@ describe("inputName", () => {
 });
 
 describe("readCommand", () => {
-  it("reads job-failed, repository-dispatch, runner-request and wake", () => {
+  it("reads job-failed, pull-image, repository-dispatch, runner-request and wake", () => {
     assert.equal(readCommand(env), "job-failed");
+    assert.equal(readCommand({ INPUT_COMMAND: "pull-image" }), "pull-image");
     assert.equal(readCommand({ INPUT_COMMAND: "runner-request" }), "runner-request");
     assert.equal(readCommand({ INPUT_COMMAND: "wake" }), "wake");
     assert.equal(
@@ -51,8 +53,8 @@ describe("readCommand", () => {
     rejects(() => readCommand({}), "INPUT_COMMAND is missing");
     rejects(
       () => readCommand({ INPUT_COMMAND: "deploy" }),
-      "INPUT_COMMAND must be one of job-failed, repository-dispatch, runner-request, " +
-        "wake",
+      "INPUT_COMMAND must be one of job-failed, pull-image, repository-dispatch, " +
+        "runner-request, wake",
     );
   });
 });
@@ -291,4 +293,30 @@ describe("readRepositoryDispatchInputs", () => {
       rejects(() => readRepositoryDispatchInputs({ ...dispatchEnv, ...overrides }), full);
     });
   }
+});
+
+describe("readPullImageInputs", () => {
+  const digest = `ghcr.io/taco3064/nibfin@sha256:${"a".repeat(64)}`;
+
+  it("reads a Nibfin image by digest or by tag", () => {
+    assert.deepEqual(readPullImageInputs({ INPUT_IMAGE: digest }), { image: digest });
+    const tag = "ghcr.io/taco3064/nibfin:main";
+    assert.deepEqual(readPullImageInputs({ INPUT_IMAGE: tag }), { image: tag });
+  });
+
+  it("rejects a missing image or any other image, without its value", () => {
+    rejects(() => readPullImageInputs({}), "INPUT_IMAGE is missing");
+    const want =
+      "INPUT_IMAGE must be ghcr.io/taco3064/nibfin@sha256:<digest> or " +
+      "ghcr.io/taco3064/nibfin:<tag>";
+    for (const image of [
+      "docker.io/library/alpine:3",
+      "ghcr.io/taco3064/nibfin",
+      "ghcr.io/taco3064/nibfin@sha256:abc",
+      `${digest} --help`,
+      "--rm ghcr.io/taco3064/nibfin:main",
+    ]) {
+      rejects(() => readPullImageInputs({ INPUT_IMAGE: image }), want);
+    }
+  });
 });

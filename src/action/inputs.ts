@@ -8,10 +8,12 @@ import type { RequestIssue } from "../runner-request/check.ts";
 import { positiveInteger, readRepo, required } from "../stages/context.ts";
 import { StageError } from "../stages/errors.ts";
 import { runUrl } from "../stages/pending.ts";
+import { imageRepository, isNibfinImage } from "../workflows/inputs.ts";
 
 /** The commands of the Action's `command` input. */
 export const actionCommands = [
   "job-failed",
+  "pull-image",
   "repository-dispatch",
   "runner-request",
   "wake",
@@ -237,4 +239,20 @@ export function readRepositoryDispatchInputs(
     eventType,
     payload,
   };
+}
+
+/**
+ * The input of `pull-image`: `image`, a Nibfin image reference
+ * (`ghcr.io/taco3064/nibfin@sha256:<digest>` or `:<tag>`). A missing or other value is
+ * `STAGE_INPUT_INVALID` naming `INPUT_IMAGE`, never its value. It takes no token.
+ */
+export function readPullImageInputs(env: NodeJS.ProcessEnv): { image: string } {
+  const image = required(input(env, "image"), inputName("image"));
+  if (!isNibfinImage(image)) {
+    throw invalid(
+      inputName("image"),
+      `must be ${imageRepository}@sha256:<digest> or ${imageRepository}:<tag>`,
+    );
+  }
+  return { image };
 }

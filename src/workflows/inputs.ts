@@ -57,6 +57,15 @@ const repositoryPattern = imageRepository.replaceAll(".", "\\.");
 const digestImage = new RegExp(`^${repositoryPattern}@sha256:[0-9a-f]{64}$`);
 // Docker's tag grammar, [\w][\w.-]{0,127} (distribution/reference).
 const tagImage = new RegExp(`^${repositoryPattern}:([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$`);
+
+/**
+ * Whether `value` is a Nibfin image reference: `<imageRepository>@sha256:<digest>`
+ * or `<imageRepository>:<tag>`.
+ */
+export function isNibfinImage(value: string): boolean {
+  return digestImage.test(value) || tagImage.test(value);
+}
+
 // Go's unicode.IsControl and strings.TrimSpace, as gh-nibfin checks them.
 const control = /\p{Cc}/u;
 const blank = /^\p{White_Space}*$/u;
