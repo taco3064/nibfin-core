@@ -52,6 +52,8 @@ environment, with no `@actions/core`.
   never dispatches a run. Its log matching uses plain strings (`rateLimitedInLog`), so
   a log that only quotes `API rate limit exceeded` may be taken as a rate limit; that
   costs at most one repair retry (R4.42).
+  The `ended` job is added to the template by hand; until it is installed (for
+  users, with `gh nibfin upgrade`), nothing calls this command.
 - `wake` (inputs `token`, `execution-repo`): the job of `nibfin-events.yml` and of the
   user `nibfin-issue.yml`. It reads the event from `GITHUB_EVENT_NAME` and the
   runner's event file (`GITHUB_EVENT_PATH`) and runs `runWake` (see "Wake" in

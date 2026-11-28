@@ -10,13 +10,22 @@ import {
   type Route,
   sequence,
 } from "../github/fake-github.test.ts";
-import type { ActingClient } from "../github/index.ts";
+import {
+  type ActingClient,
+  freshReads,
+  upsertMarkedComment,
+} from "../github/index.ts";
 import { dispatchPath, fakeRunner } from "../route/fake-runner.test.ts";
 import { fakeIssue, fakeIssues } from "../stages/fake-job.test.ts";
 import { readPendingCause, requestPerson } from "../stages/pending.ts";
 import { StageError } from "../stages/errors.ts";
 import { realWait } from "../github/retry.ts";
 import { realPodman } from "./pull-image.ts";
+import {
+  amendmentNote,
+  formatRepairRecord,
+  pendingDigest,
+} from "../stages/repair-record.ts";
 import { type ActionDeps, defaultActionDeps, runAction } from "./run.ts";
 
 const env = {
@@ -123,16 +132,37 @@ describe("runAction job-failed", () => {
     assert.equal(readPendingCause(issues.marked("pending")[0].body).code, "JOB_FAILED");
   });
 
-  it("gives a repair Job JOB_FAILED without reading the rate limit", async () => {
+  it("gives a rate-limited repair Job JOB_FAILED under an amend record", async () => {
     const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
     const error = new StageError("STAGE_GIT_FAILED", "git failed");
-    await requestPerson(issues.github.client, issues.main, error, url, "repair");
-    issues.main.labels.splice(issues.main.labels.indexOf("pending"), 1);
+    const earlier = "https://github.com/acme/runner/actions/runs/800";
+    await requestPerson(issues.github.client, issues.main, error, earlier);
+    const [stop] = issues.marked("pending");
+    const state = {
+      for: pendingDigest(stop.body),
+      status: "repairing" as const,
+      action: "amend" as const,
+      handled: [],
+    };
+    const text = { category: "x", reason: "x", evidence: "x", done: "x", advice: "x" };
+    await upsertMarkedComment(
+      issues.github.client,
+      issues.main,
+      "repair",
+      formatRepairRecord(state, text),
+    );
+    freshReads(issues.github.client);
     issues.github.routes.set(rateLimitRoute, rateLimitAnswer({ core: 0 }));
     const { deps } = depsFor(issues.github.client, { INPUT_STAGE: "repair" });
     const result = await capture(deps);
     assert.equal(result.code, 0);
+    assert.equal(result.stdout, "GET /user\nAdded pending to acme/app#1\n");
     assert.ok(!issues.github.calls.some((call) => call.path === "/rate_limit"));
+    const [comment] = issues.marked("pending");
+    const cause = readPendingCause(comment.body);
+    assert.equal(cause.code, "JOB_FAILED");
+    assert.equal(cause.fromRepair, true);
+    assert.ok(comment.body.includes(amendmentNote));
   });
 
   it("leaves a standing stop as it is and exits 0", async () => {
