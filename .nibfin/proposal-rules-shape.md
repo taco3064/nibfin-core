@@ -24,9 +24,9 @@ every id on its own; write no ranges. Nowhere else in the Shape does a line star
 ## Shape Author
 
 - List every Proposal rule whose behavior this change adds or changes, including behavior
-  the plan changes through shared code, commands or workflows. List a rule marked
-  〔不測：…〕 like any other; the gate decides what it tests. Write `none` only when the
-  change alters no rule's behavior.
+  the plan changes through shared code, commands or workflows. List a rule whether or not
+  e2e covers it; nibfin-e2e's coverage map decides what is tested. Write `none` only when
+  the change alters no rule's behavior.
 - A rule the change only relies on is cited under Binding decisions, not on this line.
 - Start from the rules the Issue cites and add every other rule the investigation shows
   the change affects. A section reference such as `§5` is not an id: replace it with the
