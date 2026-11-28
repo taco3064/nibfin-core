@@ -91,6 +91,10 @@ describe("parseNibfinConfig", () => {
     );
   });
 
+  it("has no provider setting: only the Runner's own setting selects one", () => {
+    assert.deepEqual(problemsOf({ provider: "scripted" }), ["$.provider: unknown key"]);
+  });
+
   it("rejects tools that are not an object or not supported", () => {
     assert.deepEqual(problemsOf({ tools: [] }), [
       "$.tools: expected an object, got an array",

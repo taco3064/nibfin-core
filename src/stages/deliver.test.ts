@@ -472,3 +472,73 @@ describe("runDeliverStage stops", () => {
     );
   });
 });
+
+describe("runDeliverStage with the scripted provider", () => {
+  async function scriptedWorld(body?: string) {
+    const world = await deliveryWorld(body === undefined ? {} : { issue: { body } });
+    world.context = { ...world.context, provider: "scripted" };
+    return world;
+  }
+  const script = (value: unknown) =>
+    `The widget must exist.\n\n\`\`\`nibfin-script\n${JSON.stringify(value)}\n\`\`\``;
+
+  it("commits the default file, passes Accept and opens the PR", async () => {
+    const world = await scriptedWorld();
+    assert.equal(await world.run(), 0);
+    assert.deepEqual(world.agent.runs, []);
+    const head = git(world.fixture.workspace, "rev-parse", "HEAD");
+    assert.equal(world.fixture.remoteHead(branch), head);
+    assert.equal(
+      git(world.fixture.remote, "show", `${branch}:scripted/issue-1.md`),
+      "Scripted change for Issue #1.",
+    );
+    assert.equal(
+      git(world.fixture.remote, "log", "-1", "--format=%s", branch),
+      "Apply the scripted change",
+    );
+    assert.equal(world.pulls.length, 1);
+    assert.deepEqual(next(world), { stage: "review", reason: null, progressed: true });
+    assert.ok(world.agent.logs.includes("Scripted agent: Writer (default)"));
+    assert.ok(world.agent.logs.includes("Scripted agent: Accept sub agent (default)"));
+    assertNoTokenLeak(world);
+  });
+
+  it("commits the scripted files", async () => {
+    const files = { "docs/widget.md": "# Widget\n" };
+    const world = await scriptedWorld(script({ "deliver-writer": { files } }));
+    assert.equal(await world.run(), 0);
+    const shown = git(world.fixture.remote, "show", `${branch}:docs/widget.md`);
+    assert.equal(shown, "# Widget");
+    assert.equal(world.pulls.length, 1);
+  });
+
+  it("stops a scripted change to a protected path with the existing guard", async () => {
+    const files = { ".github/workflows/ci.yml": "on: push\n" };
+    const world = await scriptedWorld(script({ "deliver-writer": { files } }));
+    const error = await rejection(world.run());
+    assert.ok(error instanceof StageError);
+    assert.equal(error.code, "STAGE_PROTECTED_PATH");
+    assert.match(error.message, /\.github\/workflows\/ci\.yml/);
+    assert.deepEqual(world.pulls, []);
+  });
+
+  it("returns a scripted shape-wrong report", async () => {
+    const result = { outcome: "shape-wrong", reason: "The Shape names no file." };
+    const world = await scriptedWorld(script({ "deliver-writer": { result } }));
+    assert.equal(await world.run(), 0);
+    assert.deepEqual(world.pulls, []);
+    assert.ok(world.issues.marked("shape-wrong").length > 0);
+  });
+
+  it("stops at a scripted usage limit like a CLI's", async () => {
+    const fail = { code: "AGENT_USAGE_LIMIT", reset: "2026-11-28T10:00:00Z" };
+    const acceptor = { delay: 30, fail };
+    const world = await scriptedWorld(script({ "deliver-acceptor": acceptor }));
+    const error = await rejection(world.run());
+    assert.ok(error instanceof AgentError);
+    assert.equal(error.code, "AGENT_USAGE_LIMIT");
+    assert.equal(error.usageLimitReset, "2026-11-28T10:00:00Z");
+    assert.deepEqual(world.agent.sleeps, [30_000]);
+    assert.deepEqual(world.pulls, []);
+  });
+});

@@ -762,3 +762,71 @@ function routeBlocker(world: RepairWorld, blocker: FakeIssue) {
     )(request),
   );
 }
+
+describe("runRepairStage with the scripted provider", () => {
+  async function scriptedWorld(body?: string) {
+    const world = await stoppedWorld([]);
+    world.context = { ...world.context, provider: "scripted" };
+    if (body !== undefined) {
+      world.issues.main.body = body;
+    }
+    return world;
+  }
+
+  it("reruns the stopped stage by default", async () => {
+    const world = await scriptedWorld();
+    assert.equal(await run(world), 0);
+    assert.deepEqual(world.agent.runs, []);
+    const { state, body } = record(world);
+    assert.equal(state.action, "retry");
+    assert.match(body, /- Category: A, external temporary problem\n/);
+    assert.equal(world.reroutes, 1);
+  });
+
+  it("advises a follow-up by default once the cause had an automatic step", async () => {
+    const world = await repairWorld([]);
+    world.context = { ...world.context, provider: "scripted" };
+    routeFailedRun(world);
+    const git = new StageError("STAGE_GIT_FAILED", "git failed");
+    await stopIssue(world, git);
+    const { client } = world.issues.github;
+    const need = await readRepairNeed(client, issue);
+    await runRepair(client, issue, need!, systemClock, () => {}, unusedDispatcher);
+    await stopIssue(world, git, 801);
+    world.issues.github.routes.set(
+      "GET /repos/acme/runner/actions/runs/801/jobs",
+      paged([], "jobs"),
+    );
+    await handOff(world);
+    assert.equal(await run(world), 0);
+    const { state, body } = record(world);
+    assert.equal(state.status, "needs-person");
+    assert.match(body, /https:\/\/github\.com\/acme\/app\/issues\/1/);
+    assert.equal(world.reroutes, 0);
+  });
+
+  it("writes scripted decision options", async () => {
+    const options = [
+      {
+        title: "Keep",
+        consequence: "Nothing changes.",
+        issueChange: "None.",
+        recommended: false,
+      },
+      {
+        title: "Drop",
+        consequence: "Less work, since X is gone.",
+        issueChange: "Remove X.",
+        recommended: true,
+      },
+    ];
+    const result = { ...base, class: "E", outcome: "DECIDE", options };
+    const script = JSON.stringify({ repair: { result } });
+    const world = await scriptedWorld(`Body.\n\n\`\`\`nibfin-script\n${script}\n\`\`\``);
+    assert.equal(await run(world), 0);
+    const { state, body } = record(world);
+    assert.equal(state.action, "options");
+    assert.match(body, /Drop/);
+    assert.ok(world.issues.main.labels.includes("pending"));
+  });
+});

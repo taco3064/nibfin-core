@@ -7,6 +7,7 @@ import { paged, rejection } from "../github/fake-github.test.ts";
 import { issue as issueJson } from "../github/fixtures.test.ts";
 import { freshReads, GitHubError } from "../github/index.ts";
 import { parseChoice, readLiveDecision, saveChoice } from "./choice.ts";
+import type { JobContext } from "./context.ts";
 import { StageError } from "./errors.ts";
 import {
   commentUrl,
@@ -63,6 +64,7 @@ async function choiceWorld(
   labels: string[] = ["scope"],
   setup?: (issues: FakeIssues) => void | Promise<void>,
   decision: number | string = 2,
+  provider: JobContext["provider"] = "claude",
 ) {
   const main = fakeIssue({ labels, body });
   const issues = fakeIssues(main);
@@ -79,7 +81,7 @@ async function choiceWorld(
   freshReads(github.client);
   const fake = fakeDeps(steps);
   const nextFile = join(await makeTempDir("shape-choice-next-"), "next.json");
-  const context = { ...jobContext(workspace), nextFile };
+  const context = { ...jobContext(workspace, undefined, provider), nextFile };
   const before = github.writes().length;
   return {
     issues,
@@ -633,5 +635,35 @@ describe("runShapeStage without a decision (R4.52)", () => {
     );
     assert.equal(issues.github.writes().length, before);
     assert.deepEqual(fake.logs, ["acme/app#1 is not at the shape stage: deliver"]);
+  });
+});
+
+describe("runShapeStage with a chosen option and the scripted provider", () => {
+  const scripted = () => choiceWorld([], ["scope"], undefined, 2, "scripted");
+
+  it("applies the default empty change, then shapes the Issue", async () => {
+    const t = await scripted();
+    assert.equal(await t.run(), 0);
+    assert.deepEqual(t.fake.runs, []);
+    assert.equal(t.main.body, body);
+    assert.ok(t.choiceBody().includes("- No Issue change.\n"));
+    assert.match(t.issues.marked("shape")[0].body, /Proposal rules: none/);
+    assert.ok(t.main.labels.includes("shaped"));
+  });
+
+  it("applies a scripted body change", async () => {
+    const t = await scripted();
+    const result = {
+      outcome: "amend",
+      body: `${body}\n\nUse option 2.`,
+      blockedBy: [],
+      changeSummary: "Chose option 2.",
+      notApplied: [],
+    };
+    const script = JSON.stringify({ "shape-choice": { result } });
+    t.main.body = `${body}\n\n\`\`\`nibfin-script\n${script}\n\`\`\``;
+    assert.equal(await t.run(), 0);
+    assert.equal(t.main.body, `${body}\n\nUse option 2.`);
+    assert.ok(t.choiceBody().includes("Chose option 2."));
   });
 });
