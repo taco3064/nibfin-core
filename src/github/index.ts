@@ -65,9 +65,11 @@ export {
 export {
   GitHubError,
   type GitHubErrorCode,
+  hasResponse,
   type RateLimit,
   rateLimitOf,
   responseMessage,
+  statusOf,
 } from "./errors.ts";
 export {
   type IssueText,
