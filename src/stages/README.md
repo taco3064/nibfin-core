@@ -506,10 +506,10 @@ decision and the route does not send the Issue to Shape for it.
 - `runStageAgent(job, role, sections, defaults)` takes the role's skill text the Job
   resolved (a skill it did not resolve is `STAGE_INPUT_INVALID`), composes the prompt
   (`composePrompt`: the skill, "Your role is …", the titled input sections and the
-  role's result format) and runs `runAgent`
-  with the tools as `pathEntries`. `defaults` is the role's result for the scripted
-  provider (see Scripted provider); a CLI run ignores it. Each call is a separate agent run, with the CLI's
-  auto memory off, so roles share nothing except what the prompt and GitHub carry.
+  role's result format) and runs `runAgent` with the tools as `pathEntries`.
+  `defaults` is the role's result for the scripted provider (see Scripted provider);
+  a CLI run ignores it. Each call is a separate agent run, with the CLI's auto memory
+  off, so roles share nothing except what the prompt and GitHub carry.
 - **Read-only roles.** Right before the CLI starts (after rulesync has generated its
   files, through `runAgent`'s `beforeStart`), the stage records `HEAD` and
   `git status --porcelain --ignored --untracked-files=all`. That listing may hold only
