@@ -5,8 +5,8 @@ description: >-
 inputs:
   command:
     description: >-
-      What to run: job-failed, pull-image, repository-dispatch, runner-request or
-      wake
+      What to run: job-failed, pull-image, repository-dispatch, run-ended,
+      runner-request or wake
     required: true
   token:
     description: >-
@@ -15,13 +15,17 @@ inputs:
       request only once the request passed its body checks.
     required: false
   repo:
-    description: "job-failed: the Issue's repository, <owner>/<repo>"
+    description: "job-failed, run-ended: the Issue's repository, <owner>/<repo>"
     required: false
   issue:
-    description: "job-failed: the Issue number"
+    description: "job-failed, run-ended: the Issue number"
     required: false
   stage:
-    description: "job-failed: the stage of the Job that failed"
+    description: "job-failed, run-ended: the stage of the Job that failed"
+    required: false
+  result:
+    description: >-
+      run-ended: how the run's Job ended (needs.job.result), failure or cancelled
     required: false
   image:
     description: >-
