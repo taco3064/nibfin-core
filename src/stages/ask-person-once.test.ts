@@ -8,6 +8,7 @@ import {
   JobFailedError,
   pendingBody,
   pendingCauseOf,
+  RateLimitedJobError,
   readPendingCause,
   requestPerson,
   scopeRequestCommentKey,
@@ -98,6 +99,54 @@ describe("JobFailedError", () => {
     const error = new JobFailedError("repair", true);
     assert.equal(error.amendment, true);
     assert.ok(error.message.endsWith(`see the run log. ${amendmentNote}`));
+  });
+
+  it("names the conclusion of a run that ended without a report", () => {
+    const error = new JobFailedError("review", false, "cancelled");
+    assert.equal(error.code, "JOB_FAILED");
+    assert.equal(error.conclusion, "cancelled");
+    assert.equal(
+      error.message,
+      "The `review` run ended as `cancelled` without a report from Nibfin (failed " +
+        "last step, cancelled, timed out or lost runner); see the run log.",
+    );
+    assert.equal(new JobFailedError("deliver").conclusion, undefined);
+    assert.equal(pendingCauseOf(error, url).temporary, false);
+  });
+});
+
+describe("RateLimitedJobError", () => {
+  const reset = new Date("2026-11-27T17:45:00Z");
+
+  it("names the exhausted limit and its reset, and is temporary", () => {
+    const error = new RateLimitedJobError("deliver", { resource: "core", reset });
+    assert.equal(error.code, "GITHUB_RATE_LIMITED");
+    assert.equal(error.name, "RateLimitedJobError");
+    assert.equal(error.stage, "deliver");
+    assert.equal(
+      error.message,
+      "The `deliver` run failed while the Nibfin account's GitHub `core` rate " +
+        "limit was exhausted; it resets at `2026-11-27T17:45:00.000Z`; see the run log.",
+    );
+    const body = pendingBody(error, url);
+    assert.deepEqual(readPendingCause(body), {
+      code: "GITHUB_RATE_LIMITED",
+      run: url,
+      temporary: true,
+      reset: undefined,
+      fromRepair: false,
+    });
+    assert.ok(body.includes(temporarySentence));
+  });
+
+  it("says the limit has reset when only the log showed it", () => {
+    const error = new RateLimitedJobError("review");
+    assert.equal(
+      error.message,
+      "The `review` run failed on the Nibfin account's GitHub API rate limit, " +
+        "which has reset since; see the run log.",
+    );
+    assert.equal(pendingCauseOf(error, url).temporary, true);
   });
 });
 
@@ -259,6 +308,16 @@ describe("askPersonOnce for a repair Job", () => {
     const { body } = pendingComment(issues);
     assert.ok(body.includes(amendmentNote));
     assert.equal(readPendingCause(body).fromRepair, true);
+  });
+
+  it("keeps the conclusion of an ended run under an amend record", async () => {
+    const issues = await stopped();
+    await recordRepair(issues, "amend");
+    const ended = new JobFailedError("repair", false, "timed_out");
+    assert.equal(await once(issues, ended, other, "repair"), true);
+    const { body } = pendingComment(issues);
+    assert.ok(body.includes("ended as `timed_out` without a report"));
+    assert.ok(body.includes(amendmentNote));
   });
 
   it("keeps another error's message under an amend record", async () => {

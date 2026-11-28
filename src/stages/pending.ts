@@ -12,6 +12,7 @@ import {
   readIssueComment,
   readIssueRecord,
   readLastUnlabeled,
+  type ExhaustedLimit,
   type Repo,
   setLabels,
   upsertMarkedComment,
@@ -41,6 +42,7 @@ export const temporaryCodes: ReadonlySet<string> = new Set([
   "TOOL_INSTALL_FAILED",
   "AGENT_RUN_FAILED",
   "STAGE_RESULT_INVALID",
+  "GITHUB_RATE_LIMITED",
 ]);
 
 /** Another Writer is running; its own post-stage route continues the Issue. */
@@ -433,23 +435,54 @@ export async function readRepairInput(
 
 /**
  * A Job that failed before Core could report a cause (#776): the workflow's last step
- * writes it. Not temporary, so the repair stage hands it to the repair agent.
+ * writes it. Not temporary, so the repair stage hands it to the repair agent. With a
+ * `conclusion`, the run ended without any report from Nibfin and the route's check of
+ * an ended run writes it (#815).
  */
 export class JobFailedError extends Error {
   readonly code = "JOB_FAILED";
   readonly stage: string;
   readonly amendment: boolean;
+  readonly conclusion: string | undefined;
 
   /** With `amendment`, the message adds that the repair's amendment may be partial. */
-  constructor(stage: string, amendment = false) {
+  constructor(stage: string, amendment = false, conclusion?: string) {
     const note = amendment ? ` ${amendmentNote}` : "";
-    super(
-      `The \`${stage}\` Job failed before Nibfin could report a cause (checkout, ` +
-        `image pull, container start or clean up); see the run log.${note}`,
-    );
+    const what =
+      conclusion === undefined
+        ? `The \`${stage}\` Job failed before Nibfin could report a cause (checkout, ` +
+          "image pull, container start or clean up)"
+        : `The \`${stage}\` run ended as \`${conclusion}\` without a report from ` +
+          "Nibfin (failed last step, cancelled, timed out or lost runner)";
+    super(`${what}; see the run log.${note}`);
     this.name = "JobFailedError";
     this.stage = stage;
     this.amendment = amendment;
+    this.conclusion = conclusion;
+  }
+}
+
+/**
+ * A Job that failed while the Nibfin account's GitHub rate limit was exhausted
+ * (checkout, image pull, container start or clean up). Temporary: the repair stage
+ * removes `pending` and runs the stage again (Proposal R4.42). Without `limit` the
+ * limit was seen only in the run's log and has reset since.
+ */
+export class RateLimitedJobError extends Error {
+  readonly code = "GITHUB_RATE_LIMITED";
+  readonly stage: string;
+
+  constructor(stage: string, limit?: ExhaustedLimit) {
+    super(
+      limit === undefined
+        ? `The \`${stage}\` run failed on the Nibfin account's GitHub API rate ` +
+          "limit, which has reset since; see the run log."
+        : `The \`${stage}\` run failed while the Nibfin account's GitHub ` +
+          `\`${limit.resource}\` rate limit was exhausted; it resets at ` +
+          `\`${limit.reset.toISOString()}\`; see the run log.`,
+    );
+    this.name = "RateLimitedJobError";
+    this.stage = stage;
   }
 }
 
@@ -499,7 +532,7 @@ export async function askPersonOnce(
       return false;
     }
     if (record!.action === "amend" && error instanceof JobFailedError) {
-      failure = new JobFailedError(error.stage, true);
+      failure = new JobFailedError(error.stage, true, error.conclusion);
     }
   }
   const comment = input.pendingComment;
