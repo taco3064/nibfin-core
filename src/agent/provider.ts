@@ -10,9 +10,28 @@ import {
   type UsageLimitReport,
 } from "./stream.ts";
 
-export type Provider = "codex" | "claude";
+/** A provider whose agent runs through its own CLI. */
+export type CliProvider = "codex" | "claude";
 
-export const providers: readonly Provider[] = ["codex", "claude"];
+/**
+ * Every provider a Job can run with: the CLI providers and `scripted`, a test
+ * provider that runs no AI and acts on a script in the Issue body.
+ */
+export type Provider = CliProvider | "scripted";
+
+/** The providers users are offered: messages and help name only these. */
+export const providers: readonly CliProvider[] = ["codex", "claude"];
+
+/**
+ * The providers a Job accepts from the Runner's own setting, `scripted` included.
+ * Only the stage context reads this list; nothing user-facing names it.
+ */
+export const jobProviders: readonly Provider[] = [...providers, "scripted"];
+
+/** Whether `provider` runs its agent through a CLI. */
+export function isCliProvider(provider: Provider): provider is CliProvider {
+  return provider !== "scripted";
+}
 
 /** How Nibfin runs one provider CLI headless and reads its outcome. */
 export interface ProviderSpec {
@@ -99,9 +118,12 @@ const codex: ProviderSpec = {
   prepareHome: () => Promise.resolve(),
 };
 
-export const providerSpecs: Readonly<Record<Provider, ProviderSpec>> = { claude, codex };
+export const providerSpecs: Readonly<Record<CliProvider, ProviderSpec>> = {
+  claude,
+  codex,
+};
 
 /** The re-login command shown when a provider login is missing or expired. */
-export function loginCommand(provider: Provider): string {
+export function loginCommand(provider: CliProvider): string {
   return `gh nibfin login --provider ${provider}`;
 }

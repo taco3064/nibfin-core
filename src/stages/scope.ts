@@ -45,6 +45,8 @@ import {
   scopeRequestCommentKey,
 } from "./scope-publish.ts";
 import {
+  defaultInvestigationResult,
+  defaultPlanResult,
   type InvestigationResult,
   investigationRole,
   type PlanResult,
@@ -203,7 +205,9 @@ async function investigate(
     { title: "Task", body: investigateTask },
     ...scopeSections(sources),
   ];
-  return parseInvestigationResult(await runStageAgent(job, investigationRole, sections));
+  const defaults = defaultInvestigationResult(sources.request.repository);
+  const message = await runStageAgent(job, investigationRole, sections, defaults);
+  return parseInvestigationResult(message);
 }
 
 const planTask =
@@ -243,11 +247,13 @@ async function planRequest(
     { title: "Investigation judgment: feasible", body: investigation },
     assignabilitySection(rows),
   ];
-  const message = await runStageAgent(job, planRole, sections);
+  const origins = sources.origins.map((issue) => issue.url);
+  const defaults = defaultPlanResult(request, origins);
+  const message = await runStageAgent(job, planRole, sections, defaults);
   return parsePlanResult(message, {
     requestUrl: request.url,
     repositories: new Set(names),
-    originUrls: new Set(sources.origins.map((issue) => issue.url)),
+    originUrls: new Set(origins),
   });
 }
 

@@ -288,3 +288,55 @@ export function parsePlanResult(finalMessage: string, context: PlanContext): Pla
   checkEdges(parsed, finalMessage);
   return { outcome: "PLAN_READY", deduplication, report, issues: parsed };
 }
+
+/** The scripted Investigation's result when the request's script sets none. */
+export function defaultInvestigationResult(requestRepository: string) {
+  return {
+    outcome: "feasible",
+    reason: "The scripted run treats the request as feasible.",
+    repositories: [requestRepository],
+  };
+}
+
+/** The request facts a scripted Plan builds on. */
+export interface ScriptedPlanRequest {
+  url: string;
+  /** `owner/repo`. */
+  repository: string;
+  title: string;
+  body: string;
+}
+
+/**
+ * The scripted Plan's result when the request's script sets none: it reuses each of
+ * the request's own Issues (`originUrls`), or with none plans one new Issue in the
+ * request repository with the request's title and body (its script block included)
+ * and the request's `Origin:` line.
+ */
+export function defaultPlanResult(
+  request: ScriptedPlanRequest,
+  originUrls: readonly string[],
+) {
+  const report = "The scripted run planned the Issues below.";
+  if (originUrls.length > 0) {
+    const issues = originUrls.map((reuse, index) => ({
+      key: `issue-${index + 1}`,
+      reuse,
+      blockedBy: [],
+    }));
+    return { outcome: "PLAN_READY", deduplication: "verified", report, issues };
+  }
+  const origin = `Origin: ${request.url}`;
+  const text = request.body.trimEnd();
+  const body = hasOriginLine(text, request.url)
+    ? text
+    : [text, origin].filter((part) => part !== "").join("\n\n");
+  const issue = {
+    key: "issue-1",
+    repository: request.repository,
+    title: request.title,
+    body,
+    blockedBy: [],
+  };
+  return { outcome: "PLAN_READY", deduplication: "verified", report, issues: [issue] };
+}

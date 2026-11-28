@@ -10,11 +10,14 @@ test("the agent module exports its public API", () => {
     "enableProjectMcpServers",
     "excludeFromGit",
     "generateAgentConfig",
+    "isCliProvider",
+    "jobProviders",
     "loginCommand",
     "projectMcpSetting",
     "providerSpecs",
     "providers",
     "runAgent",
+    "usageLimitError",
   ]);
   assert.deepEqual(agent.defaultExecutables, {
     claude: { command: "claude", args: [] },

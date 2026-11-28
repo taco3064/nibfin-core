@@ -49,6 +49,7 @@ import {
   type RepairText,
 } from "./repair-record.ts";
 import {
+  defaultRepairResult,
   type RepairClass,
   type RepairOption,
   repairClasses,
@@ -196,7 +197,9 @@ export async function runRepairStage(
   const job = await prepareStageJob(context, client, deps, [repairRole.skill, "scope"]);
   const sources = await readRepairSources(job, before.snapshot, need);
   deps.log(`${name}: ${repairRole.title}`);
-  const finalMessage = await runStageAgent(job, repairRole, repairSections(job, sources));
+  const defaults = defaultRepairResult(sources.guard, sources.issue.url);
+  const sections = repairSections(job, sources);
+  const finalMessage = await runStageAgent(job, repairRole, sections, defaults);
   const result = parseRepairResult(finalMessage, {
     body: sources.issue.body,
     guard: sources.guard,

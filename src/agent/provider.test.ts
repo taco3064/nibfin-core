@@ -3,7 +3,13 @@ import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { makeTempDir } from "./fake-cli.test.ts";
-import { loginCommand, providers, providerSpecs } from "./provider.ts";
+import {
+  isCliProvider,
+  jobProviders,
+  loginCommand,
+  providers,
+  providerSpecs,
+} from "./provider.ts";
 
 let root: string;
 before(async () => {
@@ -12,8 +18,14 @@ before(async () => {
 after(() => rm(root, { recursive: true, force: true }));
 
 describe("providerSpecs", () => {
-  it("covers every provider", () => {
+  it("covers every CLI provider", () => {
     assert.deepEqual(Object.keys(providerSpecs).toSorted(), [...providers].toSorted());
+  });
+
+  it("offers only the CLI providers and accepts scripted for a Job", () => {
+    assert.deepEqual(providers, ["codex", "claude"]);
+    assert.deepEqual(jobProviders, ["codex", "claude", "scripted"]);
+    assert.deepEqual(jobProviders.filter(isCliProvider), providers);
   });
 
   it("describes Claude Code", () => {

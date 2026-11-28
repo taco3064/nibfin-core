@@ -323,3 +323,23 @@ export function parseRepairResult(
       return { ...shared, ...parseFollowUp(result, repairClass, finalMessage) };
   }
 }
+
+/**
+ * The scripted repair agent's result when the Issue's script sets none: a rerun
+ * (class A), or with `guard` set, where a rerun is not accepted, one follow-up step
+ * that links the Issue `issueUrl` (class C).
+ */
+export function defaultRepairResult(guard: boolean, issueUrl: string) {
+  const evidence = ["The scripted run read no evidence."];
+  if (!guard) {
+    const summary = "The scripted run reruns the stopped stage.";
+    return { outcome: "RERUN", class: "A", summary, evidence };
+  }
+  return {
+    outcome: "FOLLOW_UP",
+    class: "C",
+    summary: "The scripted run leaves the next step to a person.",
+    evidence,
+    steps: [{ text: "Look at the Issue and continue it by hand.", link: issueUrl }],
+  };
+}

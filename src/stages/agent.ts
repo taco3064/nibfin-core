@@ -1,5 +1,13 @@
 import { join } from "node:path";
-import { AgentError, loginCommand, providerSpecs, runAgent } from "../agent/index.ts";
+import { setTimeout } from "node:timers/promises";
+import {
+  AgentError,
+  type CliProvider,
+  loginCommand,
+  providerSpecs,
+  runAgent,
+} from "../agent/index.ts";
+import type { JsonRecord } from "../agent/json.ts";
 import {
   type NibfinConfig,
   prepareTools,
@@ -18,6 +26,7 @@ import type { JobContext } from "./context.ts";
 import { StageError } from "./errors.ts";
 import { checkHostMemory, readMeminfo } from "./host-memory.ts";
 import { composePrompt, type PromptSection, type StageRole } from "./prompt.ts";
+import { runScripted } from "./scripted.ts";
 import {
   readWorkspaceState,
   requireClean,
@@ -37,10 +46,14 @@ export interface StageDeps {
     tools: NibfinConfig["tools"],
     options: { workspace: string; cacheDir: string },
   ) => Promise<string[]>;
-  /** The host's `/proc/meminfo` text, for the memory check (#674). */
+  /** The host's `/proc/meminfo` text, for the memory check before the first run. */
   readMeminfo: () => Promise<string>;
   /** One line of the Job log. */
   log: (line: string) => void;
+  /** Runs a role for the test provider `scripted`, in place of `runAgent`. */
+  runScripted: typeof runScripted;
+  /** Waits `ms` milliseconds; a script's `delay` uses it. */
+  sleep: (ms: number) => Promise<unknown>;
 }
 
 export const defaultStageDeps: StageDeps = {
@@ -50,6 +63,8 @@ export const defaultStageDeps: StageDeps = {
   prepareTools,
   readMeminfo,
   log: (line) => process.stdout.write(`${line}\n`),
+  runScripted,
+  sleep: setTimeout,
 };
 
 /**
@@ -114,8 +129,7 @@ export async function prepareStageJob(
   };
 }
 
-function loginBody(job: StageJob): string {
-  const { provider } = job.context;
+function loginBody(provider: CliProvider): string {
   const name = providerSpecs[provider].displayName;
   return [
     `Nibfin could not run the agent: the ${name} login is missing or expired.`,
@@ -137,17 +151,52 @@ async function settleLoginComment(job: StageJob): Promise<void> {
   job.loginSettled = true;
 }
 
+/** The CLI run of a role; a missing login is reported on the Issue before it rethrows. */
+async function runCli(
+  job: StageJob,
+  provider: CliProvider,
+  prompt: string,
+  beforeStart: (() => Promise<void>) | undefined,
+): Promise<string> {
+  const { context } = job;
+  try {
+    const { finalMessage } = await job.deps.runAgent({
+      provider,
+      workspace: context.workspace,
+      prompt,
+      home: context.agentHome,
+      ...(context.model === undefined ? {} : { model: context.model }),
+      pathEntries: job.pathEntries,
+      environment: job.environment,
+      ...(beforeStart === undefined ? {} : { beforeStart }),
+    });
+    return finalMessage;
+  } catch (error) {
+    if (error instanceof AgentError && error.code === "AGENT_LOGIN_REQUIRED") {
+      freshReads(job.client);
+      const body = loginBody(provider);
+      await upsertMarkedComment(job.client, issueOf(context), loginCommentKey, body);
+    }
+    throw error;
+  }
+}
+
 /**
  * Runs `role` once with the role's skill text and `sections`, and returns the agent's
  * final message. A read-only role must start in a workspace without changes and leave
- * it exactly as recorded right before the CLI started (same `HEAD`, same entries,
+ * it exactly as recorded right before the agent started (same `HEAD`, same entries,
  * ignored files included).
  * A missing login is reported on the Issue before the error is rethrown.
+ *
+ * With the test provider `scripted` no CLI, rulesync or login check runs: the
+ * scripted run acts on the Issue's script, or returns `defaults`, the role's result
+ * the call site builds from the facts it holds. Everything around the run is the same.
  */
 export async function runStageAgent(
   job: StageJob,
   role: StageRole,
   sections: readonly PromptSection[],
+  defaults: JsonRecord,
 ): Promise<string> {
   const { context, deps } = job;
   const skill = job.skills.get(role.skill);
@@ -158,30 +207,24 @@ export async function runStageAgent(
   const prompt = composePrompt({ skill, role, sections });
   // GitHub may change while the agent runs; reads before and after it go to GitHub.
   freshReads(job.client);
-  // Recorded after rulesync generated its files, right before the CLI starts.
+  // For a CLI, recorded after rulesync generated its files, right before it starts.
   let before: WorkspaceState | undefined;
   const recordWorkspace = async () => {
     before = await readWorkspaceState(context.workspace);
     requireClean(before, role.title);
   };
+  const beforeStart = role.readOnly ? recordWorkspace : undefined;
+  const { provider } = context;
   let finalMessage: string;
   try {
-    ({ finalMessage } = await deps.runAgent({
-      provider: context.provider,
-      workspace: context.workspace,
-      prompt,
-      home: context.agentHome,
-      ...(context.model === undefined ? {} : { model: context.model }),
-      pathEntries: job.pathEntries,
-      environment: job.environment,
-      ...(role.readOnly ? { beforeStart: recordWorkspace } : {}),
-    }));
+    if (provider === "scripted") {
+      await beforeStart?.();
+      finalMessage = await deps.runScripted({ job, role, defaults });
+    } else {
+      finalMessage = await runCli(job, provider, prompt, beforeStart);
+    }
   } catch (error) {
     freshReads(job.client);
-    if (error instanceof AgentError && error.code === "AGENT_LOGIN_REQUIRED") {
-      const body = loginBody(job);
-      await upsertMarkedComment(job.client, issueOf(context), loginCommentKey, body);
-    }
     throw error;
   }
   freshReads(job.client);

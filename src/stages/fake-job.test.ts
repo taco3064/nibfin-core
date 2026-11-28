@@ -18,6 +18,7 @@ import { issue as issueJson } from "../github/fixtures.test.ts";
 import type { StageDeps } from "./agent.ts";
 import type { JobContext } from "./context.ts";
 import { resultFence } from "./result.ts";
+import { runScripted } from "./scripted.ts";
 
 export interface FakeComment {
   id: number;
@@ -285,6 +286,8 @@ export interface FakeDeps {
   configReads: string[];
   toolPreparations: Array<{ tools: NibfinConfig["tools"]; cacheDir: string }>;
   skillReads: string[];
+  /** Each wait of a scripted `delay`, in milliseconds; none really waits. */
+  sleeps: number[];
 }
 
 export const fakePathEntries = ["/cache/node/22.15.0/bin"];
@@ -296,6 +299,7 @@ export function fakeDeps(steps: AgentStep[], config?: NibfinConfig): FakeDeps {
     configReads: [],
     toolPreparations: [],
     skillReads: [],
+    sleeps: [],
   };
   const deps: StageDeps = {
     runAgent: async (options) => {
@@ -326,6 +330,11 @@ export function fakeDeps(steps: AgentStep[], config?: NibfinConfig): FakeDeps {
       return Promise.resolve([...fakePathEntries]);
     },
     log: (line) => fake.logs.push(line),
+    runScripted,
+    sleep: (ms) => {
+      fake.sleeps.push(ms);
+      return Promise.resolve();
+    },
   };
   return { ...fake, deps };
 }
@@ -351,11 +360,15 @@ export async function makeCommittedWorkspace(prefix: string): Promise<string> {
   return workspace;
 }
 
-export function jobContext(workspace: string, model?: string): JobContext {
+export function jobContext(
+  workspace: string,
+  model?: string,
+  provider: JobContext["provider"] = "claude",
+): JobContext {
   return {
     repo: { owner: "acme", repo: "app" },
     issue: 1,
-    provider: "claude",
+    provider,
     ...(model === undefined ? {} : { model }),
     token: fakeToken,
     agentHome: "/login/claude",

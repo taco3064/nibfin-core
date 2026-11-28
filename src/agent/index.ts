@@ -3,6 +3,9 @@ export { AgentError, type AgentErrorCode, type AgentErrorDetails } from "./error
 export { childEnvironment } from "./environment.ts";
 export type { ByteSink, Command } from "./process.ts";
 export {
+  type CliProvider,
+  isCliProvider,
+  jobProviders,
   loginCommand,
   type Provider,
   providers,
@@ -20,4 +23,5 @@ export {
   defaultExecutables,
   runAgent,
   type RunAgentOptions,
+  usageLimitError,
 } from "./run.ts";

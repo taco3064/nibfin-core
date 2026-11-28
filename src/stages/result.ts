@@ -24,34 +24,31 @@ export function resultFormat(objects: readonly string[], note: string): string {
 export const blockedObject =
   '{"outcome": "blocked", "reason": "<the underlying cause and evidence>"}';
 
-/** An opening line: 3 or more backticks, then exactly `nibfin-result`. */
-const openingLine = /^(`{3,})nibfin-result$/;
-
 /**
- * The text of the last fenced `nibfin-result` block, if any block is complete. As in
- * Markdown, the fence may be longer than 3 backticks (an agent may wrap a body that
- * contains ```), and the block closes at a line of only backticks at least as long as
- * its opening fence.
+ * The text of every complete fenced block whose info string is exactly `info`, in
+ * order. As in Markdown, the fence may be longer than 3 backticks (a body may contain
+ * ```), and the block closes at a line of only backticks at least as long as its
+ * opening fence.
  */
-function lastResultBlock(finalMessage: string): string | undefined {
+export function fencedBlocks(text: string, info: string): string[] {
   let block: string[] | undefined;
   let fence = "";
-  let last: string | undefined;
-  for (const line of finalMessage.split(/\r?\n/)) {
+  const blocks: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
     if (block === undefined) {
-      const open = openingLine.exec(line);
-      if (open !== null) {
+      const open = /^(`{3,})(.*)$/.exec(line);
+      if (open !== null && open[2] === info) {
         block = [];
         fence = open[1];
       }
     } else if (/^`+$/.test(line) && line.length >= fence.length) {
-      last = block.join("\n");
+      blocks.push(block.join("\n"));
       block = undefined;
     } else {
       block.push(line);
     }
   }
-  return last;
+  return blocks;
 }
 
 /** A result the stage cannot use; the message keeps the agent's final message. */
@@ -70,7 +67,7 @@ export function parseAgentResult<Outcome extends string>(
   finalMessage: string,
   outcomes: readonly Outcome[],
 ): JsonRecord & { outcome: Outcome } {
-  const block = lastResultBlock(finalMessage);
+  const block = fencedBlocks(finalMessage, "nibfin-result").at(-1);
   if (block === undefined) {
     throw invalidResult("no nibfin-result block", finalMessage);
   }
