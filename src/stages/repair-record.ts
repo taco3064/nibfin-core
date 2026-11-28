@@ -20,15 +20,11 @@ export type RepairStatus = "repairing" | "waiting-for-choice" | "needs-person";
  * (remove `pending` and dispatch once), `wait` (a usage-limit reset), `advice`
  * (a person acts), and for the repair agent (#778) `agent` (dispatched, working),
  * `rerun` (failed CI jobs re-run; `pending` stays until CI completes), `amend`
- * (the Issue is being amended) and `options` (numbered options to choose from).
+ * (the Issue was changed and read back, and `pending` is being removed) and
+ * `options` (numbered options to choose from).
  */
 export type RepairAction =
   "retry" | "wait" | "advice" | "agent" | "rerun" | "amend" | "options";
-
-/** What a stop says when a repair Job under an `amend` record ended unfinished. */
-export const amendmentNote =
-  "The amendment in the repair record may be partly applied: check the Issue body " +
-  "and its Blocked by.";
 
 /** The state line of a repair record. */
 export interface RepairState {

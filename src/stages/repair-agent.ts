@@ -479,8 +479,40 @@ function stepsDetails(result: RepairResult & { outcome: "FOLLOW_UP" }): string {
 }
 
 /**
- * The post-agent recheck, then the one step (R4.48). The record is written first
- * (W1) in every case, so a crash leaves a record the route resumes or ends (R4.50).
+ * What an applied amendment changed, in the past tense, naming only the writes
+ * that were made and read back.
+ */
+function amendedText(
+  summary: string,
+  edited: boolean,
+  added: string[],
+  present: string[],
+): string {
+  const parts: string[] = [];
+  if (edited) {
+    parts.push(`Amended the Issue body: ${oneLine(summary)}`);
+  }
+  if (added.length > 0) {
+    parts.push(`Added Blocked by ${added.join(", ")}.`);
+  }
+  if (present.length > 0) {
+    parts.push(`Blocked by ${present.join(", ")} was already present.`);
+  }
+  if (!edited && added.length === 0) {
+    parts.push(
+      "Nothing was changed; the Issue body and Blocked by already matched the " +
+        `proposal (${oneLine(summary)}).`,
+    );
+  }
+  return parts.join(" ");
+}
+
+/**
+ * The post-agent recheck, then the one step (R4.48). For every outcome but
+ * `AMEND` the record is written first (W1), so a crash leaves a record the route
+ * resumes or ends (R4.50). For `AMEND` the Issue changes first and reads back, and
+ * only then is the record that says what changed written (R4.44); a crash in
+ * between leaves the earlier `agent` record, which the route ends as a stop.
  */
 async function applyResult(
   job: StageJob,
@@ -580,36 +612,38 @@ async function applyResult(
       return 0;
     }
     case "AMEND": {
-      const edges =
-        result.blockedBy.length === 0
-          ? ""
-          : ` Adds Blocked by ${result.blockedBy.join(", ")}.`;
+      // The Issue changes first and each change reads back; only then does the
+      // record say what changed, and only then is `pending` removed (R4.44). A
+      // failed or unconfirmed write throws here, before any record claims it.
+      const body = result.body !== sources.issue.body ? result.body : null;
+      if (body !== null) {
+        await updateIssueBody(client, issue, body);
+      }
+      const blocked = { ref: issue, url: sources.issue.url };
+      const added: string[] = [];
+      const present: string[] = [];
+      for (const url of result.blockedBy) {
+        const wrote = await addBlockedBy(
+          client,
+          blocked,
+          await readIssueId(client, parseIssueUrl(url)),
+        );
+        (wrote ? added : present).push(url);
+      }
+      const changed = amendedText(result.changeSummary, body !== null, added, present);
       await writeRecord(job, need, {
         status: "repairing",
         action: "amend",
         handled: handledNext,
         text: {
           ...shared,
-          done:
-            `Amending the Issue: ${oneLine(result.changeSummary)}${edges} Then Nibfin ` +
-            "removes `pending` and the Issue continues.",
+          done: `${changed} Nibfin removes \`pending\` and the Issue continues.`,
           advice:
             "None needed. If the change is wrong, revert it from the Issue's edit " +
             "history.",
         },
         evidence,
       });
-      if (result.body !== null && result.body !== sources.issue.body) {
-        await updateIssueBody(client, issue, result.body);
-      }
-      const blocked = { ref: issue, url: sources.issue.url };
-      for (const url of result.blockedBy) {
-        await addBlockedBy(
-          client,
-          blocked,
-          await readIssueId(client, parseIssueUrl(url)),
-        );
-      }
       await release(client, issue);
       await deps.reroute(context, client);
       return 0;

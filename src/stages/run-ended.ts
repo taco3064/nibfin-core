@@ -79,7 +79,7 @@ async function loggedRateLimit(
 /**
  * The cause of a run that ended without a report. A `repair` run always gets
  * `JOB_FAILED`: a cause naming the repair stage never starts the repair stage again
- * (R4.50), and only `JOB_FAILED` carries the amendment note under an `amend` record.
+ * (R4.50), so `GITHUB_RATE_LIMITED` would gain nothing there.
  * Otherwise a failed job's log that shows the account's rate limit makes it
  * `GITHUB_RATE_LIMITED`, with the limit while it is still exhausted, so the repair
  * stage runs the stage again even when the limit has reset since; anything else is
@@ -94,7 +94,7 @@ async function causeOf(
   if (stage !== "repair" && (await loggedRateLimit(client, runRepo, runId))) {
     return new RateLimitedJobError(stage, await readExhaustedLimit(client, log));
   }
-  return new JobFailedError(stage, undefined, result);
+  return new JobFailedError(stage, result);
 }
 
 /**

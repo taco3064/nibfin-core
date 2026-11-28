@@ -12,7 +12,6 @@ import { type FakeIssues, fakeIssue, fakeIssues, unlabel } from "./fake-job.test
 import { readPendingCause, requestPerson, temporarySentence } from "./pending.ts";
 import { readRepairNeed } from "./repair.ts";
 import {
-  amendmentNote,
   formatRepairRecord,
   pendingDigest,
   type RepairAction,
@@ -303,13 +302,12 @@ describe("checkEndedRun while pending stands", () => {
     assert.equal(code, "JOB_FAILED");
     assert.equal(fromRepair, true);
     assert.ok(body.includes("The `repair` Job ended as `cancelled`"));
-    assert.ok(!body.includes(amendmentNote));
   });
 
-  it("keeps JOB_FAILED and the amendment note for a rate-limited repair", async () => {
+  it("keeps JOB_FAILED for a rate-limited repair", async () => {
     const w = world();
     await stop(w);
-    await recordRepair(w, "amend");
+    await recordRepair(w, "agent");
     routeJobs(w, "failure", `${limitLine}\n`);
     w.issues.github.routes.set(rateLimitRoute, rateLimitAnswer({ core: 0 }));
     const before = w.issues.github.calls.length;
@@ -317,7 +315,6 @@ describe("checkEndedRun while pending stands", () => {
     const { code, body } = cause(w);
     assert.equal(code, "JOB_FAILED");
     assert.ok(body.includes("The `repair` Job ended as `failure`"));
-    assert.ok(body.includes(amendmentNote));
     const paths = w.issues.github.calls.slice(before).map((call) => call.path);
     assert.ok(!paths.some((path) => path.includes("/jobs") || path === "/rate_limit"));
   });

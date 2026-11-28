@@ -89,8 +89,7 @@ const lineLog = (io: ActionIo) => (line: string) => void io.stdout.write(`${line
  * `JOB_FAILED` otherwise. While the limit is exhausted, the client's later calls wait
  * for its reset inside this Job. A `repair` Job always gets `JOB_FAILED` without a
  * read: a cause naming the repair stage never starts the repair stage again (R4.50),
- * so `GITHUB_RATE_LIMITED` gains nothing there, and only `JOB_FAILED` carries the
- * amendment note under an `amend` record.
+ * so `GITHUB_RATE_LIMITED` gains nothing there.
  */
 async function jobFailed(io: ActionIo, deps: ActionDeps): Promise<number> {
   const inputs = readJobFailedInputs(deps.env);

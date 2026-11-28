@@ -16,7 +16,6 @@ import {
   upsertCauseComment,
 } from "./pending.ts";
 import {
-  amendmentNote,
   formatRepairRecord,
   pendingDigest,
   type RepairAction,
@@ -78,7 +77,6 @@ describe("JobFailedError", () => {
     assert.equal(error.code, "JOB_FAILED");
     assert.equal(error.name, "JobFailedError");
     assert.equal(error.stage, "deliver");
-    assert.equal(error.amendment, false);
     assert.equal(
       error.message,
       "The `deliver` Job failed before Nibfin could report a cause (checkout, image " +
@@ -95,14 +93,8 @@ describe("JobFailedError", () => {
     assert.ok(!body.includes(temporarySentence));
   });
 
-  it("adds the amendment note when asked", () => {
-    const error = new JobFailedError("repair", true);
-    assert.equal(error.amendment, true);
-    assert.ok(error.message.endsWith(`see the run log. ${amendmentNote}`));
-  });
-
   it("names the result of a Job that ended without a report", () => {
-    const error = new JobFailedError("review", false, "cancelled");
+    const error = new JobFailedError("review", "cancelled");
     assert.equal(error.code, "JOB_FAILED");
     assert.equal(error.result, "cancelled");
     assert.equal(
@@ -297,40 +289,29 @@ describe("askPersonOnce for a repair Job", () => {
     assert.equal(cause.code, "JOB_FAILED");
     assert.equal(cause.run, other);
     assert.equal(cause.fromRepair, true);
-    assert.ok(!body.includes(amendmentNote));
     assert.ok(issues.main.labels.includes("pending"));
   });
 
-  it("says an amendment may be partly applied under an amend record", async () => {
+  it("keeps the result of an ended Job under an agent record", async () => {
     const issues = await stopped();
-    await recordRepair(issues, "amend");
-    assert.equal(await once(issues, repairFailed(), other, "repair"), true);
-    const { body } = pendingComment(issues);
-    assert.ok(body.includes(amendmentNote));
-    assert.equal(readPendingCause(body).fromRepair, true);
-  });
-
-  it("keeps the result of an ended Job under an amend record", async () => {
-    const issues = await stopped();
-    await recordRepair(issues, "amend");
-    const ended = new JobFailedError("repair", false, "failure");
+    await recordRepair(issues, "agent");
+    const ended = new JobFailedError("repair", "failure");
     assert.equal(await once(issues, ended, other, "repair"), true);
     const { body } = pendingComment(issues);
     assert.ok(body.includes("ended as `failure` without a report"));
-    assert.ok(body.includes(amendmentNote));
   });
 
-  it("keeps another error's message under an amend record", async () => {
+  it("keeps another error's message under an agent record", async () => {
     const issues = await stopped();
-    await recordRepair(issues, "amend");
+    await recordRepair(issues, "agent");
     assert.equal(await once(issues, gitFailed, other, "repair"), true);
     const { body } = pendingComment(issues);
     assert.equal(readPendingCause(body).code, "STAGE_GIT_FAILED");
-    assert.ok(!body.includes(amendmentNote));
   });
 
   const finished: [string, RepairAction, RepairStatus][] = [
     ["a rerun record", "rerun", "repairing"],
+    ["an amend record, whose Issue change is applied", "amend", "repairing"],
     ["a record that needs a person", "advice", "needs-person"],
     ["a record waiting for a choice", "options", "waiting-for-choice"],
   ];
