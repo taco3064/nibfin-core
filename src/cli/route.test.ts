@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { failure, fakeToken, type Handler, paged } from "../github/fake-github.test.ts";
-import { pull } from "../github/fixtures.test.ts";
+import { issue as issueJson, pull } from "../github/fixtures.test.ts";
 import { freshReads, GitHubError } from "../github/index.ts";
 import {
   parseRepairRecord,
@@ -28,8 +28,8 @@ const env: NodeJS.ProcessEnv = {
   NIBFIN_RUN_ID: "900",
 };
 
-function routeDeps(overrides: Partial<FakeIssue> = {}) {
-  const issues = fakeIssues(fakeIssue(overrides));
+function routeDeps(overrides: Partial<FakeIssue> = {}, blockers: FakeIssue[] = []) {
+  const issues = fakeIssues(fakeIssue(overrides), blockers);
   const runner = fakeRunner(issues.github);
   const tokens: string[] = [];
   const deps: RunDeps = {
@@ -661,5 +661,125 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
     const result = await route(t);
     assert.equal(result.code, 1);
     assert.match(t.issues.marked("pending")[0].body, /- Stage: `repair`/);
+  });
+});
+
+describe("nibfin route --issue with a blocker closed without delivered", () => {
+  const notPlanned = () =>
+    fakeIssue({ number: 2, state: "closed", labels: ["scope"], assignees: [] });
+  const open = () => fakeIssue({ number: 3, labels: ["scope"] });
+  const delivered = () =>
+    fakeIssue({ number: 4, state: "closed", labels: ["scope", "delivered"] });
+
+  it("adds pending with a comment that names that blocker", async () => {
+    const t = routeDeps({ labels: ["scope"] }, [notPlanned(), open(), delivered()]);
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(t.runner.dispatched, []);
+    assert.ok(t.issues.main.labels.includes("pending"));
+    const [comment] = t.issues.marked("pending");
+    assert.match(comment.body, /- Code: `STAGE_BLOCKER_UNDELIVERED`/);
+    const url = "https://github.com/acme/app/issues/2";
+    assert.ok(comment.body.includes(`Blocked by ${url}.`));
+    assert.match(comment.body, /This blocker is closed without `delivered`/);
+    assert.doesNotMatch(comment.body, /issues\/[34]/);
+    assert.match(
+      result.stdout,
+      /acme\/app#1: added pending, https:\/\/github.com\/acme\/app\/issues\/2 closed/,
+    );
+  });
+
+  it("names every such blocker", async () => {
+    const other = { ...notPlanned(), number: 5 };
+    const t = routeDeps({ labels: ["request"] }, [notPlanned(), other]);
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 0, result.stderr);
+    const [comment] = t.issues.marked("pending");
+    assert.ok(comment.body.includes("issues/2, https://github.com/acme/app/issues/5."));
+    assert.match(comment.body, /These blockers are closed/);
+  });
+
+  it("writes nothing while every blocker may still clear", async () => {
+    const t = routeDeps({ labels: ["scope"] }, [open(), delivered()]);
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 0);
+    assert.deepEqual(t.issues.github.writes(), []);
+    assert.match(result.stdout, /nothing to run \(ineligible \(blocked\)/);
+  });
+
+  type Deps = ReturnType<typeof routeDeps>;
+  for (const [name, change] of [
+    ["no Assignee", (t: Deps) => (t.issues.main.assignees = [])],
+    ["no Assignee with a runner", (t: Deps) => (t.runner.runners = [])],
+  ] as const) {
+    it(`only logs it for an Issue with ${name}`, async () => {
+      const t = routeDeps({ labels: ["scope"] }, [notPlanned()]);
+      change(t);
+      const result = await capture([...route, "--issue", "1"], t.deps);
+      assert.equal(result.code, 0);
+      assert.deepEqual(t.issues.github.writes(), []);
+      assert.match(
+        result.stdout,
+        /issues\/2 closed without delivered; no Assignee has a Nibfin runner, so nothing/,
+      );
+    });
+  }
+
+  it("leaves a paused Issue alone", async () => {
+    const t = routeDeps({ labels: ["scope", "pause"] }, [notPlanned()]);
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 0);
+    assert.deepEqual(t.issues.github.writes(), []);
+  });
+
+  it("follows the failure path when the stop cannot be written", async () => {
+    const t = routeDeps({ labels: ["scope"] }, [notPlanned()]);
+    t.issues.github.routes.set("POST /repos/acme/app/issues/1/labels", failure(500));
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /add labels|GITHUB_WRITE/);
+  });
+});
+
+describe("nibfin route --issue for an Issue closed without delivery", () => {
+  function closedBlocking(labels: string[]) {
+    const t = routeDeps({ state: "closed", labels });
+    const blocked = (number: number, state: "open" | "closed", owner = "acme") =>
+      issueJson(number, { owner, repo: owner === "acme" ? "app" : "lib", state });
+    t.issues.github.routes.set(
+      "GET /repos/acme/app/issues/1/dependencies/blocking",
+      paged([blocked(2, "open"), blocked(3, "closed"), blocked(4, "open", "other")]),
+    );
+    const path = "GET /repos/acme/app/issues/1";
+    const read = t.issues.github.routes.get(path) as Handler;
+    t.issues.github.routes.set(path, async (request) => {
+      const answer = await read(request);
+      const summary = { total_blocked_by: 0, total_blocking: 3 };
+      const data = { ...(answer.data as object), issue_dependencies_summary: summary };
+      return { ...answer, data };
+    });
+    return t;
+  }
+
+  it("wakes the open Issues it blocks, in their repositories", async () => {
+    const t = closedBlocking(["scope"]);
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(t.runner.dispatched, [
+      { stage: "route", repo: "acme/app", issue: "2" },
+      { stage: "route", repo: "other/lib", issue: "4" },
+    ]);
+  });
+
+  it("sets pending on it when the blocking list cannot be read", async () => {
+    const t = closedBlocking(["request"]);
+    t.issues.github.routes.set(
+      "GET /repos/acme/app/issues/1/dependencies/blocking",
+      failure(500),
+    );
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /GITHUB_READ_FAILED: read blocking of acme\/app#1/);
+    assert.deepEqual(t.runner.dispatched, []);
   });
 });

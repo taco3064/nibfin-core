@@ -14,6 +14,7 @@ export {
   sharedRunnerWorkflow,
 } from "./dispatch.ts";
 export { rerouteIssue } from "./reroute.ts";
+export { stopUndelivered, undeliveredError, wakeBlocked } from "./undelivered.ts";
 export {
   type IssueRoute,
   readRoute,

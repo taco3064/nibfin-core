@@ -6,7 +6,12 @@ import type { DependencyIssue } from "./dependencies.ts";
 import type { RequiredCheck, RequiredCheckResult } from "./required-checks.ts";
 import type { RunState } from "./run-state.ts";
 import type { BranchState, IssueSnapshot, PullRequestState } from "./snapshot.ts";
-import { deliveryOutcome, deriveStage, type Stage } from "./stage.ts";
+import {
+  deliveryOutcome,
+  deriveStage,
+  type Stage,
+  undeliveredBlockers,
+} from "./stage.ts";
 
 const delivery = "nibfin/issue-1";
 const verify: RequiredCheck = { context: "verify", integrationId: 15368 };
@@ -194,6 +199,18 @@ describe("deriveStage: eligibility", () => {
     assert.equal(deriveStage(snapshot({ blockedBy: [resolved] })).stage, "deliver");
     const mixed = deriveStage(snapshot({ blockedBy: [resolved, dependency("open")] }));
     assert.equal("blockers" in mixed && mixed.blockers.length, 1);
+  });
+
+  it("finds the blockers closed without delivered, which never clear", () => {
+    const notPlanned = dependency("closed", ["scope"]);
+    const blockers = [
+      dependency("open"),
+      dependency("open", ["delivered"]),
+      notPlanned,
+      dependency("closed", ["delivered"]),
+    ];
+    assert.deepEqual(undeliveredBlockers(blockers), [notPlanned]);
+    assert.deepEqual(undeliveredBlockers([]), []);
   });
 
   it("asks for a Shape when shaped is missing", () => {

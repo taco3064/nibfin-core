@@ -141,6 +141,7 @@ export {
   deriveStage,
   type IneligibleReason,
   type Stage,
+  undeliveredBlockers,
 } from "./stage.ts";
 export {
   closeDelivered,

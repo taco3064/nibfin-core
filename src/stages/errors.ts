@@ -10,7 +10,8 @@ export type StageErrorCode =
   | "STAGE_HOST_MEMORY_LOW"
   | "STAGE_NO_PROGRESS"
   | "STAGE_REPAIR_ENDED"
-  | "STAGE_CHOICE_INTERRUPTED";
+  | "STAGE_CHOICE_INTERRUPTED"
+  | "STAGE_BLOCKER_UNDELIVERED";
 
 /** A stage that stopped for a named reason. `cause` keeps the original error, if any. */
 export class StageError extends Error {
