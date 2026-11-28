@@ -88,3 +88,10 @@ pull steps, the events job (one step, Core's Action with `command: wake`, in
 `nibfin-events.yml` and the user `nibfin-issue.yml`) and the header. No formatter
 checks the rendered output; the render tests check that it is deterministic, has no
 leftover tags or `undefined` and ends with a single newline.
+
+The pull steps (`fragments/pull-image.eta` and `fragments/pull-image-and-prune.eta`)
+still run one bare `podman pull`. They are meant to call Core's Action with
+`command: pull-image` before their `id: image` step, which retries a failed pull up to
+3 times (Proposal R4.53; see `src/action/README.md`), and to drop the bare
+`podman pull`. That change alters Core's own `nibfin-job.yml`, so it takes the hand
+route above.
