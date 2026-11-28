@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { GitHubError } from "./errors.ts";
-import { failure, fakeGitHub, rejection, sequence } from "./fake-github.test.ts";
+import {
+  failure,
+  fakeGitHub,
+  paged,
+  rejection,
+  sequence,
+} from "./fake-github.test.ts";
 import {
   dispatchRepository,
   readDefaultBranch,
   readRepoOwnerId,
+  readRun,
+  readRunsSince,
 } from "./workflow-dispatch.ts";
 
 const runRepo = { owner: "acme", repo: "runner" };
@@ -66,4 +74,67 @@ describe("dispatchRepository", () => {
       assert.ok(github.log.every((line) => !line.includes("acme/app")));
     });
   }
+});
+
+const runs = "GET /repos/acme/runner/actions/runs";
+const shared = ".github/workflows/nibfin-shared-runner.yml";
+
+function workflowRun(id: number, status: string | null, attempt?: number) {
+  return {
+    id,
+    display_title: `Nibfin · acme/app#1 · run ${id}`,
+    path: shared,
+    status,
+    conclusion: status === "completed" ? "failure" : null,
+    run_attempt: attempt,
+    created_at: "2026-11-27T16:45:00Z",
+  };
+}
+
+describe("readRunsSince", () => {
+  it("lists every run since the time, in any status, over all pages", async () => {
+    const items = Array.from({ length: 101 }, (_, index) =>
+      workflowRun(index + 1, index % 2 === 0 ? "queued" : "completed", 2),
+    );
+    items[0].run_attempt = undefined;
+    const github = fakeGitHub({ [runs]: paged(items, "workflow_runs") });
+    const listed = await readRunsSince(github.client, runRepo, "2026-11-27T16:45:00Z");
+    assert.equal(listed.length, 101);
+    assert.deepEqual(listed[0], {
+      id: 1,
+      title: "Nibfin · acme/app#1 · run 1",
+      path: shared,
+      status: "queued",
+      attempt: 1,
+    });
+    assert.equal(listed[1].attempt, 2);
+    assert.equal(github.calls[0].query.get("created"), ">=2026-11-27T16:45:00Z");
+    assert.equal(github.calls[0].query.get("status"), null);
+  });
+
+  it("fails when the runs cannot be listed", async () => {
+    const github = fakeGitHub({ [runs]: failure(500) });
+    const error = await rejection(readRunsSince(github.client, runRepo, "x"));
+    assert.ok(error instanceof GitHubError);
+    assert.equal(error.code, "GITHUB_READ_FAILED");
+  });
+});
+
+describe("readRun", () => {
+  it("reads one run with its conclusion, attempt and creation time", async () => {
+    const github = fakeGitHub({
+      [`${runs}/7`]: { data: workflowRun(7, "completed", 3) },
+      [`${runs}/8`]: { data: workflowRun(8, "in_progress") },
+    });
+    assert.deepEqual(await readRun(github.client, runRepo, 7), {
+      id: 7,
+      title: "Nibfin · acme/app#1 · run 7",
+      path: shared,
+      status: "completed",
+      attempt: 3,
+      conclusion: "failure",
+      createdAt: "2026-11-27T16:45:00Z",
+    });
+    assert.equal((await readRun(github.client, runRepo, 8)).attempt, 1);
+  });
 });
