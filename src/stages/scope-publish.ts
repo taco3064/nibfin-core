@@ -5,14 +5,17 @@ import {
   checkAssignable,
   closeIssueAs,
   createIssue,
+  type DependencyIssue,
   GitHubError,
   type IssueHandle,
   type IssueRef,
   nibfinLabels,
   readIssueId,
+  readBlocking,
   readIssueRecord,
   readOriginIssues,
   readRepositoryInventory,
+  removeBlockedBy,
   type RepositoryInventory,
   setLabels,
   upsertMarkedComment,
@@ -84,10 +87,16 @@ interface Slot {
   open: boolean;
 }
 
-/** What the refresh found: the slots and the handles of the URL blockers. */
+/**
+ * What the refresh found: the slots, the handles of the URL blockers, and the open
+ * Issues the request blocks, which move onto the open published Issues, with the
+ * request's handle when there are any.
+ */
 interface Prepared {
   slots: Slot[];
   blockers: Map<string, IssueHandle>;
+  moved: DependencyIssue[];
+  request?: IssueHandle;
 }
 
 type Refresh =
@@ -129,7 +138,16 @@ function discarded(stateReason: string | null): boolean {
 interface Known {
   /** Lowercase URLs of the Issue's current Blocked by. */
   blockedBy: Set<string>;
+  /** Lowercase URLs of the open Issues among them, for the cycle walk. */
+  openBlockedBy: string[];
   hasScope: boolean;
+}
+
+/** Lowercase URLs of the open Issues in a Blocked by list. */
+function openUrls(blockedBy: ReadonlyArray<{ url: string; state: string }>): string[] {
+  return blockedBy
+    .filter((issue) => issue.state.toLowerCase() === "open")
+    .map((issue) => lower(issue.url));
 }
 
 /**
@@ -171,6 +189,7 @@ async function refresh(scope: PublishScope, plan: RequestPlan): Promise<Refresh>
       slots.push(slot);
       known.set(slot, {
         blockedBy: new Set(record.blockedBy.map((issue) => lower(issue.url))),
+        openBlockedBy: openUrls(record.blockedBy),
         hasScope: record.labels.includes(nibfinLabels.scope),
       });
       continue;
@@ -212,6 +231,7 @@ async function refresh(scope: PublishScope, plan: RequestPlan): Promise<Refresh>
       });
       known.set(slot, {
         blockedBy: new Set(match.blockedBy.map((issue) => lower(issue.url))),
+        openBlockedBy: openUrls(match.blockedBy),
         hasScope: match.labels.includes(nibfinLabels.scope),
       });
       scope.log(`${entry.key}: adopting ${match.url}, created earlier`);
@@ -245,7 +265,11 @@ async function refresh(scope: PublishScope, plan: RequestPlan): Promise<Refresh>
   if (replan.length > 0) {
     return { kind: "person", verdict: "REPLAN_REQUIRED", reasons: replan, slots };
   }
-  const blocked = await blockedReasons(scope, plan, slots);
+  const moved = await movedIssues(scope, slots);
+  const blocked = [
+    ...(await blockedReasons(scope, plan, slots)),
+    ...(await moveReasons(scope, slots, known, moved)),
+  ];
   if (blocked.length > 0) {
     return { kind: "person", verdict: "PUBLICATION_BLOCKED", reasons: blocked, slots };
   }
@@ -255,7 +279,107 @@ async function refresh(scope: PublishScope, plan: RequestPlan): Promise<Refresh>
       blockers.set(url, await readIssueId(client, parseIssueUrl(url)));
     }
   }
-  return { kind: "ready", prepared: { slots, blockers } };
+  const request = moved.length === 0 ? undefined : await readIssueId(client, scope.issue);
+  return { kind: "ready", prepared: { slots, blockers, moved, request } };
+}
+
+/**
+ * The open Issues the request blocks, except the plan's own Issues: once the request
+ * closes they would wait on an Issue that is never `delivered`, so publication moves
+ * them onto the open published Issues.
+ */
+async function movedIssues(
+  scope: PublishScope,
+  slots: readonly Slot[],
+): Promise<DependencyIssue[]> {
+  const own = new Set(
+    slots.flatMap((slot) => (slot.handle === undefined ? [] : [lower(slot.handle.url)])),
+  );
+  const blocking = await readBlocking(scope.client, scope.issue);
+  return blocking.filter((issue) => issue.state === "open" && !own.has(lower(issue.url)));
+}
+
+/** The slots moved Issues wait on: new Issues and open reused or adopted ones. */
+function targetsOf(slots: readonly Slot[]): Slot[] {
+  return slots.filter((slot) => slot.open);
+}
+
+/** How a reason names a slot: its URL, or its key while it is not created yet. */
+function slotName(slot: Slot): string {
+  return slot.handle?.url ?? `${slot.entry.key} (new)`;
+}
+
+/**
+ * Why the moved Issues cannot move: there is no open published Issue for them to wait
+ * on, or a moved Issue is already upstream of one, so being Blocked by it would make a
+ * cycle. The walk goes upstream from every target along open Blocked by edges: a
+ * slot's plan edges and, for an Issue that exists, its Blocked by on GitHub (URL
+ * blockers and their chains too). Closed Issues are not followed: they either clear
+ * (`delivered`) or stop the Issue they block with `pending`. Each Issue is read at
+ * most once; read failures are thrown.
+ */
+async function moveReasons(
+  scope: PublishScope,
+  slots: readonly Slot[],
+  known: ReadonlyMap<Slot, Known>,
+  moved: readonly DependencyIssue[],
+): Promise<string[]> {
+  if (moved.length === 0) {
+    return [];
+  }
+  const targets = targetsOf(slots);
+  if (targets.length === 0) {
+    const urls = moved.map((issue) => issue.url).join(", ");
+    return [
+      `The request blocks ${urls}, but no open published Issue exists for them to ` +
+        "wait on.",
+    ];
+  }
+  const movedUrls = new Map(moved.map((issue) => [lower(issue.url), issue.url]));
+  const byUrl = new Map(
+    slots.flatMap((slot) =>
+      slot.handle === undefined ? [] : [[lower(slot.handle.url), slot] as const],
+    ),
+  );
+  const byKey = new Map(slots.map((slot) => [slot.entry.key, slot]));
+  type Node = Slot | string;
+  const nodeOf = (url: string): Node => byUrl.get(lower(url)) ?? lower(url);
+  const upstream = async (node: Node): Promise<Node[]> => {
+    if (typeof node !== "string") {
+      if (!node.open) {
+        return [];
+      }
+      const planned = node.entry.blockedBy.map((blocker): Node =>
+        isIssueUrl(blocker) ? nodeOf(blocker) : (byKey.get(blocker) as Slot),
+      );
+      return [...planned, ...(known.get(node)?.openBlockedBy ?? []).map(nodeOf)];
+    }
+    const record = await readIssueRecord(scope.client, parseIssueUrl(node));
+    return record.state === "open" ? openUrls(record.blockedBy).map(nodeOf) : [];
+  };
+  const reasons: string[] = [];
+  const visited = new Set<Node>(targets);
+  const queue: Array<{ node: Node; from: Slot }> = targets.map((target) => ({
+    node: target,
+    from: target,
+  }));
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    const { node, from } = next;
+    const url = typeof node === "string" ? movedUrls.get(node) : undefined;
+    if (url !== undefined) {
+      reasons.push(
+        `${url} is already upstream of ${slotName(from)} along open Blocked by ` +
+          "edges, so moving the request's Blocked by onto it would make a cycle.",
+      );
+    }
+    for (const found of await upstream(node)) {
+      if (!visited.has(found)) {
+        visited.add(found);
+        queue.push({ node: found, from });
+      }
+    }
+  }
+  return reasons;
 }
 
 /** The repository of every open new or reused Issue. */
@@ -324,18 +448,25 @@ export function listIssues(published: readonly PublishedIssue[]): string {
     : published.map((issue) => `- ${issue.key}: ${issue.url}`).join("\n");
 }
 
-function publishedBody(published: readonly PublishedIssue[]): string {
+function publishedBody(
+  published: readonly PublishedIssue[],
+  moved: readonly DependencyIssue[],
+): string {
+  const lines = moved.map((issue) => `- ${issue.url}`).join("\n");
   return [
     "Nibfin's Scope stage published this request, so it is closed as completed.",
     `Issues:\n${listIssues(published)}`,
+    ...(moved.length === 0 ? [] : [`Moved Blocked by:\n${lines}`]),
   ].join("\n\n");
 }
 
 /**
  * The writes, in order: create the new Issues and read each back; add every native
  * Blocked by edge and read both directions back; re-check; give each open Issue the
- * request's Assignees and then `scope`; re-check; comment the URLs on the request and
- * close it as completed.
+ * request's Assignees and then `scope`; re-check; make each Issue the request blocks
+ * Blocked by every open published Issue, then remove the request from its Blocked by
+ * (both directions read back); comment the URLs on the request and close it as
+ * completed, so it closes only after every move read back.
  */
 async function write(
   scope: PublishScope,
@@ -343,7 +474,7 @@ async function write(
   prepared: Prepared,
 ): Promise<PublishOutcome> {
   const { client, before: mark } = writing;
-  const { slots, blockers } = prepared;
+  const { slots, blockers, moved } = prepared;
   for (const slot of slots) {
     const { entry } = slot;
     if (slot.handle !== undefined || !isNew(entry)) {
@@ -393,13 +524,24 @@ async function write(
   if (second !== "scope") {
     return { kind: second };
   }
+  for (const issue of moved) {
+    const { owner, repo, number, url } = issue;
+    const blocked = { ref: { owner, repo, number }, url };
+    for (const target of targetsOf(slots)) {
+      mark();
+      await addBlockedBy(client, blocked, target.handle as IssueHandle);
+    }
+    mark();
+    await removeBlockedBy(client, blocked, prepared.request as IssueHandle);
+    scope.log(`Moved the request's Blocked by of ${issue.url}`);
+  }
   const published = publishedOf(slots);
   mark();
   const comment = await upsertMarkedComment(
     client,
     scope.issue,
     scopeRequestCommentKey,
-    publishedBody(published),
+    publishedBody(published, moved),
   );
   scope.log(`Published ${published.length} Issues (${comment.url})`);
   mark();
