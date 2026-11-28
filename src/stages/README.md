@@ -74,8 +74,8 @@ so a non-zero exit always means a person must act.
 marked `pending` Issue comment (the code and message, the run URL, the note "this
 looks temporary (network, GitHub or a single agent run); removing the label retries
 it" for `GITHUB_READ_FAILED`, `GITHUB_WRITE_UNCONFIRMED`, `STAGE_GIT_FAILED`,
-`TOOL_INSTALL_FAILED`, `AGENT_RUN_FAILED` and `STAGE_RESULT_INVALID`, for
-`AGENT_USAGE_LIMIT` the note that the provider's usage limit was reached, when it
+`TOOL_INSTALL_FAILED`, `AGENT_RUN_FAILED`, `STAGE_RESULT_INVALID` and
+`GITHUB_RATE_LIMITED`, for `AGENT_USAGE_LIMIT` the note that the provider's usage limit was reached, when it
 resets (or that the CLI did not report it) and to remove `pending` after that time,
 and "Remove the `pending` label to continue") and adds `pending`, confirmed by the
 read-back labels. When GitHub rejects that comment (`GITHUB_WRITE_REJECTED`, e.g. a
@@ -105,9 +105,12 @@ line, also when GitHub rejects the body with the message and it is written again
 without it.
 
 A Job that fails before Core can report (checkout, image pull, container start or clean
-up) ends with the `job-failed` step of Core's Action (`src/action/README.md`). It calls
-`askPersonOnce(client, issue, new JobFailedError(stage), runUrl, stage)`, which reads
-the labels first and writes at most once per stop:
+up) ends with the `job-failed` step of Core's Action (`src/action/README.md`). It reads
+the Nibfin account's rate limit first (`readExhaustedLimit`) and calls
+`askPersonOnce(client, issue, cause, runUrl, stage)` with
+`new RateLimitedJobError(stage, limit)` while the REST or GraphQL limit is exhausted,
+else `new JobFailedError(stage)`. `askPersonOnce` reads the labels first and writes
+at most once per stop:
 
 1. For any Job but `repair`, an Issue that already has `pending` is left as it is: a
    stop stands and its comment (cause, repair record digest) stays. A `repair` Job goes
@@ -120,13 +123,26 @@ the labels first and writes at most once per stop:
    a `scope-request` comment names it only after a failed write, in its stop line, so
    Scope's own cause of that run is kept. After a plain Scope person comment, which
    names no run, rule 3 writes the generic cause.
-3. Otherwise `requestPerson` with `JOB_FAILED` ("The `<stage>` Job failed before
-   Nibfin could report a cause …; see the run log."), naming ``- Stage: `repair` ``
-   for a `repair` Job, so that stop ends at once (R4.50). Under an `amend` record the
-   message adds that the amendment may be partly applied, as `STAGE_REPAIR_ENDED` does.
+3. Otherwise `requestPerson` with that cause (for `JOB_FAILED`: "The `<stage>` Job
+   failed before Nibfin could report a cause …; see the run log."), naming
+   ``- Stage: `repair` `` for a `repair` Job, so that stop ends at once (R4.50).
+   Under an `amend` record a `JOB_FAILED` message adds that the amendment may be
+   partly applied, as `STAGE_REPAIR_ENDED` does.
 
 `JOB_FAILED` is not temporary: the repair stage hands it to the repair agent, which
-reads the failed run's job logs. `readRepairInput` reads the reader rule's inputs for
+reads the failed run's job logs. `JobFailedError(stage, amendment, conclusion)` with a
+conclusion says instead that the run "ended as `<conclusion>` without a report from
+Nibfin (failed last step, cancelled, timed out or lost runner)"; the route's check of
+an ended run writes it (see "Ended runs" in `src/route/README.md`).
+
+`GITHUB_RATE_LIMITED` (`RateLimitedJobError`) is temporary: the comment carries the
+temporary note, so the repair stage removes `pending` and dispatches the stage again
+(R4.42) without a person. With the limit its message names the resource (`core` or
+`graphql`) and its reset ("… was exhausted; it resets at `<ISO 8601 UTC>`"); without
+it (the ended-run check found the limit only in the run's log) it says the limit has
+reset since. A second stop with this code on the same Issue goes to the repair agent
+like any handled code (R4.47). A Core-side rate-limit failure keeps its own
+`GITHUB_READ_FAILED` or `GITHUB_WRITE_UNCONFIRMED` code and is temporary already. `readRepairInput` reads the reader rule's inputs for
 both the repair stage and `askPersonOnce`.
 
 A failed wake (`runWake`, "Wake" in `src/route/README.md`) calls `askPersonOnce`

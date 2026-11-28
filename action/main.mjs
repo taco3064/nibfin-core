@@ -6229,7 +6229,11 @@ function describeCause(cause) {
     const status = statusOf(cause);
     const limit = rateLimitOf(cause);
     const answer = status === undefined ? "GraphQL" : `HTTP ${status}`;
-    return limit === undefined ? answer : `${answer}, rate limited (${limit})`;
+    return limit === undefined ? answer : `${answer}, ${rateLimitedText(limit)}`;
+}
+/** How a failure's message names the rate limit GitHub answered with. */
+function rateLimitedText(limit) {
+    return `rate limited (${limit})`;
 }
 /**
  * The rate limit GitHub answered with, if any: a 403/429 with
@@ -6645,6 +6649,34 @@ async function connectAs(token, login, options = {}, log = noLog) {
     return withActor(octokit, await readUser(octokit, login));
 }
 
+const resources = ["core", "graphql"];
+/**
+ * The account's REST (`core`) or GraphQL limit when it has no requests left
+ * (`remaining` 0), with its `reset` (epoch seconds) as a date; else `undefined`.
+ * `GET /rate_limit` does not count against the limit. The read skips any kept answer,
+ * so it sees GitHub's current state. A failed read is logged and returns `undefined`:
+ * detection never stops a report.
+ */
+async function readExhaustedLimit(client, log) {
+    let data;
+    try {
+        freshReads(client);
+        ({ data } = await read("read the rate limit", () => client.request("GET /rate_limit")));
+    }
+    catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        log(`Could not read the rate limit (${reason}); taken as not exhausted`);
+        return undefined;
+    }
+    for (const resource of resources) {
+        const { remaining, reset } = data.resources?.[resource] ?? {};
+        if (remaining === 0 && typeof reset === "number" && Number.isFinite(reset)) {
+            return { resource, reset: new Date(reset * 1000) };
+        }
+    }
+    return undefined;
+}
+
 /** `owner/repo#n`, used in operation names. */
 function formatIssue(issue) {
     return `${issue.owner}/${issue.repo}#${issue.number}`;
@@ -6828,6 +6860,40 @@ async function readPullRequestsMergedAt(client, repo, sha) {
         .map(summarizePullRequest);
 }
 
+/** Every workflow Nibfin installs has a name starting with this prefix. */
+const nibfinWorkflowPrefix = "Nibfin ·";
+/**
+ * The run name of an Issue's stage or route run (#674):
+ * `Nibfin · <owner>/<repo>#<n> · <stage>`.
+ */
+function nibfinRunTitle(repo, issue, stage) {
+    return `${nibfinWorkflowPrefix} ${repo.owner}/${repo.repo}#${issue} · ${stage}`;
+}
+/** The stages whose shared-runner runs name an Issue in their title. */
+const stageRunStages = [
+    "route",
+    "scope",
+    "shape",
+    "deliver",
+    "review",
+    "finish",
+    "repair",
+];
+const stageRunPattern = new RegExp(`^Nibfin · ([\\w.-]+)/([\\w.-]+)#([1-9][0-9]*) · (${stageRunStages.join("|")})$`);
+/**
+ * Parses a title `nibfinRunTitle` writes for an Issue's stage or route run, strictly:
+ * anything else (a run of a commit or branch, `· route after <id>`, the wake, the e2e
+ * notify or runner-request runs, a malformed title) is `undefined`.
+ */
+function parseStageRunTitle(title) {
+    const match = typeof title === "string" ? stageRunPattern.exec(title) : null;
+    if (match === null) {
+        return undefined;
+    }
+    const [, owner, repo, issue, stage] = match;
+    return { repo: { owner, repo }, issue: Number(issue), stage: stage };
+}
+
 /** A failure that names its cause and keeps the tool's original exit code. */
 class AgentError extends Error {
     code;
@@ -6937,16 +7003,6 @@ function readRepo(value, field) {
         throw invalid$1(field, "must be <owner>/<repo>");
     }
     return { owner: match[1], repo: match[2] };
-}
-
-/** Every workflow Nibfin installs has a name starting with this prefix. */
-const nibfinWorkflowPrefix = "Nibfin ·";
-/**
- * The run name of an Issue's stage or route run (#674):
- * `Nibfin · <owner>/<repo>#<n> · <stage>`.
- */
-function nibfinRunTitle(repo, issue, stage) {
-    return `${nibfinWorkflowPrefix} ${repo.owner}/${repo.repo}#${issue} · ${stage}`;
 }
 
 /**
@@ -7556,6 +7612,7 @@ const temporaryCodes = new Set([
     "TOOL_INSTALL_FAILED",
     "AGENT_RUN_FAILED",
     "STAGE_RESULT_INVALID",
+    "GITHUB_RATE_LIMITED",
 ]);
 /** Another Writer is running; its own post-stage route continues the Issue. */
 const waitCode = "STAGE_WRITER_ACTIVE";
@@ -7832,20 +7889,48 @@ async function readRepairInput(client, issue, hasPendingLabel) {
 }
 /**
  * A Job that failed before Core could report a cause (#776): the workflow's last step
- * writes it. Not temporary, so the repair stage hands it to the repair agent.
+ * writes it. Not temporary, so the repair stage hands it to the repair agent. With a
+ * `conclusion`, the run ended without any report from Nibfin and the route's check of
+ * an ended run writes it (#815).
  */
 class JobFailedError extends Error {
     code = "JOB_FAILED";
     stage;
     amendment;
+    conclusion;
     /** With `amendment`, the message adds that the repair's amendment may be partial. */
-    constructor(stage, amendment = false) {
+    constructor(stage, amendment = false, conclusion) {
         const note = amendment ? ` ${amendmentNote}` : "";
-        super(`The \`${stage}\` Job failed before Nibfin could report a cause (checkout, ` +
-            `image pull, container start or clean up); see the run log.${note}`);
+        const what = conclusion === undefined
+            ? `The \`${stage}\` Job failed before Nibfin could report a cause (checkout, ` +
+                "image pull, container start or clean up)"
+            : `The \`${stage}\` run ended as \`${conclusion}\` without a report from ` +
+                "Nibfin (failed last step, cancelled, timed out or lost runner)";
+        super(`${what}; see the run log.${note}`);
         this.name = "JobFailedError";
         this.stage = stage;
         this.amendment = amendment;
+        this.conclusion = conclusion;
+    }
+}
+/**
+ * A Job that failed while the Nibfin account's GitHub rate limit was exhausted
+ * (checkout, image pull, container start or clean up). Temporary: the repair stage
+ * removes `pending` and runs the stage again (Proposal R4.42). Without `limit` the
+ * limit was seen only in the run's log and has reset since.
+ */
+class RateLimitedJobError extends Error {
+    code = "GITHUB_RATE_LIMITED";
+    stage;
+    constructor(stage, limit) {
+        super(limit === undefined
+            ? `The \`${stage}\` run failed on the Nibfin account's GitHub API rate ` +
+                "limit, which has reset since; see the run log."
+            : `The \`${stage}\` run failed while the Nibfin account's GitHub ` +
+                `\`${limit.resource}\` rate limit was exhausted; it resets at ` +
+                `\`${limit.reset.toISOString()}\`; see the run log.`);
+        this.name = "RateLimitedJobError";
+        this.stage = stage;
     }
 }
 /** The repair actions whose Job is still doing its step (the route resumes both). */
@@ -7885,7 +7970,7 @@ async function askPersonOnce(client, issue, error, url, stage) {
             return false;
         }
         if (record.action === "amend" && error instanceof JobFailedError) {
-            failure = new JobFailedError(error.stage, true);
+            failure = new JobFailedError(error.stage, true, error.conclusion);
         }
     }
     const comment = input.pendingComment;
@@ -7907,16 +7992,30 @@ async function dispatch(scope, title, inputs) {
     scope.log(`Dispatched ${title}${url === undefined ? "" : `: ${url}`}`);
 }
 /**
+ * The title the shared runner gives a route run that checks the ended run `endedRun`
+ * of the Issue: `Nibfin · <owner>/<repo>#<n> · route after <id>`. It is never a stage
+ * title, so the end of such a run wakes nothing.
+ */
+function endedRunRouteTitle(repo, issue, endedRun) {
+    return `${nibfinRunTitle(repo, issue, "route")} after ${endedRun}`;
+}
+/**
  * Dispatches a route run for the target; never deduplicated, so no wake is lost. An
- * Issue is sent as `issue`; a commit as `sha` and a branch as `branch`, each also as
+ * Issue is sent as `issue`, with `ended_run` when the target carries the id of an
+ * ended run to check; a commit as `sha` and a branch as `branch`, each also as
  * `ref`, which names the run `Nibfin · <owner>/<repo>@<ref> · route` as the shared
  * runner does.
  */
 async function dispatchRoute(scope, repo, target) {
     const inputs = { stage: "route", repo: repoName(repo) };
     if ("issue" in target) {
-        const title = nibfinRunTitle(repo, target.issue, "route");
-        await dispatch(scope, title, { ...inputs, issue: String(target.issue) });
+        const issue = { ...inputs, issue: String(target.issue) };
+        if (target.endedRun === undefined) {
+            await dispatch(scope, nibfinRunTitle(repo, target.issue, "route"), issue);
+            return;
+        }
+        const title = endedRunRouteTitle(repo, target.issue, target.endedRun);
+        await dispatch(scope, title, { ...issue, ended_run: String(target.endedRun) });
         return;
     }
     const [name, ref] = "sha" in target ? ["sha", target.sha] : ["branch", target.branch];
@@ -7924,8 +8023,8 @@ async function dispatchRoute(scope, repo, target) {
     await dispatch(scope, title, { ...inputs, [name]: ref, ref });
 }
 
-// The Issues an event names (#776: kept apart from `route.ts`, which reaches the
-// stages barrel, so the Action can import it).
+// The Issues an event names. Kept apart from `route.ts`, which reaches the stages
+// barrel, so the Action can import it (#776).
 /**
  * The Issues of an event target, without repeats: the Issue itself; the Issue of a
  * `nibfin/issue-<n>[-cd-<k>]` branch; or for a commit, the Issues of every open or
@@ -7974,7 +8073,7 @@ function deliveredByHand(payload, label) {
         label === "delivered" &&
         payload.issue?.state !== "open");
 }
-function issuesWake(payload, name, executionRepo) {
+function issuesWake(payload, repo, name, executionRepo) {
     const number = payload.issue?.number;
     if (number === undefined) {
         throw invalidEvent("issues", "issue");
@@ -7996,9 +8095,9 @@ function issuesWake(payload, name, executionRepo) {
         throw invalidEvent("issues", "sender");
     }
     const target = { issue: number };
-    return { kind: "wake", executionRepo, target, writer };
+    return { kind: "wake", executionRepo, repo, target, writer };
 }
-function reviewWake(payload, name, executionRepo) {
+function reviewWake(payload, repo, name, executionRepo) {
     const head = payload.pull_request?.head;
     const branch = head?.ref;
     if (branch === undefined || !branch.startsWith(issueBranchPrefix)) {
@@ -8009,12 +8108,55 @@ function reviewWake(payload, name, executionRepo) {
         const from = headRepo ?? "an unknown repository";
         return skip(`A review on a pull request from ${from}; not routed`);
     }
-    const repo = executionRepoOf(executionRepo);
+    const execution = executionRepoOf(executionRepo);
     const writer = payload.sender?.login;
     if (writer === undefined) {
         throw invalidEvent("pull_request_review", "sender");
     }
-    return { kind: "wake", executionRepo: repo, target: { branch }, writer };
+    return { kind: "wake", executionRepo: execution, repo, target: { branch }, writer };
+}
+/** The workflow file of the shared runner, as a `workflow_run` payload names it. */
+const sharedRunnerPath = `.github/workflows/${sharedRunnerWorkflow}`;
+/** Conclusions of a run that ended well; their end wakes nothing. */
+const successConclusions = new Set([
+    "success",
+    "neutral",
+    "skipped",
+]);
+const sameRepo = (a, b) => a.owner.toLowerCase() === b.owner.toLowerCase() &&
+    a.repo.toLowerCase() === b.repo.toLowerCase();
+/**
+ * The second line of defense: an execution repository's shared-runner run of an
+ * Issue that ended unsuccessfully wakes that Issue with the ended run's id, so its
+ * route checks whether anything reported the run. `undefined` when the event is not
+ * a run of this repository's shared runner. A successful run, a title
+ * `parseStageRunTitle` does not accept (a run of a commit or branch, a
+ * `· route after <id>` run, so a failing check never wakes another one) or a missing
+ * field is skipped. No writer is checked: the run itself was dispatched by a writer.
+ */
+function endedRunWake(payload, repo, executionRepo) {
+    const run = payload.workflow_run;
+    if (!sameRepo(repo, executionRepo) || run?.path !== sharedRunnerPath) {
+        return undefined;
+    }
+    const { id, conclusion } = run;
+    if (typeof conclusion !== "string" || typeof id !== "number") {
+        return skip("A shared-runner run without its id or conclusion; not routed");
+    }
+    if (successConclusions.has(conclusion)) {
+        return skip(`A shared-runner run ended as ${conclusion}; not routed`);
+    }
+    const parsed = parseStageRunTitle(run.display_title);
+    if (parsed === undefined) {
+        return skip("An ended shared-runner run of no Issue's stage; not routed");
+    }
+    return {
+        kind: "wake",
+        executionRepo,
+        repo: parsed.repo,
+        target: { issue: parsed.issue, endedRun: id },
+        writer: undefined,
+    };
 }
 function workflowRunTarget(payload, name) {
     const run = payload.workflow_run;
@@ -8082,7 +8224,11 @@ function targetOf(eventName, payload, name) {
  *   `{ issue }`, if the sender writes;
  * - `pull_request_review`: a `nibfin/issue-*` head of the same repository, then the
  *   execution repository; `{ branch }`, if the sender writes;
- * - `workflow_run`: of a `pull_request`, a `nibfin/issue-*` head of the same
+ * - `workflow_run` of the execution repository's own `nibfin-shared-runner.yml`: an
+ *   unsuccessful run of an Issue's stage or route wakes that Issue, in the repository
+ *   its title names, with `{ issue, endedRun }` (`endedRunWake`); anything else of it
+ *   is skipped;
+ * - any other `workflow_run`: of a `pull_request`, a `nibfin/issue-*` head of the same
  *   repository, `{ branch }` (a failed check is never routed by commit); any other,
  *   `{ sha: head_sha }`;
  * - `check_suite`: not of the `github-actions` app and with a head branch,
@@ -8096,16 +8242,22 @@ function targetOf(eventName, payload, name) {
 function wakeOf(eventName, payload, repo, executionRepo) {
     const name = `${repo.owner}/${repo.repo}`;
     if (eventName === "pull_request_review") {
-        return reviewWake(payload, name, executionRepo);
+        return reviewWake(payload, repo, name, executionRepo);
     }
     const execution = executionRepoOf(executionRepo);
     if (eventName === "issues") {
-        return issuesWake(payload, name, execution);
+        return issuesWake(payload, repo, name, execution);
+    }
+    if (eventName === "workflow_run") {
+        const ended = endedRunWake(payload, repo, execution);
+        if (ended !== undefined) {
+            return ended;
+        }
     }
     const target = targetOf(eventName, payload, name);
     return typeof target === "string"
         ? skip(target)
-        : { kind: "wake", executionRepo: execution, target, writer: undefined };
+        : { kind: "wake", executionRepo: execution, repo, target, writer: undefined };
 }
 /**
  * After a failed wake, asks a person once on each Issue of the target (`routeEvent`)
@@ -8141,6 +8293,23 @@ async function askPeople(client, input, target, error, log) {
     }
 }
 /**
+ * After a failed wake for an ended shared-runner run: asks a person once
+ * (`askPersonOnce`) on the one Issue its title names, never on an Issue of the
+ * execution repository itself.
+ */
+async function askEndedRunIssue(client, issue, input, error, log) {
+    const name = formatIssue(issue);
+    try {
+        const wrote = await askPersonOnce(client, issue, error, input.url);
+        log(wrote
+            ? `Added pending to ${name}`
+            : `${name}: Nibfin's stop stands; left as it is`);
+    }
+    catch (writeError) {
+        log(`Could not add pending to ${name}: ${describeFailure(writeError)}`);
+    }
+}
+/**
  * Wakes the event's Issue (`wakeOf`): a skipped event logs why and never connects.
  * Otherwise it connects, checks the writer's permission (`hasWritePermission`; without
  * it nothing is routed) and dispatches the route run (`dispatchRoute`). When that
@@ -8161,10 +8330,16 @@ async function runWake(input, connect, log) {
             return;
         }
         const scope = { client, runRepo: decision.executionRepo, runId: undefined, log };
-        await dispatchRoute(scope, input.repo, target);
+        await dispatchRoute(scope, decision.repo, target);
     }
     catch (error) {
-        await askPeople(client, input, target, error, log);
+        if ("endedRun" in target) {
+            const issue = { ...decision.repo, number: target.issue };
+            await askEndedRunIssue(client, issue, input, error, log);
+        }
+        else {
+            await askPeople(client, input, target, error, log);
+        }
         throw error;
     }
 }
@@ -8805,8 +8980,8 @@ const realPodman = ({ args, env, stdout, stderr }) => runStreaming({
     onLine: () => undefined,
 });
 
-// The Action's commands (#776). Rules live in their Core modules; this file only
-// connects them to the inputs and the log.
+// The Action's commands: each connects one command's inputs and the Job log to the
+// Core module that holds its rules (#776).
 /** The account a job's `GITHUB_TOKEN` writes as; gh-nibfin takes answers only from it. */
 const jobTokenLogin = "github-actions[bot]";
 const defaultActionDeps = {
@@ -8821,14 +8996,22 @@ const defaultActionDeps = {
 const lineLog = (io) => (line) => void io.stdout.write(`${line}\n`);
 /**
  * `job-failed`: the last step of a route, finish or stage Job that failed. It adds
- * `pending` with `JOB_FAILED` unless Core already reported for the Issue
- * (`askPersonOnce`).
+ * `pending` unless Core already reported for the Issue (`askPersonOnce`): with
+ * `GITHUB_RATE_LIMITED` when the Nibfin account's GitHub rate limit is exhausted
+ * (`readExhaustedLimit`), so the repair stage runs the stage again by itself; with
+ * `JOB_FAILED` otherwise. While the limit is exhausted, the client's later calls wait
+ * for its reset inside this Job.
  */
 async function jobFailed(io, deps) {
     const inputs = readJobFailedInputs(deps.env);
-    const client = await deps.connect(inputs.token, lineLog(io));
+    const log = lineLog(io);
+    const client = await deps.connect(inputs.token, log);
     const { issue, stage, url } = inputs;
-    const wrote = await askPersonOnce(client, issue, new JobFailedError(stage), url, stage);
+    const limit = await readExhaustedLimit(client, log);
+    const cause = limit === undefined
+        ? new JobFailedError(stage)
+        : new RateLimitedJobError(stage, limit);
+    const wrote = await askPersonOnce(client, issue, cause, url, stage);
     const name = formatIssue(issue);
     io.stdout.write(wrote
         ? `Added pending to ${name}\n`
