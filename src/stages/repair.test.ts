@@ -384,21 +384,37 @@ describe("runRepair", () => {
     );
   }
 
-  for (const action of ["agent", "amend"] as const) {
-    it(`ends a resumed ${action} record without a waiting run (R4.50)`, async () => {
-      const issues = await stopped(new StageError("STAGE_BLOCKED", "x"));
-      await seedRecord(issues, action);
-      const fake = fakeDispatcher();
-      const writes = issues.github.writes().length;
-      const error = await rejection(repair(issues, testClock().clock, fake.dispatcher));
-      assert.ok(error instanceof StageError);
-      assert.equal(error.code, "STAGE_REPAIR_ENDED");
-      assert.match(error.message, /ended without a result/);
-      assert.equal(/partly applied/.test(error.message), action === "amend");
-      assert.deepEqual(fake.calls, ["waitingRun"]);
-      assert.equal(issues.github.writes().length, writes);
-    });
-  }
+  it("ends a resumed agent record without a waiting run (R4.50)", async () => {
+    const issues = await stopped(new StageError("STAGE_BLOCKED", "x"));
+    await seedRecord(issues, "agent");
+    const fake = fakeDispatcher();
+    const writes = issues.github.writes().length;
+    const error = await rejection(repair(issues, testClock().clock, fake.dispatcher));
+    assert.ok(error instanceof StageError);
+    assert.equal(error.code, "STAGE_REPAIR_ENDED");
+    assert.equal(
+      error.message,
+      "The repair Job for this stop ended without a result, so the repair agent's " +
+        "step was not completed.",
+    );
+    assert.deepEqual(fake.calls, ["waitingRun"]);
+    assert.equal(issues.github.writes().length, writes);
+  });
+
+  it("releases a resumed amend record: the Issue change is already applied", async () => {
+    const issues = await stopped(new StageError("STAGE_BLOCKED", "x"));
+    await seedRecord(issues, "amend");
+    const fake = fakeDispatcher();
+    freshReads(issues.github.client);
+    const writes = issues.github.writes().length;
+    assert.equal(await repair(issues, testClock().clock, fake.dispatcher), "released");
+    assert.deepEqual(fake.calls, []);
+    assert.deepEqual(
+      issues.github.writes().slice(writes).map((call) => `${call.method} ${call.path}`),
+      ["DELETE /repos/acme/app/issues/1/labels/pending"],
+    );
+    assert.ok(!issues.main.labels.includes("pending"));
+  });
 
   it("keeps a resumed rerun while required checks are pending", async () => {
     const world = await deliveryWorld({ noShape: true });

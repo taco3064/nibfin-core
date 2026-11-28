@@ -22,7 +22,6 @@ import { StageError } from "../stages/errors.ts";
 import { realWait } from "../github/retry.ts";
 import { realPodman } from "./pull-image.ts";
 import {
-  amendmentNote,
   formatRepairRecord,
   pendingDigest,
 } from "../stages/repair-record.ts";
@@ -132,7 +131,7 @@ describe("runAction job-failed", () => {
     assert.equal(readPendingCause(issues.marked("pending")[0].body).code, "JOB_FAILED");
   });
 
-  it("gives a rate-limited repair Job JOB_FAILED under an amend record", async () => {
+  it("gives a rate-limited repair Job JOB_FAILED under an agent record", async () => {
     const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
     const error = new StageError("STAGE_GIT_FAILED", "git failed");
     const earlier = "https://github.com/acme/runner/actions/runs/800";
@@ -141,7 +140,7 @@ describe("runAction job-failed", () => {
     const state = {
       for: pendingDigest(stop.body),
       status: "repairing" as const,
-      action: "amend" as const,
+      action: "agent" as const,
       handled: [],
     };
     const text = { category: "x", reason: "x", evidence: "x", done: "x", advice: "x" };
@@ -162,7 +161,6 @@ describe("runAction job-failed", () => {
     const cause = readPendingCause(comment.body);
     assert.equal(cause.code, "JOB_FAILED");
     assert.equal(cause.fromRepair, true);
-    assert.ok(comment.body.includes(amendmentNote));
   });
 
   it("leaves a standing stop as it is and exits 0", async () => {

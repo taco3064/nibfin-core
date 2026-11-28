@@ -205,7 +205,7 @@ describe("runRepairStage", () => {
     assert.ok(world.agent.runs[0].prompt.includes("Code: `none`"));
   });
 
-  it("amends the Issue after its record, then removes pending (class D)", async () => {
+  it("amends the Issue, then records it, then removes pending (class D)", async () => {
     const blocker: FakeIssue = fakeIssue({ number: 9, title: "Owner of X" });
     const world = await stoppedWorld([
       agentResult({
@@ -229,17 +229,19 @@ describe("runRepairStage", () => {
     assert.deepEqual(state.handled, ["STAGE_BLOCKED"]);
     assert.ok(
       body.includes(
-        "- Done: Amending the Issue: Corrected the path, proven by the code. " +
-          "Adds Blocked by https://github.com/acme/app/issues/9.",
+        "- Done: Amended the Issue body: Corrected the path, proven by the code. " +
+          "Added Blocked by https://github.com/acme/app/issues/9. Nibfin removes " +
+          "`pending` and the Issue continues.\n",
       ),
     );
+    // R4.44: the Issue change, then the record of what changed, then `pending`.
     const order = writes(world).slice(-4);
-    assert.match(order[0], /^PATCH \/repos\/acme\/app\/issues\/comments\/\d+$/);
-    assert.deepEqual(order.slice(1), [
+    assert.deepEqual(order.slice(0, 2), [
       "PATCH /repos/acme/app/issues/1",
       "POST /repos/acme/app/issues/1/dependencies/blocked_by",
-      "DELETE /repos/acme/app/issues/1/labels/pending",
     ]);
+    assert.match(order[2], /^PATCH \/repos\/acme\/app\/issues\/comments\/\d+$/);
+    assert.equal(order[3], "DELETE /repos/acme/app/issues/1/labels/pending");
     assert.ok(!world.issues.main.labels.includes("pending"));
     assert.equal(world.reroutes, 1);
   });
@@ -261,6 +263,38 @@ describe("runRepairStage", () => {
     assert.ok(!writes(world).includes("PATCH /repos/acme/app/issues/1"));
     assert.equal(world.issues.main.body, "The widget must exist.");
     assert.equal(world.issues.blockers.length, 1);
+    assert.match(
+      record(world).body,
+      /- Done: Added Blocked by https:\/\/github\.com\/acme\/app\/issues\/9\. Nibfin /,
+    );
+  });
+
+  it("says a Blocked by that was already present was not added", async () => {
+    const blocker: FakeIssue = fakeIssue({ number: 9 });
+    const world = await stoppedWorld([
+      agentResult({
+        ...base,
+        class: "D",
+        outcome: "AMEND",
+        body: "Amended.",
+        blockedBy: ["https://github.com/acme/app/issues/9"],
+        changeSummary: "Fix the path.",
+      }),
+    ]);
+    routeBlocker(world, blocker);
+    world.issues.blockers.push(blocker);
+    assert.equal(await run(world), 0);
+    assert.ok(!writes(world).some((call) => call.endsWith("/dependencies/blocked_by")));
+    const { body } = record(world);
+    assert.match(
+      body,
+      new RegExp(
+        "- Done: Amended the Issue body: Fix the path\\. Blocked by " +
+          "https://github\\.com/acme/app/issues/9 was already present\\. Nibfin removes",
+      ),
+    );
+    assert.doesNotMatch(body, /Added Blocked by/);
+    assert.ok(!world.issues.main.labels.includes("pending"));
   });
 
   it("does not edit an unchanged body", async () => {
@@ -276,7 +310,15 @@ describe("runRepairStage", () => {
     assert.equal(await run(world), 0);
     assert.ok(!writes(world).includes("PATCH /repos/acme/app/issues/1"));
     assert.ok(!world.issues.main.labels.includes("pending"));
-    assert.doesNotMatch(record(world).body, /Adds Blocked by/);
+    const { body } = record(world);
+    assert.match(
+      body,
+      new RegExp(
+        "- Done: Nothing was changed; the Issue body and Blocked by already " +
+          "matched the proposal \\(Nothing to change after all\\.\\)\\. Nibfin removes",
+      ),
+    );
+    assert.doesNotMatch(body, /Amended|Added Blocked by/);
   });
 
   it("writes numbered options and keeps pending for a decision (class E)", async () => {
@@ -627,8 +669,29 @@ describe("runRepairStage", () => {
     world.issues.github.routes.set("PATCH /repos/acme/app/issues/1", { data: {} });
     const error = await rejection(run(world));
     assert.equal((error as { code?: string }).code, "GITHUB_WRITE_UNCONFIRMED");
-    // The record was written first, so the route ends the stop as R4.50 says.
-    assert.equal(record(world).state.action, "amend");
+    assertNoClaimedChange(world);
+  });
+
+  it("fails unconfirmed when a Blocked by does not read back", async () => {
+    const blocker: FakeIssue = fakeIssue({ number: 9 });
+    const world = await stoppedWorld([
+      agentResult({
+        ...base,
+        class: "D",
+        outcome: "AMEND",
+        body: null,
+        blockedBy: ["https://github.com/acme/app/issues/9"],
+        changeSummary: "Add the edge.",
+      }),
+    ]);
+    routeBlocker(world, blocker);
+    world.issues.github.routes.set(
+      "POST /repos/acme/app/issues/1/dependencies/blocked_by",
+      { status: 201, data: {} },
+    );
+    const error = await rejection(run(world));
+    assert.equal((error as { code?: string }).code, "GITHUB_WRITE_UNCONFIRMED");
+    assertNoClaimedChange(world);
   });
 });
 
@@ -663,6 +726,20 @@ const unusedDispatcher = {
 };
 
 /** Routes acme/app#9 and the native Blocked by edge #1 ← #9. */
+/**
+ * After a failed amendment the record is still the earlier `agent` one, so it
+ * claims no change, and `pending` stays: the route ends the stop (R4.5, R4.50).
+ */
+function assertNoClaimedChange(world: RepairWorld) {
+  const { state, body } = record(world);
+  assert.equal(state.status, "repairing");
+  assert.equal(state.action, "agent");
+  assert.match(body, /- Category: being classified\n/);
+  assert.doesNotMatch(body, /Amended|Added Blocked by|Nothing was changed/);
+  assert.ok(world.issues.main.labels.includes("pending"));
+  assert.equal(world.reroutes, 0);
+}
+
 function routeBlocker(world: RepairWorld, blocker: FakeIssue) {
   const { github, blockers, main } = world.issues;
   routeIssue(github, blocker, []);

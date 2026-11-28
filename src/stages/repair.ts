@@ -19,7 +19,6 @@ import {
   usageLimitCode,
 } from "./pending.ts";
 import {
-  amendmentNote,
   formatRepairRecord,
   isPendingCurrent,
   pendingDigest,
@@ -419,14 +418,13 @@ async function writeRecord(
 }
 
 /**
- * Resumes a record `repairing agent` or `amend`: a repair run of the Issue that has
+ * Resumes a record `repairing agent`: a repair run of the Issue that has
  * not started will do the work, so nothing is written. Without one, the repair Job
  * for this stop ended without a result (or was never dispatched): it is not
  * dispatched again, and `STAGE_REPAIR_ENDED` makes the route end the stop as R4.50
  * says.
  */
 async function resumeAgent(
-  action: RepairAction,
   dispatcher: RepairDispatcher,
   name: string,
   log: (line: string) => void,
@@ -436,11 +434,10 @@ async function resumeAgent(
     log(`${name}: repair: repair run ${waiting} is waiting to start`);
     return "stopped";
   }
-  const partly = action === "amend" ? ` ${amendmentNote}` : "";
   throw new StageError(
     "STAGE_REPAIR_ENDED",
     "The repair Job for this stop ended without a result, so the repair agent's " +
-      `step was not completed.${partly}`,
+      "step was not completed.",
   );
 }
 
@@ -474,8 +471,9 @@ async function resumeRerun(
  * anything else (no code, a second stop for a handled code, any other code) → the
  * repair agent (#778, `handToAgent`). It writes the record (W1), then for `retry`
  * removes `pending` (W2) and for `wait` sleeps, re-reads and removes it. `resume`
- * skips W1: `retry` releases, `wait` waits for the time left, `rerun` releases once
- * CI completed, and `agent` or `amend` checks for a waiting repair run.
+ * skips W1: `retry` and `amend` (the Issue change is already applied and read back)
+ * release, `wait` waits for the time left, `rerun` releases once CI completed, and
+ * `agent` checks for a waiting repair run.
  */
 export async function runRepair(
   client: ActingClient,
@@ -494,8 +492,7 @@ export async function runRepair(
       case "wait":
         return waitAndRelease(client, issue, record.reset!, digest, clock, log);
       case "agent":
-      case "amend":
-        return resumeAgent(record.action, dispatcher, name, log);
+        return resumeAgent(dispatcher, name, log);
       case "rerun":
         return resumeRerun(client, issue, name, log);
       default:
