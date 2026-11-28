@@ -7,6 +7,12 @@ Runs a role through an agent CLI. Owned by #668.
 `runAgent({ provider, workspace, prompt, home, model? })` runs Codex or Claude Code
 headless in `workspace` and returns `{ exitCode, finalMessage }`.
 
+`Provider` also holds `scripted`, the e2e test provider that runs no CLI; `runAgent`
+takes only a `CliProvider` (`codex` or `claude`), and the stages run `scripted` in
+process (see Scripted provider in `src/stages/README.md`). `providers` lists only the
+CLI providers users are offered; `jobProviders` adds `scripted` for the Job context.
+`usageLimitError` builds the usage-limit error both use.
+
 - **Login.** `home` is the CLI's config home on the login volume, passed as
   `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Only the CLI reads its login there; Nibfin never
   opens credential files.

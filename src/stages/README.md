@@ -21,7 +21,9 @@ the field, never its value.
 | ------------------------ | ----------------------------------------------------------- |
 | `--repo`                 | The repository, `<owner>/<repo>`                            |
 | `--issue`                | The Issue number                                            |
-| `--provider`             | `codex` or `claude`, from the Pool or runner configuration  |
+| `--provider`             | `codex` or `claude`, from the Pool or runner configuration; |
+|                          | the Runner's `.env` may also give `scripted`, the e2e test  |
+|                          | provider (see Scripted provider)                            |
 | `--model`                | Optional agent model                                        |
 | `--reason`               | Deliver only: `ci-failure`, `review`, `cd-failure` or       |
 |                          | `conflict`                                                  |
@@ -501,11 +503,12 @@ decision and the route does not send the Issue to Shape for it.
   its code and cause), resolves the text of each skill the stage's roles follow
   (`resolveRoleSkill`) and installs its tools once per Job with `prepareTools`. A
   branch or PR head checked out later never supplies a role's instructions.
-- `runStageAgent(job, role, sections)` takes the role's skill text the Job resolved (a
-  skill it did not resolve is `STAGE_INPUT_INVALID`), composes the prompt
+- `runStageAgent(job, role, sections, defaults)` takes the role's skill text the Job
+  resolved (a skill it did not resolve is `STAGE_INPUT_INVALID`), composes the prompt
   (`composePrompt`: the skill, "Your role is …", the titled input sections and the
   role's result format) and runs `runAgent`
-  with the tools as `pathEntries`. Each call is a separate agent run, with the CLI's
+  with the tools as `pathEntries`. `defaults` is the role's result for the scripted
+  provider (see Scripted provider); a CLI run ignores it. Each call is a separate agent run, with the CLI's
   auto memory off, so roles share nothing except what the prompt and GitHub carry.
 - **Read-only roles.** Right before the CLI starts (after rulesync has generated its
   files, through `runAgent`'s `beforeStart`), the stage records `HEAD` and
@@ -529,6 +532,97 @@ decision and the route does not send the Issue to Shape for it.
   ` ``` `. It must hold a JSON object with an `outcome` from `outcomes`; anything else
   is `STAGE_RESULT_INVALID` with the agent's final message. Each stage checks the
   other fields of its roles' results.
+
+## Scripted provider
+
+`scripted` is a test provider for e2e only (Proposal R8.26, R8.27). It runs every
+agent role without an AI CLI, so an e2e run checks Nibfin's flow without spending a
+model quota or depending on model output. Only the Runner's own setting selects it:
+`NIBFIN_PROVIDER=scripted` in the Runner's `.env`, passed as `--provider` (R4.17,
+R4.18). `.nibfin.json` has no provider key, and no Issue text, repository variable or
+workflow input selects a provider. Under `claude` or `codex` a script block is
+ordinary Issue text. The `--provider` error and `nibfin --help` name only `codex`
+and `claude`; the root README and the public docs do not mention `scripted`.
+
+Only the agent call is replaced. `runStageAgent` still checks the skill, composes the
+prompt (not sent), reads GitHub fresh before and after the run, holds a read-only role
+to the workspace recorded right before it, and parses the final message with the
+role's own parser, so publishing, labels, the PR, CI, review, merge and repair run as
+for a CLI. The scripted run needs no login and runs no rulesync, login-status command
+or `prepareHome`: it never writes the `agent-login` comment and resolves an existing
+one like a successful CLI run. `--model` is accepted and ignored.
+
+### Script
+
+The Issue body (for Scope: the request) may hold one fenced block whose opening line
+is exactly ` ```nibfin-script ` (a longer fence works as for `nibfin-result`). It holds
+a JSON object keyed by role name; a role it does not name takes its default.
+
+````text
+```nibfin-script
+{
+  "shape-author": {"result": {"outcome": "ready", "shape": "## Plan\nAdd docs/x.md."}},
+  "deliver-writer": {"files": {"docs/x.md": "# X\n"}, "delay": 30},
+  "pr-review": {"result": {"outcome": "problems", "problems": ["Name the file."]}},
+  "repair": {"fail": {"code": "AGENT_USAGE_LIMIT", "reset": "2026-11-28T10:00:00Z"}}
+}
+```
+````
+
+Role names: `scope-investigation`, `scope-plan`, `shape-author`, `shape-validator`,
+`shape-choice`, `deliver-writer`, `deliver-acceptor`, `pr-review` and `repair`.
+Each entry may set:
+
+| Field    | Meaning                                                                    |
+| -------- | -------------------------------------------------------------------------- |
+| `delay`  | Whole seconds, 0 to 3600, the run waits before it finishes                 |
+| `result` | The role's `nibfin-result` JSON as written: any outcome the role takes,    |
+|          | send-backs, `blocked` and repair `DECIDE` options included. A `pr-review` |
+|          | result without `reviewedHead` gets the pinned head                        |
+| `fail`   | `{"code": "AGENT_RUN_FAILED"}` or `{"code": "AGENT_USAGE_LIMIT"}`, the     |
+|          | latter with an optional `"reset"` (UTC, `2026-01-02T03:04:05Z`): the run   |
+|          | fails with that `AgentError` and exit code 1, handled like a CLI's        |
+| `files`  | `deliver-writer` only: repository-relative path to UTF-8 content          |
+
+`result` and `fail` exclude each other. The whole script is checked before any role
+acts on it: a second block, text that is not JSON, an unknown role or field (such as
+`provider`), a wrong type or an out-of-range value is `STAGE_INPUT_INVALID` ("The
+nibfin-script block is invalid: …") and nothing is written. Each run reads the body
+fresh, so an e2e test edits the script between runs; a role cannot change its result
+from one run to the next by itself.
+
+The Writer writes `files` (with none, its default file; `{}` writes nothing), then
+`git add` and, only when something is staged, commits "Apply the scripted change"
+with Core's commit identity. A path must be relative, with no empty, `.`, `..` or
+`.git` segment; every existing component must be a plain directory (the file itself
+a plain file), not a symlink; all paths are checked before the first is written,
+under the workspace's real path. Git runs locally with the allowlisted environment,
+without the token. Protected paths are not filtered here: Deliver's protected-path
+guard stops them as it would an agent's commit. Core's pusher pushes the commit.
+
+### Defaults
+
+Without a script entry, each role takes a fixed action that completes the Issue:
+
+| Role                  | Default result                                                    |
+| --------------------- | ----------------------------------------------------------------- |
+| `scope-investigation` | `feasible` in the request repository                              |
+| `scope-plan`          | `PLAN_READY`, verified: reuse each of the request's own Issues,   |
+|                       | else one new Issue in the request repository with the request's   |
+|                       | title and body (its script block included) and its `Origin:` line |
+| `shape-author`        | `ready` with a short fixed Shape naming `scripted/issue-<n>.md`     |
+|                       | and the line `Proposal rules: none`                               |
+| `shape-validator`     | `approved`                                                        |
+| `shape-choice`        | `amend` with no Issue change                                      |
+| `deliver-writer`      | `done`, after committing `scripted/issue-<n>.md`, one fixed line   |
+| `deliver-acceptor`    | `pass`                                                            |
+| `pr-review`           | `clean` at the pinned head                                        |
+| `repair`              | `RERUN`, class A; once the cause had an automatic step (R4.47),   |
+|                       | `FOLLOW_UP`, class C, with one step linking the Issue             |
+
+A `delay` holds the role like a slow agent: a pause, close or Issue edit meanwhile is
+seen by the stage's usual re-checks after the run. The Job workflow template must also
+accept `NIBFIN_PROVIDER=scripted` before a Runner can use it.
 
 ## Scope stage
 
