@@ -123,6 +123,18 @@ describe("runAction job-failed", () => {
     assert.equal(readPendingCause(issues.marked("pending")[0].body).code, "JOB_FAILED");
   });
 
+  it("gives a repair Job JOB_FAILED without reading the rate limit", async () => {
+    const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
+    const error = new StageError("STAGE_GIT_FAILED", "git failed");
+    await requestPerson(issues.github.client, issues.main, error, url, "repair");
+    issues.main.labels.splice(issues.main.labels.indexOf("pending"), 1);
+    issues.github.routes.set(rateLimitRoute, rateLimitAnswer({ core: 0 }));
+    const { deps } = depsFor(issues.github.client, { INPUT_STAGE: "repair" });
+    const result = await capture(deps);
+    assert.equal(result.code, 0);
+    assert.ok(!issues.github.calls.some((call) => call.path === "/rate_limit"));
+  });
+
   it("leaves a standing stop as it is and exits 0", async () => {
     const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
     const error = new StageError("STAGE_GIT_FAILED", "git failed");
@@ -172,8 +184,49 @@ describe("runAction job-failed", () => {
     assert.equal(
       result.stderr,
       "nibfin: STAGE_INPUT_INVALID: INPUT_COMMAND must be one of job-failed, " +
-        "pull-image, repository-dispatch, runner-request, wake\n",
+        "pull-image, repository-dispatch, run-ended, runner-request, wake\n",
     );
+  });
+});
+
+describe("runAction run-ended", () => {
+  const endedEnv = { INPUT_COMMAND: "run-ended", INPUT_RESULT: "cancelled" };
+
+  it("reports a run that ended without a report and exits 0", async () => {
+    const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
+    fakeRunner(issues.github);
+    issues.github.routes.set(
+      "GET /repos/acme/runner/actions/runs/900/jobs",
+      paged([], "jobs"),
+    );
+    const { deps, tokens } = depsFor(issues.github.client, endedEnv);
+    const result = await capture(deps);
+    assert.deepEqual(result, {
+      code: 0,
+      stdout: "GET /user\nAdded pending to acme/app#1\n",
+      stderr: "",
+    });
+    assert.deepEqual(tokens, ["secret-token"]);
+    const [comment] = issues.marked("pending");
+    assert.equal(readPendingCause(comment.body).code, "JOB_FAILED");
+    assert.equal(readPendingCause(comment.body).run, url);
+    assert.ok(comment.body.includes("The `deliver` Job ended as `cancelled`"));
+  });
+
+  it("exits 1 on an invalid result before it connects", async () => {
+    const issues = fakeIssues(fakeIssue());
+    const { deps, tokens } = depsFor(issues.github.client, {
+      ...endedEnv,
+      INPUT_RESULT: "success",
+    });
+    const result = await capture(deps);
+    assert.deepEqual(result, {
+      code: 1,
+      stdout: "",
+      stderr:
+        "nibfin: STAGE_INPUT_INVALID: INPUT_RESULT must be one of failure, cancelled\n",
+    });
+    assert.deepEqual(tokens, []);
   });
 });
 

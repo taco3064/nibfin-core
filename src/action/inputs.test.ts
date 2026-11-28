@@ -5,6 +5,7 @@ import {
   readCommand,
   readJobFailedInputs,
   readPullImageInputs,
+  readRunEndedInputs,
   readRepositoryDispatchInputs,
   readRunnerRequestInputs,
   readWakeInputs,
@@ -38,9 +39,10 @@ describe("inputName", () => {
 });
 
 describe("readCommand", () => {
-  it("reads job-failed, pull-image, repository-dispatch, runner-request and wake", () => {
+  it("reads every command", () => {
     assert.equal(readCommand(env), "job-failed");
     assert.equal(readCommand({ INPUT_COMMAND: "pull-image" }), "pull-image");
+    assert.equal(readCommand({ INPUT_COMMAND: "run-ended" }), "run-ended");
     assert.equal(readCommand({ INPUT_COMMAND: "runner-request" }), "runner-request");
     assert.equal(readCommand({ INPUT_COMMAND: "wake" }), "wake");
     assert.equal(
@@ -54,7 +56,7 @@ describe("readCommand", () => {
     rejects(
       () => readCommand({ INPUT_COMMAND: "deploy" }),
       "INPUT_COMMAND must be one of job-failed, pull-image, repository-dispatch, " +
-        "runner-request, wake",
+        "run-ended, runner-request, wake",
     );
   });
 });
@@ -87,6 +89,47 @@ describe("readJobFailedInputs", () => {
   for (const [name, overrides, message] of invalid) {
     it(`rejects ${name}`, () => {
       rejects(() => readJobFailedInputs({ ...env, ...overrides }), message);
+    });
+  }
+});
+
+describe("readRunEndedInputs", () => {
+  const endedEnv = { ...env, INPUT_COMMAND: "run-ended", INPUT_RESULT: "failure" };
+
+  it("reads the Issue, the stage, the result, the token and this run", () => {
+    assert.deepEqual(readRunEndedInputs(endedEnv), {
+      token: "secret-token",
+      issue: { owner: "acme", repo: "app", number: 7 },
+      stage: "deliver",
+      result: "failure",
+      runRepo: { owner: "acme", repo: "runner" },
+      runId: 900,
+      url: "https://github.com/acme/runner/actions/runs/900",
+    });
+    const cancelled = readRunEndedInputs({ ...endedEnv, INPUT_RESULT: "cancelled" });
+    assert.equal(cancelled.result, "cancelled");
+  });
+
+  const invalid: [string, Record<string, string | undefined>, string][] = [
+    ["a missing result", { INPUT_RESULT: undefined }, "INPUT_RESULT is missing"],
+    [
+      "a successful result",
+      { INPUT_RESULT: "success" },
+      "INPUT_RESULT must be one of failure, cancelled",
+    ],
+    [
+      "a skipped result",
+      { INPUT_RESULT: "skipped" },
+      "INPUT_RESULT must be one of failure, cancelled",
+    ],
+    ["a bad issue", { INPUT_ISSUE: "7a" }, "INPUT_ISSUE must be a positive integer"],
+    ["a bad stage", { INPUT_STAGE: "`x`" }, "INPUT_STAGE must be a stage name"],
+    ["a bad run id", { GITHUB_RUN_ID: "0" }, "GITHUB_RUN_ID must be a positive integer"],
+    ["a missing token", { INPUT_TOKEN: "" }, "INPUT_TOKEN is missing"],
+  ];
+  for (const [name, overrides, message] of invalid) {
+    it(`rejects ${name}`, () => {
+      rejects(() => readRunEndedInputs({ ...endedEnv, ...overrides }), message);
     });
   }
 });

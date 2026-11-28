@@ -4,6 +4,7 @@
 import type { IssueRef, Repo } from "../github/repo.ts";
 import type { WakeInput } from "../route/wake.ts";
 import type { RunnerRequestInput } from "../runner-request/answer.ts";
+import { type EndedRunInput, endedResults } from "../stages/run-ended.ts";
 import type { RequestIssue } from "../runner-request/check.ts";
 import { positiveInteger, readRepo, required } from "../stages/context.ts";
 import { StageError } from "../stages/errors.ts";
@@ -15,6 +16,7 @@ export const actionCommands = [
   "job-failed",
   "pull-image",
   "repository-dispatch",
+  "run-ended",
   "runner-request",
   "wake",
 ] as const;
@@ -76,6 +78,31 @@ export function readJobFailedInputs(env: NodeJS.ProcessEnv): JobFailedInputs {
     stage,
     url: runUrl(runRepo, runId),
   };
+}
+
+/** What `run-ended` needs. */
+export interface RunEndedInputs extends EndedRunInput {
+  /** The Nibfin token; only for the GitHub client. */
+  token: string;
+}
+
+/**
+ * The inputs of `run-ended`: `token`, `repo`, `issue`, `stage` and `result`
+ * (`failure` or `cancelled`, the ended Job's `needs.job.result`), and this run's
+ * repository, id and URL from `GITHUB_REPOSITORY` and `GITHUB_RUN_ID`, so the check
+ * can judge only its own run. A missing or invalid field is `STAGE_INPUT_INVALID`
+ * naming the field, never its value.
+ */
+export function readRunEndedInputs(env: NodeJS.ProcessEnv): RunEndedInputs {
+  const { token, issue, stage } = readJobFailedInputs(env);
+  const value = required(input(env, "result"), inputName("result"));
+  const result = endedResults.find((candidate) => candidate === value);
+  if (result === undefined) {
+    throw invalid(inputName("result"), `must be one of ${endedResults.join(", ")}`);
+  }
+  const runRepo = readRepo(env.GITHUB_REPOSITORY, "GITHUB_REPOSITORY");
+  const runId = positiveInteger(env.GITHUB_RUN_ID, "GITHUB_RUN_ID");
+  return { token, issue, stage, result, runRepo, runId, url: runUrl(runRepo, runId) };
 }
 
 /** What `wake` needs: the event and its repository, and the inputs as given. */
