@@ -16,6 +16,8 @@ import {
   rerouteIssue,
   routeEvent,
   type RouteTarget,
+  stopUndelivered,
+  wakeBlocked,
 } from "../route/index.ts";
 import {
   describeStage,
@@ -129,7 +131,10 @@ export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${
  * repair stage (#777, `runRepair`); when it removes `pending`, the Issue is routed
  * and dispatched once more; a stop the code cannot decide goes to the repair agent
  * in a `repair` stage Job (#778). A failure of the repair stage itself sets
- * `pending` with the line `- Stage: \`repair\`` (Proposal R4.50).
+ * `pending` with the line `- Stage: \`repair\`` (Proposal R4.50). An Issue blocked by
+ * an Issue closed without `delivered` gets `pending` (`stopUndelivered`), and an Issue
+ * that closed with nothing to run wakes the open Issues it blocks (`wakeBlocked`), so
+ * neither waits silently (Proposal R4.6).
  */
 export async function runRoute(
   args: readonly string[],
@@ -186,8 +191,14 @@ export async function runRoute(
           }
         } else if (state.route === null) {
           log(`${name}#${issue}: nothing to run (${describeStage(state.stage)})`);
+          await stopUndelivered(scope, ref, state, url);
         } else {
           await dispatchStage(scope, repo, issue, state.route);
+        }
+        if (!state.open && state.route === null) {
+          // Closed without a delivery: the Issues it blocks can never clear it, so
+          // their own routes stop them with `pending`.
+          await wakeBlocked(scope, ref);
         }
         if (!state.open) {
           await wakeAfterClose(scope, repo, issue);

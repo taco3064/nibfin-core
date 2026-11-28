@@ -120,6 +120,20 @@ function isResolved(dependency: DependencyIssue): boolean {
 }
 
 /**
+ * The blockers that can never clear: closed without `delivered` (not planned,
+ * duplicate, or completed by a person). Only Closed + `delivered` clears a blocker,
+ * so an Issue blocked by one of these would wait forever. Open blockers are not
+ * listed: they may still be delivered.
+ */
+export function undeliveredBlockers(
+  blockers: readonly DependencyIssue[],
+): DependencyIssue[] {
+  return blockers.filter(
+    (blocker) => blocker.state === "closed" && !isResolved(blocker),
+  );
+}
+
+/**
  * The PR, CI, CD and fix-branch rules on the current branch (the highest fix branch,
  * else the delivery branch). No label or Issue-state checks. An open PR that GitHub
  * finds not mergeable is `conflict` before any CI rule, since it gets no CI.
