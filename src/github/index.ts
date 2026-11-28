@@ -41,6 +41,7 @@ export {
   findCreatedIssue,
   type IssueHandle,
   readIssueId,
+  removeBlockedBy,
   updateIssueBody,
 } from "./issue-writes.ts";
 export {

@@ -7,8 +7,9 @@ import { write } from "./write.ts";
 
 /**
  * The writes the Scope stage publishes a request's plan with (#736): Issues, native
- * Blocked by edges and Assignees. Each goes through `write()` with a `confirm` that
- * re-reads GitHub before any re-send (Proposal R4.37, R4.38) and is read back.
+ * Blocked by edges (added, and moved off the request) and Assignees. Each goes through
+ * `write()` with a `confirm` that re-reads GitHub before any re-send (Proposal R4.37,
+ * R4.38) and is read back.
  */
 
 /** An Issue as a write needs it: its address, URL and REST `id`. */
@@ -39,6 +40,10 @@ function handleOf(repo: Repo, issue: RestIssue): IssueHandle {
 function unconfirmed(operation: string, reason: string): GitHubError {
   return new GitHubError("GITHUB_WRITE_UNCONFIRMED", operation, new Error(reason));
 }
+
+/** The native Blocked by list of an Issue, as the REST dependency endpoints name it. */
+const dependencyPath =
+  "/repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by";
 
 const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -147,15 +152,12 @@ export async function addBlockedBy(
       client,
       operation,
       async () => {
-        await client.request(
-          "POST /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by",
-          {
-            owner: blocked.ref.owner,
-            repo: blocked.ref.repo,
-            issue_number: blocked.ref.number,
-            issue_id: blocker.id,
-          },
-        );
+        await client.request(`POST ${dependencyPath}`, {
+          owner: blocked.ref.owner,
+          repo: blocked.ref.repo,
+          issue_number: blocked.ref.number,
+          issue_id: blocker.id,
+        });
         return true;
       },
       { confirm, recover: () => confirm() },
@@ -168,6 +170,53 @@ export async function addBlockedBy(
   const blocking = await readBlocking(client, blocker.ref);
   if (!blocking.some((issue) => sameText(issue.url, blocked.url))) {
     throw unconfirmed(operation, "The blocker's blocking list lacks the Issue");
+  }
+  return wrote;
+}
+
+/**
+ * Removes `blocker` from the native Blocked by of `blocked`
+ * (`DELETE …/issues/{n}/dependencies/blocked_by/{issue_id}` with the blocker's REST
+ * id). An edge already gone is not written; a 4xx (such as a 404 for an edge removed
+ * meanwhile) is recovered by reading the edge back. Both directions must read back as
+ * gone: `blocked`'s Blocked by lacks `blocker`, and `blocker`'s blocking lacks
+ * `blocked`; otherwise `GITHUB_WRITE_UNCONFIRMED`. Returns whether it wrote.
+ */
+export async function removeBlockedBy(
+  client: ActingClient,
+  blocked: Omit<IssueHandle, "id">,
+  blocker: IssueHandle,
+): Promise<boolean> {
+  const operation = `remove ${blocker.url} from the Blocked by of ${blocked.url}`;
+  const present = async () =>
+    (await readIssueRecord(client, blocked.ref)).blockedBy.some((issue) =>
+      sameText(issue.url, blocker.url),
+    );
+  const confirm = async () => ((await present()) ? undefined : true);
+  let wrote = false;
+  if (await present()) {
+    await write(
+      client,
+      operation,
+      async () => {
+        await client.request(`DELETE ${dependencyPath}/{issue_id}`, {
+          owner: blocked.ref.owner,
+          repo: blocked.ref.repo,
+          issue_number: blocked.ref.number,
+          issue_id: blocker.id,
+        });
+        return true;
+      },
+      { confirm, recover: () => confirm() },
+    );
+    wrote = true;
+  }
+  if (await present()) {
+    throw unconfirmed(operation, "The Blocked by list still has the blocker");
+  }
+  const blocking = await readBlocking(client, blocker.ref);
+  if (blocking.some((issue) => sameText(issue.url, blocked.url))) {
+    throw unconfirmed(operation, "The blocker's blocking list still has the Issue");
   }
   return wrote;
 }

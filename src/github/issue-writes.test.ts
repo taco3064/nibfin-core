@@ -10,6 +10,7 @@ import {
   createIssue,
   findCreatedIssue,
   readIssueId,
+  removeBlockedBy,
   updateIssueBody,
 } from "./issue-writes.ts";
 
@@ -244,6 +245,100 @@ describe("addBlockedBy", () => {
       addBlockedBy(t.world.github.client, t.blocked, t.blocker),
       "GITHUB_WRITE_UNCONFIRMED",
     );
+  });
+});
+
+describe("removeBlockedBy", () => {
+  function edge() {
+    const world = fakeWorld();
+    const blocked = world.add({ repo: "lib", number: 1, blockedBy: ["acme/app#9"] });
+    const blocker = world.add({ owner: "acme", repo: "app", number: 9 });
+    const handles = {
+      blocked: { ref: { ...lib, number: 1 }, url: world.url(blocked) },
+      blocker: {
+        ref: { owner: "acme", repo: "app", number: 9 },
+        url: world.url(blocker),
+        id: blocker.id,
+      },
+    };
+    return { world, ...handles };
+  }
+
+  it("deletes the edge by the blocker's REST id and reads both directions", async () => {
+    const t = edge();
+    assert.equal(
+      await removeBlockedBy(t.world.github.client, t.blocked, t.blocker),
+      true,
+    );
+    assert.deepEqual(t.world.get("acme/lib#1").blockedBy, []);
+    const [removal] = t.world.github.writes();
+    assert.equal(removal.method, "DELETE");
+    assert.equal(
+      removal.path,
+      `/repos/acme/lib/issues/1/dependencies/blocked_by/${t.blocker.id}`,
+    );
+    assert.ok(
+      t.world.github.calls.some((call) => operationOf(call.body) === "IssueBlocking"),
+    );
+  });
+
+  it("writes nothing for an edge already gone, in any URL case", async () => {
+    const t = edge();
+    t.world.get("acme/lib#1").blockedBy = [];
+    const upper = { ...t.blocker, url: t.blocker.url.replace("acme", "ACME") };
+    assert.equal(await removeBlockedBy(t.world.github.client, t.blocked, upper), false);
+    assert.deepEqual(t.world.github.writes(), []);
+  });
+
+  it("recovers a 404 for an edge removed meanwhile", async () => {
+    const t = edge();
+    t.world.hook = (request, apply) => {
+      if (request.method === "DELETE") {
+        void apply();
+        return failure(404, "Not Found");
+      }
+      return apply();
+    };
+    assert.equal(
+      await removeBlockedBy(t.world.github.client, t.blocked, t.blocker),
+      true,
+    );
+    assert.equal(t.world.github.writes().length, 1);
+  });
+
+  it("is rejected when a 4xx leaves the edge", async () => {
+    const t = edge();
+    t.world.hook = (request, apply) =>
+      request.method === "DELETE" ? failure(403, "Forbidden") : apply();
+    await expectCode(
+      removeBlockedBy(t.world.github.client, t.blocked, t.blocker),
+      "GITHUB_WRITE_REJECTED",
+    );
+    assert.deepEqual(t.world.get("acme/lib#1").blockedBy, ["acme/app#9"]);
+  });
+
+  it("is unconfirmed when the edge still reads back after a 200", async () => {
+    const t = edge();
+    t.world.hook = (request, apply) =>
+      request.method === "DELETE" ? { status: 200, data: {} } : apply();
+    await expectCode(
+      removeBlockedBy(t.world.github.client, t.blocked, t.blocker),
+      "GITHUB_WRITE_UNCONFIRMED",
+    );
+  });
+
+  it("is unconfirmed when the reverse direction still has the Issue", async () => {
+    const t = edge();
+    const blocked = t.world.get("acme/lib#1");
+    t.world.github.routes.set("GET /repos/acme/app/issues/9/dependencies/blocking", {
+      data: [{ ...blocked, html_url: t.blocked.url, labels: [], state: "open",
+        repository_url: "https://api.github.com/repos/acme/lib" }],
+    });
+    const error = await expectCode(
+      removeBlockedBy(t.world.github.client, t.blocked, t.blocker),
+      "GITHUB_WRITE_UNCONFIRMED",
+    );
+    assert.match(error.message, /remove https:\/\/github.com\/acme\/app\/issues\/9/);
   });
 });
 

@@ -1,8 +1,8 @@
 // Test support: a stateful fake of several repositories' Issues behind the fake GitHub
 // API, for the Scope stage's publication (#736): Issues with REST ids, creation,
-// native Blocked by edges in both directions, Assignees, labels, comments, the
-// repository Issue listing, assignability and the request reads (cross-references and
-// inventories). It holds no tests of its own.
+// native Blocked by edges in both directions (added and removed), Assignees, labels,
+// comments, the repository Issue listing, assignability and the request reads
+// (cross-references and inventories). It holds no tests of its own.
 import {
   type FakeGitHub,
   type FakeRequest,
@@ -165,6 +165,20 @@ export function fakeWorld(): FakeWorld {
   }
   const creatorLogin = (issue: WorldIssue) =>
     issue.creatorId === fakeActor.id ? fakeActor.login : `user-${issue.creatorId}`;
+  /** `DELETE …/dependencies/blocked_by/{id}` of `blocker` on `blocked`. */
+  function routeRemoval(blocked: WorldIssue, blocker: WorldIssue) {
+    const path =
+      `/repos/${blocked.owner}/${blocked.repo}/issues/${blocked.number}` +
+      `/dependencies/blocked_by/${blocker.id}`;
+    route(`DELETE ${path}`, () => {
+      const index = blocked.blockedBy.indexOf(keyOf(blocker));
+      if (index === -1) {
+        return { status: 404, data: { message: "Not Found" } };
+      }
+      blocked.blockedBy.splice(index, 1);
+      return { data: json(blocker) };
+    });
+  }
   function add(fields: Partial<WorldIssue> & { repo: string; number: number }) {
     const issue: WorldIssue = {
       owner: "acme",
@@ -203,6 +217,12 @@ export function fakeWorld(): FakeWorld {
       issue.blockedBy.push(keyOf(blocker));
       return { status: 201, data: json(blocker) };
     });
+    for (const other of issues.values()) {
+      if (other !== issue) {
+        routeRemoval(issue, other);
+        routeRemoval(other, issue);
+      }
+    }
     route(`POST ${base}/assignees`, (request) => {
       const { assignees } = request.body as { assignees: string[] };
       for (const login of assignees) {
