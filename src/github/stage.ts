@@ -20,7 +20,10 @@ export type DeliveryOutcome =
       stage: CiStage;
       branch: string;
       pullRequest: PullRequestState;
-      /** For the merge admission (#673). */
+      /**
+       * The pull request's required checks, which the CI stage is derived from, and
+       * the check results matched against them (#673).
+       */
       requiredChecks: RequiredCheck[];
       results: RequiredCheckResult[];
     }
