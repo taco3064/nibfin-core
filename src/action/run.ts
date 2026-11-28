@@ -21,6 +21,7 @@ import {
   JobFailedError,
   RateLimitedJobError,
 } from "../stages/pending.ts";
+import { checkEndedRun } from "../stages/run-ended.ts";
 import {
   type ActionCommand,
   inputName,
@@ -28,6 +29,7 @@ import {
   readJobFailedInputs,
   readPullImageInputs,
   readRepositoryDispatchInputs,
+  readRunEndedInputs,
   readRunnerRequestInputs,
   readWakeInputs,
 } from "./inputs.ts";
@@ -85,14 +87,18 @@ const lineLog = (io: ActionIo) => (line: string) => void io.stdout.write(`${line
  * `GITHUB_RATE_LIMITED` when the Nibfin account's GitHub rate limit is exhausted
  * (`readExhaustedLimit`), so the repair stage runs the stage again by itself; with
  * `JOB_FAILED` otherwise. While the limit is exhausted, the client's later calls wait
- * for its reset inside this Job.
+ * for its reset inside this Job. A `repair` Job always gets `JOB_FAILED` without a
+ * read: a cause naming the repair stage never starts the repair stage again (R4.50),
+ * so `GITHUB_RATE_LIMITED` gains nothing there, and only `JOB_FAILED` carries the
+ * amendment note under an `amend` record.
  */
 async function jobFailed(io: ActionIo, deps: ActionDeps): Promise<number> {
   const inputs = readJobFailedInputs(deps.env);
   const log = lineLog(io);
   const client = await deps.connect(inputs.token, log);
   const { issue, stage, url } = inputs;
-  const limit = await readExhaustedLimit(client, log);
+  const limit =
+    stage === "repair" ? undefined : await readExhaustedLimit(client, log);
   const cause =
     limit === undefined
       ? new JobFailedError(stage)
@@ -104,6 +110,19 @@ async function jobFailed(io: ActionIo, deps: ActionDeps): Promise<number> {
       ? `Added pending to ${name}\n`
       : `${name}: Nibfin's stop stands; left as it is\n`,
   );
+  return 0;
+}
+
+/**
+ * `run-ended`: the final `ended` job of a shared-runner run whose Job did not
+ * succeed. It runs `checkEndedRun` for this run, which reports the run when nothing
+ * did and never dispatches one.
+ */
+async function runEnded(io: ActionIo, deps: ActionDeps): Promise<number> {
+  const { token, ...input } = readRunEndedInputs(deps.env);
+  const log = lineLog(io);
+  const client = await deps.connect(token, log);
+  await checkEndedRun(client, input, log);
   return 0;
 }
 
@@ -171,6 +190,7 @@ async function pullImage(io: ActionIo, deps: ActionDeps): Promise<number> {
 const commands: Record<ActionCommand, Command> = {
   "job-failed": jobFailed,
   "pull-image": pullImage,
+  "run-ended": runEnded,
   "repository-dispatch": repositoryDispatch,
   "runner-request": runnerRequest,
   wake,
