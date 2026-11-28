@@ -621,8 +621,8 @@ Without a script entry, each role takes a fixed action that completes the Issue:
 |                       | `FOLLOW_UP`, class C, with one step linking the Issue             |
 
 A `delay` holds the role like a slow agent: a pause, close or Issue edit meanwhile is
-seen by the stage's usual re-checks after the run. The Job workflow template must also
-accept `NIBFIN_PROVIDER=scripted` before a Runner can use it.
+seen by the stage's usual re-checks after the run. The Job workflow template accepts
+`NIBFIN_PROVIDER=scripted`; its error text still names only claude and codex (R8.26).
 
 ## Scope stage
 

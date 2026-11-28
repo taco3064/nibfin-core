@@ -222,7 +222,7 @@ jobs:
           # The Runner's .env sets NIBFIN_PROVIDER; the runner reads it when it starts.
           PROVIDER="${NIBFIN_PROVIDER:-}"
           case "$PROVIDER" in
-            claude | codex) ;;
+            claude | codex | scripted) ;;
             *)
               echo "This Runner's .env must set NIBFIN_PROVIDER to claude or codex (it is \"$PROVIDER\"); restart the Runner after changing it" >&2
               exit 1
