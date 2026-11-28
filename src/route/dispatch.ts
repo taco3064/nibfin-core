@@ -46,8 +46,18 @@ async function dispatch(
 }
 
 /**
+ * The title the shared runner gives a route run that checks the ended run `endedRun`
+ * of the Issue: `Nibfin · <owner>/<repo>#<n> · route after <id>`. It is never a stage
+ * title, so the end of such a run wakes nothing.
+ */
+export function endedRunRouteTitle(repo: Repo, issue: number, endedRun: number): string {
+  return `${nibfinRunTitle(repo, issue, "route")} after ${endedRun}`;
+}
+
+/**
  * Dispatches a route run for the target; never deduplicated, so no wake is lost. An
- * Issue is sent as `issue`; a commit as `sha` and a branch as `branch`, each also as
+ * Issue is sent as `issue`, with `ended_run` when the target carries the id of an
+ * ended run to check; a commit as `sha` and a branch as `branch`, each also as
  * `ref`, which names the run `Nibfin · <owner>/<repo>@<ref> · route` as the shared
  * runner does.
  */
@@ -58,8 +68,13 @@ export async function dispatchRoute(
 ): Promise<void> {
   const inputs = { stage: "route", repo: repoName(repo) };
   if ("issue" in target) {
-    const title = nibfinRunTitle(repo, target.issue, "route");
-    await dispatch(scope, title, { ...inputs, issue: String(target.issue) });
+    const issue = { ...inputs, issue: String(target.issue) };
+    if (target.endedRun === undefined) {
+      await dispatch(scope, nibfinRunTitle(repo, target.issue, "route"), issue);
+      return;
+    }
+    const title = endedRunRouteTitle(repo, target.issue, target.endedRun);
+    await dispatch(scope, title, { ...issue, ended_run: String(target.endedRun) });
     return;
   }
   const [name, ref] = "sha" in target ? ["sha", target.sha] : ["branch", target.branch];
