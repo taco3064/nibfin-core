@@ -4,7 +4,9 @@ description: >-
   available. Built from nibfin-core's src/action/; see src/action/README.md.
 inputs:
   command:
-    description: "What to run: job-failed, repository-dispatch, runner-request or wake"
+    description: >-
+      What to run: job-failed, pull-image, repository-dispatch, runner-request or
+      wake
     required: true
   token:
     description: >-
@@ -20,6 +22,11 @@ inputs:
     required: false
   stage:
     description: "job-failed: the stage of the Job that failed"
+    required: false
+  image:
+    description: >-
+      pull-image: the Nibfin image to pull, ghcr.io/taco3064/nibfin@sha256:<digest>
+      or ghcr.io/taco3064/nibfin:<tag>
     required: false
   execution-repo:
     description: "wake: the execution repository, <owner>/<repo> (NIBFIN_EXECUTION_REPO)"

@@ -19,6 +19,19 @@ environment, with no `@actions/core`.
 - `job-failed` (inputs `token`, `repo`, `issue`, `stage`): the last step of a route,
   finish or stage Job that failed. It calls `askPersonOnce` with `JOB_FAILED` (see
   "Pending" in `src/stages/README.md`).
+- `pull-image` (input `image`, no token): pulls the Nibfin image with
+  `podman pull <image>` (`src/action/pull-image.ts`), so the `podman run` steps after it
+  find the image present (podman's `run --pull` default, `missing`, then pulls
+  nothing). `image` must be `ghcr.io/taco3064/nibfin@sha256:<digest>` or
+  `ghcr.io/taco3064/nibfin:<tag>` and is passed as one argument, never through a shell.
+  A failed pull, whatever the error (a non-zero exit, a signal, or podman not
+  starting), is retried up to 3 times (Proposal R4.53, the R4.37 model). Before retry
+  `k` the log gets `podman pull <image> (retry k of 3): <cause>; waiting k² s`, where the
+  cause is the exit and podman's last non-empty stderr line, and the step waits k²
+  seconds (1, 4, 9). Every try's podman output goes to the Job log unchanged. After the
+  3rd retry fails the command exits 1 with `STAGE_IMAGE_PULL_FAILED`: the image,
+  "failed after 4 tries (3 retries)" and the last cause. It only ever pulls; it never
+  starts, restarts or retries a container. On success it prints `Pulled <image>`.
 - `wake` (inputs `token`, `execution-repo`): the job of `nibfin-events.yml` and of the
   user `nibfin-issue.yml`. It reads the event from `GITHUB_EVENT_NAME` and the
   runner's event file (`GITHUB_EVENT_PATH`) and runs `runWake` (see "Wake" in

@@ -6880,6 +6880,7 @@ function runStreaming(request) {
     child.stdout.on("data", (chunk) => request.stdout.write(chunk));
     child.stderr.on("data", (chunk) => request.stderr.write(chunk));
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (line) => {
+        request.onLine(line);
     });
     return exit;
 }
@@ -8538,9 +8539,24 @@ async function answerRequest(input, deps) {
     return answer.kind;
 }
 
+/** The repository of the Nibfin image, the only one the templates run. */
+const imageRepository = "ghcr.io/taco3064/nibfin";
+const repositoryPattern = imageRepository.replaceAll(".", "\\.");
+const digestImage = new RegExp(`^${repositoryPattern}@sha256:[0-9a-f]{64}$`);
+// Docker's tag grammar, [\w][\w.-]{0,127} (distribution/reference).
+const tagImage = new RegExp(`^${repositoryPattern}:([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$`);
+/**
+ * Whether `value` is a Nibfin image reference: `<imageRepository>@sha256:<digest>`
+ * or `<imageRepository>:<tag>`.
+ */
+function isNibfinImage(value) {
+    return digestImage.test(value) || tagImage.test(value);
+}
+
 /** The commands of the Action's `command` input. */
 const actionCommands = [
     "job-failed",
+    "pull-image",
     "repository-dispatch",
     "runner-request",
     "wake",
@@ -8699,6 +8715,95 @@ function readRepositoryDispatchInputs(env) {
         payload,
     };
 }
+/**
+ * The input of `pull-image`: `image`, a Nibfin image reference
+ * (`ghcr.io/taco3064/nibfin@sha256:<digest>` or `:<tag>`). A missing or other value is
+ * `STAGE_INPUT_INVALID` naming `INPUT_IMAGE`, never its value. It takes no token.
+ */
+function readPullImageInputs(env) {
+    const image = required(input(env, "image"), inputName("image"));
+    if (!isNibfinImage(image)) {
+        throw invalid(inputName("image"), `must be ${imageRepository}@sha256:<digest> or ${imageRepository}:<tag>`);
+    }
+    return { image };
+}
+
+// The `pull-image` command's retry: pulls the Nibfin image with `podman pull` and
+// retries a failed pull, whatever the error (Proposal R4.53, the R4.37 model).
+/** A `podman pull` that exited without success; its stderr is kept for the cause. */
+class PodmanExit extends Error {
+    status;
+    stderr;
+    constructor(status, stderr) {
+        const detail = lastLine(stderr);
+        const exit = describeExit(status);
+        super(detail === undefined ? exit : `${exit}: ${detail}`);
+        this.name = "PodmanExit";
+        this.status = status;
+        this.stderr = stderr;
+    }
+}
+function lastLine(text) {
+    return text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .findLast((line) => line !== "");
+}
+/** One try: `undefined` when the pull succeeded, otherwise the error. */
+async function tryPull(image, deps) {
+    const chunks = [];
+    const stderr = {
+        write: (chunk) => {
+            chunks.push(Buffer.from(chunk).toString("utf8"));
+            return deps.stderr.write(chunk);
+        },
+    };
+    try {
+        const { env, stdout } = deps;
+        const status = await deps.podman({ args: ["pull", image], env, stdout, stderr });
+        return status.exitCode === 0 ? undefined : new PodmanExit(status, chunks.join(""));
+    }
+    catch (error) {
+        return error instanceof Error ? error : new Error(String(error));
+    }
+}
+/**
+ * Pulls `image` with `podman pull <image>` and retries any failure (a non-zero exit, a
+ * signal, or podman not starting) up to `maxRetries` times. Before retry `k` it logs
+ * `podman pull <image> (retry k of 3): <cause>; waiting k² s` and waits k² seconds.
+ * After the last failed try it throws `STAGE_IMAGE_PULL_FAILED` with the number of
+ * tries and the last cause, keeping the last error as `cause`. It only ever pulls: no
+ * container is started, so none is run twice.
+ */
+async function pullImage$1(image, deps) {
+    const what = `podman pull ${image}`;
+    let error = await tryPull(image, deps);
+    for (let k = 1; error !== undefined && k <= maxRetries; k += 1) {
+        const seconds = k * k;
+        const retry = `retry ${k} of ${maxRetries}`;
+        deps.log(`${what} (${retry}): ${error.message}; waiting ${seconds} s`);
+        await deps.wait(seconds);
+        error = await tryPull(image, deps);
+    }
+    if (error !== undefined) {
+        const tries = maxRetries + 1;
+        throw new StageError("STAGE_IMAGE_PULL_FAILED", `${what} failed after ${tries} tries (${maxRetries} retries): ${error.message}`, error);
+    }
+}
+/**
+ * Runs `podman` from `PATH` in the current directory with empty stdin, forwarding
+ * its stdout and stderr unchanged.
+ */
+const realPodman = ({ args, env, stdout, stderr }) => runStreaming({
+    command: { command: "podman", args: [] },
+    args,
+    cwd: process.cwd(),
+    env,
+    stdin: "",
+    stdout,
+    stderr,
+    onLine: () => undefined,
+});
 
 // The Action's commands (#776). Rules live in their Core modules; this file only
 // connects them to the inputs and the log.
@@ -8710,6 +8815,8 @@ const defaultActionDeps = {
     connectJob: (token, log) => connectAs(token, jobTokenLogin, {}, log),
     readFile: (path) => readFileSync(path, "utf8"),
     age: (env) => createAge(env),
+    podman: realPodman,
+    wait: realWait,
 };
 const lineLog = (io) => (line) => void io.stdout.write(`${line}\n`);
 /**
@@ -8767,8 +8874,27 @@ async function repositoryDispatch(io, deps) {
     io.stdout.write(`Sent ${eventType} to ${repository.owner}/${repository.repo}\n`);
     return 0;
 }
+/**
+ * `pull-image`: pulls the Nibfin image the `image` input names with `podman pull`,
+ * retrying a failed pull up to 3 times (`pullImage` in `pull-image.ts`), so the
+ * `podman run` steps after it find the image present. It takes no token.
+ */
+async function pullImage(io, deps) {
+    const { image } = readPullImageInputs(deps.env);
+    await pullImage$1(image, {
+        podman: deps.podman,
+        wait: deps.wait,
+        log: lineLog(io),
+        env: deps.env,
+        stdout: io.stdout,
+        stderr: io.stderr,
+    });
+    io.stdout.write(`Pulled ${image}\n`);
+    return 0;
+}
 const commands = {
     "job-failed": jobFailed,
+    "pull-image": pullImage,
     "repository-dispatch": repositoryDispatch,
     "runner-request": runnerRequest,
     wake,
