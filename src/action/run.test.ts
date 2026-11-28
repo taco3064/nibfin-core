@@ -13,6 +13,8 @@ import { dispatchPath, fakeRunner } from "../route/fake-runner.test.ts";
 import { fakeIssue, fakeIssues } from "../stages/fake-job.test.ts";
 import { readPendingCause, requestPerson } from "../stages/pending.ts";
 import { StageError } from "../stages/errors.ts";
+import { realWait } from "../github/retry.ts";
+import { realPodman } from "./pull-image.ts";
 import { type ActionDeps, defaultActionDeps, runAction } from "./run.ts";
 
 const env = {
@@ -62,6 +64,8 @@ function depsFor(
       check: () => Promise.resolve(),
       encrypt: () => Promise.resolve("CIPHER\n"),
     }),
+    podman: () => Promise.reject(new Error("podman is not part of this test")),
+    wait: () => Promise.reject(new Error("waiting is not part of this test")),
   };
   return { deps, tokens };
 }
@@ -134,7 +138,7 @@ describe("runAction job-failed", () => {
     assert.equal(
       result.stderr,
       "nibfin: STAGE_INPUT_INVALID: INPUT_COMMAND must be one of job-failed, " +
-        "repository-dispatch, runner-request, wake\n",
+        "pull-image, repository-dispatch, runner-request, wake\n",
     );
   });
 });
@@ -400,8 +404,79 @@ describe("defaultActionDeps", () => {
     assert.deepEqual(fetches, ["https://api.github.com/users/github-actions%5Bbot%5D"]);
   });
 
+  it("runs the real podman and waits for real", () => {
+    assert.equal(defaultActionDeps.podman, realPodman);
+    assert.equal(defaultActionDeps.wait, realWait);
+  });
+
   it("runs age from PATH", async () => {
     const age = defaultActionDeps.age({ PATH: "/nibfin-no-such-directory" });
     await assert.rejects(age.check(), /^AgeError: age --version failed/);
+  });
+});
+
+describe("runAction pull-image", () => {
+  const image = `ghcr.io/taco3064/nibfin@sha256:${"c".repeat(64)}`;
+  const pullEnv = { INPUT_COMMAND: "pull-image", INPUT_IMAGE: image };
+
+  function pullDeps(statuses: number[], overrides: Record<string, string> = {}) {
+    const calls: string[][] = [];
+    const waits: number[] = [];
+    const { deps } = depsFor(fakeIssues(fakeIssue()).github.client);
+    deps.env = { ...pullEnv, ...overrides };
+    deps.connect = () => Promise.reject(new Error("pull-image connects to no one"));
+    deps.podman = ({ args, stderr }) => {
+      calls.push([...args]);
+      const exitCode = statuses.shift()!;
+      if (exitCode !== 0) {
+        stderr.write("Error: unexpected EOF\n");
+      }
+      return Promise.resolve({ exitCode, signal: null });
+    };
+    deps.wait = (seconds) => {
+      waits.push(seconds);
+      return Promise.resolve();
+    };
+    return { deps, calls, waits };
+  }
+
+  it("pulls the image, retrying a failed pull, and exits 0", async () => {
+    const { deps, calls, waits } = pullDeps([125, 0]);
+    const result = await capture(deps);
+    assert.deepEqual(result, {
+      code: 0,
+      stdout:
+        `podman pull ${image} (retry 1 of 3): exit code 125: Error: unexpected EOF; ` +
+        `waiting 1 s\nPulled ${image}\n`,
+      stderr: "Error: unexpected EOF\n",
+    });
+    assert.deepEqual(calls, [
+      ["pull", image],
+      ["pull", image],
+    ]);
+    assert.deepEqual(waits, [1]);
+  });
+
+  it("exits 1 with the code, the tries and the cause after the 3rd retry", async () => {
+    const { deps, calls, waits } = pullDeps([125, 125, 125, 125]);
+    const result = await capture(deps);
+    assert.equal(result.code, 1);
+    assert.ok(
+      result.stderr.endsWith(
+        `nibfin: STAGE_IMAGE_PULL_FAILED: podman pull ${image} failed after 4 tries ` +
+          "(3 retries): exit code 125: Error: unexpected EOF\n",
+      ),
+    );
+    assert.equal(calls.length, 4);
+    assert.deepEqual(waits, [1, 4, 9]);
+  });
+
+  it("exits 1 on an invalid image before podman runs, without its value", async () => {
+    const { deps, calls } = pullDeps([], { INPUT_IMAGE: "evil.example/x:1" });
+    const result = await capture(deps);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /^nibfin: STAGE_INPUT_INVALID: INPUT_IMAGE must be /);
+    assert.ok(!result.stderr.includes("evil.example"));
+    assert.deepEqual(calls, []);
   });
 });

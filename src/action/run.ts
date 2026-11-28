@@ -8,6 +8,7 @@ import {
   type LogLine,
 } from "../github/client.ts";
 import { formatIssue } from "../github/repo.ts";
+import { realWait, type Wait } from "../github/retry.ts";
 import { dispatchRepository } from "../github/workflow-dispatch.ts";
 import { runWake } from "../route/wake.ts";
 import { type Age, createAge } from "../runner-request/age.ts";
@@ -19,10 +20,16 @@ import {
   inputName,
   readCommand,
   readJobFailedInputs,
+  readPullImageInputs,
   readRepositoryDispatchInputs,
   readRunnerRequestInputs,
   readWakeInputs,
 } from "./inputs.ts";
+import {
+  pullImage as pullWithRetries,
+  realPodman,
+  type RunPodman,
+} from "./pull-image.ts";
 
 /** The account a job's `GITHUB_TOKEN` writes as; gh-nibfin takes answers only from it. */
 export const jobTokenLogin = "github-actions[bot]";
@@ -46,6 +53,10 @@ export interface ActionDeps {
   readFile: (path: string) => string;
   /** `age`, run with only `PATH` from `env`. */
   age: (env: NodeJS.ProcessEnv) => Age;
+  /** Runs podman; tests give a fake podman runner. */
+  podman: RunPodman;
+  /** The wait before a retry of `pull-image`. */
+  wait: Wait;
 }
 
 export const defaultActionDeps: ActionDeps = {
@@ -54,6 +65,8 @@ export const defaultActionDeps: ActionDeps = {
   connectJob: (token, log) => connectAs(token, jobTokenLogin, {}, log),
   readFile: (path) => readFileSync(path, "utf8"),
   age: (env) => createAge(env),
+  podman: realPodman,
+  wait: realWait,
 };
 
 type Command = (io: ActionIo, deps: ActionDeps) => Promise<number>;
@@ -121,8 +134,28 @@ async function repositoryDispatch(io: ActionIo, deps: ActionDeps): Promise<numbe
   return 0;
 }
 
+/**
+ * `pull-image`: pulls the Nibfin image the `image` input names with `podman pull`,
+ * retrying a failed pull up to 3 times (`pullImage` in `pull-image.ts`), so the
+ * `podman run` steps after it find the image present. It takes no token.
+ */
+async function pullImage(io: ActionIo, deps: ActionDeps): Promise<number> {
+  const { image } = readPullImageInputs(deps.env);
+  await pullWithRetries(image, {
+    podman: deps.podman,
+    wait: deps.wait,
+    log: lineLog(io),
+    env: deps.env,
+    stdout: io.stdout,
+    stderr: io.stderr,
+  });
+  io.stdout.write(`Pulled ${image}\n`);
+  return 0;
+}
+
 const commands: Record<ActionCommand, Command> = {
   "job-failed": jobFailed,
+  "pull-image": pullImage,
   "repository-dispatch": repositoryDispatch,
   "runner-request": runnerRequest,
   wake,
