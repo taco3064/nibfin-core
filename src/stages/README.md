@@ -447,8 +447,21 @@ credential (`scope-sources.ts`, `src/github` "Request sources"):
    ends with no next action, before any agent or write.
 2. `prepareStageJob` resolves the `shape` and `scope` skills (built-in plus
    `.nibfin.json` `extend`/`override`) from the request repository's base checkout.
-3. Reads the request's text and Assignees, its own Issues (`readOriginIssues`) and the
-   request repository's inventory with its visibility, then runs the Investigation
+3. Reads the request's text and Assignees, its own Issues (`readOriginIssues`), the
+   request repository's inventory with its visibility, and the GitHub Actions runs the
+   request names (`namedRuns`: every `https://github.com/<owner>/<repo>/actions/runs/<id>`
+   in its title or body, also with `/job/…`, `/attempts/…`, a query or inside a
+   Markdown link; once per case-insensitive repository and id, in order, at most
+   `maxNamedRuns` (10), the rest listed as not read). For each run it reads the jobs of
+   the latest attempt (`readRunJobs`) and each failed job's last 200 log lines
+   (`jobLogTail`, "The job log is not available." on a 404), with Core's token
+   redacted. A run or log that GitHub answers, after the retries, with a 4xx that is
+   not a rate limit is shown as unreadable with the operation, HTTP status and
+   GitHub's own message when it has one (R1.14), and the stage goes on; any other
+   failure (no response, 5xx, rate limit) is thrown like the other source reads. Both
+   roles get a "Failed runs the request names" section only when the request names a
+   run; it says that log text from a repository not listed as public in Visibility is
+   private material for disclosure. Then it runs the Investigation
    (`scope-investigation`, skill `shape`, "Feasibility of a request"): `feasible` (with
    the `repositories` the work touches), `already-covered` (with `covering`, an Issue
    URL or null), `not-feasible` or `needs-person`. No Validator checks it (R3.11).

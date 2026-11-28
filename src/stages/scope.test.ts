@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import { type FakeRequest, failure, rejection } from "../github/fake-github.test.ts";
+import {
+  type FakeRequest,
+  failure,
+  fakeToken,
+  paged,
+  rejection,
+} from "../github/fake-github.test.ts";
 import { operationOf } from "../github/fake-issue-record.test.ts";
 import { GitHubError } from "../github/index.ts";
 import { StageError } from "./errors.ts";
@@ -672,4 +678,177 @@ describe("runScopeStage publication", () => {
     );
     assert.ok(!t.main.labels.includes("pending"));
   });
+});
+
+describe("runScopeStage failed runs the request names", () => {
+  const section = "## Failed runs the request names";
+  const notFeasible = agentResult({ outcome: "not-feasible", reason: "No." });
+  const job = (id: number, name: string, conclusion: string | null, url = true) => ({
+    id,
+    name,
+    status: conclusion === null ? "in_progress" : "completed",
+    conclusion,
+    html_url: url ? `https://github.com/acme/app/actions/runs/77/job/${id}` : null,
+  });
+
+  it("gives both roles each failed job's redacted log tail", async () => {
+    const t = setup([feasible, planReady()], {
+      title: "CI broke in https://github.com/ACME/app/actions/runs/77/attempts/2",
+      body:
+        "See [the run](https://github.com/acme/app/actions/runs/77/job/5?pr=1) " +
+        "and https://github.com/acme/app/actions/runs/77 again.",
+    });
+    const { routes } = t.issues.github;
+    routes.set(
+      "GET /repos/ACME/app/actions/runs/77/jobs",
+      paged(
+        [
+          job(5, "verify", "failure"),
+          job(6, "build", "success"),
+          job(8, "lint", "timed_out", false),
+          job(9, "deploy", null),
+        ],
+        "jobs",
+      ),
+    );
+    const log = Array.from({ length: 250 }, (_, line) => `line ${line + 1}`);
+    log[248] = `token ${fakeToken} leaked`;
+    routes.set("GET /repos/ACME/app/actions/jobs/5/logs", {
+      data: `${log.join("\n")}\n`,
+    });
+    assert.equal(await t.run(), 0);
+    assert.equal(t.fake.runs.length, 2);
+    const jobsCalls = t.issues.github.calls.filter((call) => call.path.endsWith("/jobs"));
+    assert.equal(jobsCalls.length, 1);
+    assert.equal(jobsCalls[0].query.get("filter"), "latest");
+    for (const { prompt } of t.fake.runs) {
+      assert.ok(!prompt.includes(fakeToken));
+      const start = prompt.indexOf(section);
+      assert.ok(start > prompt.indexOf("## The request's own Issues"));
+      assert.ok(start < prompt.indexOf("## Inventory of acme/app"));
+      assert.match(prompt, /internal logs of a private repository/);
+      const expected = [
+        "### https://github.com/ACME/app/actions/runs/77\n\nRepository: ACME/app",
+        "Jobs of the latest attempt:\n\n" +
+          "- verify (failed): https://github.com/acme/app/actions/runs/77/job/5\n" +
+          "- build (success): https://github.com/acme/app/actions/runs/77/job/6\n" +
+          "- lint (failed): (no URL)\n" +
+          "- deploy (pending): https://github.com/acme/app/actions/runs/77/job/9",
+        "#### Job verify\n\nLast 200 lines of the job log:\n\n```text\nline 51\n",
+        "token *** leaked\nline 250\n```",
+        "#### Job lint\n\nThe job log is not available.",
+      ];
+      for (const part of expected) {
+        assert.ok(prompt.includes(part), part);
+      }
+      assert.ok(!prompt.includes("line 50\n"));
+      assert.ok(!prompt.includes("#### Job build"));
+      assert.equal(prompt.split("/actions/runs/77\n").length, 2);
+    }
+  });
+
+  it("names unreadable runs and logs with GitHub's answer and still judges", async () => {
+    const t = setup([notFeasible], {
+      body: [
+        "https://github.com/acme/secret/actions/runs/3",
+        "https://github.com/acme/app/actions/runs/40",
+        "https://github.com/acme/app/actions/runs/41",
+        "https://github.com/acme/app/actions/runs/42",
+      ].join("\n"),
+    });
+    const { routes } = t.issues.github;
+    routes.set(
+      "GET /repos/acme/app/actions/runs/40/jobs",
+      paged([job(12, "verify", "failure")], "jobs"),
+    );
+    routes.set("GET /repos/acme/app/actions/jobs/12/logs", { status: 410, data: {} });
+    routes.set(
+      "GET /repos/acme/app/actions/runs/41/jobs",
+      paged([job(13, "verify", "success")], "jobs"),
+    );
+    routes.set("GET /repos/acme/app/actions/runs/42/jobs", paged([], "jobs"));
+    assert.equal(await t.run(), 0);
+    const [{ prompt }] = t.fake.runs;
+    const expected = [
+      "### https://github.com/acme/secret/actions/runs/3\n\nRepository: acme/secret\n\n" +
+        "Unreadable: read jobs of acme/secret run 3: read failed (HTTP 404): Not Found",
+      "#### Job verify\n\nThe job log is unreadable: " +
+        "read log of acme/app job 12: read failed (HTTP 410)\n\n###",
+      "- verify (success): https://github.com/acme/app/actions/runs/77/job/13\n\n" +
+        "No failed job in the latest attempt.",
+      "Jobs of the latest attempt:\n\nNone.\n\nNo failed job in the latest attempt.",
+    ];
+    for (const part of expected) {
+      assert.ok(prompt.includes(part), part);
+    }
+    assert.match(t.issues.marked("scope-request")[0].body, /Judgment: Not feasible/);
+  });
+
+  it("reads at most ten runs and lists the rest as not read", async () => {
+    const urls = Array.from(
+      { length: 12 },
+      (_, index) => `https://github.com/acme/app/actions/runs/${index + 1}`,
+    );
+    const t = setup([notFeasible], { body: [...urls, urls[0]].join(" ") });
+    for (let id = 1; id <= 12; id++) {
+      t.issues.github.routes.set(
+        `GET /repos/acme/app/actions/runs/${id}/jobs`,
+        paged([], "jobs"),
+      );
+    }
+    assert.equal(await t.run(), 0);
+    const runReads = t.issues.github.calls.filter((call) => call.path.endsWith("/jobs"));
+    assert.equal(runReads.length, 10);
+    const [{ prompt }] = t.fake.runs;
+    for (const id of [11, 12]) {
+      assert.ok(
+        prompt.includes(
+          `### https://github.com/acme/app/actions/runs/${id}\n\n` +
+            "Repository: acme/app\n\nNot read: the request names more than 10 runs; " +
+            "Core reads the first 10",
+        ),
+        String(id),
+      );
+    }
+    const headings = prompt.split("### https://github.com/acme/app/actions/runs/");
+    assert.equal(headings.length, 13);
+  });
+
+  it("gives a request without run URLs no runs section and reads no run", async () => {
+    const t = setup([notFeasible], {
+      body: "See https://github.com/acme/app/actions and /actions/runs/5.",
+    });
+    assert.equal(await t.run(), 0);
+    assert.ok(!t.fake.runs[0].prompt.includes(section));
+    assert.ok(!t.issues.github.calls.some((call) => call.path.includes("/actions/")));
+  });
+
+  for (const [name, route, answer] of [
+    ["a server error", "GET /repos/acme/app/actions/runs/7/jobs", failure(502)],
+    [
+      "a rate limit",
+      "GET /repos/acme/app/actions/jobs/14/logs",
+      {
+        status: 403,
+        data: { message: "API rate limit exceeded" },
+        headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "0" },
+      },
+    ],
+  ] as const) {
+    it(`fails the stage on ${name} after the retries, before any agent`, async () => {
+      const t = setup([], { body: "https://github.com/acme/app/actions/runs/7" });
+      t.issues.github.routes.set(
+        "GET /repos/acme/app/actions/runs/7/jobs",
+        paged([job(14, "verify", "failure")], "jobs"),
+      );
+      t.issues.github.routes.set(route, answer);
+      const error = await rejection(t.run());
+      assert.ok(error instanceof GitHubError);
+      assert.equal(error.code, "GITHUB_READ_FAILED");
+      const tries = t.issues.github.calls.filter((call) => `GET ${call.path}` === route);
+      assert.equal(tries.length, 4);
+      assert.deepEqual(t.fake.runs, []);
+      assert.deepEqual(t.issues.github.writes(), []);
+    });
+  }
 });

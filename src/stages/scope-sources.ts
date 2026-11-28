@@ -108,7 +108,7 @@ export function namedRuns(text: string): NamedRun[] {
  * message when the answer has one (Proposal R1.14), redacted. `undefined` for any
  * other failure, which the caller throws as every other Scope source read does.
  */
-function unreadableReason(
+export function unreadableReason(
   error: unknown,
   redact: (text: string) => string,
 ): string | undefined {
@@ -116,7 +116,7 @@ function unreadableReason(
     return undefined;
   }
   const { cause } = error;
-  const status = statusOf(cause) ?? 0;
+  const status = Number(statusOf(cause));
   const answered4xx = hasResponse(cause) && status >= 400 && status < 500;
   if (!answered4xx || rateLimitOf(cause) !== undefined) {
     return undefined;
