@@ -17,8 +17,16 @@ input as `INPUT_<NAME>` (upper cased, hyphens kept); the Action reads them from 
 environment, with no `@actions/core`.
 
 - `job-failed` (inputs `token`, `repo`, `issue`, `stage`): the last step of a route,
-  finish or stage Job that failed. It calls `askPersonOnce` with `JOB_FAILED` (see
-  "Pending" in `src/stages/README.md`).
+  finish or stage Job that failed. It first reads the Nibfin account's rate limit
+  (`readExhaustedLimit`: `GET /rate_limit`, which does not count against the limit;
+  a failed read is logged and counts as not exhausted). While the REST (`core`) or
+  GraphQL limit has no requests left, it calls `askPersonOnce` with
+  `GITHUB_RATE_LIMITED`, naming the resource and its reset, so the repair stage runs
+  the stage again by itself; otherwise with `JOB_FAILED` (see "Pending" in
+  `src/stages/README.md`). Its later calls wait for the reset inside this Job (Core's
+  client). It never reads its own job's log, which is complete only after the job
+  ended; a run that ends without any report is checked by the route instead (see
+  "Ended runs" in `src/route/README.md`).
 - `pull-image` (input `image`, no token): pulls the Nibfin image with
   `podman pull <image>` (`src/action/pull-image.ts`), so the `podman run` steps after it
   find the image present (podman's `run --pull` default, `missing`, then pulls
@@ -35,7 +43,8 @@ environment, with no `@actions/core`.
 - `wake` (inputs `token`, `execution-repo`): the job of `nibfin-events.yml` and of the
   user `nibfin-issue.yml`. It reads the event from `GITHUB_EVENT_NAME` and the
   runner's event file (`GITHUB_EVENT_PATH`) and runs `runWake` (see "Wake" in
-  `src/route/README.md`). `execution-repo` is `${{ vars.NIBFIN_EXECUTION_REPO }}`.
+  `src/route/README.md`); in the execution repository that includes the end of an
+  unsuccessful `nibfin-shared-runner.yml` run, which wakes the Issue its title names. `execution-repo` is `${{ vars.NIBFIN_EXECUTION_REPO }}`.
   `token` is read only when the event wakes an Issue, so a skipped event, such as a
   review on a fork pull request (which gets no secret), needs none.
 - `runner-request` (inputs `token`, `job-token`): the step of
