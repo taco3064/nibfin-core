@@ -103,6 +103,15 @@ is named: `(HTTP 403, rate limited (secondary))`, or `(GraphQL, rate limited
 (primary))` for a GraphQL one. `rateLimitOf(cause)` gives `primary`, `secondary` or
 `undefined`; the `pending` comment marks a rate limit temporary whatever its code.
 
+`rate-limit.ts` tells whether the Nibfin account's limit stopped a Job that Core did
+not run: `readExhaustedLimit(client, log)` reads `GET /rate_limit` (which does not
+count against the limit, past any kept answer) and returns the `core` or `graphql`
+resource with no requests left and its `reset` as a date, else `undefined`; a failed
+read is logged and also returns `undefined`, so detection never stops a report.
+`rateLimitedInLog(text)` finds GitHub's `API rate limit exceeded` or Core's own
+`rate limited (primary)` (`primaryLimitText`) in a job log; plain strings, so a log
+that only quotes them matches too.
+
 - `GITHUB_READ_FAILED`: any failed read, including a failed page of a list. A list is
   never returned partially, and fails only after its retries. Only the 404s that mean
   "absent" are not failures (and are not retried): a branch ref probe, a missing base

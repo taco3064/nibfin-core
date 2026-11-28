@@ -36,15 +36,6 @@ export function selfHostedRunner(
   };
 }
 
-/** A workflow run of the execution repository as the list of runs answers it. */
-export interface FakeWorkflowRun {
-  id: number;
-  status: string;
-  display_title: string;
-  path?: string;
-  run_attempt?: number;
-}
-
 export interface FakeRunner {
   /**
    * Self-hosted runners of the execution repository; by default one with
@@ -53,11 +44,8 @@ export interface FakeRunner {
   runners: FakeSelfHostedRunner[];
   /** The execution repository's owner id; by default 5, the fixtures' Assignee. */
   ownerId: number;
-  /**
-   * Runs of the execution repository; each has `id`, `status`, `display_title`, and
-   * may have the workflow `path` and its `run_attempt`.
-   */
-  runs: FakeWorkflowRun[];
+  /** Runs of the execution repository; each has `id`, `status`, `display_title`. */
+  runs: Array<{ id: number; status: string; display_title: string }>;
   /** The inputs of each dispatch, in order. */
   dispatched: Array<Record<string, string>>;
   requests: FakeRequest[];
@@ -87,11 +75,9 @@ export function fakeRunner(
   github.routes.set("GET /repos/acme/runner/actions/runners", (request) =>
     paged(runner.runners, "runners")(request),
   );
-  // With a `status`, only runs in it; without one (a list by creation time), all.
   github.routes.set("GET /repos/acme/runner/actions/runs", (request) => {
     const status = request.query.get("status");
-    const runs =
-      status === null ? runner.runs : runner.runs.filter((run) => run.status === status);
+    const runs = runner.runs.filter((run) => run.status === status);
     return paged(runs, "workflow_runs")(request);
   });
   github.routes.set(`POST ${dispatchPath}`, (request) => {
