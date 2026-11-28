@@ -392,15 +392,15 @@ describe("the scripted Writer", () => {
     await writeFile(join(dir, "docs", "old.md"), "old\n");
     git(dir, "add", ".");
     git(dir, "commit", "-qm", "docs");
-    const files = { "docs/old.md": "new\n", "src/deep/new.ts": "export {};\n" };
+    const files = { "docs/old.md": "new\n", "src/deep/new.txt": "new\n" };
     const body = scripted({ "deliver-writer": { files } });
     const t = await scriptedJob(body, dir);
     await write(t.job);
     assert.equal(await readFile(join(dir, "docs", "old.md"), "utf8"), "new\n");
-    const created = await readFile(join(dir, "src", "deep", "new.ts"), "utf8");
-    assert.equal(created, "export {};\n");
+    const created = await readFile(join(dir, "src", "deep", "new.txt"), "utf8");
+    assert.equal(created, "new\n");
     const changed = git(dir, "show", "--name-only", "--format=", "HEAD");
-    assert.equal(changed, "docs/old.md\nsrc/deep/new.ts\n");
+    assert.equal(changed, "docs/old.md\nsrc/deep/new.txt\n");
     // A redo writes the same content again and makes no second commit.
     await write(t.job);
     assert.equal(git(dir, "rev-list", "--count", "HEAD"), "3\n");
