@@ -434,31 +434,34 @@ export async function readRepairInput(
 }
 
 /**
- * A Job that failed before Core could report a cause (#776): the workflow's last step
- * writes it. Not temporary, so the repair stage hands it to the repair agent. With a
- * `conclusion`, the run ended without any report from Nibfin and the route's check of
- * an ended run writes it (#815).
+ * A Job that failed before Core could report a cause: the workflow's last step writes
+ * it (#776). Not temporary, so the repair stage hands it to the repair agent. With a
+ * `result` (`failure` or `cancelled`), the Job ended without any report from Nibfin
+ * and the final `ended` job of its run writes it (`checkEndedRun`, #815).
  */
 export class JobFailedError extends Error {
   readonly code = "JOB_FAILED";
   readonly stage: string;
   readonly amendment: boolean;
-  readonly conclusion: string | undefined;
+  readonly result: string | undefined;
 
-  /** With `amendment`, the message adds that the repair's amendment may be partial. */
-  constructor(stage: string, amendment = false, conclusion?: string) {
+  /**
+   * With `amendment`, the message adds that the repair's amendment may be partial;
+   * with `result`, it names how the Job ended.
+   */
+  constructor(stage: string, amendment = false, result?: string) {
     const note = amendment ? ` ${amendmentNote}` : "";
     const what =
-      conclusion === undefined
+      result === undefined
         ? `The \`${stage}\` Job failed before Nibfin could report a cause (checkout, ` +
           "image pull, container start or clean up)"
-        : `The \`${stage}\` run ended as \`${conclusion}\` without a report from ` +
+        : `The \`${stage}\` Job ended as \`${result}\` without a report from ` +
           "Nibfin (failed last step, cancelled, timed out or lost runner)";
     super(`${what}; see the run log.${note}`);
     this.name = "JobFailedError";
     this.stage = stage;
     this.amendment = amendment;
-    this.conclusion = conclusion;
+    this.result = result;
   }
 }
 
@@ -532,7 +535,7 @@ export async function askPersonOnce(
       return false;
     }
     if (record!.action === "amend" && error instanceof JobFailedError) {
-      failure = new JobFailedError(error.stage, true, error.conclusion);
+      failure = new JobFailedError(error.stage, true, error.result);
     }
   }
   const comment = input.pendingComment;

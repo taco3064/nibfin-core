@@ -3,12 +3,11 @@
 // route decides what runs (R4.35). The Action's `wake` command runs it (#776).
 import type { ActingClient } from "../github/client.ts";
 import { hasWritePermission } from "../github/pull-request.ts";
-import { parseStageRunTitle } from "../github/nibfin-workflows.ts";
-import { formatIssue, type IssueRef, type Repo } from "../github/repo.ts";
+import { formatIssue, type Repo } from "../github/repo.ts";
 import { readRepo } from "../stages/context.ts";
 import { StageError } from "../stages/errors.ts";
 import { askPersonOnce, describeFailure } from "../stages/pending.ts";
-import { dispatchRoute, sharedRunnerWorkflow } from "./dispatch.ts";
+import { dispatchRoute } from "./dispatch.ts";
 import { routeEvent, type RouteTarget } from "./event-issues.ts";
 
 interface Named {
@@ -28,10 +27,6 @@ export interface WakePayload {
   label?: Named;
   pull_request?: { head?: { ref?: string; repo?: FullName | null } };
   workflow_run?: {
-    id?: number;
-    path?: string;
-    display_title?: string;
-    conclusion?: string | null;
     event?: string;
     head_branch?: string | null;
     head_sha?: string;
@@ -45,17 +40,14 @@ export interface WakePayload {
 
 /**
  * What an event asks for: nothing (`skip`, with the log line saying why), or a route
- * run of `target` in `repo` dispatched to `executionRepo`, after `writer` (when set)
- * is found to have admin or write permission. `repo` is the event's repository,
- * except for an ended shared-runner run, whose Issue lies in the repository its title
- * names.
+ * run of `target` dispatched to `executionRepo`, after `writer` (when set) is found
+ * to have admin or write permission.
  */
 export type WakeDecision =
   | { kind: "skip"; reason: string }
   | {
       kind: "wake";
       executionRepo: Repo;
-      repo: Repo;
       target: RouteTarget;
       writer: string | undefined;
     };
@@ -101,7 +93,6 @@ function deliveredByHand(payload: WakePayload, label: string): boolean {
 
 function issuesWake(
   payload: WakePayload,
-  repo: Repo,
   name: string,
   executionRepo: Repo,
 ): WakeDecision {
@@ -128,12 +119,11 @@ function issuesWake(
     throw invalidEvent("issues", "sender");
   }
   const target = { issue: number };
-  return { kind: "wake", executionRepo, repo, target, writer };
+  return { kind: "wake", executionRepo, target, writer };
 }
 
 function reviewWake(
   payload: WakePayload,
-  repo: Repo,
   name: string,
   executionRepo: string | undefined,
 ): WakeDecision {
@@ -147,64 +137,12 @@ function reviewWake(
     const from = headRepo ?? "an unknown repository";
     return skip(`A review on a pull request from ${from}; not routed`);
   }
-  const execution = executionRepoOf(executionRepo);
+  const repo = executionRepoOf(executionRepo);
   const writer = payload.sender?.login;
   if (writer === undefined) {
     throw invalidEvent("pull_request_review", "sender");
   }
-  return { kind: "wake", executionRepo: execution, repo, target: { branch }, writer };
-}
-
-/** The workflow file of the shared runner, as a `workflow_run` payload names it. */
-const sharedRunnerPath = `.github/workflows/${sharedRunnerWorkflow}`;
-
-/** Conclusions of a run that ended well; their end wakes nothing. */
-const successConclusions: ReadonlySet<string> = new Set([
-  "success",
-  "neutral",
-  "skipped",
-]);
-
-const sameRepo = (a: Repo, b: Repo) =>
-  a.owner.toLowerCase() === b.owner.toLowerCase() &&
-  a.repo.toLowerCase() === b.repo.toLowerCase();
-
-/**
- * The second line of defense: an execution repository's shared-runner run of an
- * Issue that ended unsuccessfully wakes that Issue with the ended run's id, so its
- * route checks whether anything reported the run. `undefined` when the event is not
- * a run of this repository's shared runner. A successful run, a title
- * `parseStageRunTitle` does not accept (a run of a commit or branch, a
- * `· route after <id>` run, so a failing check never wakes another one) or a missing
- * field is skipped. No writer is checked: the run itself was dispatched by a writer.
- */
-function endedRunWake(
-  payload: WakePayload,
-  repo: Repo,
-  executionRepo: Repo,
-): WakeDecision | undefined {
-  const run = payload.workflow_run;
-  if (!sameRepo(repo, executionRepo) || run?.path !== sharedRunnerPath) {
-    return undefined;
-  }
-  const { id, conclusion } = run;
-  if (typeof conclusion !== "string" || typeof id !== "number") {
-    return skip("A shared-runner run without its id or conclusion; not routed");
-  }
-  if (successConclusions.has(conclusion)) {
-    return skip(`A shared-runner run ended as ${conclusion}; not routed`);
-  }
-  const parsed = parseStageRunTitle(run.display_title);
-  if (parsed === undefined) {
-    return skip("An ended shared-runner run of no Issue's stage; not routed");
-  }
-  return {
-    kind: "wake",
-    executionRepo,
-    repo: parsed.repo,
-    target: { issue: parsed.issue, endedRun: id },
-    writer: undefined,
-  };
+  return { kind: "wake", executionRepo: repo, target: { branch }, writer };
 }
 
 function workflowRunTarget(payload: WakePayload, name: string): RouteTarget | string {
@@ -281,11 +219,7 @@ function targetOf(
  *   `{ issue }`, if the sender writes;
  * - `pull_request_review`: a `nibfin/issue-*` head of the same repository, then the
  *   execution repository; `{ branch }`, if the sender writes;
- * - `workflow_run` of the execution repository's own `nibfin-shared-runner.yml`: an
- *   unsuccessful run of an Issue's stage or route wakes that Issue, in the repository
- *   its title names, with `{ issue, endedRun }` (`endedRunWake`); anything else of it
- *   is skipped;
- * - any other `workflow_run`: of a `pull_request`, a `nibfin/issue-*` head of the same
+ * - `workflow_run`: of a `pull_request`, a `nibfin/issue-*` head of the same
  *   repository, `{ branch }` (a failed check is never routed by commit); any other,
  *   `{ sha: head_sha }`;
  * - `check_suite`: not of the `github-actions` app and with a head branch,
@@ -304,22 +238,16 @@ export function wakeOf(
 ): WakeDecision {
   const name = `${repo.owner}/${repo.repo}`;
   if (eventName === "pull_request_review") {
-    return reviewWake(payload, repo, name, executionRepo);
+    return reviewWake(payload, name, executionRepo);
   }
   const execution = executionRepoOf(executionRepo);
   if (eventName === "issues") {
-    return issuesWake(payload, repo, name, execution);
-  }
-  if (eventName === "workflow_run") {
-    const ended = endedRunWake(payload, repo, execution);
-    if (ended !== undefined) {
-      return ended;
-    }
+    return issuesWake(payload, name, execution);
   }
   const target = targetOf(eventName, payload, name);
   return typeof target === "string"
     ? skip(target)
-    : { kind: "wake", executionRepo: execution, repo, target, writer: undefined };
+    : { kind: "wake", executionRepo: execution, target, writer: undefined };
 }
 
 /** What `runWake` reads: the event, its repository and this run's URL. */
@@ -373,31 +301,6 @@ async function askPeople(
 }
 
 /**
- * After a failed wake for an ended shared-runner run: asks a person once
- * (`askPersonOnce`) on the one Issue its title names, never on an Issue of the
- * execution repository itself.
- */
-async function askEndedRunIssue(
-  client: ActingClient,
-  issue: IssueRef,
-  input: WakeInput,
-  error: unknown,
-  log: (line: string) => void,
-): Promise<void> {
-  const name = formatIssue(issue);
-  try {
-    const wrote = await askPersonOnce(client, issue, error, input.url);
-    log(
-      wrote
-        ? `Added pending to ${name}`
-        : `${name}: Nibfin's stop stands; left as it is`,
-    );
-  } catch (writeError) {
-    log(`Could not add pending to ${name}: ${describeFailure(writeError)}`);
-  }
-}
-
-/**
  * Wakes the event's Issue (`wakeOf`): a skipped event logs why and never connects.
  * Otherwise it connects, checks the writer's permission (`hasWritePermission`; without
  * it nothing is routed) and dispatches the route run (`dispatchRoute`). When that
@@ -427,14 +330,9 @@ export async function runWake(
       return;
     }
     const scope = { client, runRepo: decision.executionRepo, runId: undefined, log };
-    await dispatchRoute(scope, decision.repo, target);
+    await dispatchRoute(scope, input.repo, target);
   } catch (error) {
-    if ("endedRun" in target) {
-      const issue = { ...decision.repo, number: target.issue };
-      await askEndedRunIssue(client, issue, input, error, log);
-    } else {
-      await askPeople(client, input, target, error, log);
-    }
+    await askPeople(client, input, target, error, log);
     throw error;
   }
 }

@@ -88,28 +88,13 @@ alone, before any token is used, in this order:
    `NIBFIN_EXECUTION_REPO`; target `{ branch }`, if the reviewer has admin or write
    permission. A review on a fork pull request is skipped before the (then empty)
    token is read;
-4. `workflow_run` of the execution repository itself (compared without case) whose
-   `workflow_run.path` is `.github/workflows/nibfin-shared-runner.yml`: the second
-   line of defense for an Issue whose stage run ended without moving on (#815).
-   Conclusion `success`, `neutral` or `skipped` is skipped; so is a missing `id` or
-   `conclusion`, and a `display_title` that `parseStageRunTitle` does not accept
-   (strictly `Nibfin · <owner>/<repo>#<n> · <stage>` with stage `route`, `scope`,
-   `shape`, `deliver`, `review`, `finish` or `repair`): a run of a commit or branch
-   (`@<ref>`), a check run (`· route after <id>`, so a failing check never wakes
-   another one) and anything malformed. Otherwise target `{ issue, endedRun: id }` in
-   the repository the title names, without a writer check (only writers can
-   dispatch the shared runner, R1.5);
-5. any other `workflow_run`: from `pull_request`, a `nibfin/issue-*` head branch of
-   the same repository, target `{ branch }`; a run that fails that check is not
-   routed (never by its commit); from anything else, `{ sha: head_sha }`;
-6. `check_suite`: not of the `github-actions` app and with a head branch,
+4. `workflow_run`: from `pull_request`, a `nibfin/issue-*` head branch of the same
+   repository, target `{ branch }`; a run that fails that check is not routed (never
+   by its commit); from anything else, `{ sha: head_sha }`;
+5. `check_suite`: not of the `github-actions` app and with a head branch,
    `{ branch }`;
-7. `status`: `{ sha }`; `push`: only to the default branch, `{ sha: after }`;
-8. any other event is not routed.
-
-A `wake` decision carries `repo`, the repository of its target: the event's own
-repository, except for rule 4, whose Issue lies in the repository the run's title
-names.
+6. `status`: `{ sha }`; `push`: only to the default branch, `{ sha: after }`;
+7. any other event is not routed.
 
 A missing or invalid `NIBFIN_EXECUTION_REPO`, or a payload without a field its event
 always has, is `STAGE_INPUT_INVALID`: the run fails with that line and no Issue gets
@@ -117,15 +102,12 @@ always has, is `STAGE_INPUT_INVALID`: the run fails with that line and no Issue 
 
 `runWake` logs a skipped event and returns without connecting. Otherwise it connects,
 checks the writer (`hasWritePermission`; without write access the event is not
-routed) and dispatches with `dispatchRoute(scope, decision.repo, target)` to the
-execution repository. When the permission read or the dispatch fails, the Issues of
-the target (`routeEvent` in the event's repository) each go through `askPersonOnce`
-with the failure itself: its own code, and the temporary note exactly when
-`pendingBody` gives it. For rule 4 only the one Issue its title names is asked. An
-Issue whose `pending` stands is left as it is. Then the failure is thrown on and the
-run fails. A target of no Issue, or one whose Issues cannot be read, gets no
-`pending`; the failed run is the record. The wake never writes anything else, also
-for rule 4: the check route decides (see "Ended runs" below).
+routed) and dispatches with `dispatchRoute` to the execution repository. When the
+permission read or the dispatch fails, the Issues of the target (`routeEvent`) each
+go through `askPersonOnce` with the failure itself: its own code, and the temporary
+note exactly when `pendingBody` gives it. An Issue whose `pending` stands is left as
+it is. Then the failure is thrown on and the run fails. A target of no Issue, or one
+whose Issues cannot be read, gets no `pending`; the failed run is the record.
 
 ## Dispatch
 
@@ -137,12 +119,9 @@ URL. A dispatch cannot be confirmed by a re-read: no response or a 5xx is
 - `dispatchRoute(scope, repo, target)`: inputs `stage: route`, `repo` and the target:
   `issue` for `{ issue }`; `sha` or `branch` for `{ sha }` or `{ branch }`, each also
   as `ref`, logged as the run the shared runner names
-  `Nibfin · <owner>/<repo>@<ref> · route`. `{ issue, endedRun }` (only the wake's
-  rule 4) also sends `ended_run` and is logged as
-  `Nibfin · <owner>/<repo>#<n> · route after <id>` (`endedRunRouteTitle`), a title no
-  stage dispatch or waiting-run check uses. Never deduplicated, so no wake is lost.
+  `Nibfin · <owner>/<repo>@<ref> · route`. Never deduplicated, so no wake is lost.
   Core's own callers (`continueAfterStage`, `cdWaiters`, `nibfin route --sha` and
-  `--branch`) pass `{ issue }` without `endedRun`.
+  `--branch`) pass `{ issue }`.
 - `dispatchStage`: inputs `stage`, `repo`, `issue`, `reason` (empty for none) and
   `assignee`, the chosen Assignee's user id. It is `planDispatch` followed by
   `dispatchPlanned` when the plan is `ready`, and returns whether it dispatched; its
@@ -188,9 +167,9 @@ URL. A dispatch cannot be confirmed by a re-read: no response or a 5xx is
 
 ## Commands
 
-`nibfin route --repo <owner>/<repo> (--issue <n> [--ended-run <id>] | --sha <sha> |
---branch <b>)` reads `NIBFIN_GITHUB_TOKEN`, `NIBFIN_RUN_REPO` and optionally
-`NIBFIN_RUN_ID` from the environment.
+`nibfin route --repo <owner>/<repo> (--issue <n> | --sha <sha> | --branch <b>)`
+reads `NIBFIN_GITHUB_TOKEN`, `NIBFIN_RUN_REPO` and optionally `NIBFIN_RUN_ID` from
+the environment.
 
 - `--issue`: dispatches the Issue's route result (deduplicated), or logs why nothing
   runs. When the Issue is closed (any reason or label, since a closed Issue derives
@@ -198,8 +177,7 @@ URL. A dispatch cannot be confirmed by a re-read: no response or a 5xx is
   (`deleteIssueBranches`: `nibfin/issue-<n>` and every probed
   `nibfin/issue-<n>-cd-<k>`, #700). A close wakes the route through the `closed`
   Issue event; a delete failure sets `pending` and nothing is dispatched in that run.
-  A merged pull request keeps its branch while the Issue is open. This per-Issue body
-  (with `stopUndelivered` and `wakeBlocked` below) is `routeOneIssue`.
+  A merged pull request keeps its branch while the Issue is open.
 - A blocker that can never clear (`undelivered.ts`, Proposal R4.6, R3.32): only
   Closed + `delivered` clears a blocker (R4.11), so when an open Issue's route is
   `null` with `ineligible (blocked)` and at least one blocker is closed without
@@ -221,9 +199,6 @@ URL. A dispatch cannot be confirmed by a re-read: no response or a 5xx is
   of their blockers is delivered (the stages' `wakeDownstream` also wakes an Issue
   whose remaining blockers include one closed without `delivered`). A failed read sets
   `pending` on the closed Issue.
-- `--issue <n> --ended-run <id>` (`--ended-run` needs `--issue`): checks the ended
-  run first (see "Ended runs"); only when the check returns `route` does the Issue's
-  route (`routeOneIssue`) run. A failure of the check sets `pending` on the Issue.
 - `--sha` / `--branch`: dispatches one route run for each mapped Issue in turn, so
   every stage decision for an Issue happens inside that Issue's concurrency group. A
   failed dispatch sets `pending` on that Issue only; the other Issues are still
@@ -257,83 +232,13 @@ adding `pending` (Proposal R3.6, R3.8, R3.9), and the Issues it publishes contin
 through `wake` (#734). Without `NIBFIN_NEXT_FILE` nothing is
 dispatched.
 
-## Ended runs
-
-The second line of defense (#815): a stage Job that fails, is cancelled or times out
-must not leave its Issue silent, even when its `job-failed` step never ran or failed.
-The wake (rule 4) turns the end of an unsuccessful shared-runner run of an Issue into
-one route run `… · route after <id>` in that Issue's concurrency group, so no other
-run of the Issue is in progress while it reads. `checkEndedRun(client, issue,
-runRepo, id, ownRunId, log)` (`ended-run.ts`) re-reads the run
-(`GET …/actions/runs/{id}`) and decides, in order:
-
-0. the run's `path` is not the shared runner or its title does not name this Issue:
-   nothing (a wrong id writes nothing);
-1. the Issue is closed or has neither `scope` nor `request`: nothing;
-2. the run has not completed, or its conclusion counts as success (`runState`):
-   nothing;
-3. a newer run of the Issue supersedes it: nothing. `readRunsSince(created_at)` lists
-   the execution repository's runs; only shared-runner runs whose title names the
-   Issue count, never this route run (`NIBFIN_RUN_ID`). A later attempt of the same
-   run supersedes it, and so does a run with a larger id whose stage is not `route`
-   (for an ended `route` run, any stage). The newer run reads GitHub itself;
-4. the ended run is a `route` run, `pending` stands and `readRepairNeed` is not
-   `null`: `route`. The route run that held the Issue's repair was killed, so the
-   Issue's normal route continues it (`resume` of the `repairing` record, or `new`
-   for an undecided stop) with the repair stage's own writes and redo rules. The
-   check writes nothing, so the cause comment and the record that covers it stay
-   valid;
-5. the cause comment names the run but `pending` was removed after it: nothing, a
-   person already acted;
-6. otherwise `askPersonOnce` with the run's cause and its URL. For `failure` and
-   `timed_out` the failed jobs' logs (`readRunJobs`, `readJobLog`) are matched
-   against `rateLimitedInLog` (fixed strings; a log is never copied anywhere): a match
-   is `GITHUB_RATE_LIMITED`, with the limit while `readExhaustedLimit` still reports it
-   exhausted and without it otherwise. `startup_failure` has no jobs, so it is
-   `GITHUB_RATE_LIMITED` only while the limit is exhausted. Anything else, including
-   `cancelled` and `stale`, is `JOB_FAILED` with the conclusion. `askPersonOnce`'s
-   rules then apply: with `pending` standing nothing is written (except for an ended
-   `repair` run under a `repairing` `agent` or `amend` record, R4.50), and when the
-   current cause comment already names the run only the label is added.
-
-`GITHUB_RATE_LIMITED` is temporary, so the repair stage removes `pending` and runs the
-stage again (R4.42), also when the limit has reset since. The check dispatches
-nothing itself; the `labeled` event of a new `pending` wakes the Issue as usual.
-
-Cases that can still end silently, or that still need a person:
-
-1. the wake run for the event fails (Action download, the limit still exhausted after
-   its retries, a GitHub outage) and its report on the Issue fails too; its own end is
-   not listened to, which would loop;
-2. GitHub does not deliver the `workflow_run` or `labeled` event, or does not start
-   the wake run;
-3. the `· route after <id>` run fails before Core can report (image pull, container
-   start, a lost runner) or is killed while it continues a repair: its `job-failed`
-   step reports `JOB_FAILED` for `route` when it runs and no `pending` stands;
-   otherwise nothing is written, and a resumable repair stays resumable until the
-   Issue's next event. Its end wakes nothing, by design;
-4. the check writes the comment and dies before the label: the comment stays without
-   `pending` until the Issue's next event;
-5. a shared-runner `@<ref>` route run that fails before it maps an Issue: no Issue is
-   known;
-6. until the workflows carry the `ended_run` input and the listener (installed by
-   hand in Nibfin's own repositories, and by `gh nibfin upgrade` of the execution
-   repository for users), the second line is not installed;
-7. not silent, but needing the repair agent or a person: `job-failed` reported
-   `JOB_FAILED` after the limit had already reset (a reported cause is never
-   reclassified, since R4.47 counts its code); registry throttling of the image pull
-   and secondary rate limits (`/rate_limit` does not show them); a run a person
-   cancelled; a second rate-limit stop on the same Issue (R4.47); a repair agent Job
-   that ended without a result (R4.50).
-
 ## Failures
 
 Any failure of `nibfin run` or `nibfin route` once the Issue is known goes through
 `requestPerson` (`src/stages/pending.ts`): the marked `pending` comment (the code and
 message, the run URL from `NIBFIN_RUN_REPO`/`NIBFIN_RUN_ID`, the temporary note for
 `GITHUB_READ_FAILED`, `GITHUB_WRITE_UNCONFIRMED`, `STAGE_GIT_FAILED`,
-`TOOL_INSTALL_FAILED`, `AGENT_RUN_FAILED`, `STAGE_RESULT_INVALID` and
-`GITHUB_RATE_LIMITED`, the usage-limit
+`TOOL_INSTALL_FAILED`, `AGENT_RUN_FAILED` and `STAGE_RESULT_INVALID`, the usage-limit
 note with the reset time for `AGENT_USAGE_LIMIT`, and "remove the `pending` label to
 continue") and the `pending` label, confirmed by the read-back
 labels. `STAGE_WRITER_ACTIVE` is a wait, not a failure: another Writer runs and its

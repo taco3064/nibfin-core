@@ -101,16 +101,16 @@ describe("JobFailedError", () => {
     assert.ok(error.message.endsWith(`see the run log. ${amendmentNote}`));
   });
 
-  it("names the conclusion of a run that ended without a report", () => {
+  it("names the result of a Job that ended without a report", () => {
     const error = new JobFailedError("review", false, "cancelled");
     assert.equal(error.code, "JOB_FAILED");
-    assert.equal(error.conclusion, "cancelled");
+    assert.equal(error.result, "cancelled");
     assert.equal(
       error.message,
-      "The `review` run ended as `cancelled` without a report from Nibfin (failed " +
+      "The `review` Job ended as `cancelled` without a report from Nibfin (failed " +
         "last step, cancelled, timed out or lost runner); see the run log.",
     );
-    assert.equal(new JobFailedError("deliver").conclusion, undefined);
+    assert.equal(new JobFailedError("deliver").result, undefined);
     assert.equal(pendingCauseOf(error, url).temporary, false);
   });
 });
@@ -310,13 +310,13 @@ describe("askPersonOnce for a repair Job", () => {
     assert.equal(readPendingCause(body).fromRepair, true);
   });
 
-  it("keeps the conclusion of an ended run under an amend record", async () => {
+  it("keeps the result of an ended Job under an amend record", async () => {
     const issues = await stopped();
     await recordRepair(issues, "amend");
-    const ended = new JobFailedError("repair", false, "timed_out");
+    const ended = new JobFailedError("repair", false, "failure");
     assert.equal(await once(issues, ended, other, "repair"), true);
     const { body } = pendingComment(issues);
-    assert.ok(body.includes("ended as `timed_out` without a report"));
+    assert.ok(body.includes("ended as `failure` without a report"));
     assert.ok(body.includes(amendmentNote));
   });
 

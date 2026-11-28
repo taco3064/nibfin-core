@@ -30,7 +30,6 @@ function wakes(name: string, payload: WakePayload, target: unknown, writer?: str
   assert.deepEqual(decide(name, payload), {
     kind: "wake",
     executionRepo: runRepo,
-    repo,
     target,
     writer,
   });
@@ -219,121 +218,6 @@ describe("wakeOf workflow_run", () => {
     const message = "The workflow_run event has no head_sha";
     rejects(() => decide("workflow_run", { workflow_run: { event: "push" } }), message);
     rejects(() => decide("workflow_run", {}), message);
-  });
-});
-
-const sharedRunner = ".github/workflows/nibfin-shared-runner.yml";
-/** A completed run of the execution repository's shared runner. */
-const endedRun = (
-  conclusion: string | null | undefined,
-  title: string | undefined = "Nibfin · acme/app#1 · deliver",
-  overrides: Record<string, unknown> = {},
-): WakePayload => ({
-  workflow_run: {
-    id: 46035624174,
-    path: sharedRunner,
-    display_title: title,
-    conclusion,
-    event: "workflow_dispatch",
-    head_branch: "main",
-    head_sha: sha,
-    ...overrides,
-  },
-});
-const ofRunner = (payload: WakePayload) =>
-  wakeOf("workflow_run", payload, runRepo, runner);
-
-describe("wakeOf an ended shared-runner run", () => {
-  it("wakes the Issue its title names, in that repository, with the run id", () => {
-    for (const conclusion of [
-      "failure",
-      "cancelled",
-      "timed_out",
-      "startup_failure",
-      "stale",
-      "action_required",
-    ]) {
-      assert.deepEqual(ofRunner(endedRun(conclusion)), {
-        kind: "wake",
-        executionRepo: runRepo,
-        repo,
-        target: { issue: 1, endedRun: 46035624174 },
-        writer: undefined,
-      });
-    }
-    for (const stage of ["route", "scope", "shape", "review", "finish", "repair"]) {
-      const decision = ofRunner(endedRun("failure", `Nibfin · other/lib#12 · ${stage}`));
-      assert.equal(decision.kind, "wake");
-      assert.deepEqual(decision.kind === "wake" && decision.repo, {
-        owner: "other",
-        repo: "lib",
-      });
-      assert.deepEqual(decision.kind === "wake" && decision.target, {
-        issue: 12,
-        endedRun: 46035624174,
-      });
-    }
-  });
-
-  it("skips a run that ended well", () => {
-    for (const conclusion of ["success", "neutral", "skipped"]) {
-      assert.deepEqual(ofRunner(endedRun(conclusion)), {
-        kind: "skip",
-        reason: `A shared-runner run ended as ${conclusion}; not routed`,
-      });
-    }
-  });
-
-  it("skips runs of no Issue's stage, so a failed check wakes nothing", () => {
-    const reason = "An ended shared-runner run of no Issue's stage; not routed";
-    for (const title of [
-      "Nibfin · acme/app@main · route",
-      "Nibfin · acme/app@abc1234 · route",
-      "Nibfin · acme/app#1 · route after 46035624174",
-      "Nibfin · acme/app#1 · wake",
-      "Nibfin · acme/app#1 · e2e notify",
-      "Nibfin · acme/app · runner request",
-      "Nibfin · acme/app#0 · deliver",
-      "Nibfin · acme/app#1 · deliver ",
-      "Nibfin · acme/app#1 · deploy",
-      "acme/app#1 · deliver",
-    ]) {
-      assert.deepEqual(ofRunner(endedRun("failure", title)), { kind: "skip", reason });
-    }
-    const untitled = endedRun("failure", undefined, { display_title: undefined });
-    assert.deepEqual(ofRunner(untitled), { kind: "skip", reason });
-  });
-
-  it("skips a run without its id or conclusion", () => {
-    const reason = "A shared-runner run without its id or conclusion; not routed";
-    assert.deepEqual(ofRunner(endedRun(null)), { kind: "skip", reason });
-    assert.deepEqual(ofRunner(endedRun(undefined)), { kind: "skip", reason });
-    assert.deepEqual(ofRunner(endedRun("failure", undefined, { id: undefined })), {
-      kind: "skip",
-      reason,
-    });
-  });
-
-  it("treats a run of another repository or workflow as before", () => {
-    // The same payload from a user repository is an ordinary run of its commit.
-    assert.deepEqual(decide("workflow_run", endedRun("failure")), {
-      kind: "wake",
-      executionRepo: runRepo,
-      repo,
-      target: { sha },
-      writer: undefined,
-    });
-    const other = endedRun("failure", undefined, { path: ".github/workflows/ci.yml" });
-    assert.deepEqual(ofRunner(other), {
-      kind: "wake",
-      executionRepo: runRepo,
-      repo: runRepo,
-      target: { sha },
-      writer: undefined,
-    });
-    // The execution repository is compared without case.
-    const upper = wakeOf("workflow_run", endedRun("failure"), runRepo, "Acme/Runner");
-    assert.equal(upper.kind === "wake" && "endedRun" in upper.target, true);
   });
 });
 
@@ -560,64 +444,6 @@ describe("runWake", () => {
     assert.ok(line.startsWith("The wake failed and its Issues could not be read ("));
     assert.ok(line.includes("(GITHUB_READ_FAILED: "));
     assert.ok(line.endsWith("); no pending added"));
-  });
-
-  /** Wakes for an ended shared-runner run, as the execution repository's event. */
-  const wakeEnded = (world: ReturnType<typeof wakeWorld>, payload: WakePayload) => {
-    const input: WakeInput = {
-      eventName: "workflow_run",
-      payload,
-      repo: runRepo,
-      executionRepo: runner,
-      url,
-    };
-    return runWake(input, () => Promise.resolve(world.github.client), (line) =>
-      world.logs.push(line),
-    );
-  };
-
-  it("dispatches the check route of an ended run to the Issue's repository", async () => {
-    const world = wakeWorld([], "read");
-    await wakeEnded(world, endedRun("cancelled"));
-    assert.deepEqual(world.run.dispatched, [
-      { stage: "route", repo: "acme/app", issue: "1", ended_run: "46035624174" },
-    ]);
-    assert.match(
-      world.logs.at(-1)!,
-      /^Dispatched Nibfin · acme\/app#1 · route after 46035624174: https:/,
-    );
-    const permission = world.github.calls.filter((call) =>
-      call.path.includes("/collaborators/"),
-    );
-    assert.deepEqual(permission, []);
-  });
-
-  it("asks a person only on the ended run's Issue when its dispatch fails", async () => {
-    const world = wakeWorld();
-    world.github.routes.set(`POST ${dispatchPath}`, failure(422));
-    await assert.rejects(wakeEnded(world, endedRun("failure")), {
-      code: "GITHUB_WRITE_REJECTED",
-    });
-    const [comment] = world.issues.marked("pending");
-    assert.equal(readPendingCause(comment.body).code, "GITHUB_WRITE_REJECTED");
-    assert.ok(world.issues.main.labels.includes("pending"));
-    assert.equal(world.logs.at(-1), "Added pending to acme/app#1");
-    // Nothing is read for an Issue of the execution repository itself.
-    const runnerIssues = world.github.calls.filter((call) =>
-      call.path.startsWith("/repos/acme/runner/issues"),
-    );
-    assert.deepEqual(runnerIssues, []);
-  });
-
-  it("leaves a standing stop on the ended run's Issue, logs a failed ask", async () => {
-    const world = wakeWorld();
-    world.github.routes.set(`POST ${dispatchPath}`, failure(422));
-    const second = endedRun("failure", "Nibfin · acme/app#2 · shape");
-    await assert.rejects(wakeEnded(world, second));
-    assert.equal(world.logs.at(-1), "acme/app#2: Nibfin's stop stands; left as it is");
-    world.github.routes.set("POST /repos/acme/app/issues/1/comments", failure(422));
-    await assert.rejects(wakeEnded(world, endedRun("failure")));
-    assert.match(world.logs.at(-1)!, /^Could not add pending to acme\/app#1: GITHUB_/);
   });
 
   it("goes on to the next Issue when one cannot be asked", async () => {
