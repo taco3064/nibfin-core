@@ -28,6 +28,8 @@ describe("run", () => {
 
   it("prints usage to stdout for --help", async () => {
     assert.deepEqual(await capture(["--help"]), { code: 0, stdout: usage, stderr: "" });
+    // The test provider is not offered to users.
+    assert.doesNotMatch(usage, /scripted/i);
   });
 
   for (const args of [[], ["--unknown"], ["run"], ["--version", "--help"]]) {

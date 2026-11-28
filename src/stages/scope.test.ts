@@ -852,3 +852,70 @@ describe("runScopeStage failed runs the request names", () => {
     });
   }
 });
+
+describe("runScopeStage with the scripted provider", () => {
+  const scripted = (t: ReturnType<typeof setup>) =>
+    runScopeStage(
+      {
+        ...jobContext(workspace, undefined, "scripted"),
+        runRepo: { owner: "acme", repo: "runner" },
+        runId: 900,
+      },
+      t.issues.github.client,
+      t.deps,
+    );
+
+  it("plans one new Issue in the request repository without a script", async () => {
+    const block = '```nibfin-script\n{"shape-author": {}}\n```';
+    const t = setup([], { body: `Make X.\n\n${block}` });
+    assert.equal(await scripted(t), 0);
+    assert.deepEqual(t.fake.runs, []);
+    assert.equal(t.published.length, 1);
+    assert.deepEqual(t.published[0].plan, {
+      request: requestUrl,
+      investigation: "The scripted run treats the request as feasible.",
+      report: "The scripted run planned the Issues below.",
+      issues: [
+        {
+          key: "issue-1",
+          repository: "acme/app",
+          title: "Please add X",
+          // The script block goes along, so it can drive the new Issue too.
+          body: `Make X.\n\n${block}\n\nOrigin: ${requestUrl}`,
+          blockedBy: [],
+        },
+      ],
+    });
+  });
+
+  it("keeps an Origin line the request body already has", async () => {
+    const t = setup([], { body: `Origin: ${requestUrl}\n` });
+    assert.equal(await scripted(t), 0);
+    const [issue] = t.published[0].plan.issues;
+    assert.ok("body" in issue);
+    assert.equal(issue.body, `Origin: ${requestUrl}`);
+    const u = setup([], { body: null });
+    assert.equal(await scripted(u), 0);
+    const [empty] = u.published[0].plan.issues;
+    assert.ok("body" in empty);
+    assert.equal(empty.body, `Origin: ${requestUrl}`);
+  });
+
+  it("reuses the request's own Issues", async () => {
+    const t = setup([], { body: "" }, { origin: "open" });
+    assert.equal(await scripted(t), 0);
+    assert.deepEqual(t.published[0].plan.issues, [
+      { key: "issue-1", reuse: ownUrl, blockedBy: [] },
+    ]);
+  });
+
+  it("follows a scripted Investigation result", async () => {
+    const result = { outcome: "needs-person", reason: "Decide the X format." };
+    const block = JSON.stringify({ "scope-investigation": { result } });
+    const t = setup([], { body: `\`\`\`nibfin-script\n${block}\n\`\`\`` });
+    assert.equal(await scripted(t), 0);
+    assert.deepEqual(t.published, []);
+    assert.ok(t.issues.main.labels.includes("pending"));
+    assert.match(t.issues.marked("scope-request")[0].body, /Decide the X format\./);
+  });
+});

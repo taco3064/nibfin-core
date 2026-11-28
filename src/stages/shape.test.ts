@@ -420,3 +420,53 @@ describe("runShapeStage sources and read-back", () => {
     assert.equal(error.operation, "add shaped");
   });
 });
+
+describe("runShapeStage with the scripted provider", () => {
+  function scriptedSetup(body: string | null) {
+    const t = setup([], fakeIssue({ body }));
+    const run = () =>
+      runShapeStage(
+        jobContext(workspace, undefined, "scripted"),
+        t.issues.github.client,
+        t.fake.deps,
+      );
+    return { ...t, run };
+  }
+  const script = (value: unknown) =>
+    `The widget must exist.\n\n\`\`\`nibfin-script\n${JSON.stringify(value)}\n\`\`\``;
+
+  it("publishes the fixed Shape without a script and adds shaped", async () => {
+    const t = scriptedSetup(null);
+    assert.equal(await t.run(), 0);
+    assert.deepEqual(t.fake.runs, []);
+    const [published] = t.issues.marked("shape");
+    assert.ok(published.body.startsWith(`${shapeMarker}\n## Goal\n\n`));
+    assert.match(published.body, /`scripted\/issue-1\.md`/);
+    assert.match(published.body, /\nProposal rules: none\n/);
+    assert.ok(t.issues.main.labels.includes("shaped"));
+    assert.deepEqual(t.fake.logs.slice(0, 4), [
+      "Round 1: Shape Author",
+      "Scripted agent: Shape Author (default)",
+      "Round 1: Shape Validator",
+      "Scripted agent: Shape Validator (default)",
+    ]);
+  });
+
+  it("publishes the scripted Shape text", async () => {
+    const shape = "## Plan\nWrite docs/x.md.";
+    const result = { outcome: "ready", shape };
+    const t = scriptedSetup(script({ "shape-author": { result } }));
+    assert.equal(await t.run(), 0);
+    assert.equal(t.issues.marked("shape")[0].body, `${shapeMarker}\n${shape}`);
+  });
+
+  it("reports a scripted blocked Validator on the Issue", async () => {
+    const result = { outcome: "blocked", reason: "The widget has no owner." };
+    const t = scriptedSetup(script({ "shape-validator": { result } }));
+    const error = await rejection(t.run());
+    assert.ok(error instanceof StageError);
+    assert.equal(error.code, "STAGE_BLOCKED");
+    assert.match(t.issues.marked("shape-blocked")[0].body, /The widget has no owner\./);
+    assert.deepEqual(t.issues.marked("shape"), []);
+  });
+});

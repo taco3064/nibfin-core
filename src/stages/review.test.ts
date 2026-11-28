@@ -385,3 +385,38 @@ describe("runFinishStage", () => {
     );
   });
 });
+
+describe("runReviewStage with the scripted provider", () => {
+  async function scriptedWorld(body?: string) {
+    const w = await reviewWorld();
+    w.context = { ...w.context, provider: "scripted" };
+    if (body !== undefined) {
+      w.issues.main.body = body;
+    }
+    return w;
+  }
+
+  it("reviews clean at the pinned head and merges", async () => {
+    const w = await scriptedWorld();
+    assert.equal(await w.review(), 0);
+    assert.deepEqual(w.agent.runs, []);
+    assert.deepEqual(
+      w.mergeRequests.map((request) => request.body),
+      [{ sha: w.head, merge_method: "rebase" }],
+    );
+    assert.ok(w.agent.logs.includes("Scripted agent: PR review (default)"));
+    assertNoTokenLeak(w);
+  });
+
+  it("sends scripted problems back on the pinned head", async () => {
+    const result = { outcome: "problems", problems: ["Name the widget."] };
+    const w = await scriptedWorld(
+      `\`\`\`nibfin-script\n${JSON.stringify({ "pr-review": { result } })}\n\`\`\``,
+    );
+    assert.equal(await w.review(), 0);
+    assert.deepEqual(w.next(), { stage: "deliver", reason: "review", progressed: true });
+    assert.match(prCommentBodies(w)[0], new RegExp(`Reviewed head: ${w.head}\n`));
+    assert.match(prCommentBodies(w)[0], /- Name the widget\.$/);
+    assert.deepEqual(w.mergeRequests, []);
+  });
+});
