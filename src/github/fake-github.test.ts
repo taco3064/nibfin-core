@@ -87,10 +87,14 @@ function listedPull(
  * `fake-issue-record.test.ts`) unless a route `"GRAPHQL <operation>"` answers them
  * (a handler may return `undefined` to leave a request to the REST routes). An
  * unrouted `GET …/pulls/{n}` answers with that pull request as a list answered it,
- * mergeable unless the list item says otherwise.
+ * mergeable unless the list item says otherwise. `GET /rate_limit` answers with no limit
+ * exhausted unless a route replaces it.
  */
 export function fakeGitHub(routes: Record<string, Route> = {}): FakeGitHub {
-  const table = new Map(Object.entries(routes));
+  const table = new Map<string, Route>([
+    [rateLimitRoute, rateLimitAnswer()],
+    ...Object.entries(routes),
+  ]);
   const calls: FakeRequest[] = [];
   const listed = new Map<string, unknown>();
   const answer = async (request: FakeRequest): Promise<FakeResponse> => {
@@ -170,6 +174,33 @@ export function fakeGitHub(routes: Record<string, Route> = {}): FakeGitHub {
     writes: () =>
       calls.filter((call) => call.method !== "GET" && call.path !== "/graphql"),
     routes: table,
+  };
+}
+
+/** The route key of `GET /rate_limit`. */
+export const rateLimitRoute = "GET /rate_limit";
+
+/**
+ * A `GET /rate_limit` answer: the REST (`core`) and GraphQL limits with the
+ * `remaining` given (5000 by default), both resetting at `reset` (epoch seconds).
+ */
+export function rateLimitAnswer(
+  remaining: { core?: number; graphql?: number } = {},
+  reset = 1795874400,
+): FakeResponse {
+  const resource = (left: number) => ({
+    limit: 5000,
+    remaining: left,
+    reset,
+    used: 5000 - left,
+  });
+  return {
+    data: {
+      resources: {
+        core: resource(remaining.core ?? 5000),
+        graphql: resource(remaining.graphql ?? 5000),
+      },
+    },
   };
 }
 

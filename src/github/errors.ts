@@ -61,8 +61,16 @@ function describeCause(cause: unknown): string {
   const status = statusOf(cause);
   const limit = rateLimitOf(cause);
   const answer = status === undefined ? "GraphQL" : `HTTP ${status}`;
-  return limit === undefined ? answer : `${answer}, rate limited (${limit})`;
+  return limit === undefined ? answer : `${answer}, ${rateLimitedText(limit)}`;
 }
+
+/** How a failure's message names the rate limit GitHub answered with. */
+function rateLimitedText(limit: RateLimit): string {
+  return `rate limited (${limit})`;
+}
+
+/** The text a failure's message carries when GitHub's primary rate limit refused it. */
+export const primaryLimitText = rateLimitedText("primary");
 
 export type RateLimit = "primary" | "secondary";
 

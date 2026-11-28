@@ -88,7 +88,15 @@ export {
   isNibfinWorkflow,
   nibfinRunTitle,
   nibfinWorkflowPrefix,
+  parseStageRunTitle,
+  type StageRunStage,
+  type StageRunTitle,
 } from "./nibfin-workflows.ts";
+export {
+  type ExhaustedLimit,
+  rateLimitedInLog,
+  readExhaustedLimit,
+} from "./rate-limit.ts";
 export {
   allowedMergeMethods,
   type MergeMethod,
@@ -166,11 +174,15 @@ export {
 } from "./writes.ts";
 export {
   dispatchWorkflow,
+  type ListedRun,
   notStartedStatuses,
   type QueuedRun,
   readDefaultBranch,
   readNotStartedRuns,
   readRepoOwnerId,
+  readRun,
+  readRunsSince,
+  type WorkflowRunDetail,
 } from "./workflow-dispatch.ts";
 export { readRunners, type RunnerLabels, runnerLabel } from "./runners.ts";
 export {
