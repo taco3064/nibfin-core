@@ -497,6 +497,20 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
       outside the repositories of the request, the new and the reused Issues (the
       Plan saw only those). Read failures here are thrown (generic `pending`, nothing
       written).
+      The request's own blocking edges move at publication: the moved Issues are the
+      open Issues the request blocks (`readBlocking`), except the plan's own Issues,
+      and their targets are the open slots (new Issues and open reused or adopted
+      ones; a closed reused Issue is never a target). With moved Issues but no target,
+      or when a moved Issue is already upstream of a target, the verdict is
+      `PUBLICATION_BLOCKED` and the request keeps its edges. The cycle walk is
+      read-only: it goes upstream from all targets at once along open Blocked by
+      edges, a slot's plan edges (keys and URL blockers) plus, for an Issue that
+      exists, its Blocked by on GitHub (the reused and adopted Issues' known edges,
+      `readIssueRecord` for any other Issue it reaches, URL blockers' chains
+      included). It reads each Issue at most once and follows no closed Issue: a closed
+      blocker either clears (`delivered`) or stops what it blocks with `pending`
+      (see `src/route`). The reason names the moved Issue and the target it is
+      upstream of.
    2. Creates each remaining new Issue in plan order with title and body only (no
       labels or Assignees, so it is not eligible for Shape) and reads back its title,
       exact body and open state (`createIssue`, `src/github` "Writes").
@@ -507,8 +521,18 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
       (`addAssignees`, read back), then `scope` (read back). Adding `scope` fires
       that Issue's own `labeled` route for Shape. Closed reused Issues are listed but
       never written; reused bodies are never changed.
-   6. `recheck` again, then the `scope-request` comment lists every created, reused
-      or adopted Issue by key and URL, and `closeIssueAs(..., "completed")`. Exit 0.
+   6. `recheck` again. Then each moved Issue is made Blocked by every target
+      (`addBlockedBy`), and the request is removed from its Blocked by
+      (`removeBlockedBy`, `src/github` "Writes"); both directions read back, so the
+      request closes only after every move. A failure here ends like any other write
+      (`PARTIAL_PUBLICATION` or `PUBLICATION_BLOCKED`, R3.9); the rerun reuses the
+      Issues, adding an edge again is a no-op, and only the Issues still blocked by
+      the request are listed as moved.
+   7. The `scope-request` comment lists every created, reused or adopted Issue by key
+      and URL, then the moved Issues under `Moved Blocked by:` (left out when there
+      are none), and `closeIssueAs(..., "completed")`. Exit 0. A request closed in
+      any other way (R3.8, or by a person) keeps its edges; its downstream Issues get
+      `pending` from their routes.
 
    Any other end asks a person on the request with the `scope-request` comment and
    `pending` (R3.9, R3.10, R4.3, R4.5). The comment has the verdict, the reason, the

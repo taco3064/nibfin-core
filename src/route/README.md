@@ -178,6 +178,27 @@ the environment.
   `nibfin/issue-<n>-cd-<k>`, #700). A close wakes the route through the `closed`
   Issue event; a delete failure sets `pending` and nothing is dispatched in that run.
   A merged pull request keeps its branch while the Issue is open.
+- A blocker that can never clear (`undelivered.ts`, Proposal R4.6, R3.32): only
+  Closed + `delivered` clears a blocker (R4.11), so when an open Issue's route is
+  `null` with `ineligible (blocked)` and at least one blocker is closed without
+  `delivered` (`undeliveredBlockers`), `stopUndelivered` sets `pending` through
+  `requestPerson` with the code `STAGE_BLOCKER_UNDELIVERED`. Its message names every
+  such blocker by URL and asks a person to remove that Blocked by, or replace it with
+  the Issue that delivers the work, then remove `pending`. The code is not temporary:
+  the repair stage hands it to the repair agent. An Issue without an Assignee, or none
+  of whose Assignees has a Nibfin runner (`chooseAssignee`, R4.22), is only logged.
+  An Issue that already has `pending` derives `pending`, not `blocked`, so the stop
+  is written once; removing `pending` without a fix stops it again on its next route.
+  A write failure takes the usual `askPerson` path.
+- A close without delivery: when a closed Issue's route is `null` (not closed as
+  delivered), `wakeBlocked` reads the Issues it blocks (`readBlocking`) and
+  dispatches a route run for each open one, in its own repository (R4.30). Each then
+  decides in its own concurrency group, which is where `stopUndelivered` runs. Only a
+  close that gets a route run (an Issue with `scope` or `request`) wakes them; the
+  Issues blocked by any other Issue get `pending` at their next route, or when another
+  of their blockers is delivered (the stages' `wakeDownstream` also wakes an Issue
+  whose remaining blockers include one closed without `delivered`). A failed read sets
+  `pending` on the closed Issue.
 - `--sha` / `--branch`: dispatches one route run for each mapped Issue in turn, so
   every stage decision for an Issue happens inside that Issue's concurrency group. A
   failed dispatch sets `pending` on that Issue only; the other Issues are still
