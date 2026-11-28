@@ -17,6 +17,7 @@ import {
   chooseAssignee,
   dispatchRoute,
   dispatchStage,
+  endedRunRouteTitle,
   planDispatch,
   repairDispatcher,
   sharedRunnerWorkflow,
@@ -506,6 +507,22 @@ describe("dispatchRoute", () => {
     assert.ok(!github.calls.some((call) => call.path.endsWith("/actions/runs")));
     assert.deepEqual(runner.logs, [
       "Dispatched Nibfin · acme/app#1 · route: " +
+        "https://github.com/acme/runner/actions/runs/1001",
+    ]);
+  });
+
+  it("sends an ended run's id as ended_run and names the check run by it", async () => {
+    const runner = fakeRunner(fakeGitHub());
+    await dispatchRoute(runner.scope, repo, { issue: 1, endedRun: 46035624174 });
+    assert.deepEqual(runner.dispatched, [
+      { stage: "route", repo: "acme/app", issue: "1", ended_run: "46035624174" },
+    ]);
+    assert.equal(
+      endedRunRouteTitle(repo, 1, 46035624174),
+      "Nibfin · acme/app#1 · route after 46035624174",
+    );
+    assert.deepEqual(runner.logs, [
+      "Dispatched Nibfin · acme/app#1 · route after 46035624174: " +
         "https://github.com/acme/runner/actions/runs/1001",
     ]);
   });

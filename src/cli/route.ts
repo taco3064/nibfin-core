@@ -6,6 +6,7 @@ import {
 } from "../github/index.ts";
 import {
   cdWaiters,
+  checkEndedRun,
   continueAfterStage,
   deleteIssueBranches,
   dispatchRoute,
@@ -52,7 +53,7 @@ interface RouteInput {
   runId: number | undefined;
 }
 
-const routeFlags = ["--repo", "--issue", "--sha", "--branch"];
+const routeFlags = ["--repo", "--issue", "--sha", "--branch", "--ended-run"];
 
 function invalid(message: string): StageError {
   return new StageError("STAGE_INPUT_INVALID", message);
@@ -84,8 +85,15 @@ function readTarget(options: Map<string, string>): RouteTarget {
     throw invalid("exactly one of --issue, --sha and --branch is needed");
   }
   const value = options.get(given[0])!;
+  const endedRun = options.get("--ended-run");
   if (given[0] === "--issue") {
-    return { issue: positiveInteger(value, "--issue") };
+    const issue = positiveInteger(value, "--issue");
+    return endedRun === undefined
+      ? { issue }
+      : { issue, endedRun: positiveInteger(endedRun, "--ended-run") };
+  }
+  if (endedRun !== undefined) {
+    throw invalid("--ended-run needs --issue");
   }
   if (given[0] === "--sha") {
     if (!/^[0-9a-f]{7,64}$/.test(value)) {
@@ -118,6 +126,101 @@ export function readRouteInput(
 export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${line}\n`);
 
 /**
+ * The route of one Issue of an `--issue` target: derives its route, deletes a closed
+ * Issue's branches (#700), runs the repair stage for an Issue with `pending` and
+ * nothing to route (a failure of the repair stage itself names it, R4.50), reroutes
+ * it once the repair removed `pending`, stops it with `pending` when a blocker closed
+ * without `delivered` (`stopUndelivered`), dispatches its stage, and for a closed
+ * Issue wakes the Issues it blocks when it has nothing to run (`wakeBlocked`) and the
+ * red merges that may wait on its newest merge. Any other failure sets
+ * `pending` on the Issue. Returns the exit code: 1 after a failure, else 0.
+ */
+async function routeOneIssue(
+  io: CliIo,
+  scope: DispatchScope,
+  repo: Repo,
+  issue: number,
+  url: string | undefined,
+  clock: RepairClock,
+): Promise<number> {
+  const { client, log } = scope;
+  const ref = { ...repo, number: issue };
+  const name = `${repo.owner}/${repo.repo}#${issue}`;
+  try {
+    const state = await readRoute(client, repo, issue, log);
+    if (!state.open) {
+      await deleteIssueBranches(client, repo, issue, log);
+    }
+    if (state.route === null && state.repair !== null) {
+      log(`${name}: repair (${state.repair.kind})`);
+      let outcome: RepairOutcome;
+      try {
+        const dispatcher = repairDispatcher(scope, repo, issue, state.assignees);
+        outcome = await runRepair(client, ref, state.repair, clock, log, dispatcher);
+      } catch (error) {
+        // The repair stage failed: R4.5's comment names it, so it does not start
+        // again for this stop (Proposal R4.50).
+        printFailure(io, error);
+        await askPerson(io, client, ref, error, url, "repair");
+        return 1;
+      }
+      if (outcome === "released") {
+        freshReads(client);
+        await rerouteIssue(scope, repo, issue);
+      }
+    } else if (state.route === null) {
+      log(`${name}: nothing to run (${describeStage(state.stage)})`);
+      await stopUndelivered(scope, ref, state, url);
+    } else {
+      await dispatchStage(scope, repo, issue, state.route);
+    }
+    if (!state.open && state.route === null) {
+      // Closed without a delivery: the Issues it blocks can never clear it, so
+      // their own routes stop them with `pending`.
+      await wakeBlocked(scope, ref);
+    }
+    if (!state.open) {
+      await wakeAfterClose(scope, repo, issue);
+    }
+    return 0;
+  } catch (error) {
+    printFailure(io, error);
+    await askPerson(io, client, ref, error, url);
+    return 1;
+  }
+}
+
+/**
+ * For `--issue` with `--ended-run`: checks the ended run (`checkEndedRun`) and, when
+ * the route run it names held the Issue's repair, runs the Issue's route
+ * (`routeOneIssue`) to continue it. A failure of the check sets `pending` on the
+ * Issue. Returns the exit code.
+ */
+async function routeEndedRun(
+  io: CliIo,
+  scope: DispatchScope,
+  repo: Repo,
+  issue: number,
+  endedRun: number,
+  url: string | undefined,
+  clock: RepairClock,
+): Promise<number> {
+  const ref = { ...repo, number: issue };
+  try {
+    const { client, runRepo, runId, log } = scope;
+    const result = await checkEndedRun(client, ref, runRepo, endedRun, runId, log);
+    if (result === "done") {
+      return 0;
+    }
+  } catch (error) {
+    printFailure(io, error);
+    await askPerson(io, scope.client, ref, error, url);
+    return 1;
+  }
+  return routeOneIssue(io, scope, repo, issue, url, clock);
+}
+
+/**
  * `nibfin route`: for `--issue`, derives the Issue's route, deletes a closed Issue's
  * branches (#700), then dispatches its stage (deduplicated); for `--sha` or
  * `--branch`, maps the event to its Issues (a commit can belong to several, #771)
@@ -134,7 +237,10 @@ export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${
  * `pending` with the line `- Stage: \`repair\`` (Proposal R4.50). An Issue blocked by
  * an Issue closed without `delivered` gets `pending` (`stopUndelivered`), and an Issue
  * that closed with nothing to run wakes the open Issues it blocks (`wakeBlocked`), so
- * neither waits silently (Proposal R4.6).
+ * neither waits silently (Proposal R4.6). With `--ended-run <id>` (only with
+ * `--issue`), it first checks that ended shared-runner run (`routeEndedRun`): it
+ * reports a run nothing reported, and runs the Issue's route only to continue a
+ * repair the ended route run held.
  */
 export async function runRoute(
   args: readonly string[],
@@ -164,51 +270,19 @@ export async function runRoute(
   const url = runUrl(input.runRepo, input.runId);
   let code = 0;
   for (const issue of issues) {
-    const ref = { ...repo, number: issue };
+    if ("issue" in target) {
+      const result =
+        target.endedRun === undefined
+          ? await routeOneIssue(io, scope, repo, issue, url, clock)
+          : await routeEndedRun(io, scope, repo, issue, target.endedRun, url, clock);
+      code = Math.max(code, result);
+      continue;
+    }
     try {
-      if ("issue" in target) {
-        const state = await readRoute(client, repo, issue, log);
-        if (!state.open) {
-          await deleteIssueBranches(client, repo, issue, log);
-        }
-        if (state.route === null && state.repair !== null) {
-          log(`${name}#${issue}: repair (${state.repair.kind})`);
-          let outcome: RepairOutcome;
-          try {
-            const dispatcher = repairDispatcher(scope, repo, issue, state.assignees);
-            outcome = await runRepair(client, ref, state.repair, clock, log, dispatcher);
-          } catch (error) {
-            // The repair stage failed: R4.5's comment names it, so it does not start
-            // again for this stop (Proposal R4.50).
-            printFailure(io, error);
-            await askPerson(io, client, ref, error, url, "repair");
-            code = 1;
-            continue;
-          }
-          if (outcome === "released") {
-            freshReads(client);
-            await rerouteIssue(scope, repo, issue);
-          }
-        } else if (state.route === null) {
-          log(`${name}#${issue}: nothing to run (${describeStage(state.stage)})`);
-          await stopUndelivered(scope, ref, state, url);
-        } else {
-          await dispatchStage(scope, repo, issue, state.route);
-        }
-        if (!state.open && state.route === null) {
-          // Closed without a delivery: the Issues it blocks can never clear it, so
-          // their own routes stop them with `pending`.
-          await wakeBlocked(scope, ref);
-        }
-        if (!state.open) {
-          await wakeAfterClose(scope, repo, issue);
-        }
-      } else {
-        await dispatchRoute(scope, repo, { issue });
-      }
+      await dispatchRoute(scope, repo, { issue });
     } catch (error) {
       printFailure(io, error);
-      await askPerson(io, client, ref, error, url);
+      await askPerson(io, client, { ...repo, number: issue }, error, url);
       code = 1;
     }
   }
