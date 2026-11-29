@@ -13,8 +13,11 @@ import {
   upsertMarkedComment,
 } from "../github/index.ts";
 import {
+  configInvalidCode,
   type PendingCause,
+  pendingCommentKey,
   readCause,
+  readPendingMessage,
   readRepairInput,
   usageLimitCode,
 } from "./pending.ts";
@@ -30,6 +33,7 @@ import {
   type RepairText,
 } from "./repair-record.ts";
 import { StageError } from "./errors.ts";
+import { categoryOf } from "./repair-roles.ts";
 import { keepChoice } from "./choice.ts";
 import { unconfirmed } from "./shape-wrong.ts";
 
@@ -154,13 +158,57 @@ function advice(
   reason: string,
   next: string,
   done = keepPending,
+  details?: string,
 ): Decision {
   return {
     status: "needs-person",
     action: "advice",
     handled,
-    text: { category, reason, done, advice: next },
+    text: {
+      category,
+      reason,
+      done,
+      advice: next,
+      ...(details === undefined ? {} : { details }),
+    },
   };
+}
+
+/**
+ * `text` in a fenced `text` block whose fence is longer than any run of backticks in
+ * it, so the text can neither close the fence nor add lines outside it.
+ */
+function fencedText(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return [`${fence}text`, text, fence].join("\n");
+}
+
+/**
+ * The advice for an invalid `.nibfin.json` (R4.46, R7.2). Core refuses every agent Job
+ * of the repository while the file stays invalid, the repair agent's too, so the code
+ * decides it. The details quote Core's diagnosis from the `pending` comment's fence,
+ * never a `scope-request` comment's text; without that fence they point to the run.
+ */
+function configInvalid(pending: PendingComment, handled: readonly string[]): Decision {
+  const message =
+    pending.key === pendingCommentKey ? readPendingMessage(pending.body) : undefined;
+  const link = `[the \`${pending.key}\` comment](${pending.url})`;
+  const details =
+    message === undefined
+      ? `Core's diagnosis is not quoted here; it is in the log of the run linked ` +
+        `from ${link}.`
+      : `Core's diagnosis from ${link}:\n\n${fencedText(message)}`;
+  return advice(
+    categoryOf("F"),
+    handled,
+    "`.nibfin.json` is invalid, so Core refuses every agent Job of this repository, " +
+      "the repair agent's included (R7.2).",
+    "Fix `.nibfin.json` on the default branch as Core's diagnosis below says, then " +
+      "remove the `pending` label.",
+    keepPending,
+    details,
+  );
 }
 
 /** A reset Nibfin can wait for: ISO 8601 UTC, within this Job's time limit. */
@@ -220,11 +268,11 @@ const toAgent = "agent";
  * the code cannot decide goes to the repair agent (R4.40).
  */
 function decide(
-  cause: PendingCause | null,
+  pending: PendingComment | null,
   handled: readonly string[],
   clock: RepairClock,
 ): Decision | typeof toAgent {
-  if (cause === null) {
+  if (pending === null) {
     return advice(
       unknownCategory,
       handled,
@@ -234,9 +282,14 @@ function decide(
         "the `pending` label.",
     );
   }
+  const cause = readCause(pending);
   const { code } = cause;
   if (code === undefined) {
     return toAgent;
+  }
+  // Before any `handled` check, so a second stop gets the same advice (R4.47).
+  if (code === configInvalidCode) {
+    return configInvalid(pending, handled);
   }
   if (code === usageLimitCode && handled.includes(code)) {
     return advice(
@@ -464,7 +517,9 @@ async function resumeRerun(
 
 /**
  * Runs the repair stage for `need`. A new stop is decided in order: no current
- * cause comment → advice (`not classified`); a second `AGENT_USAGE_LIMIT` →
+ * cause comment → advice (`not classified`); `CONFIG_INVALID` (an invalid
+ * `.nibfin.json`, first or second stop) → advice with Core's quoted diagnosis
+ * (`configInvalid`); a second `AGENT_USAGE_LIMIT` →
  * advice (R4.47); `AGENT_USAGE_LIMIT` → wait when its reset is ISO 8601 UTC and one
  * minute after it lies within `jobLimitMinutes` of the Job's start, else advice
  * (R4.43); the temporary sentence for a code not handled yet → retry (R4.42);
@@ -499,9 +554,7 @@ export async function runRepair(
         return release(client, issue);
     }
   }
-  const { pending } = need;
-  const cause = pending === null ? null : readCause(pending);
-  const decision = decide(cause, need.record?.handled ?? [], clock);
+  const decision = decide(need.pending, need.record?.handled ?? [], clock);
   if (decision === toAgent) {
     return handToAgent(client, issue, need, dispatcher, log);
   }

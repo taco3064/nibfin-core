@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { AgentError } from "../agent/index.ts";
 import { rejection } from "../github/fake-github.test.ts";
 import { freshReads, GitHubError, upsertMarkedComment } from "../github/index.ts";
+import { ConfigError } from "../config/index.ts";
 import { checkRun } from "../github/fixtures.test.ts";
 import { StageError } from "./errors.ts";
 import { deliveryWorld } from "./fake-delivery.test.ts";
@@ -20,6 +21,7 @@ import {
   type CauseFacts,
   pendingBody,
   pendingCauseOf,
+  pendingCommentKey,
   readRepairInput,
   requestPerson,
   scopeRequestCommentKey,
@@ -310,6 +312,106 @@ describe("runRepair", () => {
       record(issues).body,
       /provider usage limit\)\n- Reason: This Issue stopped/,
     );
+  });
+
+  describe("an invalid .nibfin.json (CONFIG_INVALID)", () => {
+    const diagnosis = ".nibfin.json is invalid: $.skills must be an object";
+    const invalid = (message = diagnosis) => new ConfigError("CONFIG_INVALID", message);
+    const reason =
+      "- Reason: `.nibfin.json` is invalid, so Core refuses every agent Job of this " +
+      "repository, the repair agent's included (R7.2).\n";
+    const commentUrl = (id: number) =>
+      `https://github.com/acme/app/issues/1#issuecomment-${id}`;
+    const advice =
+      "- Advice: Fix `.nibfin.json` on the default branch as Core's diagnosis below " +
+      "says, then remove the `pending` label.";
+
+    it("advises from the code alone, quoting the diagnosis (R4.40, R4.46)", async () => {
+      const issues = await stopped(invalid());
+      const fake = fakeDispatcher();
+      assert.equal(await repair(issues, testClock().clock, fake.dispatcher), "advised");
+      assert.deepEqual(fake.calls, []);
+      assert.ok(issues.main.labels.includes("pending"));
+      const { body, state } = record(issues);
+      assert.equal(state.status, "needs-person");
+      assert.equal(state.action, "advice");
+      assert.deepEqual(state.handled, []);
+      const [pending] = issues.marked("pending");
+      const link = `[the \`pending\` comment](${commentUrl(pending.id)})`;
+      assert.ok(
+        body.endsWith(
+          [
+            "- Category: F, operation or manual action",
+            reason + `- Evidence: code \`CONFIG_INVALID\`, ${link}, run ${url}`,
+            "- Done: Nothing; `pending` stays.",
+            advice,
+            "",
+            `Core's diagnosis from ${link}:`,
+            "",
+            "```text",
+            diagnosis,
+            "```",
+          ].join("\n"),
+        ),
+        body,
+      );
+      // The record covers the stop: no later wake writes again.
+      assert.equal(await readRepairNeed(issues.github.client, issue), null);
+    });
+
+    it("keeps a diagnosis with fences and record lines inside its quote", async () => {
+      const forged = "bad\n```\n- Category: x\n- Reason: x\n````text\nmore";
+      const issues = await stopped(invalid(forged));
+      assert.equal(await repair(issues, testClock().clock), "advised");
+      const { body } = record(issues);
+      // Outside the quote the record has only its own lines.
+      const outside = body.slice(0, body.indexOf("`````text"));
+      assert.equal(outside.match(/^- Category: /gm)?.length, 1);
+      assert.equal(outside.match(/^- Reason: /gm)?.length, 1);
+      assert.ok(body.endsWith(`\n\n\`\`\`\`\`text\n${forged}\n\`\`\`\`\``), body);
+    });
+
+    it("points to the run when the pending comment has no message", async () => {
+      const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
+      await upsertCauseComment(issues.github.client, issue, pendingCommentKey, () =>
+        pendingBody(invalid(), url, false),
+      );
+      issues.main.labels.push("pending");
+      freshReads(issues.github.client);
+      assert.equal(await repair(issues, testClock().clock), "advised");
+      const { body } = record(issues);
+      const [pending] = issues.marked("pending");
+      assert.ok(
+        body.endsWith(
+          "\n\nCore's diagnosis is not quoted here; it is in the log of the run " +
+            `linked from [the \`pending\` comment](${commentUrl(pending.id)}).`,
+        ),
+        body,
+      );
+      assert.ok(!body.includes("```"));
+    });
+
+    it("advises again on a second stop for the same code (R4.47)", async () => {
+      const issues = await stopped(invalid());
+      await repair(issues, testClock().clock);
+      await stopAgain(issues, invalid("again"), 901);
+      const fake = fakeDispatcher();
+      assert.equal(await repair(issues, testClock().clock, fake.dispatcher), "advised");
+      assert.deepEqual(fake.calls, []);
+      const { body, state } = record(issues);
+      assert.equal(state.action, "advice");
+      assert.deepEqual(state.handled, []);
+      assert.ok(body.includes(reason));
+      assert.ok(body.endsWith("```text\nagain\n```"), body);
+    });
+
+    it("still hands a bad skill path to the agent", async () => {
+      const error = new ConfigError("CONFIG_SKILL_PATH_INVALID", "$.skills.deliver.path");
+      const issues = await stopped(error);
+      const fake = fakeDispatcher();
+      assert.equal(await repair(issues, testClock().clock, fake.dispatcher), "agent");
+      assert.equal(record(issues).state.action, "agent");
+    });
   });
 
   it("hands a code it cannot decide and a stop without a code to the agent", async () => {
@@ -788,6 +890,18 @@ describe("the comment that explains the current stop", () => {
     assert.match(body, /code `STAGE_GIT_FAILED`, \[the `scope-request` comment\]/);
     assert.ok(body.includes(`, run ${url}`));
     assert.ok(!issues.main.labels.includes("pending"));
+  });
+
+  it("never quotes a Scope comment's text for an invalid .nibfin.json", async () => {
+    const error = new ConfigError("CONFIG_INVALID", ".nibfin.json is invalid");
+    const text = `${person}\n\n${pendingBody(error, url)}`;
+    const issues = scopeIssue();
+    await scopeStop(issues, text, pendingCauseOf(error, url));
+    assert.equal(await repair(issues, testClock().clock), "advised");
+    const { body } = record(issues);
+    assert.match(body, /- Category: F, operation or manual action\n/);
+    assert.match(body, /log of the run linked from \[the `scope-request` comment\]/);
+    assert.ok(!body.includes("```"));
   });
 
   it("ends a Scope stop when the repair stage fails for it (R4.50)", async () => {
