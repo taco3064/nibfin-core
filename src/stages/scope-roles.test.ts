@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { StageError } from "./errors.ts";
-import { agentResult } from "./fake-job.test.ts";
+import { ResultCheckError, resultInstructions } from "./result.ts";
 import {
   investigationRole,
   parseInvestigationResult,
@@ -20,9 +19,8 @@ const context: PlanContext = {
 
 function invalid(run: () => unknown, pattern: RegExp) {
   assert.throws(run, (error: unknown) => {
-    assert.ok(error instanceof StageError);
-    assert.equal(error.code, "STAGE_RESULT_INVALID");
-    assert.match(error.message, pattern);
+    assert.ok(error instanceof ResultCheckError);
+    assert.match(error.reason, pattern);
     return true;
   });
 }
@@ -31,12 +29,13 @@ describe("scope role formats", () => {
   it("say the stage posts reason at the request repository's visibility", () => {
     for (const role of [investigationRole, planRole]) {
       assert.equal(role.readOnly, true);
-      assert.match(role.resultFormat, /posts `reason` on the request as written/);
-      assert.match(role.resultFormat, /An `internal` repository counts as private/);
+      const instructions = resultInstructions(role.result);
+      assert.match(instructions, /posts `reason` on the request as written/);
+      assert.match(instructions, /An `internal` repository counts as private/);
     }
     assert.equal(investigationRole.skill, "shape");
     assert.equal(planRole.skill, "scope");
-    assert.match(planRole.resultFormat, /target repository's visibility/);
+    assert.match(resultInstructions(planRole.result), /target repository's visibility/);
   });
 });
 
@@ -44,7 +43,7 @@ describe("parseInvestigationResult", () => {
   it("reads each judgment", () => {
     assert.deepEqual(
       parseInvestigationResult(
-        agentResult({
+        ({
           outcome: "feasible",
           reason: "Doable",
           repositories: ["acme/lib", "acme/lib", "acme/app"],
@@ -53,17 +52,25 @@ describe("parseInvestigationResult", () => {
       { outcome: "feasible", reason: "Doable", repositories: ["acme/lib", "acme/app"] },
     );
     const covering = "https://github.com/acme/app/issues/3";
-    for (const value of [covering, null]) {
+    for (const [value, read] of [
+      [covering, covering],
+      [null, null],
+      ["", null],
+      [undefined, null],
+    ]) {
       assert.deepEqual(
-        parseInvestigationResult(
-          agentResult({ outcome: "already-covered", reason: "Done", covering: value }),
-        ),
-        { outcome: "already-covered", reason: "Done", covering: value },
+        parseInvestigationResult({
+          outcome: "already-covered",
+          reason: "Done",
+          covering: value,
+          repositories: [],
+        }),
+        { outcome: "already-covered", reason: "Done", covering: read },
       );
     }
     for (const outcome of ["not-feasible", "needs-person"]) {
       assert.deepEqual(
-        parseInvestigationResult(agentResult({ outcome, reason: "Why" })),
+        parseInvestigationResult(({ outcome, reason: "Why" })),
         { outcome, reason: "Why" },
       );
     }
@@ -71,27 +78,44 @@ describe("parseInvestigationResult", () => {
 
   it("rejects missing reasons, repositories and bad covering URLs", () => {
     invalid(
-      () => parseInvestigationResult(agentResult({ outcome: "not-feasible" })),
-      /reason must be a non-empty string/,
+      () => parseInvestigationResult(({ outcome: "not-feasible" })),
+      /reason is required for outcome "not-feasible"/,
     );
-    for (const repositories of [[], ["acme"], [1], "acme/app"]) {
+    for (const [repositories, pattern] of [
+      [[], /repositories is required/],
+      [["acme"], /repositories must be a non-empty list of owner\/repo names/],
+      [[1], /repositories must be a list of strings/],
+      ["acme/app", /repositories must be a list of strings/],
+    ] as const) {
       invalid(
         () =>
-          parseInvestigationResult(
-            agentResult({ outcome: "feasible", reason: "x", repositories }),
-          ),
-        /repositories must be a non-empty list/,
+          parseInvestigationResult({ outcome: "feasible", reason: "x", repositories }),
+        pattern,
       );
     }
-    for (const covering of ["https://github.com/acme/app/pull/3", 3, undefined]) {
-      invalid(
-        () =>
-          parseInvestigationResult(
-            agentResult({ outcome: "already-covered", reason: "x", covering }),
-          ),
-        /covering must be an Issue URL or null/,
-      );
-    }
+    invalid(
+      () =>
+        parseInvestigationResult({
+          outcome: "already-covered",
+          reason: "x",
+          covering: "https://github.com/acme/app/pull/3",
+        }),
+      /covering must be an Issue URL or empty/,
+    );
+    invalid(
+      () =>
+        parseInvestigationResult({
+          outcome: "already-covered",
+          reason: "x",
+          covering: 3,
+        }),
+      /covering must be a string/,
+    );
+    invalid(
+      () =>
+        parseInvestigationResult({ outcome: "not-feasible", reason: "x", covering: "u" }),
+      /covering is not used by outcome "not-feasible"/,
+    );
   });
 });
 
@@ -103,14 +127,13 @@ const fresh = (key: string, blockedBy: string[] = []) => ({
   body,
   blockedBy,
 });
-const ready = (issues: unknown, extra: Record<string, unknown> = {}) =>
-  agentResult({
-    outcome: "PLAN_READY",
-    deduplication: "verified",
-    report: "## Plan",
-    issues,
-    ...extra,
-  });
+const ready = (issues: unknown, extra: Record<string, unknown> = {}) => ({
+  outcome: "PLAN_READY",
+  deduplication: "verified",
+  report: "## Plan",
+  issues,
+  ...extra,
+});
 
 describe("parsePlanResult", () => {
   it("reads a PLAN_READY plan with new and reused Issues", () => {
@@ -139,26 +162,41 @@ describe("parsePlanResult", () => {
 
   it("reads PLAN_BLOCKED and AUTHORITY_UPDATE_REQUIRED", () => {
     for (const outcome of ["PLAN_BLOCKED", "AUTHORITY_UPDATE_REQUIRED"]) {
-      assert.deepEqual(
-        parsePlanResult(agentResult({ outcome, reason: "Gap" }), context),
-        {
-          outcome,
-          reason: "Gap",
-        },
-      );
+      // The schema makes every key present; unused ones are written empty.
+      const unused = { deduplication: null, report: "", issues: [] };
+      const value = { outcome, reason: "Gap", ...unused };
+      assert.deepEqual(parsePlanResult(value, context), { outcome, reason: "Gap" });
     }
   });
 
-  const rejected: Array<[string, string, RegExp]> = [
+  it("reads a reuse entry whose new-Issue fields are written empty", () => {
+    const entry = { key: "c", reuse: reuseUrl, repository: "", title: " ", body: "" };
+    const plan = parsePlanResult(ready([entry]), context);
+    assert.deepEqual(plan.outcome === "PLAN_READY" && plan.issues, [
+      { key: "c", reuse: reuseUrl, blockedBy: [] },
+    ]);
+  });
+
+  const rejected: Array<[string, unknown, RegExp]> = [
     [
       "a bad deduplication",
       ready([fresh("a")], { deduplication: "maybe" }),
-      /deduplication/,
+      /deduplication must be one of "verified", "unverified"/,
     ],
-    ["a missing report", ready([fresh("a")], { report: "" }), /report must be/],
-    ["an empty plan", ready([]), /issues must be a non-empty list/],
-    ["a list that is not one", ready("a"), /issues must be a non-empty list/],
-    ["an entry that is no object", ready(["a"]), /issues\[0\] must be an object/],
+    [
+      "a missing deduplication",
+      ready([fresh("a")], { deduplication: null }),
+      /deduplication is required/,
+    ],
+    ["a missing report", ready([fresh("a")], { report: "" }), /report is required/],
+    ["an empty plan", ready([]), /issues is required/],
+    ["a list that is not one", ready("a"), /issues must be a list of objects/],
+    ["an entry that is no object", ready(["a"]), /issues must be a list of objects/],
+    [
+      "an entry with an unknown key",
+      ready([{ ...fresh("a"), labels: ["x"] }]),
+      /issues\[0\] has the unknown field "labels"/,
+    ],
     ["a missing key", ready([{ ...fresh("a"), key: "" }]), /issues\[0\]: key must be/],
     ["a duplicated key", ready([fresh("a"), fresh("a")]), /key "a" is duplicated/],
     [
@@ -189,17 +227,12 @@ describe("parsePlanResult", () => {
     [
       "a blockedBy that is no list",
       ready([{ ...fresh("a"), blockedBy: "b" }]),
-      /issue "a": blockedBy must be a list of strings/,
+      /issues\[0\]\.blockedBy must be a list of strings/,
     ],
     [
       "a blockedBy of non-strings",
       ready([{ ...fresh("a"), blockedBy: [1] }]),
-      /issue "a": blockedBy must be a list of strings/,
-    ],
-    [
-      "a null blockedBy",
-      ready([{ ...fresh("a"), blockedBy: null }]),
-      /issue "a": blockedBy must be a list of strings/,
+      /issues\[0\]\.blockedBy must be a list of strings/,
     ],
     [
       "an unknown edge",
@@ -218,15 +251,27 @@ describe("parsePlanResult", () => {
       /blockedBy has a cycle: a -> c -> b -> a/,
     ],
   ];
-  for (const [name, message, pattern] of rejected) {
+  for (const field of ["repository", "title", "body"]) {
+    rejected.push([
+      `a reuse entry with a ${field}`,
+      ready([{ key: "a", reuse: reuseUrl, [field]: "x" }]),
+      /^issue "a": a reuse entry takes no repository, title or body$/,
+    ]);
+  }
+  for (const [name, value, pattern] of rejected) {
     it(`rejects ${name}`, () => {
-      invalid(() => parsePlanResult(message, context), pattern);
+      invalid(() => parsePlanResult(value, context), pattern);
     });
   }
 
-  it("reads a missing blockedBy as no dependencies", () => {
+  it("reads an absent blockedBy as no dependencies", () => {
     const bare = { key: "a", repository: "acme/lib", title: "Title a", body };
-    const issues = [bare, { key: "b", reuse: reuseUrl }, fresh("c", ["a", "b"])];
+    const issues = [
+      bare,
+      { key: "b", reuse: reuseUrl, blockedBy: null },
+      { ...fresh("d"), blockedBy: [] },
+      fresh("c", ["a", "b"]),
+    ];
     assert.deepEqual(parsePlanResult(ready(issues), context), {
       outcome: "PLAN_READY",
       deduplication: "verified",
@@ -234,6 +279,7 @@ describe("parsePlanResult", () => {
       issues: [
         { ...bare, blockedBy: [] },
         { key: "b", reuse: reuseUrl, blockedBy: [] },
+        fresh("d"),
         fresh("c", ["a", "b"]),
       ],
     });

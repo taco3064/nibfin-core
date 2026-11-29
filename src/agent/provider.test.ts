@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { makeTempDir } from "./fake-cli.test.ts";
 import {
+  type HeadlessRun,
   isCliProvider,
   jobProviders,
   loginCommand,
@@ -16,6 +17,14 @@ before(async () => {
   root = await makeTempDir("provider-");
 });
 after(() => rm(root, { recursive: true, force: true }));
+
+const run: HeadlessRun = {
+  model: undefined,
+  lastMessageFile: "/last",
+  schema: '{"type":"object"}',
+  schemaFile: "/schema.json",
+  resume: undefined,
+};
 
 describe("providerSpecs", () => {
   it("covers every CLI provider", () => {
@@ -36,16 +45,39 @@ describe("providerSpecs", () => {
     assert.equal(spec.rulesyncTarget, "claudecode");
     assert.equal(spec.defaultModel, "opus");
     assert.deepEqual(spec.loginStatusArgs, ["auth", "status"]);
-    assert.deepEqual(spec.headlessArgs("opus", "/unused"), [
+    assert.equal(spec.schemaInFile, false);
+    const fixed = [
       "-p",
       "--output-format",
       "stream-json",
       "--verbose",
       "--permission-mode",
       "bypassPermissions",
+      "--json-schema",
+      '{"type":"object"}',
+    ];
+    assert.deepEqual(spec.headlessArgs({ ...run, model: "opus" }), [
+      ...fixed,
       "--model",
       "opus",
     ]);
+    assert.deepEqual(spec.headlessArgs({ ...run, model: "opus", resume: "s-1" }), [
+      ...fixed,
+      "--model",
+      "opus",
+      "--resume",
+      "s-1",
+    ]);
+  });
+
+  it("reads Claude Code's structured result from the stream", () => {
+    const spec = providerSpecs.claude;
+    assert.deepEqual(spec.readStructured({ outcome: "done" }, "text"), {
+      outcome: "done",
+    });
+    assert.equal(spec.readStructured(undefined, '{"outcome": "done"}'), undefined);
+    assert.equal(spec.structuredFromEvent({ type: "assistant" }), undefined);
+    assert.equal(spec.sessionFromEvent({ type: "result", session_id: "s" }), "s");
   });
 
   it("describes Codex", () => {
@@ -56,6 +88,7 @@ describe("providerSpecs", () => {
     assert.equal(spec.rulesyncTarget, "codexcli");
     assert.equal(spec.defaultModel, undefined);
     assert.deepEqual(spec.loginStatusArgs, ["login", "status"]);
+    assert.equal(spec.schemaInFile, true);
     const fixed = [
       "exec",
       "--json",
@@ -63,21 +96,35 @@ describe("providerSpecs", () => {
       "--dangerously-bypass-approvals-and-sandbox",
       "-c",
       "features.memories=false",
+      "-o",
+      "/last",
+      "--output-schema",
+      "/schema.json",
     ];
-    assert.deepEqual(spec.headlessArgs(undefined, "/last"), [
+    assert.deepEqual(spec.headlessArgs(run), [...fixed, "-"]);
+    assert.deepEqual(spec.headlessArgs({ ...run, model: "gpt-5" }), [
       ...fixed,
-      "-o",
-      "/last",
-      "-",
-    ]);
-    assert.deepEqual(spec.headlessArgs("gpt-5", "/last"), [
-      ...fixed,
-      "-o",
-      "/last",
       "-m",
       "gpt-5",
       "-",
     ]);
+    assert.deepEqual(spec.headlessArgs({ ...run, resume: "t-1" }), [
+      ...fixed,
+      "resume",
+      "t-1",
+      "-",
+    ]);
+  });
+
+  it("reads Codex's structured result from the last message", () => {
+    const spec = providerSpecs.codex;
+    assert.deepEqual(spec.readStructured(undefined, '{"outcome": "done"}'), {
+      outcome: "done",
+    });
+    assert.equal(spec.readStructured({ outcome: "x" }, "not JSON"), undefined);
+    assert.equal(spec.readStructured(undefined, undefined), undefined);
+    assert.equal(spec.structuredFromEvent({ type: "result" }), undefined);
+    assert.equal(spec.sessionFromEvent({ type: "thread.started", thread_id: "t" }), "t");
   });
 
   it("leaves the Codex home alone; Codex saves trust itself", async () => {

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { StageError } from "./errors.ts";
-import { agentResult } from "./fake-job.test.ts";
-import { parseRepairResult, repairClasses, repairRole } from "./repair-roles.ts";
+import { ResultCheckError, resultInstructions } from "./result.ts";
+import {
+  parseIssueAmendment,
+  parseRepairResult,
+  repairClasses,
+  repairRole,
+} from "./repair-roles.ts";
 
 const context = {
   body: "Body.\nOrigin: https://github.com/acme/app/issues/3",
@@ -19,16 +23,14 @@ const step = {
 };
 
 function parse(value: unknown, given = context) {
-  return parseRepairResult(agentResult(value), given);
+  return parseRepairResult(value, given);
 }
 
 function rejects(value: unknown, pattern: RegExp, given = context) {
   assert.throws(
     () => parse(value, given),
     (error: unknown) =>
-      error instanceof StageError &&
-      error.code === "STAGE_RESULT_INVALID" &&
-      pattern.test(error.message),
+      error instanceof ResultCheckError && pattern.test(error.reason),
     pattern.source,
   );
 }
@@ -37,10 +39,11 @@ describe("repairRole", () => {
   it("is the read-only repair role with the four outcomes", () => {
     assert.equal(repairRole.skill, "repair");
     assert.equal(repairRole.readOnly, true);
+    const instructions = resultInstructions(repairRole.result);
     for (const outcome of ["RERUN", "AMEND", "DECIDE", "FOLLOW_UP"]) {
-      assert.ok(repairRole.resultFormat.includes(`"outcome": "${outcome}"`), outcome);
+      assert.ok(instructions.includes(`- "${outcome}": \`class\``), outcome);
     }
-    assert.match(repairRole.resultFormat, /Visibility section/);
+    assert.match(instructions, /Visibility section/);
     assert.equal(Object.keys(repairClasses).join(""), "ABCDEF");
   });
 });
@@ -92,12 +95,49 @@ describe("parseRepairResult", () => {
     assert.equal(plain.outcome === "FOLLOW_UP" && plain.bugReport, undefined);
   });
 
+  it("reads the empty values the schema asks for as absent", () => {
+    // Every key is present, as the strict schema makes the CLI write them.
+    const empty = {
+      ...base,
+      body: "",
+      blockedBy: [],
+      changeSummary: "",
+      options: [],
+      steps: [],
+      bugReport: null,
+    };
+    assert.equal(parse({ ...empty, class: "A", outcome: "RERUN" }).outcome, "RERUN");
+    for (const body of ["", "  \n"]) {
+      const edge = parse({
+        ...empty,
+        class: "D",
+        outcome: "AMEND",
+        body,
+        blockedBy: ["https://github.com/acme/app/issues/9"],
+        changeSummary: "Added the edge.",
+      });
+      // An empty or blank body leaves the body as it is.
+      assert.equal(edge.outcome === "AMEND" && edge.body, null);
+    }
+    const follow = parse({
+      ...empty,
+      class: "C",
+      outcome: "FOLLOW_UP",
+      steps: [{ text: "Read it.", link: "https://example.com/x", command: "" }],
+    });
+    assert.deepEqual(follow.outcome === "FOLLOW_UP" && follow.steps, [
+      { text: "Read it.", link: "https://example.com/x" },
+    ]);
+  });
+
   it("rejects a bad class, summary or evidence", () => {
     rejects({ ...base, class: "G", outcome: "RERUN" }, /class must be one of/);
     rejects({ ...base, class: 3, outcome: "RERUN" }, /class must be one of/);
+    rejects({ ...base, outcome: "RERUN" }, /class is required/);
     rejects({ ...base, class: "A", outcome: "RERUN", summary: "two\nlines" }, /one line/);
     rejects({ ...base, class: "A", outcome: "RERUN", summary: "" }, /summary/);
-    rejects({ ...base, class: "A", outcome: "RERUN", evidence: [] }, /evidence must be/);
+    const noEvidence = { ...base, class: "A", outcome: "RERUN", evidence: [] };
+    rejects(noEvidence, /evidence is required/);
     rejects(
       { ...base, class: "A", outcome: "RERUN", evidence: [""] },
       /evidence must be/,
@@ -133,7 +173,10 @@ describe("parseRepairResult", () => {
   it("rejects an amendment that is empty, malformed or drops the origin line", () => {
     const amend = { ...base, class: "D", outcome: "AMEND", changeSummary: "s" };
     rejects({ ...amend, body: null }, /needs a body or a blockedBy/);
-    rejects({ ...amend, body: 3 }, /body must be a string or null/);
+    for (const body of ["", "  \n"]) {
+      rejects({ ...amend, body, blockedBy: [] }, /needs a body or a blockedBy/);
+    }
+    rejects({ ...amend, body: 3 }, /body must be a string/);
     rejects(
       { ...amend, body: null, blockedBy: ["#9"] },
       /blockedBy must hold Issue URLs/,
@@ -141,6 +184,7 @@ describe("parseRepairResult", () => {
     rejects({ ...amend, body: null, blockedBy: "x" }, /blockedBy must be a list/);
     rejects({ ...amend, body: "Body without it." }, /keep every Origin: line/);
     rejects({ ...amend, body: "x", changeSummary: "" }, /changeSummary/);
+    rejects({ ...amend, body: "x", options }, /options is not used by outcome "AMEND"/);
   });
 
   it("rejects 1 or 5 options, two recommended, or a bad option", () => {
@@ -166,16 +210,20 @@ describe("parseRepairResult", () => {
     );
     rejects(
       { ...decide, options: [options[0], { ...options[1], recommended: "no" }] },
-      /recommended: true or false/,
+      /options\[1\]\.recommended must be true or false/,
     );
     rejects({ ...decide, options: [options[0], { ...options[1], title: "" }] }, /title/);
     rejects({ ...decide, options: "x" }, /options must be a list of objects/);
     rejects({ ...decide, options: [1, 2] }, /options must be a list of objects/);
+    rejects(
+      { ...decide, options: [options[0], { ...options[1], recommended: null }] },
+      /recommended: true or false/,
+    );
   });
 
   it("rejects steps without a link or command, bad links, bug report mismatches", () => {
     const follow = { ...base, class: "F", outcome: "FOLLOW_UP" };
-    rejects({ ...follow, steps: [] }, /at least one step/);
+    rejects({ ...follow, steps: [] }, /steps is required/);
     rejects({ ...follow, steps: [{ text: "Do it." }] }, /a link or a command/);
     rejects(
       { ...follow, steps: [{ text: "Do it.", link: "javascript:x" }] },
@@ -191,5 +239,16 @@ describe("parseRepairResult", () => {
       { ...follow, class: "B", steps: [step], bugReport: { title: "t", body: "" } },
       /body/,
     );
+  });
+});
+
+describe("parseIssueAmendment", () => {
+  it("reads a blank body as the body left as it is", () => {
+    const result = { body: "  \n", changeSummary: "No change." };
+    assert.deepEqual(parseIssueAmendment(result, context.body, true), {
+      body: null,
+      blockedBy: [],
+      changeSummary: "No change.",
+    });
   });
 });

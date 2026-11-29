@@ -542,3 +542,83 @@ describe("runDeliverStage with the scripted provider", () => {
     assert.deepEqual(world.pulls, []);
   });
 });
+
+describe("runDeliverStage with an invalid Writer result", () => {
+  const prose = "Done, but no structured result.";
+  // The retry prompt names the role differently, so every run before Accept counts.
+  const writers = (world: DeliveryWorld) => world.agent.runs;
+
+  /** A Writer step that commits `file` (a protected path or not) and returns `result`. */
+  function committing(world: () => DeliveryWorld, file: string, result: string) {
+    return (): string => {
+      commitFile(world().fixture.workspace, file, "x\n", `feat: ${file}`);
+      return result;
+    };
+  }
+
+  /** A Writer step that pauses the Issue, commits and returns `result`. */
+  function pausing(world: () => DeliveryWorld, result: string) {
+    return (): string => {
+      world().issues.main.labels.push("pause");
+      return committing(world, "a.txt", result)();
+    };
+  }
+
+  function assertCode(error: unknown, code: string) {
+    assert.ok(error instanceof StageError);
+    assert.equal(error.code, code);
+  }
+
+  it("surfaces a push failure before the retry and does not resume", async () => {
+    const world = await deliveryWorld({
+      steps: [committing(() => world, ".nibfin.json", prose), done],
+    });
+    assertCode(await rejection(world.run()), "STAGE_PROTECTED_PATH");
+    assert.equal(writers(world).length, 1);
+  });
+
+  it("stops without pending when the pusher halted before the retry", async () => {
+    const world = await deliveryWorld({ steps: [pausing(() => world, prose), done] });
+    assert.equal(await world.run(), 0);
+    assert.equal(writers(world).length, 1);
+    assert.deepEqual(pushes(world), []);
+    assert.deepEqual(next(world), { stage: null, reason: null, progressed: false });
+  });
+
+  it("lets a push failure after the retry win over the invalid result", async () => {
+    const world = await deliveryWorld({
+      steps: [prose, committing(() => world, ".nibfin.json", prose)],
+    });
+    assertCode(await rejection(world.run()), "STAGE_PROTECTED_PATH");
+    assert.equal(writers(world)[1]?.resume, "fake-session");
+  });
+
+  it("gives Ineligible after the retry when the pusher halted", async () => {
+    const world = await deliveryWorld({ steps: [prose, pausing(() => world, prose)] });
+    assert.equal(await world.run(), 0);
+    assert.equal(writers(world).length, 2);
+    assert.deepEqual(pushes(world), []);
+  });
+
+  it("pushes the work, then stops with STAGE_RESULT_INVALID", async () => {
+    const world = await deliveryWorld({
+      steps: [committing(() => world, "a.txt", prose), prose],
+    });
+    const error = await rejection(world.run());
+    assertCode(error, "STAGE_RESULT_INVALID");
+    assert.match((error as StageError).message, /^The agent result is invalid: the CLI/);
+    assert.equal(
+      world.fixture.remoteHead(branch),
+      git(world.fixture.workspace, "rev-parse", "HEAD"),
+    );
+    assert.equal(writers(world).length, 2);
+  });
+
+  it("continues with a valid result from the retry", async () => {
+    const world = await deliveryWorld({
+      steps: [committing(() => world, "a.txt", prose), done, pass],
+    });
+    assert.equal(await world.run(), 0);
+    assert.equal(world.pulls.length, 1);
+  });
+});

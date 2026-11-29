@@ -1,28 +1,54 @@
 import { scriptedWriterFile } from "./deliver-roles.ts";
 import type { StageRole } from "./prompt.ts";
-import { type IssueAmendment, parseIssueAmendment, strings } from "./repair-roles.ts";
 import {
-  blockedObject,
+  amendmentFields,
+  type IssueAmendment,
+  parseIssueAmendment,
+} from "./repair-roles.ts";
+import {
+  blockedReason,
+  checkResult,
   invalidResult,
-  parseAgentResult,
-  resultFormat,
+  type ResultDefinition,
+  text,
   textField,
+  textList,
+  texts,
 } from "./result.ts";
+
+const authorResult: ResultDefinition<"ready" | "blocked"> = {
+  outcomes: { ready: { required: ["shape"] }, blocked: { required: ["reason"] } },
+  fields: {
+    shape: text("The complete proposed Shape, Markdown."),
+    reason: blockedReason,
+  },
+  note:
+    "The stage posts `shape` or `reason` on the Issue as written, so follow the " +
+    "skill's Disclosure rules. Do not start `shape` with a `<!-- nibfin:` marker; " +
+    "the stage adds it.",
+};
 
 export const shapeAuthorRole: StageRole = {
   name: "shape-author",
   title: "Shape Author",
   skill: "shape",
   readOnly: true,
-  resultFormat: resultFormat(
-    [
-      '{"outcome": "ready", "shape": "<the complete proposed Shape, Markdown>"}',
-      blockedObject,
-    ],
-    "The stage posts `shape` or `reason` on the Issue as written, so follow the " +
-      "skill's Disclosure rules. Do not start `shape` with a `<!-- nibfin:` marker; " +
-      "the stage adds it.",
-  ),
+  result: authorResult,
+};
+
+const validatorResult: ResultDefinition<"approved" | "changes-required" | "blocked"> = {
+  outcomes: {
+    approved: { required: [] },
+    "changes-required": { required: ["findings"] },
+    blocked: { required: ["reason"] },
+  },
+  fields: {
+    findings: texts("Each targeted finding."),
+    reason: blockedReason,
+  },
+  note:
+    "The stage posts `reason` on the Issue as written, so follow the skill's " +
+    "Disclosure rules.",
 };
 
 export const shapeValidatorRole: StageRole = {
@@ -30,15 +56,7 @@ export const shapeValidatorRole: StageRole = {
   title: "Shape Validator",
   skill: "shape",
   readOnly: true,
-  resultFormat: resultFormat(
-    [
-      '{"outcome": "approved"}',
-      '{"outcome": "changes-required", "findings": ["<one targeted finding>"]}',
-      blockedObject,
-    ],
-    "The stage posts `reason` on the Issue as written, so follow the skill's " +
-      "Disclosure rules.",
-  ),
+  result: validatorResult,
 };
 
 export type AuthorResult =
@@ -54,38 +72,53 @@ function normalize(text: string): string {
   return text.replace(/\r\n?/g, "\n").trim();
 }
 
-export function parseAuthorResult(finalMessage: string): AuthorResult {
-  const result = parseAgentResult(finalMessage, ["ready", "blocked"] as const);
+export function parseAuthorResult(value: unknown): AuthorResult {
+  const result = checkResult(authorResult, value);
   if (result.outcome === "blocked") {
-    return { outcome: "blocked", reason: textField(result, "reason", finalMessage) };
+    return { outcome: "blocked", reason: textField(result, "reason") };
   }
-  const shape = normalize(textField(result, "shape", finalMessage));
+  const shape = normalize(textField(result, "shape"));
   if (shape.startsWith("<!-- nibfin:")) {
-    throw invalidResult("shape must not start with a nibfin marker", finalMessage);
+    throw invalidResult("shape must not start with a nibfin marker");
   }
   return { outcome: "ready", shape };
 }
 
-export function parseValidatorResult(finalMessage: string): ValidatorResult {
-  const outcomes = ["approved", "changes-required", "blocked"] as const;
-  const result = parseAgentResult(finalMessage, outcomes);
+export function parseValidatorResult(value: unknown): ValidatorResult {
+  const result = checkResult(validatorResult, value);
   if (result.outcome === "approved") {
     return { outcome: "approved" };
   }
   if (result.outcome === "blocked") {
-    return { outcome: "blocked", reason: textField(result, "reason", finalMessage) };
+    return { outcome: "blocked", reason: textField(result, "reason") };
   }
-  const { findings } = result;
-  const valid =
-    Array.isArray(findings) &&
-    findings.length > 0 &&
-    findings.every((item) => typeof item === "string" && item.trim() !== "");
-  if (!valid) {
-    const reason = "findings must be a non-empty list of non-empty strings";
-    throw invalidResult(reason, finalMessage);
-  }
-  return { outcome: "changes-required", findings: findings as string[] };
+  return { outcome: "changes-required", findings: textList(result, "findings", false) };
 }
+
+const choiceResult: ResultDefinition<"amend" | "blocked"> = {
+  outcomes: {
+    amend: {
+      required: ["changeSummary"],
+      optional: ["body", "blockedBy", "notApplied"],
+    },
+    blocked: { required: ["reason"] },
+  },
+  fields: {
+    ...amendmentFields("One line: what changed."),
+    notApplied: texts("Each part of the decision Core does not apply."),
+    reason: blockedReason,
+  },
+  note:
+    'An empty `body` ("") leaves the body as it is; `blockedBy` lists only Issue ' +
+    "URLs to add as Blocked by (empty when none). The body keeps every `Origin:` " +
+    "line of the current body. The `notApplied` key is always present: one item per " +
+    "part of the decision that is not a change to the Issue body or its Blocked by " +
+    "(for example a label, a CI rerun or closing the Issue); an empty list means " +
+    "there is none. Core does not perform these parts. The stage writes `body` as " +
+    "the Issue body and posts `changeSummary`, each `notApplied` item or `reason` on " +
+    "the Issue as written, so they must be safe at the Issue repository's " +
+    "visibility: follow the skill's Disclosure rules.",
+};
 
 /**
  * Turns a Collaborator's decision on a repair record (an option, or their own words)
@@ -97,23 +130,7 @@ export const shapeChoiceRole: StageRole = {
   title: "Shape Author (chosen option)",
   skill: "shape",
   readOnly: true,
-  resultFormat: resultFormat(
-    [
-      '{"outcome": "amend", "body": "<the complete new Issue body>" | null, ' +
-        '"blockedBy": ["<Issue URL>"], "changeSummary": "<one line: what changed>", ' +
-        '"notApplied": ["<one part of the decision Core does not apply>"]}',
-      blockedObject,
-    ],
-    "`body` is null when the body stays as it is; `blockedBy` lists only Issue URLs " +
-      "to add as Blocked by (empty when none). The body keeps every `Origin:` line " +
-      "of the current body. `notApplied` is required: one item per part of the " +
-      "decision that is not a change to the Issue body or its Blocked by (for example " +
-      "a label, a CI rerun or closing the Issue), empty when there is none; Core does " +
-      "not perform these parts. The stage writes `body` as the Issue body and posts " +
-      "`changeSummary`, each `notApplied` item or `reason` on the Issue as written, " +
-      "so they must be safe at the Issue repository's visibility: follow the skill's " +
-      "Disclosure rules.",
-  ),
+  result: choiceResult,
 };
 
 export type ChoiceResult =
@@ -123,19 +140,16 @@ export type ChoiceResult =
 /**
  * The choice role's result: an Issue change checked by `parseIssueAmendment` against
  * `currentBody` (an empty change is valid: the decision may leave the Issue as it
- * is) with `notApplied`, a list of non-empty strings (possibly empty), or blocked.
- * Anything else is `STAGE_RESULT_INVALID`.
+ * is) with `notApplied`, a list of non-empty strings (read as empty when absent), or
+ * blocked. Anything else is invalid.
  */
-export function parseChoiceResult(
-  finalMessage: string,
-  currentBody: string,
-): ChoiceResult {
-  const result = parseAgentResult(finalMessage, ["amend", "blocked"] as const);
+export function parseChoiceResult(value: unknown, currentBody: string): ChoiceResult {
+  const result = checkResult(choiceResult, value);
   if (result.outcome === "blocked") {
-    return { outcome: "blocked", reason: textField(result, "reason", finalMessage) };
+    return { outcome: "blocked", reason: textField(result, "reason") };
   }
-  const amendment = parseIssueAmendment(result, currentBody, finalMessage, true);
-  const notApplied = strings(result, "notApplied", finalMessage, true);
+  const amendment = parseIssueAmendment(result, currentBody, true);
+  const notApplied = textList(result, "notApplied", true);
   return { outcome: "amend", ...amendment, notApplied };
 }
 

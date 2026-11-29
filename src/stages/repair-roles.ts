@@ -3,7 +3,21 @@
 import { isRecord, type JsonRecord } from "../agent/json.ts";
 import type { IssueRef } from "../github/index.ts";
 import type { StageRole } from "./prompt.ts";
-import { invalidResult, parseAgentResult, resultFormat, textField } from "./result.ts";
+import {
+  checkResult,
+  choice,
+  type FieldSet,
+  flag,
+  invalidResult,
+  isAbsent,
+  nullableObject,
+  objects,
+  type ResultDefinition,
+  text,
+  textField,
+  textList,
+  texts,
+} from "./result.ts";
 
 /** The classes of R4.41, by letter. */
 export const repairClasses = {
@@ -17,10 +31,10 @@ export const repairClasses = {
 
 export type RepairClass = keyof typeof repairClasses;
 
-const outcomes = ["RERUN", "AMEND", "DECIDE", "FOLLOW_UP"] as const;
+type RepairOutcome = "RERUN" | "AMEND" | "DECIDE" | "FOLLOW_UP";
 
-/** Which classes each outcome takes; anything else is `STAGE_RESULT_INVALID`. */
-const classesOf: Record<(typeof outcomes)[number], readonly RepairClass[]> = {
+/** Which classes each outcome takes; anything else is an invalid result. */
+const classesOf: Record<RepairOutcome, readonly RepairClass[]> = {
   RERUN: ["A", "B", "C"],
   AMEND: ["D"],
   DECIDE: ["E"],
@@ -67,39 +81,70 @@ export type RepairResult = RepairBase &
       }
   );
 
-const base =
-  '"class": "A" | "B" | "C" | "D" | "E" | "F", "summary": "<one sentence>", ' +
-  '"evidence": ["<a fact with its source>"]';
+/** The fields of an Issue change, shared by the repair and the choice results. */
+export function amendmentFields(changeSummary: string): FieldSet {
+  return {
+    body: text('The complete new Issue body; "" leaves the body as it is.'),
+    blockedBy: texts("Issue URLs to add as Blocked by."),
+    changeSummary: text(changeSummary),
+  };
+}
+
+const shared = ["class", "summary", "evidence"];
+
+const repairResult: ResultDefinition<RepairOutcome> = {
+  outcomes: {
+    RERUN: { required: shared },
+    AMEND: { required: [...shared, "changeSummary"], optional: ["body", "blockedBy"] },
+    DECIDE: { required: [...shared, "options"] },
+    FOLLOW_UP: { required: [...shared, "steps"], optional: ["bugReport"] },
+  },
+  fields: {
+    class: choice(Object.keys(repairClasses), "The class of the stop.", false),
+    summary: text("One sentence."),
+    evidence: texts("Each fact with its source."),
+    ...amendmentFields("What changed, why, and the evidence."),
+    options: objects(
+      {
+        title: text("The option's title."),
+        consequence: text("One sentence; the recommended one ends with why."),
+        issueChange: text("How the Issue would change."),
+        recommended: flag("Whether this is the recommended option."),
+      },
+      "The options a person decides between.",
+    ),
+    steps: objects(
+      {
+        text: text("The step."),
+        link: text("An https URL for the step."),
+        command: text("A command to copy."),
+      },
+      "The steps a person takes.",
+    ),
+    bugReport: nullableObject(
+      { title: text("The title."), body: text("The Markdown body.") },
+      "The bug report for class B.",
+    ),
+  },
+  note:
+    "RERUN takes class A, B or C; AMEND only D; DECIDE only E, with 2 to 4 options " +
+    "and exactly one recommended; FOLLOW_UP any class. Each step has a `link`, a " +
+    "`command` or both. `bugReport` is required for class B with FOLLOW_UP and null " +
+    "otherwise. AMEND has a non-empty `body` or a non-empty `blockedBy`, keeps " +
+    "every `Origin:` line of the current body, and `blockedBy` holds Issue URLs. " +
+    "Core posts the summary, evidence, change summary, options, steps and bug " +
+    "report on the Issue as written, so they must be safe at the Issue " +
+    "repository's visibility (see the Visibility section): when it is public, quote " +
+    "no private source excerpts, private Issue text, internal logs or secrets from " +
+    "another repository. An `internal` repository counts as private.",
+};
 
 export const repairRole: StageRole = {
   name: "repair",
   title: "Repair",
   skill: "repair",
   readOnly: true,
-  resultFormat: resultFormat(
-    [
-      `{${base}, "outcome": "RERUN"}`,
-      `{${base}, "outcome": "AMEND", "body": "<the full new Issue body>" | null, ` +
-        '"blockedBy": ["<Issue URL>"], "changeSummary": "<what changed, why, ' +
-        'and the evidence>"}',
-      `{${base}, "outcome": "DECIDE", "options": [{"title": "<title>", ` +
-        '"consequence": "<one sentence; the recommended one ends with why>", ' +
-        '"issueChange": "<how the Issue would change>", "recommended": true | false}]}',
-      `{${base}, "outcome": "FOLLOW_UP", "steps": [{"text": "<the step>", ` +
-        '"link": "<https URL>", "command": "<a command to copy>"}], ' +
-        '"bugReport": {"title": "<title>", "body": "<Markdown body>"}}',
-    ],
-    "RERUN takes class A, B or C; AMEND only D; DECIDE only E, with 2 to 4 options " +
-      "and exactly one recommended; FOLLOW_UP any class. Each step has a `link`, a " +
-      "`command` or both. `bugReport` is required for class B with FOLLOW_UP and not " +
-      "allowed otherwise. AMEND has a non-null `body` or a non-empty `blockedBy`, " +
-      "keeps every `Origin:` line of the current body, and `blockedBy` holds Issue " +
-      "URLs. Core posts the summary, evidence, change summary, options, steps and bug " +
-      "report on the Issue as written, so they must be safe at the Issue " +
-      "repository's visibility (see the Visibility section): when it is public, quote " +
-      "no private source excerpts, private Issue text, internal logs or secrets from " +
-      "another repository. An `internal` repository counts as private.",
-  ),
+  result: repairResult,
 };
 
 /** What the parser checks a result against. */
@@ -120,35 +165,6 @@ export function parseIssueUrl(url: string): IssueRef {
   return { owner, repo, number: Number(number) };
 }
 
-/**
- * The list of non-empty strings in `result[field]`; may be empty only when
- * `allowEmpty`. Anything else is `STAGE_RESULT_INVALID`.
- */
-export function strings(
-  result: JsonRecord,
-  field: string,
-  finalMessage: string,
-  allowEmpty: boolean,
-): string[] {
-  const value = result[field];
-  const valid =
-    Array.isArray(value) &&
-    (allowEmpty || value.length > 0) &&
-    value.every((item) => typeof item === "string" && item.trim() !== "");
-  if (!valid) {
-    const what = allowEmpty ? "a list of" : "a non-empty list of";
-    throw invalidResult(`${field} must be ${what} non-empty strings`, finalMessage);
-  }
-  return value as string[];
-}
-
-function records(value: unknown, field: string, finalMessage: string): JsonRecord[] {
-  if (!Array.isArray(value) || !value.every(isRecord)) {
-    throw invalidResult(`${field} must be a list of objects`, finalMessage);
-  }
-  return value;
-}
-
 function originLines(body: string): string[] {
   return body
     .split(/\r?\n/)
@@ -165,162 +181,136 @@ export interface IssueAmendment {
 }
 
 /**
- * Checks an Issue change in an agent result: `body` a string or null, `blockedBy`
- * Issue URLs, every `Origin: ` line of `currentBody` kept (Scope relies on them), and
- * a `changeSummary`. An empty change (no body, no edge) is invalid unless
- * `allowEmpty`. Anything else is `STAGE_RESULT_INVALID`.
+ * Checks an Issue change in a checked result: an absent `body` leaves the body as
+ * it is (`null`), `blockedBy` holds Issue URLs (`[]` when absent), every `Origin: `
+ * line of `currentBody` is kept (Scope relies on them), and there is a
+ * `changeSummary`. An empty change (no body, no edge) is invalid unless
+ * `allowEmpty`.
  */
 export function parseIssueAmendment(
   result: JsonRecord,
   currentBody: string,
-  finalMessage: string,
   allowEmpty: boolean,
 ): IssueAmendment {
-  const raw = result.body ?? null;
-  if (raw !== null && typeof raw !== "string") {
-    throw invalidResult("body must be a string or null", finalMessage);
-  }
-  const blockedBy =
-    result.blockedBy === undefined
-      ? []
-      : strings(result, "blockedBy", finalMessage, true);
+  const raw = result.body;
+  const body = typeof raw === "string" && !isAbsent(raw) ? raw : null;
+  const blockedBy = textList(result, "blockedBy", true);
   if (!blockedBy.every((url) => issueUrlPattern.test(url))) {
-    throw invalidResult("blockedBy must hold Issue URLs", finalMessage);
+    throw invalidResult("blockedBy must hold Issue URLs");
   }
-  if (!allowEmpty && raw === null && blockedBy.length === 0) {
-    throw invalidResult("AMEND needs a body or a blockedBy", finalMessage);
+  if (!allowEmpty && body === null && blockedBy.length === 0) {
+    throw invalidResult("AMEND needs a body or a blockedBy");
   }
-  if (raw !== null) {
-    const kept = new Set(originLines(raw));
+  if (body !== null) {
+    const kept = new Set(originLines(body));
     if (!originLines(currentBody).every((line) => kept.has(line))) {
-      throw invalidResult("body must keep every Origin: line", finalMessage);
+      throw invalidResult("body must keep every Origin: line");
     }
   }
-  const changeSummary = textField(result, "changeSummary", finalMessage);
-  return { body: raw, blockedBy, changeSummary };
+  return { body, blockedBy, changeSummary: textField(result, "changeSummary") };
 }
 
-function parseOptions(result: JsonRecord, finalMessage: string): RepairOption[] {
-  const options = records(result.options, "options", finalMessage).map((option) => {
+function parseOptions(result: JsonRecord): RepairOption[] {
+  const options = (result.options as JsonRecord[]).map((option) => {
     if (typeof option.recommended !== "boolean") {
-      throw invalidResult("each option needs recommended: true or false", finalMessage);
+      throw invalidResult("each option needs recommended: true or false");
     }
     return {
-      title: textField(option, "title", finalMessage),
-      consequence: textField(option, "consequence", finalMessage),
-      issueChange: textField(option, "issueChange", finalMessage),
+      title: textField(option, "title"),
+      consequence: textField(option, "consequence"),
+      issueChange: textField(option, "issueChange"),
       recommended: option.recommended,
     };
   });
   if (options.length < 2 || options.length > 4) {
-    throw invalidResult("DECIDE needs 2 to 4 options", finalMessage);
+    throw invalidResult("DECIDE needs 2 to 4 options");
   }
   if (options.filter((option) => option.recommended).length !== 1) {
-    throw invalidResult("exactly one option must be recommended", finalMessage);
+    throw invalidResult("exactly one option must be recommended");
   }
   return options;
 }
 
-function optionalText(
-  value: JsonRecord,
-  field: string,
-  finalMessage: string,
-): string | undefined {
-  return value[field] === undefined ? undefined : textField(value, field, finalMessage);
+function optionalText(value: JsonRecord, field: string): string | undefined {
+  return isAbsent(value[field]) ? undefined : textField(value, field);
 }
 
-function parseSteps(result: JsonRecord, finalMessage: string): RepairStep[] {
-  const steps = records(result.steps, "steps", finalMessage).map((step) => {
-    const link = optionalText(step, "link", finalMessage);
-    const command = optionalText(step, "command", finalMessage);
+function parseSteps(result: JsonRecord): RepairStep[] {
+  return (result.steps as JsonRecord[]).map((step) => {
+    const link = optionalText(step, "link");
+    const command = optionalText(step, "command");
     if (link === undefined && command === undefined) {
-      throw invalidResult("each step needs a link or a command", finalMessage);
+      throw invalidResult("each step needs a link or a command");
     }
     if (link !== undefined && !/^https:\/\/\S+$/.test(link)) {
-      throw invalidResult("a step's link must be an https URL", finalMessage);
+      throw invalidResult("a step's link must be an https URL");
     }
     return {
-      text: textField(step, "text", finalMessage),
+      text: textField(step, "text"),
       ...(link === undefined ? {} : { link }),
       ...(command === undefined ? {} : { command }),
     };
   });
-  if (steps.length === 0) {
-    throw invalidResult("FOLLOW_UP needs at least one step", finalMessage);
-  }
-  return steps;
 }
 
-function parseFollowUp(result: JsonRecord, kind: RepairClass, finalMessage: string) {
-  const steps = parseSteps(result, finalMessage);
+function parseFollowUp(result: JsonRecord, kind: RepairClass) {
+  const steps = parseSteps(result);
   const report = result.bugReport;
   if (kind !== "B") {
-    if (report !== undefined && report !== null) {
-      throw invalidResult("bugReport is only for class B", finalMessage);
+    if (report !== undefined) {
+      throw invalidResult("bugReport is only for class B");
     }
     return { outcome: "FOLLOW_UP" as const, steps };
   }
   if (!isRecord(report)) {
-    throw invalidResult("class B needs a bugReport", finalMessage);
+    throw invalidResult("class B needs a bugReport");
   }
-  const bugReport = {
-    title: textField(report, "title", finalMessage),
-    body: textField(report, "body", finalMessage),
-  };
+  const title = textField(report, "title");
+  const bugReport = { title, body: textField(report, "body") };
   return { outcome: "FOLLOW_UP" as const, steps, bugReport };
 }
 
 /**
  * The repair agent's result: `class` A–F, a one-line `summary`, a non-empty
  * `evidence` list and one outcome with the classes it takes (`classesOf`). With the
- * guard (R4.47), RERUN and AMEND are invalid. Any violation is
- * `STAGE_RESULT_INVALID`.
+ * guard (R4.47), RERUN and AMEND are invalid. Any violation is an invalid result.
  */
 export function parseRepairResult(
-  finalMessage: string,
+  value: unknown,
   context: RepairParseContext,
 ): RepairResult {
-  const result = parseAgentResult(finalMessage, outcomes);
-  const kind = result.class;
-  if (typeof kind !== "string" || !Object.hasOwn(repairClasses, kind)) {
-    throw invalidResult("class must be one of A, B, C, D, E and F", finalMessage);
-  }
-  const repairClass = kind as RepairClass;
-  if (!classesOf[result.outcome].includes(repairClass)) {
-    throw invalidResult(`${result.outcome} does not take class ${kind}`, finalMessage);
+  const result = checkResult(repairResult, value);
+  const kind = result.class as RepairClass;
+  if (!classesOf[result.outcome].includes(kind)) {
+    throw invalidResult(`${result.outcome} does not take class ${kind}`);
   }
   if (context.guard && (result.outcome === "RERUN" || result.outcome === "AMEND")) {
     throw invalidResult(
       `${result.outcome} is not accepted: this cause already received an automatic step`,
-      finalMessage,
     );
   }
-  const summary = textField(result, "summary", finalMessage);
+  const summary = textField(result, "summary");
   if (/[\r\n]/.test(summary.trim())) {
-    throw invalidResult("summary must be one line", finalMessage);
+    throw invalidResult("summary must be one line");
   }
-  const shared: RepairBase = {
-    class: repairClass,
+  const base: RepairBase = {
+    class: kind,
     summary: summary.trim(),
-    evidence: strings(result, "evidence", finalMessage, false),
+    evidence: textList(result, "evidence", false),
   };
   switch (result.outcome) {
     case "RERUN":
-      return { ...shared, outcome: "RERUN" };
+      return { ...base, outcome: "RERUN" };
     case "AMEND":
       return {
-        ...shared,
+        ...base,
         outcome: "AMEND",
-        ...parseIssueAmendment(result, context.body, finalMessage, false),
+        ...parseIssueAmendment(result, context.body, false),
       };
     case "DECIDE":
-      return {
-        ...shared,
-        outcome: "DECIDE",
-        options: parseOptions(result, finalMessage),
-      };
+      return { ...base, outcome: "DECIDE", options: parseOptions(result) };
     default:
-      return { ...shared, ...parseFollowUp(result, repairClass, finalMessage) };
+      return { ...base, ...parseFollowUp(result, kind) };
   }
 }
 

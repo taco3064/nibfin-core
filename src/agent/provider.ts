@@ -3,10 +3,14 @@ import { readOptionalFile } from "./fs.ts";
 import {
   type AgentEvent,
   claudeResult,
+  claudeSession,
+  claudeStructured,
   claudeUsageLimit,
+  codexSession,
   codexUsageLimit,
   isClaudeLoginSignal,
   isCodexLoginSignal,
+  type StructuredReport,
   type UsageLimitReport,
 } from "./stream.ts";
 
@@ -33,6 +37,18 @@ export function isCliProvider(provider: Provider): provider is CliProvider {
   return provider !== "scripted";
 }
 
+/** What one headless CLI run is given. */
+export interface HeadlessRun {
+  model: string | undefined;
+  lastMessageFile: string;
+  /** The role's result JSON Schema, as JSON text. */
+  schema: string;
+  /** Where Core writes `schema` for a CLI that reads it from a file. */
+  schemaFile: string;
+  /** The session this run continues, when it resumes one. */
+  resume: string | undefined;
+}
+
 /** How Nibfin runs one provider CLI headless and reads its outcome. */
 export interface ProviderSpec {
   readonly displayName: string;
@@ -47,21 +63,44 @@ export interface ProviderSpec {
   readonly rulesyncTarget: string;
   readonly defaultModel: string | undefined;
   readonly loginStatusArgs: readonly string[];
-  headlessArgs(model: string | undefined, lastMessageFile: string): string[];
+  /** The CLI reads the result schema from `schemaFile`, not from its arguments. */
+  readonly schemaInFile: boolean;
+  headlessArgs(run: HeadlessRun): string[];
   isLoginSignal(event: AgentEvent): boolean;
   /** The usage-limit report an event carries; the latest report counts. */
   usageLimitFromEvent(event: AgentEvent): UsageLimitReport | undefined;
   resultFromEvent(event: AgentEvent): string | undefined;
+  /** The session id an event reports; the latest one counts. */
+  sessionFromEvent(event: AgentEvent): string | undefined;
+  /** The structured output an event reports; the latest report counts. */
+  structuredFromEvent(event: AgentEvent): StructuredReport | undefined;
   readFinalMessage(
     streamResult: string | undefined,
     lastMessageFile: string,
   ): Promise<string | undefined>;
+  /**
+   * The run's structured result from the stream's report and the final message;
+   * `undefined` when the CLI returned none.
+   */
+  readStructured(streamValue: unknown, finalMessage: string | undefined): unknown;
   /** Trusts project configuration in the config home before a run. */
   prepareHome(home: string): Promise<void>;
 }
 
 function modelArgs(flag: string, model: string | undefined): string[] {
   return model === undefined ? [] : [flag, model];
+}
+
+/** `text` parsed as JSON, or `undefined` when it is missing or not JSON. */
+function parseJson(text: string | undefined): unknown {
+  if (text === undefined) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 const claude: ProviderSpec = {
@@ -73,19 +112,27 @@ const claude: ProviderSpec = {
   rulesyncTarget: "claudecode",
   defaultModel: "opus",
   loginStatusArgs: ["auth", "status"],
-  headlessArgs: (model) => [
+  schemaInFile: false,
+  headlessArgs: (run) => [
     "-p",
     "--output-format",
     "stream-json",
     "--verbose",
     "--permission-mode",
     "bypassPermissions",
-    ...modelArgs("--model", model),
+    "--json-schema",
+    run.schema,
+    ...modelArgs("--model", run.model),
+    // A plain resume keeps the session id; the same flags apply to the resumed turn.
+    ...(run.resume === undefined ? [] : ["--resume", run.resume]),
   ],
   isLoginSignal: isClaudeLoginSignal,
   usageLimitFromEvent: claudeUsageLimit,
   resultFromEvent: claudeResult,
+  sessionFromEvent: claudeSession,
+  structuredFromEvent: claudeStructured,
   readFinalMessage: (streamResult) => Promise.resolve(streamResult),
+  readStructured: (streamValue) => streamValue,
   prepareHome: enableProjectMcpServers,
 };
 
@@ -97,7 +144,10 @@ const codex: ProviderSpec = {
   rulesyncTarget: "codexcli",
   defaultModel: undefined,
   loginStatusArgs: ["login", "status"],
-  headlessArgs: (model, lastMessageFile) => [
+  schemaInFile: true,
+  // Every option comes before the subcommand, so `codex exec` itself parses it for a
+  // new run and for `resume` alike.
+  headlessArgs: (run) => [
     "exec",
     "--json",
     "--trust",
@@ -106,14 +156,21 @@ const codex: ProviderSpec = {
     "-c",
     "features.memories=false",
     "-o",
-    lastMessageFile,
-    ...modelArgs("-m", model),
+    run.lastMessageFile,
+    "--output-schema",
+    run.schemaFile,
+    ...modelArgs("-m", run.model),
+    ...(run.resume === undefined ? [] : ["resume", run.resume]),
     "-",
   ],
   isLoginSignal: isCodexLoginSignal,
   usageLimitFromEvent: codexUsageLimit,
   resultFromEvent: () => undefined,
+  sessionFromEvent: codexSession,
+  structuredFromEvent: () => undefined,
   readFinalMessage: (_streamResult, lastMessageFile) => readOptionalFile(lastMessageFile),
+  // With `--output-schema` the last message is the JSON result itself.
+  readStructured: (_streamValue, finalMessage) => parseJson(finalMessage),
   // `--trust` saves project trust through Codex's own config editor.
   prepareHome: () => Promise.resolve(),
 };

@@ -82,7 +82,7 @@ describe("runDeliverStage when the Writer finds the Shape wrong", () => {
     assert.deepEqual(world.issues.main.labels, ["scope"]);
     assert.equal(world.agent.runs.length, 1);
     assert.equal(roleOf(world.agent.runs[0].prompt), "Writer");
-    assert.match(world.agent.runs[0].prompt, /"outcome": "shape-wrong"/);
+    assert.match(world.agent.runs[0].prompt, /- "shape-wrong": `reason`/);
     assert.equal(pushes(world).length, 1);
     assert.equal(
       world.fixture.remoteHead(branch),

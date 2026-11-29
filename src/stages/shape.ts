@@ -154,8 +154,8 @@ async function author(job: StageJob, issue: IssueRef, state: RoundState) {
     sections.push(reasonSection(report));
   }
   const defaults = defaultAuthorResult(issue.number);
-  const message = await runStageAgent(job, shapeAuthorRole, sections, defaults);
-  const result = parseAuthorResult(message);
+  const check = parseAuthorResult;
+  const result = await runStageAgent(job, shapeAuthorRole, sections, defaults, check);
   if (result.outcome === "blocked") {
     return block(job, issue, shapeAuthorRole, result.reason);
   }
@@ -191,8 +191,8 @@ async function validate(job: StageJob, state: RoundState, shape: string) {
     sections.push(reasonSection(report));
   }
   const defaults = defaultValidatorResult;
-  const message = await runStageAgent(job, shapeValidatorRole, sections, defaults);
-  return parseValidatorResult(message);
+  const check = parseValidatorResult;
+  return runStageAgent(job, shapeValidatorRole, sections, defaults, check);
 }
 
 /**

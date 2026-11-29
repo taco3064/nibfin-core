@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   claudeResult,
+  claudeSession,
+  claudeStructured,
   claudeUsageLimit,
+  codexSession,
   codexUsageLimit,
   isClaudeLoginSignal,
   isCodexLoginSignal,
@@ -152,5 +155,47 @@ describe("codexUsageLimit", () => {
   it("ignores other failures and events", () => {
     assert.equal(codexUsageLimit({ type: "error", message: "boom" }), undefined);
     assert.equal(codexUsageLimit({ type: "turn.completed", message: limit }), undefined);
+  });
+});
+
+describe("claudeStructured", () => {
+  it("reads the structured output of a successful result", () => {
+    const event = { type: "result", is_error: false, structured_output: { a: 1 } };
+    assert.deepEqual(claudeStructured(event), { value: { a: 1 }, exhausted: false });
+    assert.deepEqual(claudeStructured({ type: "result" }), {
+      value: undefined,
+      exhausted: false,
+    });
+  });
+
+  it("reads no value from an error result and marks exhausted retries", () => {
+    const event = {
+      type: "result",
+      subtype: "error_max_structured_output_retries",
+      is_error: true,
+      structured_output: { a: 1 },
+    };
+    assert.deepEqual(claudeStructured(event), { value: undefined, exhausted: true });
+  });
+
+  it("ignores other events", () => {
+    const other = { type: "assistant", structured_output: 1 };
+    assert.equal(claudeStructured(other), undefined);
+  });
+});
+
+describe("session ids", () => {
+  it("reads Claude Code's session id from init and result events", () => {
+    const init = { type: "system", subtype: "init", session_id: "s-1" };
+    assert.equal(claudeSession(init), "s-1");
+    assert.equal(claudeSession({ type: "result", session_id: "s-2" }), "s-2");
+    const other = { type: "system", subtype: "api_retry", session_id: "x" };
+    assert.equal(claudeSession(other), undefined);
+    assert.equal(claudeSession({ type: "assistant", session_id: "x" }), undefined);
+  });
+
+  it("reads Codex's thread id from thread.started", () => {
+    assert.equal(codexSession({ type: "thread.started", thread_id: "t-1" }), "t-1");
+    assert.equal(codexSession({ type: "turn.completed", thread_id: "x" }), undefined);
   });
 });

@@ -105,9 +105,8 @@ describe("runReviewStage review", () => {
   });
 
   it("rejects a result for another head without writing", async () => {
-    const w = await world(() => [
-      () => agentResult({ outcome: "clean", reviewedHead: "0".repeat(40) }),
-    ]);
+    const other = () => agentResult({ outcome: "clean", reviewedHead: "0".repeat(40) });
+    const w = await world(() => [other, other]);
     const error = await rejection(w.review());
     assert.equal((error as StageError).code, "STAGE_RESULT_INVALID");
     assert.deepEqual(w.next(), { stage: null, reason: null, progressed: false });

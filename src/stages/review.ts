@@ -116,8 +116,8 @@ async function review(
     });
     deps.log(`Reviewing ${pull.url} at ${head}`);
     const defaults = defaultReviewerResult(head);
-    const message = await runStageAgent(job, reviewerRole, sections, defaults);
-    const verdict = parseReviewerResult(message, head);
+    const check = (value: unknown) => parseReviewerResult(value, head);
+    const verdict = await runStageAgent(job, reviewerRole, sections, defaults, check);
     return { verdict, shapeVersion: requirements.shapeVersion };
   } finally {
     await rm(coreRepo, { recursive: true, force: true });

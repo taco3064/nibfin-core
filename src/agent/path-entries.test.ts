@@ -117,6 +117,7 @@ describe("runAgent pathEntries", () => {
         workspace: t.workspace,
         home: t.home,
         prompt: "x",
+        schema: {},
         pathEntries: entries,
         executables: { claude: t.fake.command },
         output: { stdout: captureSink(), stderr: captureSink() },
@@ -143,11 +144,17 @@ describe("runAgent pathEntries", () => {
       workspace: t.workspace,
       home: t.home,
       prompt: "x",
+      schema: {},
       pathEntries: [join(root, "tools", "python")],
       executables: { claude: { command: script, args: [] } },
       output: { stdout: captureSink(), stderr: captureSink() },
     });
-    assert.deepEqual(result, { exitCode: 0, finalMessage: "done" });
+    assert.deepEqual(result, {
+      exitCode: 0,
+      finalMessage: "done",
+      structured: undefined,
+      session: undefined,
+    });
     assert.equal((await t.fake.calls()).length, 1);
   });
 
@@ -158,6 +165,7 @@ describe("runAgent pathEntries", () => {
       workspace: t.workspace,
       home: t.home,
       prompt: "x",
+      schema: {},
       pathEntries: [],
       executables: { claude: t.fake.command },
       output: { stdout: captureSink(), stderr: captureSink() },
@@ -190,6 +198,7 @@ describe("runAgent environment", () => {
         workspace,
         home,
         prompt: "x",
+        schema: {},
         environment: {
           PLAYWRIGHT_BROWSERS_PATH: browsers,
           CLAUDE_CONFIG_DIR: "/elsewhere",

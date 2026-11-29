@@ -8,6 +8,7 @@ import { GitHubError } from "../github/index.ts";
 import { StageError } from "./errors.ts";
 import { branch, deliveryWorld } from "./fake-delivery.test.ts";
 import {
+  agentReply,
   agentResult,
   type AgentStep,
   commentVersion,
@@ -77,7 +78,7 @@ describe("runShapeStage rewrite of a Shape reported wrong", () => {
         options.prompt,
         new RegExp(`## Why the previous Shape is wrong\n\n${reason}`),
       );
-      return `Author notes.\n${ready("New plan")}`;
+      return agentReply("Author notes.", { outcome: "ready", shape: "New plan" });
     };
     const validator: AgentStep = (options) => {
       assert.equal(roleOf(options.prompt), "Shape Validator");

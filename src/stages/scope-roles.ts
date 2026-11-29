@@ -1,7 +1,18 @@
-import { isRecord, type JsonRecord } from "../agent/json.ts";
+import type { JsonRecord } from "../agent/json.ts";
 import { hasOriginLine } from "../github/index.ts";
 import type { StageRole } from "./prompt.ts";
-import { invalidResult, parseAgentResult, resultFormat, textField } from "./result.ts";
+import {
+  checkResult,
+  choice,
+  invalidResult,
+  isAbsent,
+  objects,
+  type ResultDefinition,
+  text,
+  textField,
+  textList,
+  texts,
+} from "./result.ts";
 
 const disclosureNote =
   "The stage posts `reason` on the request as written, so it must be safe at the " +
@@ -12,25 +23,84 @@ const disclosureNote =
   "private repository blocks the judgment, and why. An `internal` repository counts " +
   "as private.";
 
+type InvestigationOutcome =
+  | "feasible"
+  | "already-covered"
+  | "not-feasible"
+  | "needs-person";
+
+const investigationResult: ResultDefinition<InvestigationOutcome> = {
+  outcomes: {
+    feasible: { required: ["reason", "repositories"] },
+    "already-covered": { required: ["reason"], optional: ["covering"] },
+    "not-feasible": { required: ["reason"] },
+    "needs-person": { required: ["reason"] },
+  },
+  fields: {
+    reason: text(
+      "feasible: the judgment, the owning repository, the affected surface, the " +
+        "request's own Issues and their state; already-covered: the reason and " +
+        "evidence; not-feasible: what is missing; needs-person: the clause, decision " +
+        "or Issue only a person can settle, and why.",
+    ),
+    repositories: texts("The owner/repo of each repository the work touches."),
+    covering: text("The URL of the covering Issue, when there is one."),
+  },
+  note:
+    `${disclosureNote} Give \`covering\` only for an Issue; cite code, tests and ` +
+    "pull requests in `reason`.",
+};
+
 export const investigationRole: StageRole = {
   name: "scope-investigation",
   title: "Investigation",
   skill: "shape",
   readOnly: true,
-  resultFormat: resultFormat(
-    [
-      '{"outcome": "feasible", "reason": "<the judgment, the owning repository, the ' +
-        "affected surface, the request's own Issues and their state>\", " +
-        '"repositories": ["<owner>/<repo> of each repository the work touches"]}',
-      '{"outcome": "already-covered", "reason": "<the reason and evidence>", ' +
-        '"covering": "<the URL of the covering Issue>" | null}',
-      '{"outcome": "not-feasible", "reason": "<what is missing>"}',
-      '{"outcome": "needs-person", "reason": "<the clause, decision or Issue only a ' +
-        'person can settle, and why>"}',
-    ],
-    `${disclosureNote} Give \`covering\` only for an Issue; cite code, tests and ` +
-      "pull requests in `reason`.",
-  ),
+  result: investigationResult,
+};
+
+type PlanOutcome = "PLAN_READY" | "PLAN_BLOCKED" | "AUTHORITY_UPDATE_REQUIRED";
+
+const planResult: ResultDefinition<PlanOutcome> = {
+  outcomes: {
+    PLAN_READY: { required: ["deduplication", "report", "issues"] },
+    PLAN_BLOCKED: { required: ["reason"] },
+    AUTHORITY_UPDATE_REQUIRED: { required: ["reason"] },
+  },
+  fields: {
+    deduplication: choice(
+      ["verified", "unverified"],
+      "Whether deduplication was verified.",
+      true,
+    ),
+    report: text("The Plan output, Markdown."),
+    issues: objects(
+      {
+        key: text("A short unique key."),
+        repository: text("For a new Issue: its owner/repo."),
+        title: text("For a new Issue: its title."),
+        body: text("For a new Issue: its body, with the origin line."),
+        reuse: text("For a kept Issue: the URL of one of the request's own Issues."),
+        blockedBy: texts("Keys of this list or Issue URLs."),
+      },
+      "Each planned Issue: a new Issue (repository, title, body) or a kept one " +
+        "(reuse).",
+    ),
+    reason: text(
+      "PLAN_BLOCKED: the gap and evidence; AUTHORITY_UPDATE_REQUIRED: the decision " +
+        "that must change.",
+    ),
+  },
+  note:
+    `${disclosureNote} With unverified deduplication the stage posts \`report\` on ` +
+    "the request the same way, so the same rule applies to it. Each new Issue's " +
+    "title and body must be safe at its target " +
+    "repository's visibility by the same rule. Every new Issue is in a repository " +
+    "with an inventory section, and its body has the line `Origin: <request URL>` " +
+    "as plain text. `reuse` names only one of the request's own Issues listed " +
+    "above, and a reuse entry leaves `repository`, `title` and `body` empty. " +
+    "`blockedBy` names keys of this list or existing Issue URLs, with no " +
+    "cycle among keys.",
 };
 
 export const planRole: StageRole = {
@@ -38,28 +108,7 @@ export const planRole: StageRole = {
   title: "Plan",
   skill: "scope",
   readOnly: true,
-  resultFormat: resultFormat(
-    [
-      '{"outcome": "PLAN_READY", "deduplication": "verified" | "unverified", ' +
-        '"report": "<the Plan output, Markdown>", "issues": [' +
-        '{"key": "<a short unique key>", "repository": "<owner>/<repo>", ' +
-        '"title": "<title>", "body": "<body, with the origin line>", ' +
-        '"blockedBy": ["<key or Issue URL>"]}, ' +
-        '{"key": "<a short unique key>", "reuse": "<URL of one of the request\'s own ' +
-        'Issues>", "blockedBy": ["<key or Issue URL>"]}]}',
-      '{"outcome": "PLAN_BLOCKED", "reason": "<the gap and evidence>"}',
-      '{"outcome": "AUTHORITY_UPDATE_REQUIRED", "reason": "<the decision that must ' +
-        'change>"}',
-    ],
-    `${disclosureNote} With unverified deduplication the stage posts \`report\` on ` +
-      "the request the same way, so the same rule applies to it. Each new Issue's " +
-      "title and body must be safe at its target " +
-      "repository's visibility by the same rule. Every new Issue is in a repository " +
-      "with an inventory section, and its body has the line `Origin: <request URL>` " +
-      "as plain text. `reuse` names only one of the request's own Issues listed " +
-      "above. `blockedBy` names keys of this list or existing Issue URLs, with no " +
-      "cycle among keys.",
-  ),
+  result: planResult,
 };
 
 export type InvestigationResult =
@@ -96,7 +145,7 @@ export type PlanResult =
   | { outcome: "PLAN_BLOCKED" | "AUTHORITY_UPDATE_REQUIRED"; reason: string };
 
 /**
- * The plan the stage hands to publication (#736) in its own memory: approved by the
+ * The plan the stage hands to publication in its own memory: approved by the
  * stage-supplied feasible judgment and a verified `PLAN_READY` for this request, never
  * by Issue text or comments (Proposal R3.7).
  */
@@ -117,35 +166,22 @@ export function isIssueUrl(value: string): boolean {
   return issueUrlPattern.test(value);
 }
 
-export function parseInvestigationResult(finalMessage: string): InvestigationResult {
-  const outcomes = [
-    "feasible",
-    "already-covered",
-    "not-feasible",
-    "needs-person",
-  ] as const;
-  const result = parseAgentResult(finalMessage, outcomes);
-  const reason = textField(result, "reason", finalMessage);
+export function parseInvestigationResult(value: unknown): InvestigationResult {
+  const result = checkResult(investigationResult, value);
+  const reason = textField(result, "reason");
   switch (result.outcome) {
     case "feasible": {
-      const { repositories } = result;
-      const valid =
-        Array.isArray(repositories) &&
-        repositories.length > 0 &&
-        repositories.every(
-          (item) => typeof item === "string" && repositoryPattern.test(item),
-        );
-      if (!valid) {
+      const repositories = textList(result, "repositories", false);
+      if (!repositories.every((item) => repositoryPattern.test(item))) {
         const why = "repositories must be a non-empty list of owner/repo names";
-        throw invalidResult(why, finalMessage);
+        throw invalidResult(why);
       }
-      const unique = [...new Set(repositories as string[])];
-      return { outcome: "feasible", reason, repositories: unique };
+      return { outcome: "feasible", reason, repositories: [...new Set(repositories)] };
     }
     case "already-covered": {
-      const { covering } = result;
-      if (covering !== null && (typeof covering !== "string" || !isIssueUrl(covering))) {
-        throw invalidResult("covering must be an Issue URL or null", finalMessage);
+      const covering = typeof result.covering === "string" ? result.covering : null;
+      if (covering !== null && !isIssueUrl(covering)) {
+        throw invalidResult("covering must be an Issue URL or empty");
       }
       return { outcome: "already-covered", reason, covering };
     }
@@ -163,70 +199,64 @@ export interface PlanContext {
   originUrls: ReadonlySet<string>;
 }
 
-function entryText(
-  entry: JsonRecord,
-  field: string,
-  where: string,
-  finalMessage: string,
-): string {
+function entryText(entry: JsonRecord, field: string, where: string): string {
   const value = entry[field];
   if (typeof value !== "string" || value.trim() === "") {
-    throw invalidResult(`${where}: ${field} must be a non-empty string`, finalMessage);
+    throw invalidResult(`${where}: ${field} must be a non-empty string`);
   }
   return value;
 }
 
+/**
+ * One checked `issues` entry: a reuse entry when `reuse` is not absent (it takes no
+ * `repository`, `title` or `body`), else a new Issue. An absent `blockedBy` means no
+ * dependencies.
+ */
 function parseEntry(
-  value: unknown,
+  value: JsonRecord,
   index: number,
   context: PlanContext,
-  finalMessage: string,
 ): PlannedIssue {
-  if (!isRecord(value)) {
-    throw invalidResult(`issues[${index}] must be an object`, finalMessage);
-  }
-  const key = entryText(value, "key", `issues[${index}]`, finalMessage);
+  const key = entryText(value, "key", `issues[${index}]`);
   const where = `issue ${JSON.stringify(key)}`;
-  // An absent blockedBy means no dependencies; any present value must be a list.
-  const blockedBy = value.blockedBy === undefined ? [] : value.blockedBy;
-  if (!Array.isArray(blockedBy) || !blockedBy.every((item) => typeof item === "string")) {
-    throw invalidResult(`${where}: blockedBy must be a list of strings`, finalMessage);
-  }
-  const edges = blockedBy;
-  if ("reuse" in value) {
-    const reuse = entryText(value, "reuse", where, finalMessage);
+  const blockedBy = isAbsent(value.blockedBy) ? [] : (value.blockedBy as string[]);
+  if (!isAbsent(value.reuse)) {
+    if (["repository", "title", "body"].some((field) => !isAbsent(value[field]))) {
+      throw invalidResult(`${where}: a reuse entry takes no repository, title or body`);
+    }
+    const reuse = entryText(value, "reuse", where);
     if (!context.originUrls.has(reuse)) {
       const why = `${where}: reuse ${reuse} is not one of the request's own Issues`;
-      throw invalidResult(why, finalMessage);
+      throw invalidResult(why);
     }
-    return { key, reuse, blockedBy: edges };
+    return { key, reuse, blockedBy };
   }
-  const repository = entryText(value, "repository", where, finalMessage);
+  const repository = entryText(value, "repository", where);
   if (!context.repositories.has(repository)) {
-    const why = `${where}: the stage read no inventory of ${repository}`;
-    throw invalidResult(why, finalMessage);
+    throw invalidResult(`${where}: the stage read no inventory of ${repository}`);
   }
-  const title = entryText(value, "title", where, finalMessage);
-  const body = entryText(value, "body", where, finalMessage);
+  const title = entryText(value, "title", where);
+  const body = entryText(value, "body", where);
   if (!hasOriginLine(body, context.requestUrl)) {
     const why = `${where}: the body lacks the line Origin: ${context.requestUrl}`;
-    throw invalidResult(why, finalMessage);
+    throw invalidResult(why);
   }
-  return { key, repository, title, body, blockedBy: edges };
+  return { key, repository, title, body, blockedBy };
 }
 
 /** Rejects unknown edge targets, self-edges and cycles among keys. */
-function checkEdges(issues: readonly PlannedIssue[], finalMessage: string): void {
+function checkEdges(issues: readonly PlannedIssue[]): void {
   const byKey = new Map(issues.map((issue) => [issue.key, issue]));
   for (const issue of issues) {
     const where = `issue ${JSON.stringify(issue.key)}`;
     for (const target of issue.blockedBy) {
       if (!byKey.has(target) && !isIssueUrl(target)) {
-        const why = `${where}: blockedBy ${target} is neither a key nor an Issue URL`;
-        throw invalidResult(why, finalMessage);
+        throw invalidResult(
+          `${where}: blockedBy ${target} is neither a key nor an Issue URL`,
+        );
       }
       if (target === issue.key || ("reuse" in issue && target === issue.reuse)) {
-        throw invalidResult(`${where} is blocked by itself`, finalMessage);
+        throw invalidResult(`${where} is blocked by itself`);
       }
     }
   }
@@ -235,7 +265,7 @@ function checkEdges(issues: readonly PlannedIssue[], finalMessage: string): void
     const { key } = issue;
     if (path.includes(key)) {
       const cycle = [...path.slice(path.indexOf(key)), key].join(" -> ");
-      throw invalidResult(`blockedBy has a cycle: ${cycle}`, finalMessage);
+      throw invalidResult(`blockedBy has a cycle: ${cycle}`);
     }
     if (done.has(key)) {
       return;
@@ -252,40 +282,31 @@ function checkEdges(issues: readonly PlannedIssue[], finalMessage: string): void
     visit(issue, []);
   }
 }
-export function parsePlanResult(finalMessage: string, context: PlanContext): PlanResult {
-  const outcomes = ["PLAN_READY", "PLAN_BLOCKED", "AUTHORITY_UPDATE_REQUIRED"] as const;
-  const result = parseAgentResult(finalMessage, outcomes);
+
+export function parsePlanResult(value: unknown, context: PlanContext): PlanResult {
+  const result = checkResult(planResult, value);
   if (result.outcome !== "PLAN_READY") {
-    return { outcome: result.outcome, reason: textField(result, "reason", finalMessage) };
+    return { outcome: result.outcome, reason: textField(result, "reason") };
   }
-  const { deduplication } = result;
-  if (deduplication !== "verified" && deduplication !== "unverified") {
-    const why = 'deduplication must be "verified" or "unverified"';
-    throw invalidResult(why, finalMessage);
-  }
-  const report = textField(result, "report", finalMessage);
-  const { issues } = result;
-  if (!Array.isArray(issues) || issues.length === 0) {
-    throw invalidResult("issues must be a non-empty list", finalMessage);
-  }
-  const parsed = issues.map((entry, index) =>
-    parseEntry(entry, index, context, finalMessage),
-  );
+  const deduplication = result.deduplication as "verified" | "unverified";
+  const report = textField(result, "report");
+  const issues = result.issues as JsonRecord[];
+  const parsed = issues.map((entry, index) => parseEntry(entry, index, context));
   const keys = new Set<string>();
   const reused = new Set<string>();
   for (const issue of parsed) {
     if (keys.has(issue.key)) {
-      throw invalidResult(`key ${JSON.stringify(issue.key)} is duplicated`, finalMessage);
+      throw invalidResult(`key ${JSON.stringify(issue.key)} is duplicated`);
     }
     keys.add(issue.key);
     if ("reuse" in issue) {
       if (reused.has(issue.reuse)) {
-        throw invalidResult(`${issue.reuse} is reused twice`, finalMessage);
+        throw invalidResult(`${issue.reuse} is reused twice`);
       }
       reused.add(issue.reuse);
     }
   }
-  checkEdges(parsed, finalMessage);
+  checkEdges(parsed);
   return { outcome: "PLAN_READY", deduplication, report, issues: parsed };
 }
 

@@ -1,9 +1,9 @@
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { delimiter } from "node:path";
 import { childEnvironment } from "./environment.ts";
 import { AgentError } from "./errors.ts";
 import { gitPath } from "./git-path.ts";
-import { parseJsonRecord } from "./json.ts";
+import { type JsonRecord, parseJsonRecord } from "./json.ts";
 import {
   type ByteSink,
   type Command,
@@ -21,7 +21,7 @@ import {
 } from "./provider.ts";
 import { resolveCommand } from "./resolve-command.ts";
 import { generateAgentConfig } from "./rulesync.ts";
-import type { UsageLimitReport } from "./stream.ts";
+import type { StructuredReport, UsageLimitReport } from "./stream.ts";
 
 export type AgentExecutables = Record<CliProvider | "rulesync", Command>;
 
@@ -31,6 +31,14 @@ export interface RunAgentOptions {
   workspace: string;
   /** Sent on stdin, never as an argument. */
   prompt: string;
+  /** The JSON Schema the CLI's structured output must follow. */
+  schema: Readonly<JsonRecord>;
+  /**
+   * The session id a previous run reported, to continue that session. A resumed run
+   * keeps the agent config, the prepared home and the environment of the first run:
+   * rulesync, `prepareHome` and `beforeStart` do not run again.
+   */
+  resume?: string;
   /** The CLI's config home on the login volume. */
   home: string;
   model?: string;
@@ -59,8 +67,14 @@ export interface RunAgentOptions {
 }
 
 export interface AgentResult {
-  exitCode: number;
+  /** The CLI's exit code; not 0 only for a run that gave up on its structured result. */
+  exitCode: number | null;
+  /** The CLI's final message; empty when it gave none. */
   finalMessage: string;
+  /** The CLI's structured result; `undefined` when it returned none. */
+  structured: unknown;
+  /** The session id the CLI reported, which `resume` takes. */
+  session: string | undefined;
 }
 
 export const defaultExecutables: AgentExecutables = {
@@ -74,6 +88,9 @@ interface Observation {
   /** The latest usage-limit report; a later `allowed` clears an earlier rejection. */
   usageLimit: UsageLimitReport | undefined;
   result: string | undefined;
+  session: string | undefined;
+  /** The latest structured-output report. */
+  structured: StructuredReport | undefined;
 }
 
 function observe(spec: ProviderSpec, observation: Observation, line: string): void {
@@ -86,6 +103,36 @@ function observe(spec: ProviderSpec, observation: Observation, line: string): vo
   }
   observation.usageLimit = spec.usageLimitFromEvent(event) ?? observation.usageLimit;
   observation.result = spec.resultFromEvent(event) ?? observation.result;
+  observation.session = spec.sessionFromEvent(event) ?? observation.session;
+  observation.structured = spec.structuredFromEvent(event) ?? observation.structured;
+}
+
+/**
+ * The CLI gave up on a valid structured output and nothing outranks that: a login
+ * signal or a usage-limit rejection seen in the same run still decides the failure.
+ */
+function structuredExhausted(observation: Observation): boolean {
+  return (
+    observation.structured?.exhausted === true &&
+    !observation.loginSignal &&
+    observation.usageLimit?.rejected !== true
+  );
+}
+
+/**
+ * Writes the schema file afresh: whatever is at `path` (an agent may have planted a
+ * file or a symlink there, since it can write the Git dir) is removed first, and the
+ * file is created exclusively, so Core never writes through a link.
+ */
+async function writeSchemaFile(path: string, schema: string): Promise<void> {
+  try {
+    await rm(path, { force: true });
+    await writeFile(path, schema, { flag: "wx" });
+  } catch (error) {
+    const reason = (error as Error).message;
+    const message = `Core could not create the result schema file ${path}: ${reason}`;
+    throw new AgentError("AGENT_RUN_FAILED", message, { cause: error });
+  }
 }
 
 async function loginStatusFails(spec: ProviderSpec, base: ProcessRequest) {
@@ -173,19 +220,24 @@ async function agentRequest(
 
 /**
  * Runs the provider CLI headless in the workspace with the repository's agent
- * config and the CLI's own login, and returns its final message.
+ * config, the CLI's own login and the result schema, and returns its final message,
+ * its structured result and its session id. A run that exits 0 without a
+ * structured result, or a Claude Code run that gave up on one
+ * (`error_max_structured_output_retries`), returns without it; the stage decides.
  */
 export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
-  const { provider, workspace, home } = options;
+  const { provider, workspace, home, resume } = options;
   const spec = providerSpecs[provider];
   const executables = { ...defaultExecutables, ...options.executables };
   const output = { stdout: process.stdout, stderr: process.stderr, ...options.output };
-  await generateAgentConfig({
-    workspace,
-    target: spec.rulesyncTarget,
-    rulesync: executables.rulesync,
-  });
-  await spec.prepareHome(home);
+  if (resume === undefined) {
+    await generateAgentConfig({
+      workspace,
+      target: spec.rulesyncTarget,
+      rulesync: executables.rulesync,
+    });
+    await spec.prepareHome(home);
+  }
   const base: ProcessRequest = {
     command: executables[provider],
     args: [],
@@ -201,32 +253,49 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
     options.environment ?? {},
   );
   const lastMessageFile = await gitPath(workspace, "nibfin-last-message");
+  const schemaFile = await gitPath(workspace, "nibfin-result-schema.json");
   await rm(lastMessageFile, { force: true });
-  await options.beforeStart?.();
+  if (resume === undefined) {
+    await options.beforeStart?.();
+  }
   try {
+    const schema = JSON.stringify(options.schema);
+    if (spec.schemaInFile) {
+      await writeSchemaFile(schemaFile, schema);
+    }
     const observation: Observation = {
       loginSignal: false,
       usageLimit: undefined,
       result: undefined,
+      session: undefined,
+      structured: undefined,
     };
+    const model = options.model ?? spec.defaultModel;
     const status = await runStreaming({
       ...agent,
-      args: spec.headlessArgs(options.model ?? spec.defaultModel, lastMessageFile),
+      args: spec.headlessArgs({ model, lastMessageFile, schema, schemaFile, resume }),
       stdin: options.prompt,
       stdout: output.stdout,
       stderr: output.stderr,
       onLine: (line) => observe(spec, observation, line),
     });
-    if (status.exitCode !== 0) {
+    const exhausted = structuredExhausted(observation);
+    if (status.exitCode !== 0 && !exhausted) {
       throw await failure(provider, status, observation, base);
     }
     const finalMessage = await spec.readFinalMessage(observation.result, lastMessageFile);
-    if (finalMessage === undefined) {
-      const message = `${spec.displayName} exited 0 without a final message`;
-      throw new AgentError("AGENT_RUN_FAILED", message, { exitCode: 0 });
-    }
-    return { exitCode: 0, finalMessage };
+    const structured = exhausted
+      ? undefined
+      : spec.readStructured(observation.structured?.value, finalMessage);
+    return {
+      exitCode: status.exitCode,
+      finalMessage: finalMessage ?? "",
+      structured,
+      session: observation.session,
+    };
   } finally {
     await rm(lastMessageFile, { force: true });
+    // Recursive, so whatever stands at the path then (even a directory) is gone.
+    await rm(schemaFile, { force: true, recursive: true });
   }
 }

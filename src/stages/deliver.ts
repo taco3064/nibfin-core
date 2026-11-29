@@ -39,6 +39,7 @@ import {
   defaultWriterResult,
   parseAcceptorResult,
   parseWriterResult,
+  type WriterResult,
   writerRole,
 } from "./deliver-roles.ts";
 import {
@@ -265,23 +266,34 @@ class DeliverRun {
     });
     const saving = this.eligible.openPull === undefined;
     const watcher = saving ? await this.startWatcher() : undefined;
-    let message: string;
+    // What the Writer's work needs before any result is read: its commits pushed
+    // (on a branch without an open PR) and the Issue still eligible.
+    const settle = async () => {
+      if (saving) {
+        await this.pusher.flush();
+      }
+      this.requireActive();
+    };
+    let result: WriterResult;
     try {
       const defaults = defaultWriterResult;
-      message = await runStageAgent(this.job, writerRole, sections, defaults);
+      const options = { beforeRetry: settle };
+      const check = parseWriterResult;
+      const role = writerRole;
+      result = await runStageAgent(this.job, role, sections, defaults, check, options);
     } catch (error) {
       watcher?.close();
-      if (saving) {
+      // An invalid result still saves the work first, so a push failure or an
+      // ineligible Issue is reported as the root cause.
+      if (error instanceof StageError && error.code === "STAGE_RESULT_INVALID") {
+        await settle();
+      } else if (saving) {
         await this.pusher.request();
       }
       throw error;
     }
     watcher?.close();
-    if (saving) {
-      await this.pusher.flush();
-    }
-    this.requireActive();
-    const result = parseWriterResult(message);
+    await settle();
     if (result.outcome === "blocked") {
       return this.block(writerRole.title, result.reason);
     }
@@ -376,9 +388,9 @@ class DeliverRun {
       fix: this.fix,
     });
     const defaults = defaultAcceptorResult;
-    const verdict = parseAcceptorResult(
-      await runStageAgent(this.job, acceptorRole, sections, defaults),
-    );
+    const check = parseAcceptorResult;
+    const role = acceptorRole;
+    const verdict = await runStageAgent(this.job, role, sections, defaults, check);
     if (verdict.outcome === "blocked") {
       return this.block(acceptorRole.title, verdict.reason);
     }

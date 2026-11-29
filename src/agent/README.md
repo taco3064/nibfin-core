@@ -4,8 +4,9 @@ Runs a role through an agent CLI. Owned by #668.
 
 ## CLI runner
 
-`runAgent({ provider, workspace, prompt, home, model? })` runs Codex or Claude Code
-headless in `workspace` and returns `{ exitCode, finalMessage }`.
+`runAgent({ provider, workspace, prompt, schema, home, model?, resume? })` runs Codex
+or Claude Code headless in `workspace` and returns
+`{ exitCode, finalMessage, structured, session }`.
 
 `Provider` also holds `scripted`, the e2e test provider that runs no CLI; `runAgent`
 takes only a `CliProvider` (`codex` or `claude`), and the stages run `scripted` in
@@ -39,6 +40,23 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
 - **Before start.** The optional `beforeStart` hook runs after rulesync and the
   config home are prepared and right before the CLI starts, so a stage can record
   the workspace the CLI will see (#671). A rejection stops the run.
+- **Structured result.** `schema` is the role's result JSON Schema. Claude Code gets
+  it inline as `--json-schema <JSON>`; `structured` is the `structured_output` of the
+  latest `result` event whose `is_error` is not true. Codex gets it as
+  `--output-schema <file>`; `structured` is the `-o` last message parsed as JSON. The
+  schema file sits at `git rev-parse --git-path nibfin-result-schema.json`, next to
+  the last-message file: right before each CLI start Core removes whatever is at that
+  path (an agent can write the Git dir) and creates the file exclusively (`wx`), so it
+  never writes through a planted file or symlink, and it removes the path after the
+  run. When the file cannot be created the run fails with `AGENT_RUN_FAILED` naming
+  it. A missing file or text that is not JSON means no structured result.
+- **Session and resume.** `session` is the session id the CLI reported: Claude Code's
+  `session_id` of its `system/init` and `result` events, Codex's `thread_id` of
+  `thread.started`. With `resume` the run continues that session with the same flags
+  (schema and auto-memory switch included): Claude Code adds `--resume <session>`,
+  Codex runs `codex exec <options> resume <session> -`. A resumed run skips rulesync,
+  `prepareHome` and `beforeStart`, so the agent config and the workspace a stage
+  recorded stay as they were; the environment is built the same way.
 - **Agent config.** When the workspace has `.rulesync/`, `rulesync --json generate`
   writes the provider's rules, MCP and skill files first. The written paths go to the
   repository's `info/exclude`, so they are never committed.
@@ -55,7 +73,12 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   forwarded to the Job log unchanged.
 - **Final message.** Claude Code: the `result` message of `--output-format stream-json`.
   Codex: the `-o` file, kept at `git rev-parse --git-path nibfin-last-message` and
-  removed after the run.
+  removed after the run. Empty when the CLI gave none.
+- **Exit 0 without a result.** A run that exits 0 without a structured result or a
+  final message returns with `structured: undefined`; the stage decides (see Results
+  in `src/stages/README.md`). So does a Claude Code run whose latest `result` event has
+  subtype `error_max_structured_output_retries`, whatever its exit code, unless a
+  login signal or a usage-limit rejection was seen in the same run.
 - **Failures** throw `AgentError` and keep the CLI's exit code:
   - `AGENT_LOGIN_REQUIRED` with the re-login command `gh nibfin login --provider <p>`,
     when the stream reports a rejected login, or `claude auth status` /
@@ -72,16 +95,19 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
     copied. A login signal wins over it, and the login-status command does not run for
     it. Nibfin does not wait, retry or poll: a person removes `pending` after the
     reset.
-  - `AGENT_RUN_FAILED` for any other non-zero exit, or a run without a final message.
+  - `AGENT_RUN_FAILED` for any other non-zero exit, or a schema file Core cannot
+    create.
   - `AGENT_CONFIG_GENERATION_FAILED` with rulesync's exit code and output.
   - `AGENT_CONFIG_INVALID` when `settings.json` is not a JSON object.
 
 Headless commands:
 
 - `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 claude -p --output-format stream-json --verbose
---permission-mode bypassPermissions --model <model>` (default model `opus`)
+--permission-mode bypassPermissions --json-schema <schema JSON> --model <model>
+[--resume <session>]` (default model `opus`)
 - `codex exec --json --trust --dangerously-bypass-approvals-and-sandbox
--c features.memories=false -o <file> [-m <model>] -`
+-c features.memories=false -o <file> --output-schema <schema file> [-m <model>]
+[resume <session>] -`
 
 Bypass mode needs a non-root user in the container (#666). Executables are injectable
 through `executables`; tests use fake CLIs written as small Node scripts under the

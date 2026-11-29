@@ -378,11 +378,11 @@ concurrency group and has no post-stage route:
    skill's `### Small amendments` section and the visibility. Every section is
    redacted of the token.
 3. `parseRepairResult` accepts only these outcomes, each with its classes (R4.41,
-   R4.48); anything else is `STAGE_RESULT_INVALID`. Every result has `class`, a
-   one-line `summary` and a non-empty `evidence` list.
+   R4.48); anything else is an invalid result (see Results). Every result has
+   `class`, a one-line `summary` and a non-empty `evidence` list.
    - `RERUN`: A, B or C.
-   - `AMEND`: D; `body` (or `null`), `blockedBy` (Issue URLs) and `changeSummary`,
-     with a body or an edge; the body keeps every `Origin:` line of the current body.
+   - `AMEND`: D; `body` (absent to keep it), `blockedBy` (Issue URLs) and
+     `changeSummary`, with a body or an edge; the body keeps every `Origin:` line of the current body.
    - `DECIDE`: E; 2–4 `options`, each `title`, `consequence`, `issueChange` and
      `recommended`, exactly one recommended.
    - `FOLLOW_UP`: any class; `steps`, each `text` with an https `link` or a
@@ -503,13 +503,16 @@ decision and the route does not send the Issue to Shape for it.
   its code and cause), resolves the text of each skill the stage's roles follow
   (`resolveRoleSkill`) and installs its tools once per Job with `prepareTools`. A
   branch or PR head checked out later never supplies a role's instructions.
-- `runStageAgent(job, role, sections, defaults)` takes the role's skill text the Job
-  resolved (a skill it did not resolve is `STAGE_INPUT_INVALID`), composes the prompt
-  (`composePrompt`: the skill, "Your role is …", the titled input sections and the
-  role's result format) and runs `runAgent` with the tools as `pathEntries`.
-  `defaults` is the role's result for the scripted provider (see Scripted provider);
-  a CLI run ignores it. Each call is a separate agent run, with the CLI's auto memory
-  off, so roles share nothing except what the prompt and GitHub carry.
+- `runStageAgent(job, role, sections, defaults, check, { beforeRetry? })` takes the
+  role's skill text the Job resolved (a skill it did not resolve is
+  `STAGE_INPUT_INVALID`), composes the prompt (`composePrompt`: the skill, "Your role
+  is …", the titled input sections and the role's Result format) and runs `runAgent`
+  with the role's result schema and the tools as `pathEntries`. It returns the result
+  `check` (the role's parser, given the facts the call site holds) reads from the
+  CLI's structured output (see Results). `defaults` is the role's result for the
+  scripted provider (see Scripted provider); a CLI run ignores it. Each call is a
+  separate agent session, with the CLI's auto memory off, so roles share nothing
+  except what the prompt and GitHub carry.
 - **Read-only roles.** Right before the CLI starts (after rulesync has generated its
   files, through `runAgent`'s `beforeStart`), the stage records `HEAD` and
   `git status --porcelain --ignored --untracked-files=all`. That listing may hold only
@@ -517,7 +520,10 @@ decision and the route does not send the Issue to Shape for it.
   same, so a file written to or removed from a `.gitignore` or `info/exclude` path
   is caught too. Otherwise the run fails with `STAGE_WORKSPACE_MODIFIED`, listing
   added (`+`) and removed (`-`) entries. A changed ignored file that keeps its path
-  is not detected.
+  is not detected. The comparison runs after each run, the resumed one included, and
+  before that run's result is checked, so a changed workspace stops the role before
+  any retry and a change undone in the resume is still compared with the first
+  record.
 - **Login.** On `AGENT_LOGIN_REQUIRED` the stage writes the marked `agent-login`
   comment on the Issue with the re-login command, then rethrows. The next successful
   agent run updates that comment to say it is resolved.
@@ -527,30 +533,55 @@ decision and the route does not send the Issue to Shape for it.
   re-read a PR head or stage other than the one it started with; `false` otherwise
   (ineligible start, nothing to do, wake-only redo, mergeability unknown, an unchanged
   comment that was not rewritten). Core uses it after the stage (see `src/route`).
-- **Results.** `parseAgentResult(finalMessage, outcomes)` reads the last fenced block
-  whose opening line is exactly ` ```nibfin-result ` and closing line exactly
-  ` ``` `. It must hold a JSON object with an `outcome` from `outcomes`; anything else
-  is `STAGE_RESULT_INVALID` with the agent's final message. When the block is not
-  JSON, the reason adds the parser's own error and position. Each stage checks the
-  other fields of its roles' results.
+- **Results.** Each role has one result definition (`StageRole.result`, built with
+  the field helpers of `result.ts`): its outcomes, each field with a type (text, list
+  of texts, enum, boolean, list of objects, nullable object) and a one-line
+  description, the fields each outcome requires and those it may leave empty, and the
+  role's note (its disclosure text). Three functions read that one definition:
+  - `resultSchema` builds the JSON Schema both CLIs get. Its root is an object with
+    an `outcome` enum; every object allows no other key and lists every field in
+    `required`, as Codex's strict mode needs. Text and list fields are plain
+    `string` / `array`; a field an outcome does not use is written `""` or `[]`.
+    Only values without an empty form are unions with `null`: a nullable enum
+    (`["string", "null"]` with `null` in `enum`, the Plan's `deduplication`) and a
+    nullable object (`anyOf` of the object and `{"type": "null"}`, the repair
+    `bugReport`). Every role schema stays within both providers' documented limits
+    (no optional parameter, at most one union, a few nesting levels); a test keeps it
+    so.
+  - `resultInstructions` builds the prompt's Result format: return the result through
+    the CLI's structured output, not in the message text; each outcome with its
+    fields; each field with its type and description; the note.
+  - `checkResult` is Core's structural check. It rejects a value that is not an
+    object, an unknown key at any level, an outcome outside the definition, a wrong
+    type, a required field that is absent and a field with content the outcome does
+    not use. `isAbsent` is the one rule for "absent": a missing key, `null`, an empty
+    or whitespace-only string, or an empty list. It applies to every field but
+    `outcome`, so the empty values the schema asks for, and scripted results that
+    leave unused keys out, cost no retry. The checked value has every absent field
+    left out.
 
-  Long text travels outside the JSON, so it needs no escaping. Any string value, at
-  any depth, may be the reference `{"nibfin-text": "<name>"}` to a text block of the
-  same final message. A text block opens at a line of three or more backticks followed
-  by `nibfin-text <name>` (one space, a name of `[A-Za-z0-9._-]+`, nothing else). It
-  closes only at its own opening line with `nibfin-text` replaced by `nibfin-text-end`,
-  for example ` ```nibfin-text shape ` … ` ```nibfin-text-end shape `. Every other line
-  in it, bare fences and `nibfin-result` openers included, is body text, read
-  verbatim; for a repeated name the last block counts. `parseAgentResult` reads the
-  text blocks and result blocks in one scan, so a result block inside a text block is
-  never the result, and it replaces every reference before the role parsers run. A
-  text block without its closing line, a closing line outside any block, a reference
-  to a missing name, and a `nibfin-text` object with other keys or a non-string name
-  are `STAGE_RESULT_INVALID` with a reason naming the block. The result block's
-  opening and closing rules are unchanged, inline JSON strings stay valid, and
-  `fencedBlocks` (used for the `nibfin-script` block) keeps the Markdown close rule.
-  `resultFormat` gives every role the same paragraph describing text blocks.
+  Each role's parser runs `checkResult` and then its own rules (non-empty texts, the
+  pinned `reviewedHead`, `Origin:` lines, Issue URLs, keys and cycles, repair classes
+  and the guard, the options and steps rules). Inside list items the parser applies
+  `isAbsent` too: a Plan entry is a reuse entry when `reuse` is not absent, and one
+  with a `repository`, `title` or `body` is rejected; an absent `blockedBy` or
+  `notApplied` reads as `[]`; an absent step `link` or `command` is left out. An
+  absent `body` in a choice or AMEND result means the body stays as it is, so Core
+  never writes an empty Issue body. A failed check throws `ResultCheckError` with
+  its reason only.
 
+  `runStageAgent` treats a missing structured result ("the CLI returned no structured
+  result": a refusal, `error_max_structured_output_retries`, a Codex last message
+  that is missing or not JSON) like a failed check. It logs the reason and resumes
+  the same session once (`runAgent`'s `resume`, with the session id the CLI
+  reported) with one Core text that states the reason and asks only for a valid
+  result for the same role, with no other work and no file changes. The optional
+  `beforeRetry` runs first; when it throws, no retry runs and its error propagates.
+  The second result is checked the same way. Still invalid, or no session id to
+  resume, is `STAGE_RESULT_INVALID`; its message holds both reasons (or the missing
+  session), the last final message and, when one was returned, the last structured
+  value as JSON, and the pending comment shows them. That one retry is part of the
+  run, not a stage retry. `fencedBlocks` stays for the `nibfin-script` block.
 ## Scripted provider
 
 `scripted` is a test provider for e2e only (Proposal R8.26, R8.27). It runs every
@@ -564,16 +595,20 @@ and `claude`; the root README and the public docs do not mention `scripted`.
 
 Only the agent call is replaced. `runStageAgent` still checks the skill, composes the
 prompt (not sent), reads GitHub fresh before and after the run, holds a read-only role
-to the workspace recorded right before it, and parses the final message with the
+to the workspace recorded right before it, and checks the scripted result with the
 role's own parser, so publishing, labels, the PR, CI, review, merge and repair run as
-for a CLI. The scripted run needs no login and runs no rulesync, login-status command
+for a CLI. The scripted run returns the result as its structured result (and its JSON
+as the final message) with the session id `scripted`. When the result is invalid, the
+stage's retry asks the run to continue: it returns the same result again without
+`delay`, `fail` or file writes, so an invalid scripted result ends in
+`STAGE_RESULT_INVALID` through the same path as a CLI's. The scripted run needs no login and runs no rulesync, login-status command
 or `prepareHome`: it never writes the `agent-login` comment and resolves an existing
 one like a successful CLI run. `--model` is accepted and ignored.
 
 ### Script
 
 The Issue body (for Scope: the request) may hold one fenced block whose opening line
-is exactly ` ```nibfin-script ` (a longer fence works as for `nibfin-result`). It holds
+is exactly ` ```nibfin-script ` (a longer fence works, as in Markdown). It holds
 a JSON object keyed by role name; a role it does not name takes its default.
 
 ````text
@@ -594,7 +629,7 @@ Each entry may set:
 | Field    | Meaning                                                                    |
 | -------- | -------------------------------------------------------------------------- |
 | `delay`  | Whole seconds, 0 to 3600, the run waits before it finishes                 |
-| `result` | The role's `nibfin-result` JSON as written: any outcome the role takes,    |
+| `result` | The role's result object as written: any outcome the role takes,         |
 |          | send-backs, `blocked` and repair `DECIDE` options included. A `pr-review` |
 |          | result without `reviewedHead` gets the pinned head                        |
 | `fail`   | `{"code": "AGENT_RUN_FAILED"}` or `{"code": "AGENT_USAGE_LIMIT"}`, the     |
@@ -890,12 +925,13 @@ or `applying` choice stands. A choice is pending while `new`, `chosen` or
    words, the record's options as suggestions) and the decision as written. Its task
    says the options are suggestions and does not assume one was chosen. It returns
    `{ outcome: "amend", body, blockedBy, changeSummary, notApplied }` (`body` the
-   complete new body or `null`, `blockedBy` Issue URLs to add, `notApplied` every
-   part of the decision that is not a body or Blocked by change, such as a label, a
-   CI rerun or closing the Issue, possibly empty) or `blocked`. `parseIssueAmendment`
-   checks it as for the repair agent's AMEND, except that an empty change is valid:
-   the decision may leave the Issue as it is. A dropped `Origin:` line, another URL or
-   a missing or invalid `notApplied` is `STAGE_RESULT_INVALID` (the choice stays
+   complete new body, absent to leave it as it is; `blockedBy` Issue URLs to add;
+   `notApplied` every part of the decision that is not a body or Blocked by change,
+   such as a label, a CI rerun or closing the Issue, absent or empty when there is
+   none) or `blocked`. `parseIssueAmendment` checks it as for the repair agent's
+   AMEND, except that an empty change is valid: the decision may leave the Issue as
+   it is. A dropped `Origin:` line, another URL or an invalid `notApplied` is an
+   invalid result, retried once and then `STAGE_RESULT_INVALID` (the choice stays
    `chosen`).
 4. `blocked`: W `dropped` with the reason, then the `shape-blocked` comment and
    `STAGE_BLOCKED`.
