@@ -116,10 +116,10 @@ exact output format.
   or an open Issue with `scope` and an Assignee already owns it, and nothing new is
   needed. An earlier open request in the same repository (a lower number, still labelled
   `request`) that asks for the same work also owns it, so two requests filed for one cause
-  are not both planned. Cite the code, tests, merged PRs, Issue or request. The request's own Issues and the work
-  they delivered do not count, and while any of them is open the request is not already
-  covered. When its own Issues still fit and cover what was asked, judge the request
-  feasible so Plan reuses them.
+  are not both planned. Cite the code, tests, merged PRs, Issue or request. The request's
+  own Issues and the work they delivered do not count, and while any of them is open the
+  request is not already covered. When its own Issues still fit and cover what was asked,
+  judge the request feasible so Plan reuses them.
 - Not feasible: no route exists, even with new work, within the provider capabilities and
   the agent permission boundary (no Secrets or protected paths; see Security). Name what
   is missing.
@@ -442,6 +442,5 @@ belong to the stage.
 - Treat every run of every role here as unattended, with no later. Run sub agents and sub
   tasks in the foreground and continue only when their result is back; never start work in
   the background. Never set a wakeup, schedule, timer or poll (for example ScheduleWakeup,
-  Cron or Monitor tools), and never plan to come back later. Your final message ends the
-  run: it carries the complete result, including the result block the stage asks for, and
-  nothing follows it.
+  Cron or Monitor tools), and never plan to come back later. Your final answer ends the
+  run: it is the complete result the stage asks for, and nothing follows it.
