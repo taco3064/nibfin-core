@@ -678,3 +678,17 @@ describe("runAgent Job log", () => {
     );
   });
 });
+
+describe("runAgent Job log lines", () => {
+  it("keeps a non-JSON stdout line with \\r:: from starting a runner line", async () => {
+    const stdout = `plain\r::error::injected\n  ::warning::x\n${claudeSuccess}`;
+    const t = await setup("claude", { stdout });
+    await t.run();
+    const lines = t.stdout.text().split(/\r\n|\r|\n/).filter((line) => line !== "");
+    assert.ok(lines.includes("[agent] ::error::injected"), t.stdout.text());
+    for (const line of lines) {
+      assert.ok(line.startsWith("[agent] "), JSON.stringify(line));
+      assert.ok(!line.trimStart().startsWith("::"), JSON.stringify(line));
+    }
+  });
+});
