@@ -114,7 +114,9 @@ exact output format.
   owning repository and the affected surface for Plan.
 - Already covered: the owning repository's latest `main` already provides what was asked,
   or an open Issue with `scope` and an Assignee already owns it, and nothing new is
-  needed. Cite the code, tests, merged PRs or Issue. The request's own Issues and the work
+  needed. An earlier open request in the same repository (a lower number, still labelled
+  `request`) that asks for the same work also owns it, so two requests filed for one cause
+  are not both planned. Cite the code, tests, merged PRs, Issue or request. The request's own Issues and the work
   they delivered do not count, and while any of them is open the request is not already
   covered. When its own Issues still fit and cover what was asked, judge the request
   feasible so Plan reuses them.
