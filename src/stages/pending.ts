@@ -17,6 +17,7 @@ import {
   setLabels,
   upsertMarkedComment,
 } from "../github/index.ts";
+import type { ConfigErrorCode } from "../config/index.ts";
 import { NoProgressError } from "./errors.ts";
 import {
   currentCause,
@@ -43,6 +44,12 @@ export const temporaryCodes: ReadonlySet<string> = new Set([
   "STAGE_RESULT_INVALID",
   "GITHUB_RATE_LIMITED",
 ]);
+
+/**
+ * An invalid `.nibfin.json`: while it stays invalid Core refuses every agent Job of the
+ * repository, the repair agent's included, so the repair stage advises a person itself.
+ */
+export const configInvalidCode: ConfigErrorCode = "CONFIG_INVALID";
 
 /** Another Writer is running; its own post-stage route continues the Issue. */
 const waitCode = "STAGE_WRITER_ACTIVE";
@@ -119,19 +126,53 @@ export interface PendingCause {
   fromRepair: boolean;
 }
 
+/** A `pending` comment body split at its message fence (`splitPendingBody`). */
+interface PendingParts {
+  /** The lines before the fence (the whole body when there is no fence). */
+  header: readonly string[];
+  /** The lines inside the fence; absent when there is no fence. */
+  message: readonly string[] | undefined;
+  /** The lines after the fence (the whole body when there is no fence). */
+  trailer: readonly string[];
+}
+
 /**
- * Reads a `pending` comment body. Only Core's own lines count: the header before the
- * first ```` ```text ```` line and the trailer after the last ```` ``` ```` line (the
- * whole body when there is no fence), so a failure message inside the fence cannot
- * fake a code, the temporary sentence or a reset time.
+ * Splits a `pending` comment body into Core's header, the fenced failure message and
+ * Core's trailer. The fence opens at the first ```` ```text ```` line and closes at the
+ * last ```` ``` ```` line after it, so a message holding fence lines of its own stays
+ * inside it.
  */
-export function readPendingCause(body: string): PendingCause {
+function splitPendingBody(body: string): PendingParts {
   const lines = body.split("\n");
   const open = lines.indexOf("```text");
   const close = lines.lastIndexOf("```");
-  const fenced = open !== -1 && close > open;
-  const header = fenced ? lines.slice(0, open) : lines;
-  const trailer = fenced ? lines.slice(close + 1) : lines;
+  if (open === -1 || close <= open) {
+    return { header: lines, message: undefined, trailer: lines };
+  }
+  return {
+    header: lines.slice(0, open),
+    message: lines.slice(open + 1, close),
+    trailer: lines.slice(close + 1),
+  };
+}
+
+/**
+ * The failure message a `pending` comment quotes in its fence, or `undefined` when the
+ * body has no fence (the run-log form `pendingBody` writes after GitHub rejected the
+ * body with the message).
+ */
+export function readPendingMessage(body: string): string | undefined {
+  return splitPendingBody(body).message?.join("\n");
+}
+
+/**
+ * Reads a `pending` comment body. Only Core's own lines count: the header before the
+ * fence and the trailer after it (the whole body when there is no fence,
+ * `splitPendingBody`), so a failure message inside the fence cannot fake a code, the
+ * temporary sentence or a reset time.
+ */
+export function readPendingCause(body: string): PendingCause {
+  const { header, trailer } = splitPendingBody(body);
   const code = header
     .map((line) => /^- Code: `([A-Z0-9_]+)`$/.exec(line)?.[1])
     .find((value) => value !== undefined);

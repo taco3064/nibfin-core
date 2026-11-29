@@ -19,6 +19,7 @@ import {
   pendingCommentKey,
   readCause,
   readPendingCause,
+  readPendingMessage,
   requestPerson,
   runUrl,
   scopeRequestCommentKey,
@@ -340,6 +341,23 @@ describe("readPendingCause", () => {
     await requestPerson(issues.github.client, issue, error, url, "repair");
     const [comment] = issues.marked(pendingCommentKey);
     assert.equal(readPendingCause(comment.body).fromRepair, true);
+  });
+});
+
+describe("readPendingMessage", () => {
+  const invalid = (message: string) => new ConfigError("CONFIG_INVALID", message);
+
+  it("reads the fenced failure message whole, fence lines in it included", () => {
+    const message = ".nibfin.json is invalid:\n```\n- Code: `X`\n```text\nend";
+    assert.equal(readPendingMessage(pendingBody(invalid(message), url)), message);
+    assert.equal(readPendingMessage(pendingBody(invalid(""), url)), "");
+  });
+
+  it("is undefined without a fence (the run-log form)", () => {
+    const body = pendingBody(invalid(".nibfin.json is invalid"), url, false);
+    assert.equal(readPendingMessage(body), undefined);
+    assert.equal(readPendingMessage("```text\nno closing fence"), undefined);
+    assert.equal(readPendingMessage("```\nclosing only\n```text"), undefined);
   });
 });
 

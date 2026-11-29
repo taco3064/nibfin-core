@@ -49,10 +49,9 @@ import {
   type RepairText,
 } from "./repair-record.ts";
 import {
+  categoryOf,
   defaultRepairResult,
-  type RepairClass,
   type RepairOption,
-  repairClasses,
   parseIssueUrl,
   type RepairResult,
   repairRole,
@@ -120,8 +119,6 @@ function stoppedText(snapshot: IssueSnapshot): { what: string; next: string } {
 function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
-
-const categoryOf = (kind: RepairClass) => `${kind}, ${repairClasses[kind]}`;
 
 interface RecordWrite {
   status: RepairStatus;
