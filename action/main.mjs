@@ -7726,18 +7726,32 @@ function usageLimitNote(reset) {
             "the `pending` label after that time to continue.";
 }
 /**
- * Reads a `pending` comment body. Only Core's own lines count: the header before the
- * first ```` ```text ```` line and the trailer after the last ```` ``` ```` line (the
- * whole body when there is no fence), so a failure message inside the fence cannot
- * fake a code, the temporary sentence or a reset time.
+ * Splits a `pending` comment body into Core's header, the fenced failure message and
+ * Core's trailer. The fence opens at the first ```` ```text ```` line and closes at the
+ * last ```` ``` ```` line after it, so a message holding fence lines of its own stays
+ * inside it.
  */
-function readPendingCause(body) {
+function splitPendingBody(body) {
     const lines = body.split("\n");
     const open = lines.indexOf("```text");
     const close = lines.lastIndexOf("```");
-    const fenced = open !== -1 && close > open;
-    const header = fenced ? lines.slice(0, open) : lines;
-    const trailer = fenced ? lines.slice(close + 1) : lines;
+    if (open === -1 || close <= open) {
+        return { header: lines, message: undefined, trailer: lines };
+    }
+    return {
+        header: lines.slice(0, open),
+        message: lines.slice(open + 1, close),
+        trailer: lines.slice(close + 1),
+    };
+}
+/**
+ * Reads a `pending` comment body. Only Core's own lines count: the header before the
+ * fence and the trailer after it (the whole body when there is no fence,
+ * `splitPendingBody`), so a failure message inside the fence cannot fake a code, the
+ * temporary sentence or a reset time.
+ */
+function readPendingCause(body) {
+    const { header, trailer } = splitPendingBody(body);
     const code = header
         .map((line) => /^- Code: `([A-Z0-9_]+)`$/.exec(line)?.[1])
         .find((value) => value !== undefined);
