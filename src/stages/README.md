@@ -274,17 +274,28 @@ A new stop is decided in this order:
 
 1. no current comment → `not classified`, advice;
 2. no code → the repair agent;
-3. a second `AGENT_USAGE_LIMIT` stop (the code is in the record's `handled` list) →
+3. `CONFIG_INVALID` (an invalid `.nibfin.json`) → advice, category
+   `F, operation or manual action` (R4.40, R4.46): fix `.nibfin.json` on the default
+   branch as Core's diagnosis says, then remove `pending`. While the file stays
+   invalid every agent Job of the repository is refused (R7.2, `prepareStageJob`
+   reads it first), the repair Job included, so the agent could never run. It comes
+   before any `handled` check: a second stop gets the same advice (R4.47), and
+   `handled` does not change. `CONFIG_SKILL_PATH_INVALID` stays with the agent (it is
+   thrown per role, and the repair Job resolves only `repair` and `scope`), and so do
+   `AGENT_CONFIG_INVALID` (the runner's CLI settings, not `.nibfin.json`) and
+   `AGENT_CONFIG_GENERATION_FAILED` (the code does not say whether the repository, the
+   tool or the host failed);
+4. a second `AGENT_USAGE_LIMIT` stop (the code is in the record's `handled` list) →
    advice: the second stop for that code (R4.47). The usage limit never reaches the
    agent (R4.43);
-4. `AGENT_USAGE_LIMIT` → when the reset is ISO 8601 UTC (`YYYY-MM-DDThh:mm:ss[.s]Z`)
+5. `AGENT_USAGE_LIMIT` → when the reset is ISO 8601 UTC (`YYYY-MM-DDThh:mm:ss[.s]Z`)
    and reset + 1 minute is at most `jobLimitMinutes` (330) after the Job's process
    started: `wait`, category `external temporary problem (provider usage limit)`;
    otherwise advice with the reset as reported, or that none was reported (R4.43,
    R4.46). Codex's free-text resets are not exact times and get advice;
-5. the temporary sentence, for a code not in `handled` → `retry`, category
+6. the temporary sentence, for a code not in `handled` → `retry`, category
    `external temporary problem` (R4.42);
-6. anything else (a second stop for another handled code, R4.47, or a code no rule
+7. anything else (a second stop for another handled code, R4.47, or a code no rule
    decides) → the repair agent (see Repair agent).
 
 Writes: W1 upserts the record; when it replaces an `options` record, `keepChoice`
@@ -335,7 +346,12 @@ No value contains `--`. Then the visible lines (R4.49): `- Category:`, `- Reason
 (one line), `- Evidence:` (the code, a link to the cause comment named by its key,
 such as ``the `scope-request` comment``, and its run; the repair agent's evidence
 follows as nested items), `- Done:` and `- Advice:`, then the
-repair agent's options or follow-up steps. It never quotes the failure message.
+repair agent's options or follow-up steps. Only the `CONFIG_INVALID` advice quotes a
+failure message: the lines inside the fence of the current `pending` comment
+(`readPendingMessage`), after the visible lines, in a `text` fence longer than any
+run of backticks in it, so it cannot close the fence or add record lines. A
+`scope-request` comment's text is never quoted; without a fence (the run-log form, or
+a `scope-request` comment) the details point to the run linked from the cause comment.
 `formatRepairRecord(state, text)` writes it and `parseRepairRecord(body)` reads the
 state; a missing or unparseable state line, or `wait` without `reset`, is no record.
 
