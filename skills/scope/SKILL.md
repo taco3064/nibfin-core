@@ -324,6 +324,13 @@ For a request, Plan also:
   cancel, reassign or block any other existing Issue is `PLAN_BLOCKED`; an overlap with an
   existing Issue is handled by such an edge or listed as an overlap, never by moving work
   into it.
+- leaves to an earlier open request in the same repository (a lower number, still
+  labelled `request`) the part of the work that request asks for too, and lists that
+  overlap with the request. When an Issue it plans needs that part or would conflict with
+  it, the Issue is blocked by that request, although the request is not in delivery: Core
+  moves the edge onto the request's Issues when it publishes them. The Issue body says a
+  person removes the edge if that request closes without publishing. A later request does
+  not hold back an earlier one.
 - does not plan the request's own blocking edges (the Issues the request blocks): after
   publication, Core moves them onto the open published Issues before it closes the
   request, so they are not edges that block another existing Issue.
