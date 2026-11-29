@@ -530,8 +530,26 @@ decision and the route does not send the Issue to Shape for it.
 - **Results.** `parseAgentResult(finalMessage, outcomes)` reads the last fenced block
   whose opening line is exactly ` ```nibfin-result ` and closing line exactly
   ` ``` `. It must hold a JSON object with an `outcome` from `outcomes`; anything else
-  is `STAGE_RESULT_INVALID` with the agent's final message. Each stage checks the
+  is `STAGE_RESULT_INVALID` with the agent's final message. When the block is not
+  JSON, the reason adds the parser's own error and position. Each stage checks the
   other fields of its roles' results.
+
+  Long text travels outside the JSON, so it needs no escaping. Any string value, at
+  any depth, may be the reference `{"nibfin-text": "<name>"}` to a text block of the
+  same final message. A text block opens at a line of three or more backticks followed
+  by `nibfin-text <name>` (one space, a name of `[A-Za-z0-9._-]+`, nothing else). It
+  closes only at its own opening line with `nibfin-text` replaced by `nibfin-text-end`,
+  for example ` ```nibfin-text shape ` … ` ```nibfin-text-end shape `. Every other line
+  in it, bare fences and `nibfin-result` openers included, is body text, read
+  verbatim; for a repeated name the last block counts. `parseAgentResult` reads the
+  text blocks and result blocks in one scan, so a result block inside a text block is
+  never the result, and it replaces every reference before the role parsers run. A
+  text block without its closing line, a closing line outside any block, a reference
+  to a missing name, and a `nibfin-text` object with other keys or a non-string name
+  are `STAGE_RESULT_INVALID` with a reason naming the block. The result block's
+  opening and closing rules are unchanged, inline JSON strings stay valid, and
+  `fencedBlocks` (used for the `nibfin-script` block) keeps the Markdown close rule.
+  `resultFormat` gives every role the same paragraph describing text blocks.
 
 ## Scripted provider
 
