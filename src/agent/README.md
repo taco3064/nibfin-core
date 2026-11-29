@@ -69,8 +69,23 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   Both apply to that run only and win over the config home; `settings.json` and
   `config.toml` are not changed for it, and existing memory files are left in place
   but not loaded (#694).
-- **Prompt and output.** The prompt goes on stdin. The CLI's stdout and stderr are
-  forwarded to the Job log unchanged.
+- **Prompt and output.** The prompt goes on stdin. The CLI's stderr is forwarded to
+  the Job log unchanged. Its stdout, the event stream, is not copied there: it holds
+  tool results (file contents, command output, fetched pages, MCP responses), which
+  can carry a credential, and Job logs can be public. Core writes its own summary
+  instead (`log.ts`): the session start with its id; each tool call by name and its
+  outcome (`ok` or `error`; for Codex the item's status and a command's exit code,
+  or `done`); the agent's own text messages; the CLI's API retries, usage-limit
+  reports and error texts; the final result with its subtype, turns, duration,
+  errors, result text and structured output; and the end of each Codex turn. Tool
+  inputs, tool results, search queries and the agent's thinking are never printed,
+  and other events print nothing. A stdout line that is not JSON is the CLI's own
+  output and is printed as it is. Every printed text is split at `\n`, `\r` and
+  `\r\n`, where the GitHub runner ends a line, and each line starts with
+  `[agent] `, so agent text cannot issue a workflow command (a line starting with
+  `::`). Stages still read the full stream in memory for the login, usage-limit,
+  session and result signals. The failed-Job log tails that the Writer, Acceptor,
+  Scope and repair prompts read therefore hold these summaries, not tool results.
 - **Final message.** Claude Code: the `result` message of `--output-format stream-json`.
   Codex: the `-o` file, kept at `git rev-parse --git-path nibfin-last-message` and
   removed after the run. Empty when the CLI gave none.

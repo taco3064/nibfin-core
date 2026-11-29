@@ -4,6 +4,7 @@ import { childEnvironment } from "./environment.ts";
 import { AgentError } from "./errors.ts";
 import { gitPath } from "./git-path.ts";
 import { type JsonRecord, parseJsonRecord } from "./json.ts";
+import { type LogState, logText, newLogState } from "./log.ts";
 import {
   type ByteSink,
   type Command,
@@ -62,7 +63,10 @@ export interface RunAgentOptions {
    */
   beforeStart?: () => Promise<void>;
   executables?: Partial<AgentExecutables>;
-  /** Where the CLI's own output is forwarded; the process streams by default. */
+  /**
+   * The Job log: `stdout` gets Core's summary of the CLI's event stream (never tool
+   * results), `stderr` the CLI's stderr unchanged. The process streams by default.
+   */
   output?: { stdout: ByteSink; stderr: ByteSink };
 }
 
@@ -93,11 +97,7 @@ interface Observation {
   structured: StructuredReport | undefined;
 }
 
-function observe(spec: ProviderSpec, observation: Observation, line: string): void {
-  const event = parseJsonRecord(line);
-  if (event === undefined) {
-    return;
-  }
+function observe(spec: ProviderSpec, observation: Observation, event: JsonRecord) {
   if (spec.isLoginSignal(event)) {
     observation.loginSignal = true;
   }
@@ -105,6 +105,30 @@ function observe(spec: ProviderSpec, observation: Observation, line: string): vo
   observation.result = spec.resultFromEvent(event) ?? observation.result;
   observation.session = spec.sessionFromEvent(event) ?? observation.session;
   observation.structured = spec.structuredFromEvent(event) ?? observation.structured;
+}
+
+/**
+ * Handles one stdout line of the CLI: observes its event and writes the event's
+ * summary to the log. A line that is not a JSON object is the CLI's own output and
+ * is written as it is, behind the prefix.
+ */
+function onStdoutLine(
+  spec: ProviderSpec,
+  observation: Observation,
+  log: { sink: ByteSink; state: LogState },
+  line: string,
+): void {
+  const event = parseJsonRecord(line);
+  if (event === undefined) {
+    if (line !== "") {
+      logText(log.sink, line);
+    }
+    return;
+  }
+  observe(spec, observation, event);
+  for (const text of spec.logLines(event, log.state)) {
+    logText(log.sink, text);
+  }
 }
 
 /**
@@ -270,14 +294,17 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
       session: undefined,
       structured: undefined,
     };
+    const log = { sink: output.stdout, state: newLogState() };
     const model = options.model ?? spec.defaultModel;
+    // The raw stdout is not forwarded: it holds tool results, which can carry
+    // credentials. The log gets the summary written per line instead.
     const status = await runStreaming({
       ...agent,
       args: spec.headlessArgs({ model, lastMessageFile, schema, schemaFile, resume }),
       stdin: options.prompt,
-      stdout: output.stdout,
+      stdout: { write: () => true },
       stderr: output.stderr,
-      onLine: (line) => observe(spec, observation, line),
+      onLine: (line) => onStdoutLine(spec, observation, log, line),
     });
     const exhausted = structuredExhausted(observation);
     if (status.exitCode !== 0 && !exhausted) {

@@ -1,5 +1,6 @@
 import { enableProjectMcpServers } from "./claude-settings.ts";
 import { readOptionalFile } from "./fs.ts";
+import { claudeLogLines, codexLogLines, type LogState } from "./log.ts";
 import {
   type AgentEvent,
   claudeResult,
@@ -74,6 +75,11 @@ export interface ProviderSpec {
   sessionFromEvent(event: AgentEvent): string | undefined;
   /** The structured output an event reports; the latest report counts. */
   structuredFromEvent(event: AgentEvent): StructuredReport | undefined;
+  /**
+   * What the Job log shows for an event: Core's summary lines, never tool inputs or
+   * results. A line may hold line breaks; the caller splits and prefixes it.
+   */
+  logLines(event: AgentEvent, state: LogState): string[];
   readFinalMessage(
     streamResult: string | undefined,
     lastMessageFile: string,
@@ -131,6 +137,7 @@ const claude: ProviderSpec = {
   resultFromEvent: claudeResult,
   sessionFromEvent: claudeSession,
   structuredFromEvent: claudeStructured,
+  logLines: claudeLogLines,
   readFinalMessage: (streamResult) => Promise.resolve(streamResult),
   readStructured: (streamValue) => streamValue,
   prepareHome: enableProjectMcpServers,
@@ -168,6 +175,7 @@ const codex: ProviderSpec = {
   resultFromEvent: () => undefined,
   sessionFromEvent: codexSession,
   structuredFromEvent: () => undefined,
+  logLines: codexLogLines,
   readFinalMessage: (_streamResult, lastMessageFile) => readOptionalFile(lastMessageFile),
   // With `--output-schema` the last message is the JSON result itself.
   readStructured: (_streamValue, finalMessage) => parseJson(finalMessage),
