@@ -14,8 +14,8 @@ nothing.
 Treat every run as having no later. Run sub agents and sub tasks in the foreground and
 continue only when their result is back; never start work in the background. Never set a
 wakeup, schedule, timer or poll (for example ScheduleWakeup, Cron or Monitor tools), and
-never plan to come back later. The final message ends the run and carries the complete
-result; nothing follows it.
+never plan to come back later. Your final answer ends the run: it is the complete result
+the stage asks for, and nothing follows it.
 
 ## Authority and input
 
@@ -54,8 +54,8 @@ that a person's action offered as one of several product outcomes makes the stop
    in another package or for behavior the changed files do not reach, a known race, or a
    tool or runtime crash on one platform. Compare the failing test with the changed files
    before choosing C. A test that covers changed code is not C, even when it looks flaky.
-4. **B, Nibfin defect.** Nibfin's own flow failed or left work unfinished: a result block
-   it could not parse, a read-back it did not retry, a stage that made no progress, a pull
+4. **B, Nibfin defect.** Nibfin's own flow failed or left work unfinished: a result it
+   could not read, a read-back it did not retry, a stage that made no progress, a pull
    request it did not close out, state a previous Job left in the workspace. A role that
    stopped on a failure in its own change instead of fixing it is B too.
 5. **D, small amendment.** The Issue states something the evidence proves wrong, and the
