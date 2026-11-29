@@ -112,7 +112,17 @@ describe("runAgent with Claude Code", () => {
         stdin: "Do the work.\nSecond line.",
       },
     ]);
-    assert.equal(t.stdout.text(), stdout);
+    assert.equal(
+      t.stdout.text(),
+      [
+        "[agent] plain text line",
+        "[agent] session started: s-1",
+        "[agent] session ended: success, is_error false, ? turns, ? ms",
+        "[agent] result: All done.",
+        '[agent] structured output: {"outcome":"done"}',
+        "",
+      ].join("\n"),
+    );
     assert.equal(t.stderr.text(), "warning\n");
     const settings: unknown = JSON.parse(
       await readFile(join(t.home, "settings.json"), "utf8"),
@@ -166,7 +176,7 @@ describe("runAgent with Claude Code", () => {
       home: t.home,
       stdin: "",
     });
-    assert.equal(t.stdout.text(), "boom\n");
+    assert.equal(t.stdout.text(), "[agent] boom\n");
   });
 
   for (const event of [
@@ -354,7 +364,10 @@ describe("runAgent with Codex", () => {
         schema: schemaText,
       },
     ]);
-    assert.equal(t.stdout.text(), events);
+    assert.equal(
+      t.stdout.text(),
+      "[agent] session started: t-1\n[agent] turn completed\n",
+    );
     await assert.rejects(stat(lastMessageFile(t.workspace)), { code: "ENOENT" });
     await assert.rejects(stat(schemaFile(t.workspace)), { code: "ENOENT" });
     await assert.rejects(stat(t.home), { code: "ENOENT" });
@@ -573,5 +586,95 @@ describe("runAgent child environment", () => {
       assertAllowlisted(env, "CODEX_HOME");
       assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, undefined);
     }
+  });
+});
+
+describe("runAgent Job log", () => {
+  const secret = "SECRET-MARKER?X-Amz-Signature=abc";
+
+  it("logs Claude Code's summary, never a tool result, and still observes", async () => {
+    const stdout = jsonLines(
+      { type: "system", subtype: "init", session_id: "s-2", model: "opus" },
+      {
+        type: "assistant",
+        message: {
+          content: [
+            { type: "text", text: "Reading.\r::error::injected" },
+            { type: "tool_use", id: "u1", name: "Read", input: { path: secret } },
+          ],
+        },
+      },
+      {
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "u1", content: secret }],
+        },
+        tool_use_result: { file: { content: secret } },
+      },
+      {
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Done.",
+        session_id: "s-2",
+        structured_output: structured,
+      },
+    );
+    const t = await setup("claude", { stdout: `\n${stdout}`, stderr: "raw stderr\r\n" });
+    assert.deepEqual(await t.run(), {
+      exitCode: 0,
+      finalMessage: "Done.",
+      structured,
+      session: "s-2",
+    });
+    const log = t.stdout.text();
+    assert.ok(!log.includes("SECRET-MARKER"), log);
+    assert.equal(
+      log,
+      [
+        "[agent] session started: s-2 (opus)",
+        "[agent] Reading.",
+        "[agent] ::error::injected",
+        "[agent] tool Read",
+        "[agent] tool Read: ok",
+        "[agent] session ended: success, is_error false, ? turns, ? ms",
+        "[agent] result: Done.",
+        '[agent] structured output: {"outcome":"done"}',
+        "",
+      ].join("\n"),
+    );
+    assert.equal(t.stderr.text(), "raw stderr\r\n");
+  });
+
+  it("logs Codex's summary, never command output, and still observes", async () => {
+    const command = { type: "command_execution", command: `cat ${secret}` };
+    const stdout = jsonLines(
+      { type: "thread.started", thread_id: "t-9" },
+      { type: "item.started", item: { ...command, status: "in_progress" } },
+      {
+        type: "item.completed",
+        item: {
+          ...command,
+          aggregated_output: secret,
+          exit_code: 0,
+          status: "completed",
+        },
+      },
+      { type: "turn.failed", error: { message: "Please sign in again." } },
+    );
+    const t = await setup("codex", { stdout, exit: 1 });
+    await assert.rejects(t.run(), { code: "AGENT_LOGIN_REQUIRED" });
+    const log = t.stdout.text();
+    assert.ok(!log.includes("SECRET-MARKER"), log);
+    assert.equal(
+      log,
+      [
+        "[agent] session started: t-9",
+        "[agent] tool command",
+        "[agent] tool command: ok (exit code 0)",
+        "[agent] turn failed: Please sign in again.",
+        "",
+      ].join("\n"),
+    );
   });
 });

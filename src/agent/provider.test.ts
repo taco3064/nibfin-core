@@ -3,6 +3,7 @@ import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { makeTempDir } from "./fake-cli.test.ts";
+import { newLogState } from "./log.ts";
 import {
   type HeadlessRun,
   isCliProvider,
@@ -78,6 +79,8 @@ describe("providerSpecs", () => {
     assert.equal(spec.readStructured(undefined, '{"outcome": "done"}'), undefined);
     assert.equal(spec.structuredFromEvent({ type: "assistant" }), undefined);
     assert.equal(spec.sessionFromEvent({ type: "result", session_id: "s" }), "s");
+    const init = { type: "system", subtype: "init", session_id: "s" };
+    assert.deepEqual(spec.logLines(init, newLogState()), ["session started: s"]);
   });
 
   it("describes Codex", () => {
@@ -125,6 +128,8 @@ describe("providerSpecs", () => {
     assert.equal(spec.readStructured(undefined, undefined), undefined);
     assert.equal(spec.structuredFromEvent({ type: "result" }), undefined);
     assert.equal(spec.sessionFromEvent({ type: "thread.started", thread_id: "t" }), "t");
+    const started = { type: "thread.started", thread_id: "t" };
+    assert.deepEqual(spec.logLines(started, newLogState()), ["session started: t"]);
   });
 
   it("leaves the Codex home alone; Codex saves trust itself", async () => {
