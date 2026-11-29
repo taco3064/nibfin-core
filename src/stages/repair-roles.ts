@@ -31,6 +31,9 @@ export const repairClasses = {
 
 export type RepairClass = keyof typeof repairClasses;
 
+/** A class as a record category: its letter, then its name. */
+export const categoryOf = (kind: RepairClass) => `${kind}, ${repairClasses[kind]}`;
+
 type RepairOutcome = "RERUN" | "AMEND" | "DECIDE" | "FOLLOW_UP";
 
 /** Which classes each outcome takes; anything else is an invalid result. */
