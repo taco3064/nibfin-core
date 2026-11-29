@@ -1,23 +1,38 @@
 import type { StageRole } from "./prompt.ts";
-import { invalidResult, parseAgentResult, resultFormat, textField } from "./result.ts";
+import {
+  blockedReason,
+  checkResult,
+  invalidResult,
+  type ResultDefinition,
+  text,
+  textField,
+  textList,
+  texts,
+} from "./result.ts";
+
+const reviewerResult: ResultDefinition<"clean" | "problems" | "blocked"> = {
+  outcomes: {
+    clean: { required: ["reviewedHead"] },
+    problems: { required: ["reviewedHead", "problems"] },
+    blocked: { required: ["reviewedHead", "reason"] },
+  },
+  fields: {
+    reviewedHead: text("The full SHA you reviewed."),
+    problems: texts("Each problem Deliver can fix within the Shape."),
+    reason: blockedReason,
+  },
+  note:
+    "`reviewedHead` must be the pinned head named in the input. The stage posts " +
+    "`problems` on the pull request and `reason` on the Issue as written, so follow " +
+    "the skill's Disclosure rules and never include credentials.",
+};
 
 export const reviewerRole: StageRole = {
   name: "pr-review",
   title: "PR review",
   skill: "shape",
   readOnly: true,
-  resultFormat: resultFormat(
-    [
-      '{"outcome": "clean", "reviewedHead": "<the full SHA you reviewed>"}',
-      '{"outcome": "problems", "reviewedHead": "<the full SHA you reviewed>", ' +
-        '"problems": ["<one problem Deliver can fix within the Shape>"]}',
-      '{"outcome": "blocked", "reviewedHead": "<the full SHA you reviewed>", ' +
-        '"reason": "<the underlying cause and evidence>"}',
-    ],
-    "`reviewedHead` must be the pinned head named in the input. The stage posts " +
-      "`problems` on the pull request and `reason` on the Issue as written, so follow " +
-      "the skill's Disclosure rules and never include credentials.",
-  ),
+  result: reviewerResult,
 };
 
 export type ReviewerResult =
@@ -27,33 +42,22 @@ export type ReviewerResult =
 
 /**
  * The reviewer's result; its `reviewedHead` must be `head`, the pinned head, or the
- * result is `STAGE_RESULT_INVALID`.
+ * result is invalid.
  */
-export function parseReviewerResult(finalMessage: string, head: string): ReviewerResult {
-  const outcomes = ["clean", "problems", "blocked"] as const;
-  const result = parseAgentResult(finalMessage, outcomes);
-  const reviewedHead = textField(result, "reviewedHead", finalMessage);
+export function parseReviewerResult(value: unknown, head: string): ReviewerResult {
+  const result = checkResult(reviewerResult, value);
+  const reviewedHead = textField(result, "reviewedHead");
   if (reviewedHead !== head) {
-    const reason = `reviewedHead ${reviewedHead} is not the pinned head ${head}`;
-    throw invalidResult(reason, finalMessage);
+    throw invalidResult(`reviewedHead ${reviewedHead} is not the pinned head ${head}`);
   }
   if (result.outcome === "clean") {
     return { outcome: "clean", reviewedHead };
   }
   if (result.outcome === "blocked") {
-    const reason = textField(result, "reason", finalMessage);
-    return { outcome: "blocked", reviewedHead, reason };
+    return { outcome: "blocked", reviewedHead, reason: textField(result, "reason") };
   }
-  const { problems } = result;
-  const valid =
-    Array.isArray(problems) &&
-    problems.length > 0 &&
-    problems.every((item) => typeof item === "string" && item.trim() !== "");
-  if (!valid) {
-    const reason = "problems must be a non-empty list of non-empty strings";
-    throw invalidResult(reason, finalMessage);
-  }
-  return { outcome: "problems", reviewedHead, problems: problems as string[] };
+  const problems = textList(result, "problems", false);
+  return { outcome: "problems", reviewedHead, problems };
 }
 
 /** The scripted reviewer's result when the Issue's script sets none: clean at `head`. */

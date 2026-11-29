@@ -40,21 +40,36 @@ export interface FakeCall {
   cwd: string;
   home: string | null;
   stdin: string;
+  /** The contents of the file after `--output-schema` at call time, if any. */
+  schema?: string | null;
 }
 
+// Each run (any call but a login-status one) takes the next scenario of the list, the
+// last one again once the list is used up; a status call follows the run before it.
 const script = `
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 const here = dirname(process.argv[1]);
-const scenario = JSON.parse(readFileSync(join(here, "scenario.json"), "utf8"));
+const scenarios = JSON.parse(readFileSync(join(here, "scenario.json"), "utf8"));
 const args = process.argv.slice(2);
 const isStatus = args[1] === "status";
+const counter = join(here, "runs.txt");
+const runs = existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0;
+if (!isStatus) writeFileSync(counter, String(runs + 1));
+const index = Math.max(0, Math.min(isStatus ? runs - 1 : runs, scenarios.length - 1));
+const scenario = scenarios[index];
 let stdin = "";
 if (!isStatus) {
   for await (const chunk of process.stdin) stdin += chunk;
 }
 const home = process.env[scenario.homeVariable ?? ""] ?? null;
 const call = { args, cwd: process.cwd(), home, stdin };
+const s = args.indexOf("--output-schema");
+if (s !== -1) {
+  call.schema = existsSync(args[s + 1]) ? readFileSync(args[s + 1], "utf8") : null;
+}
 appendFileSync(join(here, "calls.jsonl"), JSON.stringify(call) + "\\n");
 appendFileSync(join(here, "envs.jsonl"), JSON.stringify(process.env) + "\\n");
 if (isStatus) process.exit(scenario.statusExit ?? 0);
@@ -84,13 +99,15 @@ async function readJsonLines<T>(file: string): Promise<T[]> {
     .map((line) => JSON.parse(line) as T);
 }
 
+/** A fake CLI that answers each run with `scenario`, or with one of a list in turn. */
 export async function createFakeCli(
   parent: string,
-  scenario: FakeScenario,
+  scenario: FakeScenario | FakeScenario[],
 ): Promise<FakeCli> {
   const dir = await mkdtemp(join(parent, "fake-"));
+  const scenarios = Array.isArray(scenario) ? scenario : [scenario];
   await writeFile(join(dir, "fake.mjs"), script);
-  await writeFile(join(dir, "scenario.json"), JSON.stringify(scenario));
+  await writeFile(join(dir, "scenario.json"), JSON.stringify(scenarios));
   return {
     command: { command: process.execPath, args: [join(dir, "fake.mjs")] },
     calls: () => readJsonLines(join(dir, "calls.jsonl")),

@@ -26,6 +26,7 @@ import type { JobContext } from "./context.ts";
 import { StageError } from "./errors.ts";
 import { checkHostMemory, readMeminfo } from "./host-memory.ts";
 import { composePrompt, type PromptSection, type StageRole } from "./prompt.ts";
+import { ResultCheckError, resultSchema } from "./result.ts";
 import { runScripted } from "./scripted.ts";
 import {
   readWorkspaceState,
@@ -151,26 +152,43 @@ async function settleLoginComment(job: StageJob): Promise<void> {
   job.loginSettled = true;
 }
 
+/** What one agent run of a role returned. */
+interface RunOutput {
+  finalMessage: string;
+  structured: unknown;
+  session: string | undefined;
+}
+
+/** One agent run of a role: a first run, or the resume of its session. */
+interface RunTurn {
+  prompt: string;
+  schema: JsonRecord;
+  resume: string | undefined;
+  beforeStart: (() => Promise<void>) | undefined;
+}
+
 /** The CLI run of a role; a missing login is reported on the Issue before it rethrows. */
 async function runCli(
   job: StageJob,
   provider: CliProvider,
-  prompt: string,
-  beforeStart: (() => Promise<void>) | undefined,
-): Promise<string> {
+  turn: RunTurn,
+): Promise<RunOutput> {
   const { context } = job;
+  const { beforeStart, resume } = turn;
   try {
-    const { finalMessage } = await job.deps.runAgent({
+    const { finalMessage, structured, session } = await job.deps.runAgent({
       provider,
       workspace: context.workspace,
-      prompt,
+      prompt: turn.prompt,
+      schema: turn.schema,
       home: context.agentHome,
       ...(context.model === undefined ? {} : { model: context.model }),
       pathEntries: job.pathEntries,
       environment: job.environment,
       ...(beforeStart === undefined ? {} : { beforeStart }),
+      ...(resume === undefined ? {} : { resume }),
     });
-    return finalMessage;
+    return { finalMessage, structured, session };
   } catch (error) {
     if (error instanceof AgentError && error.code === "AGENT_LOGIN_REQUIRED") {
       freshReads(job.client);
@@ -181,60 +199,154 @@ async function runCli(
   }
 }
 
+/** A role's check of its result value; it throws `ResultCheckError` when invalid. */
+export type ResultCheck<T> = (value: unknown) => T;
+
+/** How a stage runs a role beyond its role, sections and check. */
+export interface StageRunOptions {
+  /**
+   * Runs after the first result fails its check and before the session is resumed.
+   * When it throws, no retry runs and its error propagates.
+   */
+  beforeRetry?: () => Promise<void>;
+}
+
+const noStructuredResult = "the CLI returned no structured result";
+
+type Judgment<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+/** The checked result of a run, or why it is missing or invalid. */
+function judge<T>(check: ResultCheck<T>, output: RunOutput): Judgment<T> {
+  if (output.structured === undefined) {
+    return { ok: false, reason: noStructuredResult };
+  }
+  try {
+    return { ok: true, value: check(output.structured) };
+  } catch (error) {
+    if (error instanceof ResultCheckError) {
+      return { ok: false, reason: error.reason };
+    }
+    throw error;
+  }
+}
+
+/** The one follow-up Core sends the same session when its result is invalid. */
+export function retryPrompt(role: StageRole, reason: string): string {
+  return [
+    `Your result for the role ${role.title} is invalid: ${reason}.`,
+    "",
+    "Return a valid result for the same role now, through the structured output the " +
+      "CLI provides, as the Result format section of the first message describes. " +
+      "Do no other work and change no files.",
+  ].join("\n");
+}
+
+/** `STAGE_RESULT_INVALID` with its reasons, the final message and the value. */
+function resultInvalid(lines: readonly string[], output: RunOutput): StageError {
+  const parts = [...lines, `Final message:\n${output.finalMessage}`];
+  if (output.structured !== undefined) {
+    parts.push(`Structured result:\n${JSON.stringify(output.structured, null, 2)}`);
+  }
+  return new StageError("STAGE_RESULT_INVALID", parts.join("\n"));
+}
+
 /**
- * Runs `role` once with the role's skill text and `sections`, and returns the agent's
- * final message. A read-only role must start in a workspace without changes and leave
- * it exactly as recorded right before the agent started (same `HEAD`, same entries,
- * ignored files included).
+ * Runs `role` with the role's skill text and `sections`, and returns its result as
+ * `check` reads it from the CLI's structured output. A missing or invalid result
+ * goes back to the same session once (after `beforeRetry`), asking only for a valid
+ * result; a second invalid one, or a run without a session id to resume, is
+ * `STAGE_RESULT_INVALID` with the reasons and the last final message.
+ *
+ * A read-only role must start in a workspace without changes and leave it exactly
+ * as recorded right before the agent first started (same `HEAD`, same entries,
+ * ignored files included); this is checked after each run, before its result is,
+ * so a changed workspace stops the role before any retry.
  * A missing login is reported on the Issue before the error is rethrown.
  *
  * With the test provider `scripted` no CLI, rulesync or login check runs: the
  * scripted run acts on the Issue's script, or returns `defaults`, the role's result
  * the call site builds from the facts it holds. Everything around the run is the same.
  */
-export async function runStageAgent(
+export async function runStageAgent<T>(
   job: StageJob,
   role: StageRole,
   sections: readonly PromptSection[],
   defaults: JsonRecord,
-): Promise<string> {
+  check: ResultCheck<T>,
+  options: StageRunOptions = {},
+): Promise<T> {
   const { context, deps } = job;
   const skill = job.skills.get(role.skill);
   if (skill === undefined) {
     const message = `The ${role.skill} skill was not resolved for ${role.title}`;
     throw new StageError("STAGE_INPUT_INVALID", message);
   }
-  const prompt = composePrompt({ skill, role, sections });
-  // GitHub may change while the agent runs; reads before and after it go to GitHub.
-  freshReads(job.client);
+  const schema = resultSchema(role.result);
   // For a CLI, recorded after rulesync generated its files, right before it starts.
   let before: WorkspaceState | undefined;
   const recordWorkspace = async () => {
     before = await readWorkspaceState(context.workspace);
     requireClean(before, role.title);
   };
-  const beforeStart = role.readOnly ? recordWorkspace : undefined;
-  const { provider } = context;
-  let finalMessage: string;
-  try {
-    if (provider === "scripted") {
-      await beforeStart?.();
-      finalMessage = await deps.runScripted({ job, role, defaults });
-    } else {
-      finalMessage = await runCli(job, provider, prompt, beforeStart);
-    }
-  } catch (error) {
+  const run = async (turn: RunTurn): Promise<RunOutput> => {
+    // GitHub may change while the agent runs; reads before and after it go to GitHub.
     freshReads(job.client);
-    throw error;
-  }
-  freshReads(job.client);
-  await settleLoginComment(job);
-  if (role.readOnly) {
-    if (before === undefined) {
-      const message = `The workspace was not recorded before ${role.title} started`;
-      throw new StageError("STAGE_WORKSPACE_MODIFIED", message);
+    let output: RunOutput;
+    try {
+      if (context.provider === "scripted") {
+        await turn.beforeStart?.();
+        const resumed = turn.resume !== undefined;
+        output = await deps.runScripted({ job, role, defaults, resumed });
+      } else {
+        output = await runCli(job, context.provider, turn);
+      }
+    } catch (error) {
+      freshReads(job.client);
+      throw error;
     }
-    requireSame(before, await readWorkspaceState(context.workspace), role.title);
+    freshReads(job.client);
+    await settleLoginComment(job);
+    if (role.readOnly) {
+      if (before === undefined) {
+        const message = `The workspace was not recorded before ${role.title} started`;
+        throw new StageError("STAGE_WORKSPACE_MODIFIED", message);
+      }
+      requireSame(before, await readWorkspaceState(context.workspace), role.title);
+    }
+    return output;
+  };
+  const first = await run({
+    prompt: composePrompt({ skill, role, sections }),
+    schema,
+    resume: undefined,
+    beforeStart: role.readOnly ? recordWorkspace : undefined,
+  });
+  const firstCheck = judge(check, first);
+  if (firstCheck.ok) {
+    return firstCheck.value;
   }
-  return finalMessage;
+  const invalid = `The agent result is invalid: ${firstCheck.reason}.`;
+  deps.log(`${role.title}: ${invalid}`);
+  if (first.session === undefined) {
+    const why =
+      "The CLI reported no session id, so Core could not ask the same session for a " +
+      "valid result.";
+    throw resultInvalid([invalid, why], first);
+  }
+  await options.beforeRetry?.();
+  deps.log(`${role.title}: asking the same session once for a valid result`);
+  const second = await run({
+    prompt: retryPrompt(role, firstCheck.reason),
+    schema,
+    resume: first.session,
+    beforeStart: undefined,
+  });
+  const secondCheck = judge(check, second);
+  if (secondCheck.ok) {
+    return secondCheck.value;
+  }
+  const still =
+    "Asked once in the same session for a valid result, it is still invalid: " +
+    `${secondCheck.reason}.`;
+  throw resultInvalid([invalid, still], second);
 }

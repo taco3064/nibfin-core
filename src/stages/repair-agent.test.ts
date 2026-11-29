@@ -433,9 +433,8 @@ describe("runRepairStage", () => {
   });
 
   it("rejects Rerun and Amend for a cause already handled (R4.47)", async () => {
-    const world = await repairWorld([
-      agentResult({ ...base, class: "A", outcome: "RERUN" }),
-    ]);
+    const rerun = agentResult({ ...base, class: "A", outcome: "RERUN" });
+    const world = await repairWorld([rerun, rerun]);
     routeFailedRun(world);
     const git = new StageError("STAGE_GIT_FAILED", "git failed");
     await stopIssue(world, git);

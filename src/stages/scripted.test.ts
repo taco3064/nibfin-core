@@ -4,6 +4,7 @@ import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { AgentError } from "../agent/index.ts";
+import type { JsonRecord } from "../agent/json.ts";
 import { rejection } from "../github/fake-github.test.ts";
 import {
   defaultStageDeps,
@@ -11,9 +12,10 @@ import {
   runStageAgent,
   type StageJob,
 } from "./agent.ts";
-import { writerRole } from "./deliver-roles.ts";
+import { parseWriterResult, writerRole } from "./deliver-roles.ts";
 import { StageError } from "./errors.ts";
 import {
+  agentResult,
   fakeDeps,
   fakeIssue,
   fakeIssues,
@@ -23,7 +25,7 @@ import {
 } from "./fake-job.test.ts";
 import { reviewerRole } from "./review-roles.ts";
 import { parseScript, runScripted } from "./scripted.ts";
-import { shapeValidatorRole } from "./shape-roles.ts";
+import { parseValidatorResult, shapeValidatorRole } from "./shape-roles.ts";
 
 const sections = [{ title: "Task", body: "Do it." }];
 const approved = { outcome: "approved" };
@@ -208,11 +210,14 @@ describe("parseScript", () => {
 });
 
 function validate(job: StageJob) {
-  return runStageAgent(job, shapeValidatorRole, sections, approved);
+  return runStageAgent(job, shapeValidatorRole, sections, approved, parseValidatorResult);
 }
 
+/** A check that takes the value as it is, to see what the scripted run returned. */
+const asReturned = (value: unknown) => value as JsonRecord;
+
 function write(job: StageJob) {
-  return runStageAgent(job, writerRole, sections, done);
+  return runStageAgent(job, writerRole, sections, done, parseWriterResult);
 }
 
 function rejectionOf(run: () => unknown): unknown {
@@ -227,8 +232,7 @@ function rejectionOf(run: () => unknown): unknown {
 describe("runStageAgent with the scripted provider", () => {
   it("returns the role's default result without running any CLI", async () => {
     const t = await scriptedJob(null);
-    const message = await validate(t.job);
-    assert.equal(message, '```nibfin-result\n{"outcome":"approved"}\n```');
+    assert.deepEqual(await validate(t.job), approved);
     assert.deepEqual(t.fake.runs, []);
     assert.deepEqual(t.fake.sleeps, []);
     assert.deepEqual(t.fake.logs, ["Scripted agent: Shape Validator (default)"]);
@@ -239,8 +243,7 @@ describe("runStageAgent with the scripted provider", () => {
     const result = { outcome: "changes-required", findings: ["Name the file."] };
     const body = scripted({ "shape-validator": { delay: 2, result } });
     const t = await scriptedJob(body);
-    const message = await validate(t.job);
-    assert.equal(message, `\`\`\`nibfin-result\n${JSON.stringify(result)}\n\`\`\``);
+    assert.deepEqual(await validate(t.job), result);
     assert.deepEqual(t.fake.sleeps, [2000]);
     assert.deepEqual(t.fake.logs, ["Scripted agent: Shape Validator (scripted)"]);
   });
@@ -258,23 +261,26 @@ describe("runStageAgent with the scripted provider", () => {
     const body = scripted({ "pr-review": { result: problems } });
     const t = await scriptedJob(body);
     const defaults = { outcome: "clean", reviewedHead: head };
-    const message = await runStageAgent(t.job, reviewerRole, sections, defaults);
-    assert.match(message, new RegExp(`"problems":\\["x"\\],"reviewedHead":"${head}"`));
+    const check = asReturned;
+    const message = await runStageAgent(t.job, reviewerRole, sections, defaults, check);
+    assert.deepEqual(message, { ...problems, reviewedHead: head });
     const other = "b".repeat(40);
     const clean = { outcome: "clean", reviewedHead: other };
     const u = await scriptedJob(scripted({ "pr-review": { result: clean } }));
-    const own = await runStageAgent(u.job, reviewerRole, sections, defaults);
-    assert.match(own, new RegExp(other));
+    const own = await runStageAgent(u.job, reviewerRole, sections, defaults, check);
+    assert.equal(own.reviewedHead, other);
   });
 
   it("reads the Issue body fresh for every run", async () => {
     const t = await scriptedJob(null);
     const defaults = { outcome: "approved" };
-    await runStageAgent(t.job, shapeValidatorRole, sections, defaults);
+    await runStageAgent(t.job, shapeValidatorRole, sections, defaults, asReturned);
     const blocked = { outcome: "blocked" };
     t.issues.main.body = scripted({ "shape-validator": { result: blocked } });
-    const message = await runStageAgent(t.job, shapeValidatorRole, sections, defaults);
-    assert.match(message, /"outcome":"blocked"/);
+    const check = asReturned;
+    const role = shapeValidatorRole;
+    const message = await runStageAgent(t.job, role, sections, defaults, check);
+    assert.deepEqual(message, blocked);
   });
 
   it("fails like a CLI run failure", async () => {
@@ -357,17 +363,56 @@ describe("runStageAgent with the scripted provider", () => {
   it("leaves the script to the CLI under another provider", async () => {
     const body = scripted({ "shape-validator": { delay: 5 } });
     const issues = fakeIssues(fakeIssue({ body }));
-    const fake = fakeDeps(["From the CLI."]);
+    const fake = fakeDeps([agentResult(approved)]);
     const dir = await makeCommittedWorkspace("scripted-cli-");
     const job = await prepareStageJob(jobContext(dir), issues.github.client, fake.deps, [
       "shape",
     ]);
-    const message = await runStageAgent(job, shapeValidatorRole, sections, {
-      outcome: "approved",
-    });
-    assert.equal(message, "From the CLI.");
+    const message = await validate(job);
+    assert.deepEqual(message, approved);
     assert.equal(fake.runs.length, 1);
     assert.deepEqual(fake.sleeps, []);
+  });
+
+  it("takes the retry path for an invalid scripted result", async () => {
+    const invalid = { outcome: "changes-required", findings: [] };
+    const body = scripted({ "shape-validator": { delay: 3, result: invalid } });
+    const t = await scriptedJob(body);
+    const error = await rejection(validate(t.job));
+    assert.ok(error instanceof StageError);
+    assert.equal(error.code, "STAGE_RESULT_INVALID");
+    assert.equal(
+      error.message,
+      [
+        "The agent result is invalid: findings is required for outcome " +
+          '"changes-required".',
+        "Asked once in the same session for a valid result, it is still invalid: " +
+          'findings is required for outcome "changes-required".',
+        "Final message:",
+        JSON.stringify(invalid),
+        "Structured result:",
+        JSON.stringify(invalid, null, 2),
+      ].join("\n"),
+    );
+    // The continued run returns the same value without waiting again.
+    assert.deepEqual(t.fake.sleeps, [3000]);
+    assert.deepEqual(t.fake.logs, [
+      "Scripted agent: Shape Validator (scripted)",
+      "Shape Validator: The agent result is invalid: findings is required for outcome " +
+        '"changes-required".',
+      "Shape Validator: asking the same session once for a valid result",
+      "Scripted agent: Shape Validator (scripted, continued)",
+    ]);
+  });
+
+  it("does not write again when it continues", async () => {
+    const dir = await writerWorkspace("scripted-continued-");
+    const body = scripted({ "deliver-writer": { result: { outcome: "pass" } } });
+    const t = await scriptedJob(body, dir);
+    const error = await rejection(write(t.job));
+    assert.ok(error instanceof StageError);
+    assert.equal(error.code, "STAGE_RESULT_INVALID");
+    assert.equal(git(dir, "rev-list", "--count", "HEAD"), "2\n");
   });
 });
 
@@ -375,8 +420,7 @@ describe("the scripted Writer", () => {
   it("commits the default file naming the Issue", async () => {
     const dir = await writerWorkspace("scripted-writer-");
     const t = await scriptedJob(null, dir);
-    const message = await write(t.job);
-    assert.equal(message, '```nibfin-result\n{"outcome":"done"}\n```');
+    assert.deepEqual(await write(t.job), done);
     assert.equal(
       await readFile(join(dir, "scripted", "issue-1.md"), "utf8"),
       "Scripted change for Issue #1.\n",

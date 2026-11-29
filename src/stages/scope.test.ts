@@ -371,10 +371,9 @@ describe("runScopeStage Investigation", () => {
       t.fake.deps.runAgent = async (options) => {
         await options.beforeStart?.();
         t.main.labels.push(label);
-        return {
-          exitCode: 0,
-          finalMessage: agentResult({ outcome: "not-feasible", reason: "x" }),
-        };
+        const value = { outcome: "not-feasible", reason: "x" };
+        const finalMessage = agentResult(value);
+        return { exitCode: 0, finalMessage, structured: value, session: "s" };
       };
       const deps = { ...t.deps, runAgent: t.fake.deps.runAgent };
       assert.equal(
@@ -402,7 +401,8 @@ describe("runScopeStage Investigation", () => {
   });
 
   it("fails an invalid result before any write", async () => {
-    const t = setup([agentResult({ outcome: "feasible", reason: "x" })]);
+    const invalid = agentResult({ outcome: "feasible", reason: "x" });
+    const t = setup([invalid, invalid]);
     const error = await rejection(t.run());
     assert.ok(error instanceof StageError);
     assert.equal(error.code, "STAGE_RESULT_INVALID");
@@ -494,7 +494,7 @@ describe("runScopeStage Plan", () => {
       report: "r",
       issues: [{ ...newIssue, repository: "acme/other" }],
     });
-    const t = setup([feasible, plan]);
+    const t = setup([feasible, plan, plan]);
     const error = await rejection(t.run());
     assert.ok(error instanceof StageError);
     assert.equal(error.code, "STAGE_RESULT_INVALID");

@@ -9,6 +9,7 @@ import { fakeActor, rejection } from "../github/fake-github.test.ts";
 import { GitHubError } from "../github/index.ts";
 import { StageError } from "./errors.ts";
 import {
+  agentReply,
   agentResult,
   type AgentStep,
   fakeDeps,
@@ -77,7 +78,10 @@ describe("runShapeStage eligibility", () => {
 
 describe("runShapeStage publication", () => {
   it("publishes a Shape the separate Validator approved, then shaped", async () => {
-    const author = `Reasoning the Validator never sees.\n${ready("## Plan\r\nDo it.")}`;
+    const author = agentReply("Reasoning the Validator never sees.", {
+      outcome: "ready",
+      shape: "## Plan\r\nDo it.",
+    });
     const t = setup([author, approved]);
     assert.equal(await t.run("sonnet"), 0);
     const [published] = t.issues.marked("shape");
@@ -304,11 +308,12 @@ describe("runShapeStage blocked and invalid results", () => {
     ["a blocked result without reason", agentResult({ outcome: "blocked" })],
   ]) {
     it(`stops on an Author result with ${name}`, async () => {
-      const t = setup([message]);
+      const t = setup([message, message]);
       const error = await rejection(t.run());
       assert.ok(error instanceof StageError);
       assert.equal(error.code, "STAGE_RESULT_INVALID");
       assert.ok(error.message.includes(message));
+      assert.equal(t.fake.runs[1]?.resume, "fake-session");
       assert.deepEqual(t.issues.github.writes(), []);
     });
   }
@@ -320,7 +325,7 @@ describe("runShapeStage blocked and invalid results", () => {
     ["an unknown outcome", { outcome: "ready", shape: "x" }],
   ] as const) {
     it(`stops on a Validator result with ${name}`, async () => {
-      const t = setup([ready("Plan"), agentResult(verdict)]);
+      const t = setup([ready("Plan"), agentResult(verdict), agentResult(verdict)]);
       const error = await rejection(t.run());
       assert.ok(error instanceof StageError);
       assert.equal(error.code, "STAGE_RESULT_INVALID");

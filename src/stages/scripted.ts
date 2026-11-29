@@ -1,6 +1,7 @@
 // The test provider `scripted`: it runs a role without any AI CLI. It acts on the
 // one `nibfin-script` block in the Issue body, or on the role's default result, and
-// hands the stage a final message that goes through the role's usual parser.
+// hands the stage that result as its structured result, which the role's usual check
+// judges.
 import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { AgentError, childEnvironment, usageLimitError } from "../agent/index.ts";
@@ -12,7 +13,7 @@ import { scriptedWriterFile } from "./deliver-roles.ts";
 import { StageError } from "./errors.ts";
 import { gitFailed } from "./git.ts";
 import type { StageRole } from "./prompt.ts";
-import { fencedBlocks, resultFence } from "./result.ts";
+import { fencedBlocks } from "./result.ts";
 
 /** The info string of the script block's opening fence. */
 export const scriptInfo = "nibfin-script";
@@ -45,7 +46,7 @@ const resetPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 export interface RoleScript {
   /** Seconds the run waits before it finishes. */
   delay: number;
-  /** The role's `nibfin-result` JSON as written. */
+  /** The role's result as written. */
   result?: JsonRecord;
   fail?: { code: (typeof failCodes)[number]; reset?: string };
   /** Only for `deliver-writer`: repository-relative path and UTF-8 content. */
@@ -287,35 +288,55 @@ export interface ScriptedRun {
   role: StageRole;
   /** The role's result when the script sets none, built from the stage's facts. */
   defaults: JsonRecord;
+  /** The stage asks the run to continue, as it resumes a CLI session for a retry. */
+  resumed: boolean;
 }
+
+/** What a scripted run returns, as a CLI run does. */
+export interface ScriptedOutput {
+  /** The result as JSON text. */
+  finalMessage: string;
+  structured: JsonRecord;
+  /** The session a retry continues; a scripted run has only this one. */
+  session: string;
+}
+
+/** The session id every scripted run reports. */
+export const scriptedSession = "scripted";
 
 /**
  * Runs `role` without an AI: reads the Issue body fresh, takes the role's entry of its
  * script (or none), waits the entry's `delay`, fails as `fail` says, lets the Writer
- * write and commit its files, and returns a final message whose `nibfin-result` block
- * holds the scripted result or `defaults`. A `pr-review` result without
- * `reviewedHead` gets the default's pinned head; every other result is passed as
- * written, so the role's parser judges it.
+ * write and commit its files, and returns the scripted result or `defaults` as its
+ * structured result. A `pr-review` result without `reviewedHead` gets the default's
+ * pinned head; every other result is passed as written, so the role's check judges
+ * it. A continued run (`resumed`) returns the same result again without waiting,
+ * failing or writing, so the stage's retry takes the same path as for a CLI.
  */
-export async function runScripted({ job, role, defaults }: ScriptedRun): Promise<string> {
+export async function runScripted(run: ScriptedRun): Promise<ScriptedOutput> {
+  const { job, role, defaults, resumed } = run;
   const { context, deps } = job;
   const issue = { ...context.repo, number: context.issue };
   const { body } = await readIssueText(job.client, issue);
   const entry = parseScript(body)?.get(role.name);
   const source = entry === undefined ? "default" : "scripted";
-  deps.log(`${scriptedAgentName}: ${role.title} (${source})`);
-  if (entry !== undefined && entry.delay > 0) {
-    await deps.sleep(entry.delay * 1000);
-  }
-  if (entry?.fail !== undefined) {
-    throw failure(entry.fail);
-  }
-  if (role.name === "deliver-writer") {
-    await writeChange(job, entry?.files);
+  const how = resumed ? `${source}, continued` : source;
+  deps.log(`${scriptedAgentName}: ${role.title} (${how})`);
+  if (!resumed) {
+    if (entry !== undefined && entry.delay > 0) {
+      await deps.sleep(entry.delay * 1000);
+    }
+    if (entry?.fail !== undefined) {
+      throw failure(entry.fail);
+    }
+    if (role.name === "deliver-writer") {
+      await writeChange(job, entry?.files);
+    }
   }
   let result = entry?.result ?? defaults;
   if (role.name === "pr-review" && !("reviewedHead" in result)) {
     result = { ...result, reviewedHead: defaults.reviewedHead };
   }
-  return [resultFence, JSON.stringify(result), "```"].join("\n");
+  const finalMessage = JSON.stringify(result);
+  return { finalMessage, structured: result, session: scriptedSession };
 }

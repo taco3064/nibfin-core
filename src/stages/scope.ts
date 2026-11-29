@@ -206,8 +206,8 @@ async function investigate(
     ...scopeSections(sources),
   ];
   const defaults = defaultInvestigationResult(sources.request.repository);
-  const message = await runStageAgent(job, investigationRole, sections, defaults);
-  return parseInvestigationResult(message);
+  const check = parseInvestigationResult;
+  return runStageAgent(job, investigationRole, sections, defaults, check);
 }
 
 const planTask =
@@ -249,12 +249,13 @@ async function planRequest(
   ];
   const origins = sources.origins.map((issue) => issue.url);
   const defaults = defaultPlanResult(request, origins);
-  const message = await runStageAgent(job, planRole, sections, defaults);
-  return parsePlanResult(message, {
+  const context = {
     requestUrl: request.url,
     repositories: new Set(names),
     originUrls: new Set(origins),
-  });
+  };
+  const check = (value: unknown) => parsePlanResult(value, context);
+  return runStageAgent(job, planRole, sections, defaults, check);
 }
 
 interface Acting {

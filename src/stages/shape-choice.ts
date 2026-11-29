@@ -151,8 +151,8 @@ export async function applyChoice(
     deps.log(`${describeChoice(choice)}: ${shapeChoiceRole.title}`);
     const sections = choiceSections(choice, sources);
     const defaults = defaultChoiceResult;
-    const message = await runStageAgent(job, shapeChoiceRole, sections, defaults);
-    const result = parseChoiceResult(message, sources.issue.body);
+    const check = (value: unknown) => parseChoiceResult(value, sources.issue.body);
+    const result = await runStageAgent(job, shapeChoiceRole, sections, defaults, check);
     if (result.outcome === "blocked") {
       const reason = redact(result.reason);
       await saveChoice(client, issue, choice, "dropped", [

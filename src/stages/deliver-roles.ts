@@ -1,29 +1,51 @@
 import type { StageRole } from "./prompt.ts";
 import {
-  blockedObject,
-  invalidResult,
-  parseAgentResult,
-  resultFormat,
+  blockedReason,
+  checkResult,
+  type ResultDefinition,
+  text,
   textField,
+  textList,
+  texts,
 } from "./result.ts";
 
 const postedNote =
   "The stage posts `reason` on the Issue as written; never include credentials.";
+
+const writerResult: ResultDefinition<"done" | "shape-wrong" | "blocked"> = {
+  outcomes: {
+    done: { required: [] },
+    "shape-wrong": { required: ["reason"] },
+    blocked: { required: ["reason"] },
+  },
+  fields: {
+    reason: text(
+      "For shape-wrong, the exact conflicting Shape, Issue and product-authority " +
+        "clauses; for blocked, the underlying cause and evidence.",
+    ),
+  },
+  note: postedNote,
+};
 
 export const writerRole: StageRole = {
   name: "deliver-writer",
   title: "Writer",
   skill: "deliver",
   readOnly: false,
-  resultFormat: resultFormat(
-    [
-      '{"outcome": "done"}',
-      '{"outcome": "shape-wrong", "reason": "<the exact conflicting Shape, Issue and ' +
-        'product-authority clauses>"}',
-      blockedObject,
-    ],
-    postedNote,
-  ),
+  result: writerResult,
+};
+
+const acceptorResult: ResultDefinition<"pass" | "defects" | "blocked"> = {
+  outcomes: {
+    pass: { required: [] },
+    defects: { required: ["defects"] },
+    blocked: { required: ["reason"] },
+  },
+  fields: {
+    defects: texts("Each defect: the requirement, the finding and its source evidence."),
+    reason: blockedReason,
+  },
+  note: postedNote,
 };
 
 export const acceptorRole: StageRole = {
@@ -31,14 +53,7 @@ export const acceptorRole: StageRole = {
   title: "Accept sub agent",
   skill: "accept",
   readOnly: true,
-  resultFormat: resultFormat(
-    [
-      '{"outcome": "pass"}',
-      '{"outcome": "defects", "defects": ["<requirement, finding and source evidence>"]}',
-      blockedObject,
-    ],
-    postedNote,
-  ),
+  result: acceptorResult,
 };
 
 export type WriterResult =
@@ -51,34 +66,23 @@ export type AcceptorResult =
   | { outcome: "defects"; defects: string[] }
   | { outcome: "blocked"; reason: string };
 
-export function parseWriterResult(finalMessage: string): WriterResult {
-  const outcomes = ["done", "shape-wrong", "blocked"] as const;
-  const result = parseAgentResult(finalMessage, outcomes);
+export function parseWriterResult(value: unknown): WriterResult {
+  const result = checkResult(writerResult, value);
   if (result.outcome === "done") {
     return { outcome: "done" };
   }
-  return { outcome: result.outcome, reason: textField(result, "reason", finalMessage) };
+  return { outcome: result.outcome, reason: textField(result, "reason") };
 }
 
-export function parseAcceptorResult(finalMessage: string): AcceptorResult {
-  const outcomes = ["pass", "defects", "blocked"] as const;
-  const result = parseAgentResult(finalMessage, outcomes);
+export function parseAcceptorResult(value: unknown): AcceptorResult {
+  const result = checkResult(acceptorResult, value);
   if (result.outcome === "pass") {
     return { outcome: "pass" };
   }
   if (result.outcome === "blocked") {
-    return { outcome: "blocked", reason: textField(result, "reason", finalMessage) };
+    return { outcome: "blocked", reason: textField(result, "reason") };
   }
-  const { defects } = result;
-  const valid =
-    Array.isArray(defects) &&
-    defects.length > 0 &&
-    defects.every((item) => typeof item === "string" && item.trim() !== "");
-  if (!valid) {
-    const reason = "defects must be a non-empty list of non-empty strings";
-    throw invalidResult(reason, finalMessage);
-  }
-  return { outcome: "defects", defects: defects as string[] };
+  return { outcome: "defects", defects: textList(result, "defects", false) };
 }
 
 /** The file a scripted Writer adds when the Issue's script names no files. */

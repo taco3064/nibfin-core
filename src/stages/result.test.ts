@@ -1,251 +1,366 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { StageError } from "./errors.ts";
-import { fencedBlocks, parseAgentResult, resultFormat, textField } from "./result.ts";
+import { isRecord, type JsonRecord } from "../agent/json.ts";
+import { acceptorRole, writerRole } from "./deliver-roles.ts";
+import { repairRole } from "./repair-roles.ts";
+import {
+  checkResult,
+  choice,
+  fencedBlocks,
+  flag,
+  isAbsent,
+  nullableObject,
+  objects,
+  ResultCheckError,
+  type ResultDefinition,
+  resultInstructions,
+  resultSchema,
+  text,
+  textField,
+  textList,
+  texts,
+} from "./result.ts";
+import { reviewerRole } from "./review-roles.ts";
+import { investigationRole, planRole } from "./scope-roles.ts";
+import { shapeAuthorRole, shapeChoiceRole, shapeValidatorRole } from "./shape-roles.ts";
 
-const outcomes = ["done", "blocked"] as const;
-const block = (json: string, open = "```nibfin-result", close = "```") =>
-  `${open}\n${json}\n${close}`;
+const roles = [
+  investigationRole,
+  planRole,
+  shapeAuthorRole,
+  shapeValidatorRole,
+  shapeChoiceRole,
+  writerRole,
+  acceptorRole,
+  reviewerRole,
+  repairRole,
+];
 
-/** The reason for a block that is not JSON, with the parser's own error. */
-function notJson(json: string): string {
-  try {
-    JSON.parse(json);
-  } catch (error) {
-    return `the nibfin-result block is not JSON (${(error as Error).message})`;
-  }
-  throw new Error(`${json} is JSON`);
-}
+/** A definition with one field of each kind. */
+const sample: ResultDefinition<"full" | "bare"> = {
+  outcomes: {
+    full: {
+      required: ["title", "tags", "level", "items"],
+      optional: ["extra", "report"],
+    },
+    bare: { required: [] },
+  },
+  fields: {
+    title: text("The title."),
+    tags: texts("The tags."),
+    level: choice(["low", "high"], "The level.", true),
+    items: objects({ name: text("The name."), done: flag("Done.") }, "The items."),
+    extra: text("Anything else."),
+    report: nullableObject({ body: text("The body.") }, "The report."),
+  },
+  note: "The note.",
+};
 
-/** A named text block holding `lines`. */
-const text = (name: string, lines: readonly string[], fence = "```") =>
-  [`${fence}nibfin-text ${name}`, ...lines, `${fence}nibfin-text-end ${name}`].join("\n");
+const full = {
+  outcome: "full",
+  title: "T",
+  tags: ["a"],
+  level: "low",
+  items: [{ name: "n", done: false }],
+};
 
-function invalid(message: string, reason: string) {
+function rejects(value: unknown, pattern: RegExp, definition = sample) {
   assert.throws(
-    () => parseAgentResult(message, outcomes),
+    () => checkResult(definition, value),
     (error: unknown) => {
-      assert.ok(error instanceof StageError);
-      assert.equal(error.code, "STAGE_RESULT_INVALID");
-      assert.equal(
-        error.message,
-        `The agent result is invalid: ${reason}.\nFinal message:\n${message}`,
-      );
+      assert.ok(error instanceof ResultCheckError);
+      assert.match(error.reason, pattern);
+      assert.equal(error.message, `The agent result is invalid: ${error.reason}`);
       return true;
     },
   );
 }
 
-describe("parseAgentResult", () => {
-  it("reads the last complete block", () => {
-    const message = [
-      block('{"outcome": "blocked", "reason": "old"}'),
-      "Then:",
-      block('{\r\n  "outcome": "done",\r\n  "note": "```"\r\n}'),
-      "```nibfin-result",
-      '{"outcome": "blocked"}',
-    ].join("\n");
-    assert.deepEqual(parseAgentResult(message, outcomes), {
-      outcome: "done",
-      note: "```",
+/** Every object schema in `schema`, at any depth. */
+function objectSchemas(schema: unknown): JsonRecord[] {
+  if (Array.isArray(schema)) {
+    return schema.flatMap(objectSchemas);
+  }
+  if (!isRecord(schema)) {
+    return [];
+  }
+  const own = schema.type === "object" ? [schema] : [];
+  return [...own, ...Object.values(schema).flatMap(objectSchemas)];
+}
+
+/** Every property schema in `schema`, at any depth. */
+function propertySchemas(schema: unknown): Array<[string, JsonRecord]> {
+  return objectSchemas(schema).flatMap((object) =>
+    Object.entries(object.properties as Record<string, JsonRecord>),
+  );
+}
+
+/** The nesting depth of `schema`: objects and arrays each add a level. */
+function depth(schema: unknown): number {
+  if (!isRecord(schema)) {
+    return 0;
+  }
+  const nested = [
+    ...Object.values((schema.properties ?? {}) as Record<string, unknown>),
+    schema.items,
+    ...((schema.anyOf ?? []) as unknown[]),
+  ];
+  const own = schema.type === "object" || schema.type === "array" ? 1 : 0;
+  return own + Math.max(0, ...nested.map(depth));
+}
+
+/** The schema's complexity, counted as the providers' documented limits count it. */
+function complexity(schema: JsonRecord) {
+  const properties = propertySchemas(schema);
+  const enums = properties.flatMap(([, property]) => (property.enum ?? []) as unknown[]);
+  return {
+    unions: properties.filter(
+      ([, property]) => "anyOf" in property || Array.isArray(property.type),
+    ).length,
+    optional: objectSchemas(schema).reduce((count, object) => {
+      const required = new Set(object.required as string[]);
+      const keys = Object.keys(object.properties as JsonRecord);
+      return count + keys.filter((key) => !required.has(key)).length;
+    }, 0),
+    depth: depth(schema),
+    properties: properties.length,
+    enumValues: enums.length,
+    characters:
+      properties.reduce((count, [name]) => count + name.length, 0) +
+      enums.reduce<number>((count, value) => count + String(value).length, 0),
+  };
+}
+
+describe("resultSchema", () => {
+  it("builds a strict schema with every field required", () => {
+    const schema = resultSchema(sample);
+    assert.deepEqual(schema.required, [
+      "outcome",
+      "title",
+      "tags",
+      "level",
+      "items",
+      "extra",
+      "report",
+    ]);
+    const properties = schema.properties as Record<string, JsonRecord>;
+    assert.deepEqual(properties.outcome, {
+      type: "string",
+      description: "The outcome of this run.",
+      enum: ["full", "bare"],
+    });
+    assert.deepEqual(properties.level, {
+      type: ["string", "null"],
+      description: "The level.",
+      enum: ["low", "high", null],
+    });
+    assert.deepEqual(properties.tags, {
+      type: "array",
+      description: "The tags.",
+      items: { type: "string" },
+    });
+    assert.deepEqual(properties.report, {
+      anyOf: [
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["body"],
+          properties: { body: { type: "string", description: "The body." } },
+          description: "The report.",
+        },
+        { type: "null" },
+      ],
+    });
+    const items = properties.items.items as JsonRecord;
+    assert.deepEqual(items.required, ["name", "done"]);
+    assert.deepEqual((items.properties as JsonRecord).done, {
+      type: "boolean",
+      description: "Done.",
     });
   });
 
-  it("reads a block fenced with more than 3 backticks", () => {
-    const message = block(
-      '{"outcome": "done", "note": "```\\nx\\n```"}',
-      "````nibfin-result",
-      "````",
-    );
-    assert.deepEqual(parseAgentResult(message, outcomes), {
-      outcome: "done",
-      note: "```\nx\n```",
+  for (const role of roles) {
+    it(`keeps the ${role.name} schema within both providers' strict rules`, () => {
+      const schema = resultSchema(role.result);
+      assert.equal(schema.type, "object");
+      assert.equal("anyOf" in schema, false);
+      for (const object of objectSchemas(schema)) {
+        assert.equal(object.additionalProperties, false);
+        assert.deepEqual(object.required, Object.keys(object.properties as JsonRecord));
+      }
+      for (const [name, property] of propertySchemas(schema)) {
+        if (Array.isArray(property.type)) {
+          // A nullable enum lists null, since enum applies whatever type says.
+          assert.deepEqual(property.type, ["string", "null"], name);
+          assert.ok((property.enum as unknown[]).includes(null), name);
+        }
+        if ("anyOf" in property) {
+          const [object, none] = property.anyOf as JsonRecord[];
+          assert.equal(object.type, "object", name);
+          assert.deepEqual(none, { type: "null" }, name);
+        }
+        if (property.type === "string" || property.type === "array") {
+          assert.equal(Array.isArray(property.type), false, name);
+        }
+        assert.equal("minLength" in property, false, name);
+      }
+      const properties = schema.properties as Record<string, JsonRecord>;
+      assert.equal(properties.outcome.type, "string");
+      if ("class" in properties) {
+        assert.equal(properties.class.type, "string");
+      }
     });
-  });
 
-  it("keeps a longer block open past a shorter fence line", () => {
-    const lines = ["````nibfin-result", '{"outcome": "done"}', "```", "````"];
-    // Closing at ``` would read a valid result; the block runs on to ````.
-    invalid(lines.join("\n"), notJson('{"outcome": "done"}\n```'));
-  });
-
-  for (const [name, message] of [
-    ["no block", "All done."],
-    ["two backticks", block('{"outcome":"done"}', "``nibfin-result", "``")],
-    ["an opening line with more text", block('{"outcome":"done"}', "```nibfin-result x")],
-    ["an indented opening line", block('{"outcome":"done"}', " ```nibfin-result")],
-    ["another language", block('{"outcome":"done"}', "```json")],
-    ["no closing line", '```nibfin-result\n{"outcome":"done"}\n``` '],
-  ]) {
-    it(`finds no result in ${name}`, () => {
-      invalid(message, "no nibfin-result block");
+    it(`keeps the ${role.name} schema within the documented complexity limits`, () => {
+      const counted = complexity(resultSchema(role.result));
+      assert.ok(counted.unions <= 1, `${counted.unions} union-typed parameters`);
+      assert.ok(counted.unions <= 16);
+      assert.equal(counted.optional, 0);
+      assert.ok(counted.depth <= 10, `depth ${counted.depth}`);
+      assert.ok(counted.properties <= 5000);
+      assert.ok(counted.enumValues <= 1000);
+      assert.ok(counted.characters <= 120_000);
     });
   }
 
-  it("rejects text that is not JSON", () => {
-    invalid(block("outcome: done"), notJson("outcome: done"));
-    assert.match(notJson("outcome: done"), /not JSON \(.+\)$/);
+  it("counts one union for Plan and Repair and none elsewhere", () => {
+    const unions = roles.map((role) => complexity(resultSchema(role.result)).unions);
+    assert.deepEqual(unions, [0, 1, 0, 0, 0, 0, 0, 0, 1]);
+    assert.equal(complexity(resultSchema(planRole.result)).depth, 4);
   });
-
-  for (const json of ["[1]", "null", '"done"']) {
-    it(`rejects the JSON ${json}`, () => {
-      invalid(block(json), "the nibfin-result block is not a JSON object");
-    });
-  }
-
-  for (const json of ["{}", '{"outcome": "ready"}', '{"outcome": 1}']) {
-    it(`rejects the outcome of ${json}`, () => {
-      invalid(block(json), 'outcome must be one of "done", "blocked"');
-    });
-  }
 });
 
-describe("parseAgentResult with nibfin-text blocks", () => {
-  const ref = (name: string) => JSON.stringify({ "nibfin-text": name });
-  const shapeOutcomes = ["ready", "blocked"] as const;
-
-  it("reads a Shape with bare quotes and backslashes verbatim", () => {
-    const shape = ["## Goal", "", 'Show "after a refresh" and C:\\dir\\ and \\n as is.'];
-    const message = [
-      "Here is the Shape.",
-      text("shape", shape),
-      block(`{"outcome": "ready", "shape": ${ref("shape")}}`),
-    ].join("\n");
-    assert.deepEqual(parseAgentResult(message, shapeOutcomes), {
-      outcome: "ready",
-      shape: shape.join("\n"),
-    });
-  });
-
-  it("keeps a bare fenced example inside a text block", () => {
-    const body = ["Before", "```", "plain example", "```", "After"];
-    const result = block(`{"outcome": "ready", "shape": ${ref("shape")}}`);
-    const message = [text("shape", body), result];
-    assert.deepEqual(parseAgentResult(message.join("\n"), shapeOutcomes), {
-      outcome: "ready",
-      shape: body.join("\n"),
-    });
-  });
-
-  it("keeps longer fences, result openers and other closing lines as body", () => {
-    const body = [
-      "````ts",
-      "const a = 1;",
-      "````",
-      "```nibfin-result",
-      '{"outcome": "blocked"}',
-      "```",
-      "````nibfin-text-end x",
-      "``nibfin-text-end x",
-      " ```nibfin-text-end x",
-      "```nibfin-text-end x ",
-    ];
-    const message = [text("x", body), block(`{"outcome": "done", "note": ${ref("x")}}`)];
-    assert.deepEqual(parseAgentResult(message.join("\r\n"), outcomes), {
-      outcome: "done",
-      note: body.join("\n"),
-    });
-  });
-
-  it("does not take a result block inside a text block as the result", () => {
-    const body = ["```nibfin-result", '{"outcome": "done"}', "```"];
-    invalid(text("x", body), "no nibfin-result block");
-  });
-
-  it("reads a text block with a longer fence and a four-backtick result block", () => {
-    const message = [
-      text("r", ["```", "a"], "````"),
-      block(`{"outcome": "blocked", "reason": ${ref("r")}}`, "````nibfin-result", "````"),
-    ].join("\n");
-    assert.deepEqual(parseAgentResult(message, outcomes), {
-      outcome: "blocked",
-      reason: "```\na",
-    });
-  });
-
-  it("resolves references nested in arrays and objects", () => {
-    const message = [
-      text("body-1", ['Issue "one"']),
-      text("opt.a", ["Option \\a"]),
-      block(
-        JSON.stringify({
-          outcome: "done",
-          issues: [{ title: "t", body: { "nibfin-text": "body-1" } }],
-          options: [{ "nibfin-text": "opt.a" }, "inline \"b\""],
-          count: 2,
-          flag: null,
-        }),
+describe("resultInstructions", () => {
+  it("asks for the structured output and lists outcomes, fields and the note", () => {
+    const instructions = resultInstructions(sample);
+    assert.match(instructions, /^Return your result through the structured output/);
+    assert.match(instructions, /not in your message text/);
+    assert.match(instructions, /write "" for a text, \[\] for a list and null/);
+    assert.ok(
+      instructions.includes(
+        '- "full": `title`, `tags`, `level`, `items`; `extra`, `report` may be empty',
       ),
-    ].join("\n");
-    assert.deepEqual(parseAgentResult(message, outcomes), {
-      outcome: "done",
-      issues: [{ title: "t", body: 'Issue "one"' }],
-      options: ["Option \\a", 'inline "b"'],
-      count: 2,
-      flag: null,
-    });
+    );
+    assert.ok(instructions.includes('- "bare": no other field'));
+    assert.ok(instructions.includes("- `title` (text): The title."));
+    assert.ok(instructions.includes("- `tags` (list of texts): The tags."));
+    assert.ok(
+      instructions.includes('- `level` (one of "low", "high", or null): The level.'),
+    );
+    assert.ok(instructions.includes("- `items` (list of objects): The items."));
+    assert.ok(instructions.includes("  - `done` (true or false): Done."));
+    assert.ok(instructions.includes("- `report` (object or null): The report."));
+    assert.ok(instructions.includes("  - `body` (text): The body."));
+    assert.ok(instructions.endsWith("\n\nThe note."));
   });
 
-  it("uses the last text block of a name", () => {
-    const message = [
-      text("r", ["old"]),
-      text("r", ["new"]),
-      block(`{"outcome": "blocked", "reason": ${ref("r")}}`),
-    ].join("\n");
-    assert.deepEqual(parseAgentResult(message, outcomes), {
-      outcome: "blocked",
-      reason: "new",
-    });
+  it("has no hand-written result format left in any role", () => {
+    for (const role of roles) {
+      const instructions = resultInstructions(role.result);
+      assert.equal(instructions.includes("nibfin-result"), false, role.name);
+      assert.equal(instructions.includes("nibfin-text"), false, role.name);
+    }
+  });
+});
+
+describe("isAbsent", () => {
+  it("counts a missing key, null, an empty or blank string and [] as absent", () => {
+    for (const value of [undefined, null, "", "  \n", []]) {
+      assert.equal(isAbsent(value), true, JSON.stringify(value));
+    }
   });
 
-  it("reads an empty text block as an empty string", () => {
-    const message = ["```nibfin-text e", "```nibfin-text-end e", block(
-      `{"outcome": "done", "note": ${ref("e")}}`,
-    )].join("\n");
-    assert.deepEqual(parseAgentResult(message, outcomes), { outcome: "done", note: "" });
+  it("counts content as present", () => {
+    for (const value of ["x", ["x"], false, 0, {}]) {
+      assert.equal(isAbsent(value), false, JSON.stringify(value));
+    }
+  });
+});
+
+describe("checkResult", () => {
+  it("returns the value with every absent field left out", () => {
+    const value = { ...full, extra: "", report: null };
+    assert.deepEqual(checkResult(sample, value), full);
+    const extra = { ...full, extra: "x" };
+    assert.deepEqual(checkResult(sample, extra), extra);
   });
 
-  it("rejects a reference to a missing block", () => {
-    const message = [text("a", ["x"]), block(`{"outcome": "done", "note": ${ref("b")}}`)];
-    invalid(message.join("\n"), 'no nibfin-text block named "b"');
+  it("accepts unused fields with each absent value", () => {
+    for (const absent of [undefined, null, "", "  \n", []]) {
+      const value = { outcome: "bare", title: absent, tags: absent, level: absent };
+      assert.deepEqual(checkResult(sample, value), { outcome: "bare" });
+    }
   });
 
-  for (const reference of ['{"nibfin-text": "a", "x": 1}', '{"nibfin-text": 1}']) {
-    it(`rejects the malformed reference ${reference}`, () => {
-      const result = block(`{"outcome": "done", "note": ${reference}}`);
-      const message = [text("a", ["x"]), result];
-      invalid(
-        message.join("\n"),
-        'a nibfin-text reference must be an object whose only key is "nibfin-text" ' +
-          "with a block name as its string value",
+  it("rejects an unused field with content and names it", () => {
+    rejects({ outcome: "bare", title: "x" }, /^title is not used by outcome "bare"$/);
+    rejects({ outcome: "bare", tags: ["x"] }, /^tags is not used by outcome "bare"$/);
+  });
+
+  it("rejects a value that is not an object", () => {
+    for (const value of [undefined, "x", [], 1]) {
+      rejects(value, /^the result is not a JSON object$/);
+    }
+  });
+
+  it("rejects an outcome outside the definition", () => {
+    rejects({ outcome: "other" }, /^outcome must be one of "full", "bare"$/);
+    rejects({}, /^outcome must be one of/);
+  });
+
+  it("rejects unknown keys at any level", () => {
+    rejects({ outcome: "bare", note: "x" }, /^unknown field "note"$/);
+    rejects({ outcome: "bare", constructor: "x" }, /^unknown field "constructor"$/);
+    const items = [{ name: "n", done: true, size: 1 }];
+    rejects({ ...full, items }, /^items\[0\] has the unknown field "size"$/);
+    rejects({ ...full, report: { body: "b", x: 1 } }, /^report has the unknown/);
+  });
+
+  it("rejects a wrong type", () => {
+    rejects({ ...full, title: 3 }, /^title must be a string$/);
+    rejects({ ...full, tags: "a" }, /^tags must be a list of strings$/);
+    rejects({ ...full, tags: [1] }, /^tags must be a list of strings$/);
+    rejects({ ...full, level: "mid" }, /^level must be one of "low", "high"$/);
+    rejects({ ...full, level: 1 }, /^level must be one of/);
+    rejects({ ...full, items: [1] }, /^items must be a list of objects$/);
+    rejects({ ...full, items: "x" }, /^items must be a list of objects$/);
+    const done = [{ name: "n", done: "no" }];
+    rejects({ ...full, items: done }, /^items\[0\]\.done must be true or false$/);
+    rejects({ ...full, items: [{ name: 1 }] }, /^items\[0\]\.name must be a string$/);
+    rejects({ ...full, report: "x" }, /^report must be an object or null$/);
+    rejects({ ...full, report: { body: 2 } }, /^report\.body must be a string$/);
+  });
+
+  it("rejects a required field that is absent", () => {
+    for (const title of [undefined, null, "", " "]) {
+      rejects({ ...full, title }, /^title is required for outcome "full"$/);
+    }
+    rejects({ ...full, tags: [] }, /^tags is required for outcome "full"$/);
+  });
+
+  it("leaves absent values inside list items to the role's parser", () => {
+    const items = [{ name: "", done: true }];
+    assert.deepEqual(checkResult(sample, { ...full, items }).items, items);
+  });
+});
+
+describe("textField and textList", () => {
+  it("returns a non-empty string", () => {
+    assert.equal(textField({ reason: "Why" }, "reason"), "Why");
+    for (const value of [undefined, "", "  ", 3]) {
+      assert.throws(
+        () => textField({ reason: value }, "reason"),
+        /reason must be a non-empty string/,
       );
-    });
-  }
-
-  it("rejects a text block without its closing line", () => {
-    const message = [
-      "```nibfin-text shape",
-      "## Goal",
-      "```nibfin-text-end other",
-      block(`{"outcome": "done", "note": ${ref("shape")}}`),
-    ].join("\n");
-    const reason =
-      'nibfin-text block "shape" has no closing line ```nibfin-text-end shape';
-    invalid(message, reason);
+    }
   });
 
-  it("rejects a stray closing line", () => {
-    const message = [
-      text("shape", ["Quote:"]),
-      "```nibfin-text-end shape",
-      block(`{"outcome": "done", "note": ${ref("shape")}}`),
-    ].join("\n");
-    invalid(message, 'stray closing line for nibfin-text block "shape"');
-  });
-
-  it("keeps a closing line inside a result block as its body", () => {
-    const message = block('{"outcome": "done", "note": "x"}\n```nibfin-text-end x');
-    invalid(message, notJson('{"outcome": "done", "note": "x"}\n```nibfin-text-end x'));
+  it("returns a list of non-empty strings, absent read as empty", () => {
+    assert.deepEqual(textList({ tags: ["a"] }, "tags", false), ["a"]);
+    assert.deepEqual(textList({}, "tags", true), []);
+    assert.throws(() => textList({}, "tags", false), /tags must be a non-empty list of/);
+    assert.throws(() => textList({ tags: [" "] }, "tags", true), /tags must be a list/);
+    assert.throws(() => textList({ tags: "a" }, "tags", true), /tags must be a list/);
   });
 });
 
@@ -255,45 +370,8 @@ describe("fencedBlocks", () => {
     assert.deepEqual(fencedBlocks(body, "nibfin-script"), ["a"]);
   });
 
-  it("does not treat nibfin-text lines specially", () => {
-    const body = ["```nibfin-text x", "```nibfin-script", "a", "```"].join("\n");
-    assert.deepEqual(fencedBlocks(body, "nibfin-script"), ["a"]);
+  it("keeps a longer block open past a shorter fence line", () => {
+    const body = ["````nibfin-script", "a", "```", "b", "````"].join("\n");
+    assert.deepEqual(fencedBlocks(body, "nibfin-script"), ["a\n```\nb"]);
   });
-});
-
-describe("resultFormat", () => {
-  it("describes text blocks the same way for every role", () => {
-    const format = resultFormat(['{"outcome": "done"}'], "Note.");
-    assert.ok(format.includes('{"nibfin-text": "<name>"}'));
-    assert.ok(format.includes("```nibfin-text-end <name>"));
-    const objects = format.indexOf('\n{"outcome": "done"}\n');
-    const texts = format.indexOf("\nAny string value may be written");
-    assert.ok(objects > 0 && objects < texts && texts < format.indexOf("\nNote."));
-  });
-
-  it("gives an example that parses", () => {
-    const format = resultFormat([], "");
-    const example = format.slice(format.indexOf("```nibfin-text reason"), -2).trim();
-    assert.deepEqual(parseAgentResult(example, outcomes), {
-      outcome: "blocked",
-      reason: 'The "build" step fails:\n```\nerror: \\d is not allowed\n```',
-    });
-  });
-});
-
-describe("textField", () => {
-  it("returns a non-empty string", () => {
-    assert.equal(textField({ reason: "x" }, "reason", "m"), "x");
-  });
-
-  for (const value of [undefined, "", "  ", 3]) {
-    it(`rejects ${JSON.stringify(value)}`, () => {
-      assert.throws(() => textField({ reason: value }, "reason", "m"), {
-        code: "STAGE_RESULT_INVALID",
-        message:
-          "The agent result is invalid: reason must be a non-empty string.\n" +
-          "Final message:\nm",
-      });
-    });
-  }
 });

@@ -17,7 +17,6 @@ import {
 import { issue as issueJson } from "../github/fixtures.test.ts";
 import type { StageDeps } from "./agent.ts";
 import type { JobContext } from "./context.ts";
-import { resultFence } from "./result.ts";
 import { runScripted } from "./scripted.ts";
 
 export interface FakeComment {
@@ -270,14 +269,46 @@ export function editShape(issues: FakeIssues, text: string): void {
   comment.versions = (comment.versions ?? 1) + 1;
 }
 
-/** A final message ending with a `nibfin-result` block of `value`. */
+/**
+ * A final message that is the JSON of `value`; the fake `runAgent` returns it as the
+ * structured result too, as Codex does with `--output-schema`.
+ */
 export function agentResult(value: unknown): string {
-  return `Done.\n${resultFence}\n${JSON.stringify(value, null, 2)}\n\`\`\`\n`;
+  return JSON.stringify(value, null, 2);
 }
 
-/** One scripted agent run: its final message, an error, or a function of the run. */
+/** The session id every fake run reports. */
+export const fakeSession = "fake-session";
+
+/** A final message parsed as JSON, or `undefined` when it is not JSON. */
+function structuredOf(finalMessage: string): unknown {
+  try {
+    return JSON.parse(finalMessage) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A run's final message with a structured result of its own, as a CLI returns it. */
+export interface AgentReply {
+  finalMessage: string;
+  structured: unknown;
+}
+
+/** A reply whose final message holds only `notes` and whose result is `value`. */
+export function agentReply(notes: string, value: unknown): AgentReply {
+  return { finalMessage: notes, structured: value };
+}
+
+/**
+ * One scripted agent run: its final message (read as the structured result too when
+ * it is JSON), a reply, an error, or a function of the run.
+ */
 export type AgentStep =
-  string | Error | ((options: RunAgentOptions) => string | Promise<string>);
+  | string
+  | AgentReply
+  | Error
+  | ((options: RunAgentOptions) => string | AgentReply | Promise<string | AgentReply>);
 
 export interface FakeDeps {
   deps: StageDeps;
@@ -303,8 +334,10 @@ export function fakeDeps(steps: AgentStep[], config?: NibfinConfig): FakeDeps {
   };
   const deps: StageDeps = {
     runAgent: async (options) => {
-      // Like runAgent: the hook runs right before the CLI would start.
-      await options.beforeStart?.();
+      // Like runAgent: the hook runs right before the CLI would start, on a first run.
+      if (options.resume === undefined) {
+        await options.beforeStart?.();
+      }
       fake.runs.push(options);
       const step = steps.shift();
       if (step === undefined) {
@@ -313,8 +346,12 @@ export function fakeDeps(steps: AgentStep[], config?: NibfinConfig): FakeDeps {
       if (step instanceof Error) {
         throw step;
       }
-      const finalMessage = typeof step === "string" ? step : await step(options);
-      return { exitCode: 0, finalMessage };
+      const reply = typeof step === "function" ? await step(options) : step;
+      const { finalMessage, structured } =
+        typeof reply === "string"
+          ? { finalMessage: reply, structured: structuredOf(reply) }
+          : reply;
+      return { exitCode: 0, finalMessage, structured, session: fakeSession };
     },
     readNibfinConfig: (workspace) => {
       fake.configReads.push(workspace);

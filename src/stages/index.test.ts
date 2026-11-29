@@ -31,7 +31,6 @@ test("the stages module exports its public API", () => {
     "jobLimitMinutes",
     "jobOptions",
     "loginCommentKey",
-    "parseAgentResult",
     "parseDecision",
     "parseJobOptions",
     "parseRepairRecord",

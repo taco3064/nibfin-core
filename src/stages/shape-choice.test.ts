@@ -359,7 +359,7 @@ describe("runShapeStage with a chosen option (R4.51)", () => {
     ["names a non-Issue URL", amend(null, ["https://example.com/x"]), /Issue URLs/],
   ] as const) {
     it(`rejects a result that ${name}`, async () => {
-      const t = await choiceWorld([result]);
+      const t = await choiceWorld([result, result]);
       const error = await rejection(t.run());
       assert.ok(error instanceof StageError);
       assert.equal(error.code, "STAGE_RESULT_INVALID");
@@ -452,7 +452,7 @@ describe("runShapeStage with a decision in a person's own words (R4.51)", () => 
   });
 
   it("rejects a result without a valid notApplied", async () => {
-    for (const notApplied of [undefined, "Rerun CI", [""], [3]]) {
+    for (const notApplied of ["Rerun CI", [""], [3]]) {
       const result = agentResult({
         outcome: "amend",
         body: changed,
@@ -460,11 +460,11 @@ describe("runShapeStage with a decision in a person's own words (R4.51)", () => 
         changeSummary: "Dropped.",
         notApplied,
       });
-      const t = await choiceWorld([result], ["scope"], undefined, "Drop it.");
+      const t = await choiceWorld([result, result], ["scope"], undefined, "Drop it.");
       const error = await rejection(t.run());
       assert.ok(error instanceof StageError);
       assert.equal(error.code, "STAGE_RESULT_INVALID");
-      assert.match(error.message, /notApplied must be a list of non-empty strings/);
+      assert.match(error.message, /notApplied must be a list of (non-empty )?strings/);
       assert.equal(t.choice()?.status, "chosen");
       assert.equal(t.main.body, body);
     }

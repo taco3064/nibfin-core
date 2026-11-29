@@ -31,6 +31,41 @@ export function claudeResult(event: AgentEvent): string | undefined {
   return stringField(event, "result");
 }
 
+/** What a Claude Code `result` event says about the structured output. */
+export interface StructuredReport {
+  /** The `structured_output` of a non-error result; `undefined` when it has none. */
+  value: unknown;
+  /** The CLI gave up after its own retries for a valid structured output. */
+  exhausted: boolean;
+}
+
+/**
+ * The structured output of a Claude Code `result` event (`--json-schema`): its
+ * `structured_output` when `is_error` is not true, and whether the run ended with
+ * `error_max_structured_output_retries`. Other events carry none.
+ */
+export function claudeStructured(event: AgentEvent): StructuredReport | undefined {
+  if (event.type !== "result") {
+    return undefined;
+  }
+  return {
+    value: event.is_error === true ? undefined : event.structured_output,
+    exhausted: event.subtype === "error_max_structured_output_retries",
+  };
+}
+
+/** The session id of Claude Code's `system/init` and `result` events. */
+export function claudeSession(event: AgentEvent): string | undefined {
+  const reports =
+    event.type === "result" || (event.type === "system" && event.subtype === "init");
+  return reports ? stringField(event, "session_id") : undefined;
+}
+
+/** The thread id of Codex's `thread.started` event, which `exec resume` takes. */
+export function codexSession(event: AgentEvent): string | undefined {
+  return event.type === "thread.started" ? stringField(event, "thread_id") : undefined;
+}
+
 function codexErrorMessage(event: AgentEvent): string | undefined {
   if (event.type === "error") {
     return stringField(event, "message");

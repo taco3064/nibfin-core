@@ -199,11 +199,9 @@ export async function runRepairStage(
   deps.log(`${name}: ${repairRole.title}`);
   const defaults = defaultRepairResult(sources.guard, sources.issue.url);
   const sections = repairSections(job, sources);
-  const finalMessage = await runStageAgent(job, repairRole, sections, defaults);
-  const result = parseRepairResult(finalMessage, {
-    body: sources.issue.body,
-    guard: sources.guard,
-  });
+  const parse = { body: sources.issue.body, guard: sources.guard };
+  const check = (value: unknown) => parseRepairResult(value, parse);
+  const result = await runStageAgent(job, repairRole, sections, defaults, check);
   deps.log(`${name}: repair agent: class ${result.class}, ${result.outcome}`);
   return applyResult(job, deps, sources, result);
 }

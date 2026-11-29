@@ -1,51 +1,334 @@
+// Role results. Each role has one result definition; the same definition gives the
+// JSON Schema both CLIs receive for their structured output, the prompt's Result
+// format text and Core's own structural check of the value the CLI returns.
 import { isRecord, type JsonRecord } from "../agent/json.ts";
-import { StageError } from "./errors.ts";
 
-export const resultFence = "```nibfin-result";
+/** The kind of value a result field holds. */
+export type FieldType =
+  | { kind: "text" }
+  | { kind: "texts" }
+  | { kind: "enum"; values: readonly string[]; nullable: boolean }
+  | { kind: "boolean" }
+  | { kind: "objects"; fields: FieldSet }
+  | { kind: "object"; fields: FieldSet };
 
-/** The result instructions of a role: the block, its JSON objects, then a note. */
-export function resultFormat(objects: readonly string[], note: string): string {
+/** One field of a result or of an object in it, with a one-line description. */
+export interface Field {
+  type: FieldType;
+  description: string;
+}
+
+export type FieldSet = Readonly<Record<string, Field>>;
+
+/** The fields one outcome needs, and those it may leave absent (`isAbsent`). */
+export interface OutcomeFields {
+  required: readonly string[];
+  optional?: readonly string[];
+}
+
+/** A role's result: its outcomes, its fields and the note that ends its instructions. */
+export interface ResultDefinition<Outcome extends string = string> {
+  outcomes: Readonly<Record<Outcome, OutcomeFields>>;
+  fields: FieldSet;
+  note: string;
+}
+
+export function text(description: string): Field {
+  return { type: { kind: "text" }, description };
+}
+
+export function texts(description: string): Field {
+  return { type: { kind: "texts" }, description };
+}
+
+/** A string from `values`; a nullable one is written `null` when unused. */
+export function choice(
+  values: readonly string[],
+  description: string,
+  nullable: boolean,
+): Field {
+  return { type: { kind: "enum", values, nullable }, description };
+}
+
+export function flag(description: string): Field {
+  return { type: { kind: "boolean" }, description };
+}
+
+export function objects(fields: FieldSet, description: string): Field {
+  return { type: { kind: "objects", fields }, description };
+}
+
+/** An object that is written `null` when unused. */
+export function nullableObject(fields: FieldSet, description: string): Field {
+  return { type: { kind: "object", fields }, description };
+}
+
+/** The `reason` of a `blocked` outcome, shared by several roles. */
+export const blockedReason = text("The underlying cause and evidence.");
+
+/**
+ * Whether a field value counts as absent: a missing key, `null`, an empty or
+ * whitespace-only string, or an empty list. Every field but `outcome` follows it.
+ */
+export function isAbsent(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "string" && value.trim() === "") ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
+/** A result value that fails a role's check; it carries only the reason. */
+export class ResultCheckError extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`The agent result is invalid: ${reason}`);
+    this.name = "ResultCheckError";
+    this.reason = reason;
+  }
+}
+
+export function invalidResult(reason: string): ResultCheckError {
+  return new ResultCheckError(reason);
+}
+
+/** A non-empty string field of a result, else a `ResultCheckError`. */
+export function textField(result: JsonRecord, field: string): string {
+  const value = result[field];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw invalidResult(`${field} must be a non-empty string`);
+  }
+  return value;
+}
+
+/**
+ * The list of non-empty strings in `result[field]`, read as `[]` when absent; it may
+ * be empty only when `allowEmpty`. Anything else is a `ResultCheckError`.
+ */
+export function textList(
+  result: JsonRecord,
+  field: string,
+  allowEmpty: boolean,
+): string[] {
+  const value = result[field] ?? [];
+  const valid =
+    Array.isArray(value) &&
+    (allowEmpty || value.length > 0) &&
+    value.every((item) => typeof item === "string" && item.trim() !== "");
+  if (!valid) {
+    const what = allowEmpty ? "a list of" : "a non-empty list of";
+    throw invalidResult(`${field} must be ${what} non-empty strings`);
+  }
+  return value as string[];
+}
+
+function quoted(values: readonly string[]): string {
+  return values.map((value) => JSON.stringify(value)).join(", ");
+}
+
+function objectSchema(fields: FieldSet): JsonRecord {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: Object.keys(fields),
+    properties: Object.fromEntries(
+      Object.entries(fields).map(([name, field]) => [name, fieldSchema(field)]),
+    ),
+  };
+}
+
+function fieldSchema(field: Field): JsonRecord {
+  const { type, description } = field;
+  switch (type.kind) {
+    case "text":
+      return { type: "string", description };
+    case "texts":
+      return { type: "array", description, items: { type: "string" } };
+    case "enum":
+      return type.nullable
+        ? { type: ["string", "null"], description, enum: [...type.values, null] }
+        : { type: "string", description, enum: [...type.values] };
+    case "boolean":
+      return { type: "boolean", description };
+    case "objects":
+      return { type: "array", description, items: objectSchema(type.fields) };
+    case "object":
+      return {
+        anyOf: [{ ...objectSchema(type.fields), description }, { type: "null" }],
+      };
+  }
+}
+
+function outcomeField(definition: ResultDefinition): Field {
+  const values = Object.keys(definition.outcomes);
+  return choice(values, "The outcome of this run.", false);
+}
+
+/**
+ * The JSON Schema of a role's result for both CLIs: an object whose every field is
+ * required and which allows no other key, at every level. A field an outcome does
+ * not use is written empty (`""`, `[]`, or `null` where the schema allows it).
+ */
+export function resultSchema(definition: ResultDefinition): JsonRecord {
+  return objectSchema({ outcome: outcomeField(definition), ...definition.fields });
+}
+
+function typeName(type: FieldType): string {
+  switch (type.kind) {
+    case "text":
+      return "text";
+    case "texts":
+      return "list of texts";
+    case "enum":
+      return `one of ${quoted(type.values)}${type.nullable ? ", or null" : ""}`;
+    case "boolean":
+      return "true or false";
+    case "objects":
+      return "list of objects";
+    case "object":
+      return "object or null";
+  }
+}
+
+function fieldLines(fields: FieldSet, indent: string): string[] {
+  return Object.entries(fields).flatMap(([name, field]) => {
+    const line = `${indent}- \`${name}\` (${typeName(field.type)}): ${field.description}`;
+    const { type } = field;
+    const nested =
+      type.kind === "objects" || type.kind === "object"
+        ? fieldLines(type.fields, `${indent}  `)
+        : [];
+    return [line, ...nested];
+  });
+}
+
+function outcomeLine(name: string, uses: OutcomeFields): string {
+  const names = (list: readonly string[]) =>
+    list.map((field) => `\`${field}\``).join(", ");
+  const required = uses.required.length === 0 ? "no other field" : names(uses.required);
+  const optional = uses.optional ?? [];
+  const empty = optional.length === 0 ? "" : `; ${names(optional)} may be empty`;
+  return `- ${JSON.stringify(name)}: ${required}${empty}`;
+}
+
+/** The prompt's Result format text for a role, from its definition. */
+export function resultInstructions(definition: ResultDefinition): string {
+  const outcomes = Object.entries<OutcomeFields>(definition.outcomes);
   return [
-    "End your final message with one block like this; only the last such block counts:",
+    "Return your result through the structured output the CLI provides (the JSON " +
+      "schema it was given), not in your message text: Core reads only that " +
+      "structured result.",
     "",
-    resultFence,
-    "<one of the JSON objects below>",
-    "```",
+    "Set `outcome` to one of the outcomes below and fill the fields it uses. The " +
+      'schema lists every field for every outcome: write "" for a text, [] for a ' +
+      "list and null for a value that may be null when the outcome does not use it, " +
+      "inside list items too.",
     "",
-    `Its opening line must be exactly ${resultFence} and its closing line exactly`,
-    "```. The JSON object is one of:",
+    "Outcomes and the fields each one uses:",
     "",
-    ...objects,
+    ...outcomes.map(([name, uses]) => outcomeLine(name, uses)),
     "",
-    ...textBlockFormat,
+    "Fields:",
     "",
-    note,
+    ...fieldLines(definition.fields, ""),
+    "",
+    definition.note,
   ].join("\n");
 }
 
-/** How a result carries long text outside the JSON; the same for every role. */
-const textBlockFormat = [
-  'Any string value may be written as {"nibfin-text": "<name>"}, with the text in a',
-  "block whose opening line is ```nibfin-text <name> and whose closing line is",
-  "exactly ```nibfin-text-end <name> (a name of letters, digits, '.', '_' or '-').",
-  "Write every multi-line or long text this way (a Shape, a reason, an Issue body, a",
-  "finding, a problem), so it needs no JSON escaping; fenced examples inside the text",
-  "are fine. The text must not contain its own closing line on a line of its own. Put",
-  "the text blocks before the result block in the same final message. For example:",
-  "",
-  "```nibfin-text reason",
-  'The "build" step fails:',
-  "```",
-  "error: \\d is not allowed",
-  "```",
-  "```nibfin-text-end reason",
-  resultFence,
-  '{"outcome": "blocked", "reason": {"nibfin-text": "reason"}}',
-  "```",
-];
+function checkObject(path: string, fields: FieldSet, value: JsonRecord): void {
+  for (const [key, item] of Object.entries(value)) {
+    if (!Object.hasOwn(fields, key)) {
+      throw invalidResult(`${path} has the unknown field ${JSON.stringify(key)}`);
+    }
+    if (!isAbsent(item)) {
+      checkType(`${path}.${key}`, fields[key].type, item);
+    }
+  }
+}
 
-export const blockedObject =
-  '{"outcome": "blocked", "reason": "<the underlying cause and evidence>"}';
+function checkType(path: string, type: FieldType, value: unknown): void {
+  switch (type.kind) {
+    case "text":
+      if (typeof value !== "string") {
+        throw invalidResult(`${path} must be a string`);
+      }
+      return;
+    case "texts":
+      if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
+        throw invalidResult(`${path} must be a list of strings`);
+      }
+      return;
+    case "enum":
+      if (typeof value !== "string" || !type.values.includes(value)) {
+        throw invalidResult(`${path} must be one of ${quoted(type.values)}`);
+      }
+      return;
+    case "boolean":
+      if (typeof value !== "boolean") {
+        throw invalidResult(`${path} must be true or false`);
+      }
+      return;
+    case "objects":
+      if (!Array.isArray(value) || !value.every(isRecord)) {
+        throw invalidResult(`${path} must be a list of objects`);
+      }
+      value.forEach((item, index) => checkObject(`${path}[${index}]`, type.fields, item));
+      return;
+    case "object":
+      if (!isRecord(value)) {
+        throw invalidResult(`${path} must be an object or null`);
+      }
+      checkObject(path, type.fields, value);
+  }
+}
+
+/**
+ * Core's structural check of a result value against its definition. It rejects a
+ * value that is not an object, an unknown key (at any level), an outcome outside the
+ * definition, a wrong type, a required field that is absent and a field with content
+ * the outcome does not use. It returns the value with every absent field left out;
+ * the role's parser checks the rest.
+ */
+export function checkResult<Outcome extends string>(
+  definition: ResultDefinition<Outcome>,
+  value: unknown,
+): JsonRecord & { outcome: Outcome } {
+  if (!isRecord(value)) {
+    throw invalidResult("the result is not a JSON object");
+  }
+  const names = Object.keys(definition.outcomes) as Outcome[];
+  const outcome = names.find((name) => name === value.outcome);
+  if (outcome === undefined) {
+    throw invalidResult(`outcome must be one of ${quoted(names)}`);
+  }
+  const uses: OutcomeFields = definition.outcomes[outcome];
+  const used = new Set([...uses.required, ...(uses.optional ?? [])]);
+  const result: JsonRecord & { outcome: Outcome } = { outcome };
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "outcome") {
+      continue;
+    }
+    if (!Object.hasOwn(definition.fields, key)) {
+      throw invalidResult(`unknown field ${JSON.stringify(key)}`);
+    }
+    if (isAbsent(item)) {
+      continue;
+    }
+    checkType(key, definition.fields[key].type, item);
+    if (!used.has(key)) {
+      throw invalidResult(`${key} is not used by outcome ${JSON.stringify(outcome)}`);
+    }
+    result[key] = item;
+  }
+  const missing = uses.required.find((key) => !Object.hasOwn(result, key));
+  if (missing !== undefined) {
+    throw invalidResult(`${missing} is required for outcome ${JSON.stringify(outcome)}`);
+  }
+  return result;
+}
 
 /** The fence and info string of a line that opens a fenced block, if it does. */
 function fenceOpening(line: string): { fence: string; info: string } | undefined {
@@ -83,167 +366,4 @@ export function fencedBlocks(text: string, info: string): string[] {
     }
   }
   return blocks;
-}
-
-const textInfo = "nibfin-text";
-const textEndInfo = "nibfin-text-end";
-const textName = "[A-Za-z0-9._-]+";
-const textOpening = new RegExp(`^(\`{3,})${textInfo} (${textName})$`);
-const textClosing = new RegExp(`^\`{3,}${textEndInfo} (${textName})$`);
-
-/** A block being read: its kind, opening fence, and for a text block its name and end. */
-interface OpenBlock {
-  kind: "result" | "text";
-  fence: string;
-  end: string;
-  name: string;
-}
-
-/** The result blocks and named text blocks of an agent's final message. */
-interface MessageBlocks {
-  results: string[];
-  texts: Map<string, string>;
-}
-
-/**
- * Reads the `nibfin-result` blocks and the `nibfin-text <name>` blocks of a final
- * message in one pass. A result block opens and closes as in `fencedBlocks`. A text
- * block closes only at its own opening line with `nibfin-text` replaced by
- * `nibfin-text-end`, so fences and result openers inside it are body text. A text
- * block that never closes, or a text closing line outside any block, is
- * `STAGE_RESULT_INVALID`. For a repeated name the last block counts.
- */
-function scanMessage(finalMessage: string): MessageBlocks {
-  const results: string[] = [];
-  const texts = new Map<string, string>();
-  let open: OpenBlock | undefined;
-  let body: string[] = [];
-  for (const line of finalMessage.split(/\r?\n/)) {
-    if (open === undefined) {
-      const text = textOpening.exec(line);
-      const stray = textClosing.exec(line);
-      const fenced = fenceOpening(line);
-      if (text !== null) {
-        const [, fence, name] = text;
-        open = { kind: "text", fence, end: `${fence}${textEndInfo} ${name}`, name };
-        body = [];
-      } else if (stray !== null) {
-        throw invalidResult(
-          `stray closing line for ${textInfo} block "${stray[1]}"`,
-          finalMessage,
-        );
-      } else if (fenced?.info === "nibfin-result") {
-        open = { kind: "result", fence: fenced.fence, end: "", name: "" };
-        body = [];
-      }
-    } else if (open.kind === "text" ? line === open.end : closesFence(line, open.fence)) {
-      if (open.kind === "text") {
-        texts.set(open.name, body.join("\n"));
-      } else {
-        results.push(body.join("\n"));
-      }
-      open = undefined;
-    } else {
-      body.push(line);
-    }
-  }
-  if (open?.kind === "text") {
-    throw invalidResult(
-      `${textInfo} block "${open.name}" has no closing line ${open.end}`,
-      finalMessage,
-    );
-  }
-  return { results, texts };
-}
-
-/**
- * `value` with every `{"nibfin-text": "<name>"}` object, at any depth, replaced by the
- * body of the text block of that name. A missing block or a malformed reference is
- * `STAGE_RESULT_INVALID`.
- */
-function resolveTexts(
-  value: unknown,
-  texts: Map<string, string>,
-  finalMessage: string,
-): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => resolveTexts(item, texts, finalMessage));
-  }
-  if (!isRecord(value)) {
-    return value;
-  }
-  if (Object.hasOwn(value, textInfo)) {
-    const name = value[textInfo];
-    if (typeof name !== "string" || Object.keys(value).length !== 1) {
-      throw invalidResult(
-        `a ${textInfo} reference must be an object whose only key is "${textInfo}" ` +
-          "with a block name as its string value",
-        finalMessage,
-      );
-    }
-    const text = texts.get(name);
-    if (text === undefined) {
-      throw invalidResult(`no ${textInfo} block named "${name}"`, finalMessage);
-    }
-    return text;
-  }
-  const entries = Object.entries(value);
-  return Object.fromEntries(
-    entries.map(([key, item]) => [key, resolveTexts(item, texts, finalMessage)]),
-  );
-}
-
-/** A result the stage cannot use; the message keeps the agent's final message. */
-export function invalidResult(reason: string, finalMessage: string): StageError {
-  const message =
-    `The agent result is invalid: ${reason}.\n` + `Final message:\n${finalMessage}`;
-  return new StageError("STAGE_RESULT_INVALID", message);
-}
-
-/**
- * The JSON object in the last block whose opening line is exactly ```` ```nibfin-result
- * ```` and closing line exactly ```` ``` ````, with an `outcome` from `outcomes`. Every
- * `{"nibfin-text": "<name>"}` in it is replaced by the named text block of the same
- * message, read verbatim, so long text needs no JSON escaping. Anything else is
- * `STAGE_RESULT_INVALID`. Role schemas check the other fields.
- */
-export function parseAgentResult<Outcome extends string>(
-  finalMessage: string,
-  outcomes: readonly Outcome[],
-): JsonRecord & { outcome: Outcome } {
-  const { results, texts } = scanMessage(finalMessage);
-  const block = results.at(-1);
-  if (block === undefined) {
-    throw invalidResult("no nibfin-result block", finalMessage);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(block);
-  } catch (error) {
-    const detail = (error as Error).message;
-    throw invalidResult(`the nibfin-result block is not JSON (${detail})`, finalMessage);
-  }
-  const value = resolveTexts(parsed, texts, finalMessage);
-  if (!isRecord(value)) {
-    throw invalidResult("the nibfin-result block is not a JSON object", finalMessage);
-  }
-  const outcome = outcomes.find((candidate) => candidate === value.outcome);
-  if (outcome === undefined) {
-    const expected = outcomes.map((name) => JSON.stringify(name)).join(", ");
-    throw invalidResult(`outcome must be one of ${expected}`, finalMessage);
-  }
-  return { ...value, outcome };
-}
-
-/** A non-empty string field of a result, else `STAGE_RESULT_INVALID`. */
-export function textField(
-  result: JsonRecord,
-  field: string,
-  finalMessage: string,
-): string {
-  const value = result[field];
-  if (typeof value !== "string" || value.trim() === "") {
-    throw invalidResult(`${field} must be a non-empty string`, finalMessage);
-  }
-  return value;
 }
