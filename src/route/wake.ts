@@ -1,6 +1,7 @@
 // The wake: turns one GitHub event of a repository into a route run of the
 // execution repository's nibfin-shared-runner.yml. Events only wake an Issue; the
-// route decides what runs (R4.35). The Action's `wake` command runs it (#776).
+// route decides what runs (R4.35). The Action's `wake` command runs it (#776); the
+// payload rules themselves live in `wake-target.ts`, shared with the Nibfin Worker.
 import type { ActingClient } from "../github/client.ts";
 import { hasWritePermission } from "../github/pull-request.ts";
 import { formatIssue, type Repo } from "../github/repo.ts";
@@ -9,34 +10,14 @@ import { StageError } from "../stages/errors.ts";
 import { askPersonOnce, describeFailure } from "../stages/pending.ts";
 import { dispatchRoute } from "./dispatch.ts";
 import { routeEvent, type RouteTarget } from "./event-issues.ts";
+import {
+  reviewBranch,
+  reviewWriter,
+  type WakePayload,
+  wakeTargetOf,
+} from "./wake-target.ts";
 
-interface Named {
-  name?: string;
-}
-
-interface FullName {
-  full_name?: string;
-}
-
-/** The fields of a GitHub event payload the wake reads; all others are ignored. */
-export interface WakePayload {
-  action?: string;
-  sender?: { login?: string };
-  repository?: { default_branch?: string };
-  issue?: { number?: number; state?: string; labels?: Named[] };
-  label?: Named;
-  pull_request?: { head?: { ref?: string; repo?: FullName | null } };
-  workflow_run?: {
-    event?: string;
-    head_branch?: string | null;
-    head_sha?: string;
-    head_repository?: FullName | null;
-  };
-  check_suite?: { app?: { slug?: string } | null; head_branch?: string | null };
-  sha?: string;
-  ref?: string;
-  after?: string;
-}
+export type { WakePayload } from "./wake-target.ts";
 
 /**
  * What an event asks for: nothing (`skip`, with the log line saying why), or a route
@@ -52,17 +33,6 @@ export type WakeDecision =
       writer: string | undefined;
     };
 
-const issueBranchPrefix = "nibfin/issue-";
-/**
- * Labels Nibfin's own stages add and remove; their changes wake nothing, except
- * `delivered` added to an Issue that is not open (`deliveredByHand`).
- */
-const ownLabels: ReadonlySet<string> = new Set(["shaped", "delivered"]);
-
-function invalidEvent(eventName: string, field: string): StageError {
-  return new StageError("STAGE_INPUT_INVALID", `The ${eventName} event has no ${field}`);
-}
-
 /** The execution repository, required before any target or token is used. */
 function executionRepoOf(value: string | undefined): Repo {
   if (value === undefined || value.trim() === "") {
@@ -74,158 +44,11 @@ function executionRepoOf(value: string | undefined): Repo {
   return readRepo(value, "NIBFIN_EXECUTION_REPO");
 }
 
-const skip = (reason: string): WakeDecision => ({ kind: "skip", reason });
-
 /**
- * Whether the event adds `delivered` to an Issue that is not open: a person closed
- * it first and marked it delivered afterwards, so the route's wake-only redo has to
- * run. Nibfin's own close adds the label while the Issue is still open. A payload
- * without the state also wakes; the route decides from GitHub, and an extra wake
- * does no repeated work (R4.35).
- */
-function deliveredByHand(payload: WakePayload, label: string): boolean {
-  return (
-    payload.action === "labeled" &&
-    label === "delivered" &&
-    payload.issue?.state !== "open"
-  );
-}
-
-function issuesWake(
-  payload: WakePayload,
-  name: string,
-  executionRepo: Repo,
-): WakeDecision {
-  const number = payload.issue?.number;
-  if (number === undefined) {
-    throw invalidEvent("issues", "issue");
-  }
-  const labels = (payload.issue?.labels ?? []).map((label) => label.name);
-  if (!labels.includes("scope") && !labels.includes("request")) {
-    return skip(`${name}#${number} has no scope or request label; not routed`);
-  }
-  const { action } = payload;
-  const label = payload.label?.name;
-  if (
-    (action === "labeled" || action === "unlabeled") &&
-    label !== undefined &&
-    ownLabels.has(label) &&
-    !deliveredByHand(payload, label)
-  ) {
-    return skip(`Nibfin's own label change (${action} ${label}); not routed`);
-  }
-  const writer = payload.sender?.login;
-  if (writer === undefined) {
-    throw invalidEvent("issues", "sender");
-  }
-  const target = { issue: number };
-  return { kind: "wake", executionRepo, target, writer };
-}
-
-function reviewWake(
-  payload: WakePayload,
-  name: string,
-  executionRepo: string | undefined,
-): WakeDecision {
-  const head = payload.pull_request?.head;
-  const branch = head?.ref;
-  if (branch === undefined || !branch.startsWith(issueBranchPrefix)) {
-    return skip("A review on a pull request that is not Nibfin's; not routed");
-  }
-  const headRepo = head?.repo?.full_name;
-  if (headRepo !== name) {
-    const from = headRepo ?? "an unknown repository";
-    return skip(`A review on a pull request from ${from}; not routed`);
-  }
-  const repo = executionRepoOf(executionRepo);
-  const writer = payload.sender?.login;
-  if (writer === undefined) {
-    throw invalidEvent("pull_request_review", "sender");
-  }
-  return { kind: "wake", executionRepo: repo, target: { branch }, writer };
-}
-
-function workflowRunTarget(payload: WakePayload, name: string): RouteTarget | string {
-  const run = payload.workflow_run;
-  if (run?.event === "pull_request") {
-    const branch = run.head_branch;
-    if (typeof branch !== "string" || !branch.startsWith(issueBranchPrefix)) {
-      return "A run of a pull request that is not Nibfin's; not routed";
-    }
-    const headRepo = run.head_repository?.full_name;
-    if (headRepo !== name) {
-      return `A pull request from ${headRepo ?? "an unknown repository"}; not routed`;
-    }
-    return { branch };
-  }
-  const sha = run?.head_sha;
-  if (sha === undefined) {
-    throw invalidEvent("workflow_run", "head_sha");
-  }
-  return { sha };
-}
-
-function checkSuiteTarget(payload: WakePayload): RouteTarget | string {
-  const suite = payload.check_suite;
-  const branch = suite?.head_branch;
-  if (suite?.app?.slug === "github-actions" || typeof branch !== "string" || !branch) {
-    return "A check suite of GitHub Actions or of no branch; not routed";
-  }
-  return { branch };
-}
-
-function pushTarget(payload: WakePayload): RouteTarget | string {
-  const branch = payload.repository?.default_branch;
-  if (branch === undefined || payload.ref !== `refs/heads/${branch}`) {
-    return "A push to a branch that is not the default branch; not routed";
-  }
-  if (payload.after === undefined) {
-    throw invalidEvent("push", "after");
-  }
-  return { sha: payload.after };
-}
-
-/** The target of an event that wakes without a permission check, or why it skips. */
-function targetOf(
-  eventName: string,
-  payload: WakePayload,
-  name: string,
-): RouteTarget | string {
-  switch (eventName) {
-    case "workflow_run":
-      return workflowRunTarget(payload, name);
-    case "check_suite":
-      return checkSuiteTarget(payload);
-    case "status":
-      if (payload.sha === undefined) {
-        throw invalidEvent("status", "sha");
-      }
-      return { sha: payload.sha };
-    case "push":
-      return pushTarget(payload);
-    default:
-      return `The ${eventName} event is not routed`;
-  }
-}
-
-/**
- * What an event of `repo` wakes, decided from its payload alone, before any token is
- * used, with the workflows' rules in their order:
- *
- * - every event but `pull_request_review` first needs the execution repository;
- * - `issues`: the Issue needs `scope` or `request`, and a `labeled` or `unlabeled`
- *   `shaped` or `delivered` wakes nothing, except `labeled delivered` on an Issue
- *   whose state is not `open` (delivered by hand after the close); then
- *   `{ issue }`, if the sender writes;
- * - `pull_request_review`: a `nibfin/issue-*` head of the same repository, then the
- *   execution repository; `{ branch }`, if the sender writes;
- * - `workflow_run`: of a `pull_request`, a `nibfin/issue-*` head of the same
- *   repository, `{ branch }` (a failed check is never routed by commit); any other,
- *   `{ sha: head_sha }`;
- * - `check_suite`: not of the `github-actions` app and with a head branch,
- *   `{ branch }`;
- * - `status`: `{ sha }`; `push`: only to the default branch, `{ sha: after }`;
- * - any other event is not routed.
+ * What an event of `repo` wakes, decided from its payload alone (`wakeTargetOf`),
+ * before any token is used, with the workflows' rules in their order: every event
+ * but `pull_request_review` first needs the execution repository; a review needs it
+ * after its branch filter (`reviewBranch`) and before its sender (`reviewWriter`).
  *
  * A missing or invalid `NIBFIN_EXECUTION_REPO`, or a payload without a field its event
  * always has, is `STAGE_INPUT_INVALID`.
@@ -236,18 +59,18 @@ export function wakeOf(
   repo: Repo,
   executionRepo: string | undefined,
 ): WakeDecision {
-  const name = `${repo.owner}/${repo.repo}`;
   if (eventName === "pull_request_review") {
-    return reviewWake(payload, name, executionRepo);
+    const found = reviewBranch(payload, `${repo.owner}/${repo.repo}`);
+    if ("skip" in found) {
+      return { kind: "skip", reason: found.skip };
+    }
+    const execution = executionRepoOf(executionRepo);
+    const writer = reviewWriter(payload);
+    return { kind: "wake", executionRepo: execution, target: found, writer };
   }
   const execution = executionRepoOf(executionRepo);
-  if (eventName === "issues") {
-    return issuesWake(payload, name, execution);
-  }
-  const target = targetOf(eventName, payload, name);
-  return typeof target === "string"
-    ? skip(target)
-    : { kind: "wake", executionRepo: execution, target, writer: undefined };
+  const decided = wakeTargetOf(eventName, payload, repo);
+  return decided.kind === "skip" ? decided : { ...decided, executionRepo: execution };
 }
 
 /** What `runWake` reads: the event, its repository and this run's URL. */

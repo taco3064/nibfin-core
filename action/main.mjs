@@ -8124,13 +8124,6 @@ const ownLabels = new Set(["shaped", "delivered"]);
 function invalidEvent(eventName, field) {
     return new StageError("STAGE_INPUT_INVALID", `The ${eventName} event has no ${field}`);
 }
-/** The execution repository, required before any target or token is used. */
-function executionRepoOf(value) {
-    if (value === undefined || value.trim() === "") {
-        throw new StageError("STAGE_INPUT_INVALID", "The variable NIBFIN_EXECUTION_REPO is not set (input execution-repo)");
-    }
-    return readRepo(value, "NIBFIN_EXECUTION_REPO");
-}
 const skip = (reason) => ({ kind: "skip", reason });
 /**
  * Whether the event adds `delivered` to an Issue that is not open: a person closed
@@ -8144,7 +8137,7 @@ function deliveredByHand(payload, label) {
         label === "delivered" &&
         payload.issue?.state !== "open");
 }
-function issuesWake(payload, name, executionRepo) {
+function issuesTarget(payload, name) {
     const number = payload.issue?.number;
     if (number === undefined) {
         throw invalidEvent("issues", "issue");
@@ -8165,26 +8158,40 @@ function issuesWake(payload, name, executionRepo) {
     if (writer === undefined) {
         throw invalidEvent("issues", "sender");
     }
-    const target = { issue: number };
-    return { kind: "wake", executionRepo, target, writer };
+    return { kind: "wake", target: { issue: number }, writer };
 }
-function reviewWake(payload, name, executionRepo) {
+/**
+ * The branch a review wakes: a `nibfin/issue-*` head of the same repository; any
+ * other review is a skip with its reason. The sender is checked apart
+ * (`reviewTarget`), so the Action's wake can read the execution repository between.
+ */
+function reviewBranch(payload, name) {
     const head = payload.pull_request?.head;
     const branch = head?.ref;
     if (branch === undefined || !branch.startsWith(issueBranchPrefix)) {
-        return skip("A review on a pull request that is not Nibfin's; not routed");
+        return { skip: "A review on a pull request that is not Nibfin's; not routed" };
     }
     const headRepo = head?.repo?.full_name;
     if (headRepo !== name) {
         const from = headRepo ?? "an unknown repository";
-        return skip(`A review on a pull request from ${from}; not routed`);
+        return { skip: `A review on a pull request from ${from}; not routed` };
     }
-    const repo = executionRepoOf(executionRepo);
+    return { branch };
+}
+/** The review's sender, which must write before its branch is woken. */
+function reviewWriter(payload) {
     const writer = payload.sender?.login;
     if (writer === undefined) {
         throw invalidEvent("pull_request_review", "sender");
     }
-    return { kind: "wake", executionRepo: repo, target: { branch }, writer };
+    return writer;
+}
+function reviewTarget(payload, name) {
+    const found = reviewBranch(payload, name);
+    if ("skip" in found) {
+        return skip(found.skip);
+    }
+    return { kind: "wake", target: found, writer: reviewWriter(payload) };
 }
 function workflowRunTarget(payload, name) {
     const run = payload.workflow_run;
@@ -8224,7 +8231,7 @@ function pushTarget(payload) {
     return { sha: payload.after };
 }
 /** The target of an event that wakes without a permission check, or why it skips. */
-function targetOf(eventName, payload, name) {
+function unconditionalTarget(eventName, payload, name) {
     switch (eventName) {
         case "workflow_run":
             return workflowRunTarget(payload, name);
@@ -8242,16 +8249,14 @@ function targetOf(eventName, payload, name) {
     }
 }
 /**
- * What an event of `repo` wakes, decided from its payload alone, before any token is
- * used, with the workflows' rules in their order:
+ * What an event of `repo` names, decided from its payload alone:
  *
- * - every event but `pull_request_review` first needs the execution repository;
  * - `issues`: the Issue needs `scope` or `request`, and a `labeled` or `unlabeled`
  *   `shaped` or `delivered` wakes nothing, except `labeled delivered` on an Issue
  *   whose state is not `open` (delivered by hand after the close); then
  *   `{ issue }`, if the sender writes;
- * - `pull_request_review`: a `nibfin/issue-*` head of the same repository, then the
- *   execution repository; `{ branch }`, if the sender writes;
+ * - `pull_request_review`: a `nibfin/issue-*` head of the same repository,
+ *   `{ branch }`, if the sender writes;
  * - `workflow_run`: of a `pull_request`, a `nibfin/issue-*` head of the same
  *   repository, `{ branch }` (a failed check is never routed by commit); any other,
  *   `{ sha: head_sha }`;
@@ -8260,22 +8265,51 @@ function targetOf(eventName, payload, name) {
  * - `status`: `{ sha }`; `push`: only to the default branch, `{ sha: after }`;
  * - any other event is not routed.
  *
+ * A payload without a field its event always has is `STAGE_INPUT_INVALID`.
+ */
+function wakeTargetOf(eventName, payload, repo) {
+    const name = `${repo.owner}/${repo.repo}`;
+    if (eventName === "pull_request_review") {
+        return reviewTarget(payload, name);
+    }
+    if (eventName === "issues") {
+        return issuesTarget(payload, name);
+    }
+    const target = unconditionalTarget(eventName, payload, name);
+    return typeof target === "string"
+        ? skip(target)
+        : { kind: "wake", target, writer: undefined };
+}
+
+/** The execution repository, required before any target or token is used. */
+function executionRepoOf(value) {
+    if (value === undefined || value.trim() === "") {
+        throw new StageError("STAGE_INPUT_INVALID", "The variable NIBFIN_EXECUTION_REPO is not set (input execution-repo)");
+    }
+    return readRepo(value, "NIBFIN_EXECUTION_REPO");
+}
+/**
+ * What an event of `repo` wakes, decided from its payload alone (`wakeTargetOf`),
+ * before any token is used, with the workflows' rules in their order: every event
+ * but `pull_request_review` first needs the execution repository; a review needs it
+ * after its branch filter (`reviewBranch`) and before its sender (`reviewWriter`).
+ *
  * A missing or invalid `NIBFIN_EXECUTION_REPO`, or a payload without a field its event
  * always has, is `STAGE_INPUT_INVALID`.
  */
 function wakeOf(eventName, payload, repo, executionRepo) {
-    const name = `${repo.owner}/${repo.repo}`;
     if (eventName === "pull_request_review") {
-        return reviewWake(payload, name, executionRepo);
+        const found = reviewBranch(payload, `${repo.owner}/${repo.repo}`);
+        if ("skip" in found) {
+            return { kind: "skip", reason: found.skip };
+        }
+        const execution = executionRepoOf(executionRepo);
+        const writer = reviewWriter(payload);
+        return { kind: "wake", executionRepo: execution, target: found, writer };
     }
     const execution = executionRepoOf(executionRepo);
-    if (eventName === "issues") {
-        return issuesWake(payload, name, execution);
-    }
-    const target = targetOf(eventName, payload, name);
-    return typeof target === "string"
-        ? skip(target)
-        : { kind: "wake", executionRepo: execution, target, writer: undefined };
+    const decided = wakeTargetOf(eventName, payload, repo);
+    return decided.kind === "skip" ? decided : { ...decided, executionRepo: execution };
 }
 /**
  * After a failed wake, asks a person once on each Issue of the target (`routeEvent`)
