@@ -388,7 +388,8 @@ concurrency group and has no post-stage route:
    (`repairRole`): the Issue (body, labels, Assignees, Blocked by), the `pending`
    comment, the failed run's jobs and the 200-line log tail of each failed job (only
    when `- Run:` names a run of the execution repository), the open pull request
-   (head, required checks, failed Actions checks' log tails, changed files), the
+   (head, the head's CI (required checks, or all checks when the base requires none,
+   R3.57), failed Actions checks' log tails, changed files), the
    current record (with the R4.47 line when the stop's key is in `handled`), the
    repository's open Issues without bodies, where the product authority is, the scope
    skill's `### Small amendments` section and the visibility. Every section is
@@ -411,11 +412,12 @@ concurrency group and has no post-stage route:
    applied. `AMEND` with a body that changed meanwhile → a `needs-person` record.
 5. It acts. The record is written first (W1) for every outcome but `AMEND`, and
    `handled` gains the stop's key only for `RERUN` and `AMEND`:
-   - `RERUN` class C with failed required checks that GitHub Actions created on the
+   - `RERUN` class C with failed checks of the head's CI (required checks, or all
+     checks when the base requires none, R3.57) that GitHub Actions created on the
      open pull request's head → record `repairing rerun`, then
      `POST …/actions/jobs/{id}/rerun` for each (`rerunJob`). `pending` stays; the CI
-     completion wake resumes the record, which removes `pending` once no required
-     check is pending (or no pull request is open) and routes the Issue;
+     completion wake resumes the record, which removes `pending` once no such check
+     is pending (or no pull request is open) and routes the Issue;
    - any other `RERUN` → record `repairing retry`, remove `pending`, route once
      (`rerouteIssue`);
    - `AMEND` → the Issue changes first (R4.44): `updateIssueBody` (read back exactly)
@@ -1032,7 +1034,9 @@ decision that was not stored yet before it replaces its record (see What decides
    then reads the snapshot fresh until GitHub computed the open PR's `mergeable`
    (at most 5 reads, 3 s apart; still unknown, it logs that and the CI rules apply).
 
-Fix context: `ci-failure` lists the failed required checks with URLs and, for a
+Fix context: `ci-failure` lists the failed checks of the head's CI (required checks,
+or all checks when the base requires none, R3.57; titled "Failed required checks" or
+"Failed checks") with URLs and, for a
 GitHub Actions check run (app `github-actions`, whose check-run id is the job id),
 the last 200 lines of the job log; other checks and statuses get their URL only.
 `review` gives the review comment. `cd-failure` at `cd-failed` lists the failed runs
@@ -1222,7 +1226,8 @@ still needs the reviewer is never reviewed here: the run writes next
 3. **Reviewer** (read-only, `shape` skill, role `PR review`, a fresh run) gets the
    current Issue, the approved Shape, where to read the product authority (the base
    branch's version, since the PR may change it), the PR diff against the merge base
-   with `origin/<base>`, and the required checks and results for `H`. Nothing else;
+   with `origin/<base>`, and the CI of `H`: the required checks and results, or all
+   checks on `H` when the base requires none (R3.57). Nothing else;
    never the token. Its `reviewedHead` must be `H`, else `STAGE_RESULT_INVALID`.
 4. **Re-read.** When the Issue is no longer at `review` on the same PR at `H`, the run
    stops without writing.
@@ -1308,13 +1313,14 @@ At `done` the stage writes the marked `delivered` comment on the Issue, built on
 from GitHub data:
 
 - every pull request of the Issue's branches, with its merge commit;
-- for each merged PR, the base's current required checks and their results on its
-  head;
+- for each merged PR, the CI of its head under the base's current required checks:
+  their results, or every check on the head when the base requires none (R3.57,
+  "no checks" when it has none);
 - the CD runs of each merge, with conclusions and URLs, and when the Issue's red merge
   passed on a newer base head (`done.passedOn`, #772), a line "CD passed on newer
   `<base>` `<sha>`" with that head's runs;
 - counts: CD-fix PRs (`-cd-<k>` branches), CI-fix rounds (distinct commits with a
-  failed required check among each PR's current commits and the commits of every
+  failed check of that CI among each PR's current commits and the commits of every
   head it had right before a force push, such as a rebase; a replaced head GitHub
   no longer has is logged and not counted) and review rounds (the versions of each
   PR's marked `review` comment from `userContentEdits`, 0 without one).
