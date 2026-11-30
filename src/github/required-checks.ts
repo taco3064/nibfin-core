@@ -23,10 +23,22 @@ export interface RequiredCheckResult extends RequiredCheck {
   appSlug?: string | null;
 }
 
-/** The CI of a pull request head: the base branch's required checks and their results. */
+/**
+ * What a pull request head's CI is read from: `required` when the base branch requires
+ * checks (only those count), `all` when it requires none, so every check run and commit
+ * status on the head counts (Proposal R3.57).
+ */
+export type CiBasis = "required" | "all";
+
+/**
+ * The CI of a pull request head: the base branch's required checks and, on the
+ * `required` basis, one result per required check; on the `all` basis
+ * (`requiredChecks` empty), one result per check on the head, none when it has none.
+ */
 export interface CiState {
   requiredChecks: RequiredCheck[];
   results: RequiredCheckResult[];
+  basis: CiBasis;
 }
 
 const perPage = 100;
@@ -79,6 +91,8 @@ function unique(checks: RequiredCheck[]): RequiredCheck[] {
 
 interface CheckRunResult {
   id: number;
+  /** The check suite the run belongs to; each GitHub Actions workflow run has its own. */
+  suiteId: number | null;
   name: string;
   appId: number | null;
   appSlug: string | null;
@@ -156,6 +170,7 @@ async function readCheckRuns(
     .filter((run) => !(run.check_suite && nibfinSuites.has(run.check_suite.id)))
     .map((run) => ({
       id: run.id,
+      suiteId: run.check_suite?.id ?? null,
       name: run.name,
       appId: run.app?.id ?? null,
       appSlug: run.app?.slug ?? null,
@@ -214,7 +229,76 @@ async function readStatuses(
   );
 }
 
-/** The CI of a pull request: required checks of `baseRef` and their results on `sha`. */
+/**
+ * Every check on commit `sha` (Proposal R3.57): one result per check run, the newest by
+ * id for each (check suite, name), so two workflows that both have a `build` job stay
+ * separate results while a re-run in the same suite replaces the run before it; a run
+ * without a suite is its own result. Then one result per commit status context, the
+ * newest. Check runs of Nibfin's own workflows never count.
+ */
+async function readAllCheckResults(
+  client: GitHubClient,
+  repo: Repo,
+  sha: string,
+): Promise<RequiredCheckResult[]> {
+  const checkRuns = await readCheckRuns(client, repo, sha);
+  const statuses = await readStatuses(client, repo, sha);
+  const newest = new Map<string, CheckRunResult>();
+  for (const run of checkRuns) {
+    const key =
+      run.suiteId === null ? `run\u0000${run.id}` : `${run.suiteId}\u0000${run.name}`;
+    const current = newest.get(key);
+    if (!current || run.id > current.id) {
+      newest.set(key, run);
+    }
+  }
+  const fromRuns = [...newest.values()]
+    .toSorted((a, b) => a.id - b.id)
+    .map(
+      (run): RequiredCheckResult => ({
+        context: run.name,
+        integrationId: run.appId,
+        state: run.state,
+        source: "check-run",
+        url: run.url,
+        checkRunId: run.id,
+        appSlug: run.appSlug,
+      }),
+    );
+  const fromStatuses = [...statuses].map(
+    ([context, status]): RequiredCheckResult => ({
+      context,
+      integrationId: null,
+      state: status.state,
+      source: "status",
+      url: status.url,
+    }),
+  );
+  return [...fromRuns, ...fromStatuses];
+}
+
+/**
+ * The CI of commit `sha` against `requiredChecks`, the base branch's required checks:
+ * their results when there are any, else every check on the commit (Proposal R3.57).
+ */
+export async function readCiResults(
+  client: GitHubClient,
+  repo: Repo,
+  requiredChecks: RequiredCheck[],
+  sha: string,
+): Promise<CiState> {
+  if (requiredChecks.length > 0) {
+    const results = await readRequiredCheckResults(client, repo, requiredChecks, sha);
+    return { requiredChecks, results, basis: "required" };
+  }
+  const results = await readAllCheckResults(client, repo, sha);
+  return { requiredChecks, results, basis: "all" };
+}
+
+/**
+ * The CI of a pull request: the required checks of `baseRef` and their results on
+ * `sha`, or every check on `sha` when `baseRef` requires none (Proposal R3.57).
+ */
 export async function readCi(
   client: GitHubClient,
   repo: Repo,
@@ -222,6 +306,5 @@ export async function readCi(
   sha: string,
 ): Promise<CiState> {
   const requiredChecks = await readRequiredChecks(client, repo, baseRef);
-  const results = await readRequiredCheckResults(client, repo, requiredChecks, sha);
-  return { requiredChecks, results };
+  return readCiResults(client, repo, requiredChecks, sha);
 }

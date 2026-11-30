@@ -65,7 +65,7 @@ describe("runReviewStage review", () => {
         assert.match(options.prompt, /Your role is PR review\./);
         assert.match(options.prompt, /widget\.txt/);
         assert.match(options.prompt, new RegExp(`pinned head ${get().head}`));
-        assert.match(options.prompt, /requires no checks/);
+        assert.match(options.prompt, /requires no checks and the head has none\./);
         assert.match(options.prompt, /## Approved Shape\n\n## Plan/);
         assert.match(options.prompt, /git show refs\/remotes\/origin\/main:<path>/);
         return verdict(get, { outcome: "problems", problems: ["Fix A", "Fix B"] })();
@@ -188,6 +188,32 @@ describe("runReviewStage review", () => {
     });
     assert.equal(await w.review(), 0);
     assert.equal(w.agent.runs.length, 1);
+  });
+
+  it("gives every check on the head when the base requires none", async () => {
+    const w = await world((get) => [
+      (options) => {
+        const { prompt } = options;
+        assert.match(prompt, /`main` requires no checks; all checks on [0-9a-f]{40}:/);
+        const build = "- build: success (https://github.com/acme/app/runs/1)";
+        assert.ok(prompt.includes(build));
+        assert.ok(prompt.includes("- lint: success (no URL)"));
+        return verdict(get, { outcome: "problems", problems: ["X"] })();
+      },
+    ]);
+    w.checkRuns.set(w.head, [checkRun(1, "build")]);
+    w.issues.github.routes.set(`GET /repos/acme/app/commits/${w.head}/statuses`, {
+      data: [{ id: 1, context: "lint", state: "success", target_url: null }],
+    });
+    assert.equal(await w.review(), 0);
+    assert.equal(w.agent.runs.length, 1);
+  });
+
+  it("stops before the reviewer while a check on the head fails", async () => {
+    const w = await world(() => []);
+    w.checkRuns.set(w.head, [checkRun(1, "build", { conclusion: "failure" })]);
+    assert.equal(await w.review(), 0);
+    assert.deepEqual(w.agent.runs, []);
   });
 });
 

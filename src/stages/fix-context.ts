@@ -82,7 +82,8 @@ async function describeRun(
 
 /**
  * The fix reason and what it points at, as the Writer and the Acceptor read it:
- * `ci-failure` → the failed required checks with URLs, and the log tail of each
+ * `ci-failure` → the failed checks with URLs (required ones, or any check on the head
+ * when the base requires none), and the log tail of each
  * GitHub Actions job (other checks and statuses: URL only); `review` → the review
  * comment; `cd-failure` → the failed CD runs that decided the fix (the Issue's own
  * merge, or another Issue's fix on a newer base head, #772), their merged PR and
@@ -96,7 +97,9 @@ export async function describeFix(
 ): Promise<string> {
   const parts = [`Reason: ${fix.reason}`];
   if (fix.reason === "ci-failure") {
-    parts.push(`Pull request: ${fix.pullRequest.url}`, "Failed required checks:");
+    const allChecks = fix.pullRequest.ci?.basis === "all";
+    const title = allChecks ? "Failed checks:" : "Failed required checks:";
+    parts.push(`Pull request: ${fix.pullRequest.url}`, title);
     for (const result of fix.failed) {
       parts.push(await describeCheck(options, result));
     }

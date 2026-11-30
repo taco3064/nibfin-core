@@ -238,6 +238,104 @@ describe("readCi", () => {
     );
     const ci = await readCi(github.client, repo, "main", "abc");
     assert.deepEqual(ci.requiredChecks, [verify]);
-    assert.equal(ci.results[0]?.state, "success");
+    assert.equal(ci.basis, "required");
+    assert.deepEqual(
+      ci.results,
+      await readRequiredCheckResults(github.client, repo, [verify], "abc"),
+    );
+  });
+
+  const unprotected = (github: FakeGitHub) => {
+    github.routes.set(rules, paged([]));
+    github.routes.set(branch, { data: { name: "main" } });
+    return github;
+  };
+
+  it("reads no CI on a head without checks when the base requires none", async () => {
+    const github = unprotected(resultsFake([]));
+    assert.deepEqual(await readCi(github.client, repo, "main", "abc"), {
+      requiredChecks: [],
+      results: [],
+      basis: "all",
+    });
+  });
+
+  it("reads every check on the head when the base requires none (R3.57)", async () => {
+    const github = unprotected(
+      resultsFake(
+        [
+          checkRun(1, "build", { suiteId: 10, conclusion: "failure" }),
+          checkRun(4, "build", { suiteId: 10, slug: "github-actions" }),
+          checkRun(2, "build", { suiteId: 11, conclusion: "failure" }),
+          checkRun(3, "build", { suiteId: 12, status: "in_progress" }),
+          checkRun(5, "verify", { suiteId: 500, conclusion: "failure" }),
+          checkRun(6, "lint", { suiteId: null, appId: null }),
+          checkRun(7, "lint", { suiteId: null, conclusion: "failure" }),
+        ],
+        [
+          commitStatus(1, "deploy", "failure"),
+          commitStatus(2, "deploy", "success"),
+          commitStatus(3, "external", "error"),
+        ],
+        [workflowRun(1, { name: "Nibfin · events", suiteId: 500 })],
+      ),
+    );
+    const ci = await readCi(github.client, repo, "main", "abc");
+    assert.equal(ci.basis, "all");
+    assert.deepEqual(ci.requiredChecks, []);
+    const url = (id: number) => `https://github.com/acme/app/runs/${id}`;
+    const run = (id: number, context: string, state: string, appId: number | null) => ({
+      context,
+      integrationId: appId,
+      state,
+      source: "check-run",
+      url: url(id),
+      checkRunId: id,
+      appSlug: null,
+    });
+    assert.deepEqual(ci.results, [
+      run(2, "build", "failed", 15368),
+      run(3, "build", "pending", 15368),
+      { ...run(4, "build", "success", 15368), appSlug: "github-actions" },
+      run(6, "lint", "success", null),
+      run(7, "lint", "failed", 15368),
+      {
+        context: "deploy",
+        integrationId: null,
+        state: "success",
+        source: "status",
+        url: "https://ci.example/2",
+      },
+      {
+        context: "external",
+        integrationId: null,
+        state: "failed",
+        source: "status",
+        url: "https://ci.example/3",
+      },
+    ]);
+  });
+
+  it("reads every check on the head when the plan has no rulesets (R3.55)", async () => {
+    const github = unprotected(resultsFake([checkRun(1, "build")]));
+    github.routes.set(
+      rules,
+      failure(403, "Upgrade to GitHub Pro or make this repository public."),
+    );
+    const ci = await readCi(github.client, repo, "main", "abc");
+    assert.equal(ci.basis, "all");
+    assert.deepEqual(
+      ci.results.map((result) => [result.context, result.state]),
+      [["build", "success"]],
+    );
+  });
+
+  it("fails rather than reading no checks when a check list cannot be read", async () => {
+    for (const broken of [checkRuns, statuses, runs]) {
+      const github = unprotected(resultsFake([checkRun(1, "build")]));
+      github.routes.set(broken, failure(500));
+      const error = await rejection(readCi(github.client, repo, "main", "abc"));
+      assert.equal((error as GitHubError).code, "GITHUB_READ_FAILED");
+    }
   });
 });

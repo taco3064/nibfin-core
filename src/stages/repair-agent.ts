@@ -256,10 +256,13 @@ async function describeFailedRun(job: StageJob, runId: number): Promise<string> 
   return parts.join("\n");
 }
 
-/** The required check results of an open pull request (the snapshot reads them). */
+/**
+ * The CI results of an open pull request (the snapshot reads them): its required
+ * checks, or every check on its head when the base requires none.
+ */
 const resultsOf = (pull: PullRequestState) => pull.ci!.results;
 
-/** The failed required checks of `pull` that GitHub Actions created (their job ids). */
+/** The failed checks of `pull` that GitHub Actions created (their job ids). */
 function failedActionsChecks(pull: PullRequestState | undefined): RequiredCheckResult[] {
   return (pull === undefined ? [] : resultsOf(pull)).filter(
     (result) =>
@@ -284,7 +287,7 @@ async function describePullRequest(
     `URL: ${pull.url}`,
     `Head: \`${pull.headSha}\` (${pull.headRef})`,
     "",
-    "Required checks:",
+    pull.ci?.basis === "all" ? "Checks on the head:" : "Required checks:",
     "",
     ...(checks.length === 0
       ? ["None reported."]

@@ -86,7 +86,7 @@ describe("runReviewStage closing", () => {
         `- [#7](${url}/pull/7) \`${branch}\` → \`main\`: merged as \`merge-7\``,
         `- [#8](${url}/pull/8) \`${branch}-cd-1\` → \`main\`: merged as \`merge-8\``,
         "",
-        "### CI (required checks of each merged head)",
+        "### CI of each merged head",
         "",
         `- #7 at \`${w.head}\`: build: success (${url}/runs/2)`,
         `- #8 at \`fix-head\`: build: success (${url}/runs/3)`,
@@ -134,9 +134,23 @@ describe("runReviewStage closing", () => {
     assert.equal(await w.review(), 0);
     const body = delivered(w)[0];
     assert.match(body, /#6\]\(.*\) `nibfin\/issue-1` → `main`: closed without merging/);
-    assert.match(body, /- #7 at `[0-9a-f]+`: no required checks/);
+    assert.match(body, /- #7 at `[0-9a-f]+`: no checks/);
     assert.match(body, /- #7 merge `merge-7`: no CD runs/);
     assert.match(body, /- Review rounds: 0/);
+  });
+
+  it("lists every check and counts CI-fix rounds when none is required", async () => {
+    const w = await deliveredWorld();
+    w.pullCommits.set(7, ["c1", w.head]);
+    w.checkRuns.set("c1", [checkRun(1, "build", { conclusion: "failure" })]);
+    w.checkRuns.set(w.head, [checkRun(2, "build"), checkRun(3, "lint")]);
+    assert.equal(await w.review(), 0);
+    const body = delivered(w)[0];
+    const url = "https://github.com/acme/app";
+    assert.ok(body.includes(`- #7 at \`${w.head}\`: build: success (${url}/runs/2)`));
+    assert.ok(body.includes(`- #7 at \`${w.head}\`: lint: success (${url}/runs/3)`));
+    assert.match(body, /- #8 at `fix-head`: no checks/);
+    assert.match(body, /- CI-fix rounds: 1/);
   });
 
   it("lists an open PR, an unknown merge commit and a check without a URL", async () => {
