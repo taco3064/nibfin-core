@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { describe, it } from "node:test";
+import { makeTempDir } from "../agent/fake-cli.test.ts";
+import { parseSettings } from "./settings.ts";
+import { settingsJson } from "./fixtures.test.ts";
+import { buildStatus, statusPath, writeStatus } from "./status.ts";
+
+describe("the status feed", () => {
+  it("counts agent jobs as busy slots of their provider", async () => {
+    const dir = await makeTempDir("host-status-");
+    const settings = parseSettings(dir, JSON.stringify(settingsJson));
+    const job = (stage: string, provider?: string) => ({
+      id: stage, repo: "o/r", issue: 1, stage, provider, state: "running" as const,
+      startedAt: "t", log: "l",
+    });
+    const status = buildStatus(
+      settings,
+      { state: "connected", since: "s" },
+      [job("deliver", "claude"), job("route"), job("finish", "claude"),
+        job("shape", "codex")],
+      Date.parse("2026-11-30T12:00:00Z"),
+    );
+    assert.deepEqual(status.slots, {
+      codex: { total: 1, busy: 1 },
+      claude: { total: 2, busy: 1 },
+      scripted: { total: 0, busy: 0 },
+    });
+    assert.equal(status.updatedAt, "2026-11-30T12:00:00.000Z");
+    writeStatus(statusPath(dir), status);
+    const written = await readFile(statusPath(dir), "utf8");
+    assert.equal(written, `${JSON.stringify(status, null, 2)}\n`);
+  });
+});
