@@ -324,7 +324,8 @@ Write one proposed Shape, adapting headings to the repository's conventions:
   keep separate and why; affected callers and their compatibility. Keep every write,
   fixture, cache and generated file under the repository root.
 - Expected behavior: the outcome and material failure behavior in observable terms. Leave
-  verification methods to Accept and existing checks to CI.
+  verification methods to Accept and existing checks to CI: never require a particular
+  check, such as a run with a real provider or on a particular host.
 - Security and compatibility: identities, credential separation, external input, protected
   paths and concurrency constraints from authority.
 - Out of scope: neighboring work likely to be mistaken for this Issue.
@@ -343,6 +344,8 @@ authority, the latest `main` and the proposed Shape, and checks for itself:
   relies on exist and fit their real callers;
 - the plan keeps writes inside the repository and away from protected paths;
 - the plan does not deliver another Issue's missing prerequisite;
+- Expected behavior requires no particular check, such as a real provider run or a
+  particular host;
 - no unresolved product decision, split, unsafe permission or upstream assumption is
   hidden;
 - the external claims the plan depends on are true. A wrong claim, or an unverified one
