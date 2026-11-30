@@ -1,0 +1,205 @@
+// Fakes of the Cloudflare platform and of GitHub for the Worker's tests: storage,
+// hibernatable sockets, the Durable Object state and a scripted fetch.
+import type {
+  DurableObjectState,
+  DurableObjectStorage,
+  HostSocket,
+} from "cloudflare:workers";
+import type { Config } from "./config.ts";
+import type { GitHubDeps } from "./github.ts";
+import { Service } from "./service.ts";
+import type { SocketPlatform } from "./socket.ts";
+
+export class FakeStorage implements DurableObjectStorage {
+  readonly data = new Map<string, unknown>();
+
+  get<T>(key: string): Promise<T | undefined> {
+    const value = this.data.get(key);
+    return Promise.resolve(value === undefined ? undefined : structuredClone(value) as T);
+  }
+
+  put(key: string, value: unknown): Promise<void> {
+    this.data.set(key, structuredClone(value));
+    return Promise.resolve();
+  }
+
+  delete(key: string): Promise<boolean> {
+    return Promise.resolve(this.data.delete(key));
+  }
+
+  list<T>({ prefix }: { prefix: string }): Promise<Map<string, T>> {
+    const keys = [...this.data.keys()].filter((key) => key.startsWith(prefix)).sort();
+    return Promise.resolve(
+      new Map(keys.map((key) => [key, structuredClone(this.data.get(key)) as T])),
+    );
+  }
+}
+
+export class FakeSocket implements HostSocket {
+  readonly sent: string[] = [];
+  closed: { code?: number; reason?: string } | undefined;
+  failSend = false;
+  failClose = false;
+  private attachment: unknown = null;
+
+  send(message: string): void {
+    if (this.failSend || this.closed !== undefined) {
+      throw new Error("socket closed");
+    }
+    this.sent.push(message);
+  }
+
+  close(code?: number, reason?: string): void {
+    if (this.failClose) {
+      throw new Error("already closed");
+    }
+    this.closed = { code, reason };
+  }
+
+  serializeAttachment(value: unknown): void {
+    this.attachment = structuredClone(value);
+  }
+
+  deserializeAttachment(): unknown {
+    return structuredClone(this.attachment);
+  }
+
+  /** The messages sent, parsed. */
+  messages(): Array<Record<string, unknown>> {
+    return this.sent.map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
+}
+
+export class FakeState implements DurableObjectState {
+  readonly storage = new FakeStorage();
+  readonly accepted: Array<{ socket: FakeSocket; tags: string[] }> = [];
+
+  acceptWebSocket(socket: HostSocket, tags: string[] = []): void {
+    this.accepted.push({ socket: socket as FakeSocket, tags });
+  }
+
+  getWebSockets(tag?: string): HostSocket[] {
+    return this.accepted
+      .filter((item) => item.socket.closed === undefined)
+      .filter((item) => tag === undefined || item.tags.includes(tag))
+      .map((item) => item.socket);
+  }
+}
+
+export const ownerId = 100;
+
+export const userConfig: Config = {
+  owner: "ann",
+  ownerId,
+  organization: false,
+  clientId: "Iv1.client",
+  privateKey: "PRIVATE-KEY-VALUE",
+  webhookSecret: "WEBHOOK-SECRET-VALUE",
+};
+
+export const orgConfig: Config = { ...userConfig, owner: "acme", organization: true };
+
+/** One scripted GitHub answer: a status and a JSON body, or a thrown network error. */
+export type Reply = { status: number; body?: unknown } | "network";
+
+export interface FetchCall {
+  method: string;
+  url: string;
+  auth: string | null;
+  body: unknown;
+}
+
+/**
+ * A fetch answering by `METHOD path` from `routes`; a list is answered in order, its
+ * last entry repeating. Unknown routes answer 500.
+ */
+export function fakeFetch(routes: Record<string, Reply | Reply[]>) {
+  const calls: FetchCall[] = [];
+  const used = new Map<string, number>();
+  const fetch = (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input as string);
+    const method = init?.method ?? "GET";
+    const key = `${method} ${url.pathname}`;
+    const headers = new Headers(init?.headers);
+    calls.push({
+      method,
+      url: url.pathname,
+      auth: headers.get("authorization"),
+      body: init?.body === undefined ? undefined : JSON.parse(init.body as string),
+    });
+    const listed = routes[key] ?? { status: 500 };
+    const replies = Array.isArray(listed) ? listed : [listed];
+    const index = used.get(key) ?? 0;
+    used.set(key, index + 1);
+    const reply = replies[Math.min(index, replies.length - 1)];
+    if (reply === "network") {
+      return Promise.reject(new TypeError("fetch failed"));
+    }
+    const body = reply.body === undefined ? "" : JSON.stringify(reply.body);
+    return Promise.resolve(new Response(body, { status: reply.status }));
+  };
+  return { fetch: fetch, calls };
+}
+
+export function fakeDeps(
+  routes: Record<string, Reply | Reply[]> = {},
+  start = 1_000_000,
+): GitHubDeps & { calls: FetchCall[]; waits: number[]; clock: { now: number } } {
+  const { fetch, calls } = fakeFetch(routes);
+  const waits: number[] = [];
+  const clock = { now: start };
+  return {
+    fetch,
+    calls,
+    waits,
+    clock,
+    wait: (seconds) => {
+      waits.push(seconds);
+      return Promise.resolve();
+    },
+    now: () => clock.now,
+  };
+}
+
+/** Sockets whose upgrade answers 200 with the client end kept for the test. */
+export function fakeSockets(): Omit<SocketPlatform, "pair"> & {
+  clients: FakeSocket[];
+  pair: () => [FakeSocket, FakeSocket];
+} {
+  const clients: FakeSocket[] = [];
+  return {
+    clients,
+    pair: (): [FakeSocket, FakeSocket] => {
+      const client = new FakeSocket();
+      clients.push(client);
+      return [client, new FakeSocket()];
+    },
+    upgrade: () => new Response(null, { status: 200 }),
+  };
+}
+
+/** A Worker service over fakes, with helpers to drive it like a host or GitHub. */
+export function fakeWorker(
+  options: { config?: Config; routes?: Record<string, Reply | Reply[]> } = {},
+) {
+  const state = new FakeState();
+  const deps = fakeDeps(options.routes);
+  const sockets = fakeSockets();
+  const service = new Service(state, options.config ?? userConfig, deps, sockets);
+  return { state, deps, sockets, service };
+}
+
+export const request = (
+  path: string,
+  init: RequestInit & { token?: string; json?: unknown } = {},
+): Request => {
+  const headers = new Headers(init.headers);
+  if (init.token !== undefined) {
+    headers.set("authorization", `Bearer ${init.token}`);
+  }
+  return new Request(`https://worker.example${path}`, {
+    method: init.method ?? "GET",
+    headers,
+    body: init.json === undefined ? init.body : JSON.stringify(init.json),
+  });
+};

@@ -1,0 +1,66 @@
+// Responses, errors and log lines of the Nibfin Worker. Every answer and every log
+// line carries a stable code; nothing here ever writes a body, token, key or secret.
+
+/** A request the Worker answers with `status` and the stable `code`. */
+export class WorkerError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "WorkerError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** A JSON answer that no cache keeps. */
+export function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+/** One log line: the code and a few plain fields, never a body or a credential. */
+export function log(code: string, fields: Record<string, string | number> = {}): void {
+  console.log(JSON.stringify({ code, ...fields }));
+}
+
+/**
+ * The answer to a failed request: a `WorkerError` with its own status and code, and
+ * any other error as `500 WORKER_FAILED` without its message, which nothing here
+ * controls.
+ */
+export function failure(error: unknown): Response {
+  if (error instanceof WorkerError) {
+    log(error.code, { status: error.status });
+    return json(error.status, { code: error.code, message: error.message });
+  }
+  log("WORKER_FAILED", { error: error instanceof Error ? error.name : typeof error });
+  return json(500, { code: "WORKER_FAILED", message: "The Worker failed" });
+}
+
+/** The token of an `Authorization: Bearer <token>` header. */
+export function bearer(request: Request): string | undefined {
+  const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "");
+  return match?.[1];
+}
+
+/** Largest body a host or `gh nibfin` sends; webhooks are read apart. */
+const maxBody = 16 * 1024;
+
+/** The JSON object of a small request body; anything else is `400 BODY_INVALID`. */
+export async function readBody(request: Request): Promise<Record<string, unknown>> {
+  const text = await request.text();
+  let value: unknown;
+  try {
+    value = text.length > maxBody ? undefined : JSON.parse(text === "" ? "{}" : text);
+  } catch {
+    value = undefined;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new WorkerError(400, "BODY_INVALID", "The body is not a small JSON object");
+  }
+  return value as Record<string, unknown>;
+}

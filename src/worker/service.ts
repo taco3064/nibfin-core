@@ -1,0 +1,540 @@
+// The Nibfin Worker's state and operations inside its single Durable Object, which
+// serializes every change to the queue. It stores jobs, hosts, registrations and
+// records, and pushes jobs to connected hosts over hibernatable WebSockets.
+import type { DurableObjectState, HostSocket } from "cloudflare:workers";
+import type { Config } from "./config.ts";
+import { decideDelivery } from "./events.ts";
+import { type GitHubDeps, installationToken, isActiveMember, userOf } from "./github.ts";
+import {
+  checkIn,
+  type HostRecord,
+  hostName,
+  hostOfKey,
+  listHosts,
+  removeHost,
+} from "./hosts.ts";
+import { bearer, json, log, readBody, WorkerError } from "./http.ts";
+import {
+  isLight,
+  isStage,
+  isStarted,
+  type Job,
+  type JobRecord,
+  merged,
+  mergeTarget,
+  plan,
+  recordAge,
+  recordOf,
+  requeued,
+  type HostView,
+  type Wake,
+} from "./queue.ts";
+import { isRegistered, listRepos, register, repoName, unregister } from "./registry.ts";
+import type { SocketPlatform } from "./socket.ts";
+
+/** What a socket keeps across hibernation: its host and, after `hello`, its slots. */
+interface Attachment {
+  hostId: string;
+  userId: number;
+  slots?: Array<[string, number]>;
+}
+
+const jobKey = (id: string) => `job:${id}`;
+const seqKey = "meta:seq";
+const recordKey = (record: JobRecord, id: string) =>
+  `rec:${String(record.endedAt).padStart(15, "0")}:${id}`;
+
+const providerPattern = /^[a-z][a-z0-9-]{0,31}$/;
+const maxProviders = 16;
+const maxSlots = 64;
+/** Reasons and results: short codes in a safe character set. */
+const codePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
+function isCode(value: unknown): value is string {
+  return typeof value === "string" && codePattern.test(value);
+}
+
+function invalidJob(message: string): WorkerError {
+  return new WorkerError(400, "JOB_INVALID", message);
+}
+
+function slotsOf(value: unknown): Array<[string, number]> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const entries = Object.entries(value);
+  const valid = entries.every(
+    ([provider, count]) =>
+      providerPattern.test(provider) &&
+      Number.isInteger(count) &&
+      (count as number) >= 0 &&
+      (count as number) <= maxSlots,
+  );
+  return valid && entries.length <= maxProviders
+    ? (entries as Array<[string, number]>)
+    : undefined;
+}
+
+function attachmentOf(socket: HostSocket): Attachment | undefined {
+  const value = socket.deserializeAttachment() as Attachment | null | undefined;
+  return value ?? undefined;
+}
+
+function closeQuietly(socket: HostSocket, code: number, reason: string): void {
+  try {
+    socket.close(code, reason);
+  } catch {
+    // Already closed: nothing is left to close.
+  }
+}
+
+/** The message that hands a job to a host. */
+function jobMessage(job: Job): string {
+  return JSON.stringify({
+    type: "job",
+    id: job.id,
+    repo: job.repo,
+    ...job.subject,
+    stage: job.stage,
+    reason: job.reason,
+    provider: job.provider,
+    assignee: job.assignee,
+    writers: job.writers,
+    unconditional: job.unconditional,
+  });
+}
+
+export class Service {
+  private readonly ctx: DurableObjectState;
+  private readonly config: Config;
+  private readonly deps: GitHubDeps;
+  private readonly sockets: SocketPlatform;
+
+  constructor(
+    ctx: DurableObjectState,
+    config: Config,
+    deps: GitHubDeps,
+    sockets: SocketPlatform,
+  ) {
+    this.ctx = ctx;
+    this.config = config;
+    this.deps = deps;
+    this.sockets = sockets;
+  }
+
+  private get storage() {
+    return this.ctx.storage;
+  }
+
+  /**
+   * The GitHub user of the request's gh token, who must be this Worker's owner (a user
+   * Worker) or an active member (an organization Worker, R5.86).
+   */
+  async identify(request: Request): Promise<{ id: number; login: string }> {
+    const token = bearer(request);
+    if (token === undefined) {
+      throw new WorkerError(401, "GH_TOKEN_MISSING", "A gh token is required");
+    }
+    const user = await userOf(this.deps, token);
+    if (!this.config.organization && user.id !== this.config.ownerId) {
+      throw new WorkerError(403, "NOT_OWNER", `${user.login} does not own this Worker`);
+    }
+    if (
+      this.config.organization &&
+      !(await isActiveMember(this.deps, token, this.config.owner))
+    ) {
+      throw new WorkerError(
+        403,
+        "NOT_MEMBER",
+        `${user.login} is not an active member of ${this.config.owner}`,
+      );
+    }
+    return user;
+  }
+
+  /** The host of the request's host key. */
+  async host(request: Request): Promise<HostRecord> {
+    return hostOfKey(this.storage, bearer(request));
+  }
+
+  /** Whether this Worker serves `userId` as an Issue's first Assignee. */
+  private async isAccepted(userId: number): Promise<boolean> {
+    if (!this.config.organization) {
+      return userId === this.config.ownerId;
+    }
+    return (await listHosts(this.storage)).some((host) => host.userId === userId);
+  }
+
+  private async jobs(): Promise<Job[]> {
+    return [...(await this.storage.list<Job>({ prefix: "job:" })).values()];
+  }
+
+  /** Merges `wake` into its queued job (R4.36) or queues it at the end. */
+  private async enqueue(wake: Wake): Promise<{ state: "queued" | "merged"; id: string }> {
+    const target = mergeTarget(await this.jobs(), wake);
+    if (target !== undefined) {
+      await this.storage.put(jobKey(target.id), merged(target, wake));
+      return { state: "merged", id: target.id };
+    }
+    const seq = ((await this.storage.get<number>(seqKey)) ?? 0) + 1;
+    await this.storage.put(seqKey, seq);
+    const job: Job = { ...wake, id: crypto.randomUUID(), seq, queuedAt: this.deps.now() };
+    await this.storage.put(jobKey(job.id), job);
+    return { state: "queued", id: job.id };
+  }
+
+  private attached(tag?: string): Array<{ socket: HostSocket; attachment: Attachment }> {
+    return this.ctx.getWebSockets(tag).flatMap((socket) => {
+      const attachment = attachmentOf(socket);
+      return attachment === undefined ? [] : [{ socket, attachment }];
+    });
+  }
+
+  /** The hosts that said `hello` on an open socket. */
+  private connected(): HostView[] {
+    const hosts = new Map<string, HostView>();
+    for (const { attachment } of this.attached()) {
+      if (attachment.slots !== undefined) {
+        const { hostId: id, userId, slots } = attachment;
+        hosts.set(id, { id, userId, slots });
+      }
+    }
+    return [...hosts.values()].sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  /**
+   * Sends `job` on its host's sockets. A send that fails is left to the host's next
+   * `hello`, which replays every job started on it (R4.56).
+   */
+  private send(socket: HostSocket, job: Job): void {
+    try {
+      socket.send(jobMessage(job));
+    } catch {
+      log("JOB_SEND_FAILED", { id: job.id });
+    }
+  }
+
+  private closeHost(hostId: string, code: number, reason: string, keep?: HostSocket) {
+    for (const socket of this.ctx.getWebSockets(hostId)) {
+      if (socket !== keep) {
+        closeQuietly(socket, code, reason);
+      }
+    }
+  }
+
+  /** Starts what `plan` allows: each job is marked started in storage, then sent. */
+  async pump(): Promise<void> {
+    const starts = plan(await this.jobs(), this.connected());
+    for (const start of starts) {
+      const job: Job = { ...start.job, host: start.host, startedAt: this.deps.now() };
+      if (start.provider !== undefined) {
+        job.provider = start.provider;
+      }
+      await this.storage.put(jobKey(job.id), job);
+      log("JOB_STARTED", { id: job.id, stage: job.stage });
+      for (const { socket, attachment } of this.attached(start.host)) {
+        if (attachment.slots !== undefined) {
+          this.send(socket, job);
+        }
+      }
+    }
+  }
+
+  /** `POST /webhook`, after the Worker checked its signature. */
+  async webhook(request: Request): Promise<Response> {
+    const eventName = request.headers.get("x-github-event") ?? "";
+    let payload: unknown;
+    try {
+      payload = JSON.parse(await request.text());
+    } catch {
+      throw new WorkerError(400, "WEBHOOK_PAYLOAD_INVALID", "The payload is not JSON");
+    }
+    const decision = await decideDelivery(eventName, payload, {
+      isRegistered: (repo) => isRegistered(this.storage, repo),
+      isAccepted: (userId) => this.isAccepted(userId),
+    });
+    if (decision.state === "ignored") {
+      const { code, repo } = decision;
+      log(code, { event: eventName, ...(repo === undefined ? {} : { repo }) });
+      return json(200, { state: "ignored", code });
+    }
+    return this.queue(decision.wake);
+  }
+
+  private async queue(wake: Wake): Promise<Response> {
+    const result = await this.enqueue(wake);
+    log(result.state === "queued" ? "JOB_QUEUED" : "JOB_MERGED", {
+      repo: wake.repo,
+      stage: wake.stage,
+      id: result.id,
+    });
+    await this.pump();
+    return json(202, result);
+  }
+
+  /**
+   * `POST /jobs`: Core's wake of an Issue after a stage (R4.32). The repository must be
+   * registered; an agent job needs a first Assignee this Worker serves, and a job
+   * with any other known first Assignee is ignored (R4.20, R4.22).
+   */
+  async addJob(request: Request): Promise<Response> {
+    const body = await readBody(request);
+    const parts = typeof body.repo === "string" ? body.repo.split("/") : [];
+    if (parts.length !== 2) {
+      throw invalidJob("repo is not <owner>/<name>");
+    }
+    const repo = repoName(parts[0], parts[1]);
+    const { issue, stage, reason, assignee } = body;
+    if (typeof issue !== "number" || !Number.isSafeInteger(issue) || issue < 1) {
+      throw invalidJob("issue is not a positive integer");
+    }
+    if (!isStage(stage)) {
+      throw invalidJob("stage is not a Nibfin stage");
+    }
+    if (reason !== undefined && !isCode(reason)) {
+      throw invalidJob("reason is not a short code");
+    }
+    const knownUser = typeof assignee === "number";
+    if (
+      assignee !== undefined &&
+      assignee !== null &&
+      !(knownUser && Number.isSafeInteger(assignee) && assignee > 0)
+    ) {
+      throw invalidJob("assignee is not a user id or null");
+    }
+    if (!(await isRegistered(this.storage, repo))) {
+      throw new WorkerError(404, "REPO_NOT_REGISTERED", `${repo} is not registered`);
+    }
+    const served = knownUser && (await this.isAccepted(assignee));
+    if ((knownUser || !isLight(stage)) && !served) {
+      log("ASSIGNEE_NOT_SERVED", { repo, stage });
+      return json(200, { state: "ignored", code: "ASSIGNEE_NOT_SERVED" });
+    }
+    const wake: Wake = {
+      repo,
+      subject: { issue },
+      stage,
+      writers: [],
+      unconditional: true,
+    };
+    if (reason !== undefined) {
+      wake.reason = reason;
+    }
+    if (assignee !== undefined) {
+      wake.assignee = assignee;
+    }
+    return this.queue(wake);
+  }
+
+  private async ownJob(host: HostRecord, id: string): Promise<Job> {
+    const job = await this.storage.get<Job>(jobKey(id));
+    if (job === undefined || job.host !== host.id || !isStarted(job)) {
+      throw new WorkerError(403, "JOB_NOT_YOURS", "No job of this host has that id");
+    }
+    return job;
+  }
+
+  /**
+   * `POST /jobs/{id}/done`: the host's ack. The job leaves the queue, its record is
+   * kept for 24 hours (R4.58) and the queue moves on. An id that is unknown or
+   * already done answers done again, so the host can simply resend.
+   */
+  async done(request: Request, host: HostRecord, id: string): Promise<Response> {
+    const { result } = await readBody(request);
+    if (!isCode(result)) {
+      throw invalidJob("result is not a short code");
+    }
+    if ((await this.storage.get<Job>(jobKey(id))) === undefined) {
+      return json(200, { state: "done" });
+    }
+    const job = await this.ownJob(host, id);
+    const now = this.deps.now();
+    const record = recordOf(job, host.name, result, now);
+    await this.storage.delete(jobKey(id));
+    await this.storage.put(recordKey(record, id), record);
+    await this.records(now);
+    log("JOB_DONE", { id, stage: job.stage, result });
+    await this.pump();
+    return json(200, { state: "done" });
+  }
+
+  /**
+   * `POST /jobs/{id}/token`: an installation token for the repository of a job that
+   * runs on this host, and for nothing else (R4.33). It is neither stored nor logged.
+   */
+  async token(host: HostRecord, id: string): Promise<Response> {
+    const job = await this.ownJob(host, id);
+    const token = await installationToken(this.deps, this.config, job.repo);
+    log("TOKEN_MINTED", { id, repo: job.repo });
+    return json(200, token);
+  }
+
+  /** The records of the last 24 hours, removing older ones (no timer does it). */
+  private async records(now: number): Promise<JobRecord[]> {
+    const stored = await this.storage.list<JobRecord>({ prefix: "rec:" });
+    const kept: JobRecord[] = [];
+    for (const [key, record] of stored) {
+      if (record.endedAt < now - recordAge) {
+        await this.storage.delete(key);
+      } else {
+        kept.push(record);
+      }
+    }
+    return kept;
+  }
+
+  private async counts() {
+    const jobs = await this.jobs();
+    const online = this.connected();
+    const slots: Record<string, { total: number; busy: number }> = {};
+    for (const host of online) {
+      for (const [provider, count] of host.slots) {
+        slots[provider] ??= { total: 0, busy: 0 };
+        slots[provider].total += count;
+      }
+    }
+    for (const job of jobs) {
+      if (job.provider !== undefined && online.some((host) => host.id === job.host)) {
+        slots[job.provider] ??= { total: 0, busy: 0 };
+        slots[job.provider].busy += 1;
+      }
+    }
+    const running = jobs.filter(isStarted).length;
+    return { online, slots, queued: jobs.length - running, running, jobs };
+  }
+
+  /** `GET /live`: counts only, without any host, Runner, repository or Issue name. */
+  async live(): Promise<Response> {
+    const hosts = await listHosts(this.storage);
+    const { online, slots, queued, running } = await this.counts();
+    return json(200, {
+      hosts: { online: online.length, total: hosts.length },
+      slots,
+      queued,
+      running,
+    });
+  }
+
+  /** `GET /status`: hosts with slots and busy counts, the queue and 24 h of records. */
+  async status(): Promise<Response> {
+    const { online, slots, queued, running, jobs } = await this.counts();
+    const hosts = (await listHosts(this.storage)).map((host) => {
+      const view = online.find((item) => item.id === host.id);
+      return {
+        name: host.name,
+        login: host.login,
+        online: view !== undefined,
+        slots: Object.fromEntries(view?.slots ?? []),
+        busy: jobs.filter((job) => job.host === host.id).length,
+      };
+    });
+    const records = await this.records(this.deps.now());
+    return json(200, { hosts, slots, queued, running, records });
+  }
+
+  /** `POST /hosts`: registers a host of the token's user and returns its new key once. */
+  async checkIn(request: Request): Promise<Response> {
+    const user = await this.identify(request);
+    const name = hostName((await readBody(request)).name);
+    const { host, key } = await checkIn(this.storage, user, name, this.deps.now());
+    this.closeHost(host.id, 4001, "HOST_KEY_REPLACED");
+    log("HOST_CHECKED_IN", { host: name, login: user.login });
+    return json(201, { host: name, key });
+  }
+
+  /**
+   * `DELETE /hosts/self`: revokes the host's key at once (R6.33), closes its sockets
+   * and puts its unfinished jobs back at their original place in the queue.
+   */
+  async revoke(host: HostRecord): Promise<Response> {
+    await removeHost(this.storage, host);
+    this.closeHost(host.id, 4001, "HOST_KEY_INVALID");
+    for (const job of await this.jobs()) {
+      if (job.host === host.id) {
+        await this.storage.put(jobKey(job.id), requeued(job));
+      }
+    }
+    log("HOST_REVOKED", { host: host.name });
+    await this.pump();
+    return json(200, { state: "revoked" });
+  }
+
+  /** `GET /hosts/connect`: the host's WebSocket, kept across hibernation. */
+  connect(request: Request, host: HostRecord): Response {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+      throw new WorkerError(426, "UPGRADE_REQUIRED", "Connect with a WebSocket");
+    }
+    const [client, server] = this.sockets.pair();
+    this.ctx.acceptWebSocket(server, [host.id]);
+    const attachment: Attachment = { hostId: host.id, userId: host.userId };
+    server.serializeAttachment(attachment);
+    log("HOST_CONNECTED", { host: host.name });
+    return this.sockets.upgrade(client);
+  }
+
+  /**
+   * A host message. `hello` declares the host's slots per provider; the host's other
+   * (half-open) sockets are closed, every job started on it and not done is sent
+   * again once (R4.56), and the queue moves on. A host revoked meanwhile or any
+   * other message closes the socket.
+   */
+  async message(socket: HostSocket, data: string | ArrayBuffer): Promise<void> {
+    const attachment = attachmentOf(socket);
+    const known =
+      attachment !== undefined &&
+      (await this.storage.get<HostRecord>(`host:${attachment.hostId}`)) !== undefined;
+    if (!known) {
+      closeQuietly(socket, 4001, "HOST_KEY_INVALID");
+      return;
+    }
+    let value: unknown;
+    try {
+      value = typeof data === "string" ? JSON.parse(data) : undefined;
+    } catch {
+      value = undefined;
+    }
+    const message = (value ?? {}) as { type?: unknown; slots?: unknown };
+    const slots = message.type === "hello" ? slotsOf(message.slots) : undefined;
+    if (slots === undefined) {
+      log("HOST_MESSAGE_INVALID", { host: attachment.hostId });
+      closeQuietly(socket, 1008, "HOST_MESSAGE_INVALID");
+      return;
+    }
+    socket.serializeAttachment({ ...attachment, slots });
+    this.closeHost(attachment.hostId, 4000, "HOST_RECONNECTED", socket);
+    for (const job of await this.jobs()) {
+      if (job.host === attachment.hostId) {
+        this.send(socket, job);
+      }
+    }
+    await this.pump();
+  }
+
+  /** `PUT /repos/{owner}/{repo}`: registers a repository (`init`, R5.87). */
+  async register(request: Request, owner: string, name: string): Promise<Response> {
+    const repo = repoName(owner, name);
+    const user = await this.identify(request);
+    await register(this.storage, repo, user.login, this.deps.now());
+    log("REPO_REGISTERED", { repo });
+    return json(200, { state: "registered", repo });
+  }
+
+  /** `DELETE /repos/{owner}/{repo}`: stops new wakes; queued jobs stay. */
+  async unregister(request: Request, owner: string, name: string): Promise<Response> {
+    const repo = repoName(owner, name);
+    await this.identify(request);
+    await unregister(this.storage, repo);
+    log("REPO_UNREGISTERED", { repo });
+    return json(200, { state: "unregistered", repo });
+  }
+
+  async repos(request: Request): Promise<Response> {
+    await this.identify(request);
+    const repos = (await listRepos(this.storage)).map(({ repo, by, at }) => ({
+      repo,
+      by,
+      at,
+    }));
+    return json(200, { repos });
+  }
+}

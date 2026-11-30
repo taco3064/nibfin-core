@@ -1,0 +1,130 @@
+# Nibfin Worker
+
+A Cloudflare Worker with one Durable Object (`NibfinQueue`) that each account deploys
+into its own Cloudflare account (`gh nibfin setup`). GitHub sends the account's Nibfin
+App webhooks to it; the Worker checks them, decides which Issue to wake, queues the
+work and hands it to the account's connected hosts over WebSocket (Proposal
+R4.54–R4.58). It also mints installation tokens for the hosts (R4.33). It writes
+nothing to GitHub and keeps no delivery state: Core still decides each stage from
+GitHub (R1.18, R4.35).
+
+The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
+(`index.js`, `wrangler.jsonc`) and `wrangler` at the version `package.json` pins.
+
+## Settings
+
+`gh nibfin setup` writes these; a missing one is `500 WORKER_CONFIG_MISSING` and a
+malformed one `500 WORKER_CONFIG_INVALID`, naming the variable but never its value.
+
+| Name | Kind | Value |
+| --- | --- | --- |
+| `NIBFIN_OWNER` | var | Login of the user or organization |
+| `NIBFIN_OWNER_ID` | var | Its GitHub id |
+| `NIBFIN_OWNER_TYPE` | var | `User` or `Organization` |
+| `NIBFIN_APP_CLIENT_ID` | var | The App's client ID (JWT issuer) |
+| `NIBFIN_APP_PRIVATE_KEY` | secret | The App key, PKCS#1 as GitHub issues it, or PKCS#8 |
+| `NIBFIN_WEBHOOK_SECRET` | secret | The App's webhook secret |
+
+The binding `QUEUE` (class `NibfinQueue`, SQLite-backed) comes from `wrangler.jsonc`.
+The key and the secret exist only as Worker secrets (R1.17, R5.84).
+
+## Credentials
+
+- **gh token** (`Authorization: Bearer`): `POST /hosts` and `/repos`. A user Worker
+  takes only its owner (`NIBFIN_OWNER_ID`); an organization Worker only an active
+  member (`GET /user/memberships/orgs/{org}`, which needs `read:org`, R5.86). It is
+  used for that request and never stored.
+- **host key** (`Authorization: Bearer`): every other endpoint except `/webhook` and
+  `/live`. `POST /hosts` returns it once; only its SHA-256 is stored.
+- **webhook signature**: `/webhook` needs a valid `X-Hub-Signature-256`.
+
+## Endpoints
+
+| Method and path | Credential | Answer |
+| --- | --- | --- |
+| `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
+| `GET /live` | none | `{hosts: {online, total}, slots: {<provider>: {total, busy}}, queued, running}` |
+| `POST /hosts` `{name}` | gh token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
+| `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close and its unfinished jobs go back to their place |
+| `GET /hosts/connect` | host key | WebSocket upgrade |
+| `POST /jobs` `{repo, issue, stage, reason?, assignee?}` | host key | as `/webhook`; Core's wake after a stage (R4.32) |
+| `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done |
+| `POST /jobs/{id}/token` | host key | `{token, expires_at}` for the job's repository only |
+| `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, records}` |
+| `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
+| `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}` |
+| `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
+
+Every failure answers `{code, message}` with its status, and every log line is
+`{code, ...}` JSON without bodies, tokens, keys or secrets. Codes:
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `BODY_INVALID`, `JOB_INVALID`, `HOST_NAME_INVALID`, `REPO_INVALID` | A malformed request |
+| 400 | `WEBHOOK_PAYLOAD_INVALID`, `STAGE_INPUT_INVALID` | A payload that is not JSON, or misses a field its event always has |
+| 401 | `WEBHOOK_SIGNATURE_INVALID` | A missing or wrong signature; nothing is queued |
+| 401 | `HOST_KEY_INVALID`, `GH_TOKEN_MISSING`, `GH_TOKEN_INVALID` | A credential that is missing or refused |
+| 403 | `NOT_OWNER`, `NOT_MEMBER`, `ORG_MEMBERSHIP_UNREADABLE` | The gh token's user may not use this Worker |
+| 403 | `JOB_NOT_YOURS` | The job is unknown, not started, or runs on another host |
+| 404 | `REPO_NOT_REGISTERED`, `NOT_FOUND` | |
+| 409 | `APP_NOT_INSTALLED` | The App is not installed on the job's repository |
+| 426 | `UPGRADE_REQUIRED` | `/hosts/connect` without a WebSocket upgrade |
+| 500 | `WORKER_CONFIG_MISSING`, `WORKER_CONFIG_INVALID`, `APP_KEY_INVALID`, `APP_AUTH_REJECTED`, `WORKER_FAILED` | The Worker's own setup |
+| 502 | `GITHUB_UNAVAILABLE` | GitHub failed after 3 retries (R4.37) |
+
+Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
+`REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`.
+
+## Webhooks
+
+Only the events and actions `templates/workflows/nibfin-issue.yml.eta` subscribes to
+are handled (a test keeps them equal); `issues.status_changed`, `ping` and the
+`installation` events are ignored. The repository must be registered. The payload
+rules are the Action's (`wakeTargetOf`, `src/route/wake-target.ts`): an Issue, the
+Issue of a `nibfin/issue-<n>[-cd-<k>]` branch, or a commit. Each wake becomes a
+`route` job.
+
+The job's `assignee` has three states:
+
+- a user id: an `issues` payload's first Assignee. It must be one this Worker serves,
+  or the event is ignored (R4.20, R4.22): the owner in a user Worker (a
+  collaborator's repository registered on the collaborator's own Worker included,
+  R5.58, R5.87), a user with a registered host in an organization Worker;
+- `null`: an `issues` payload with no Assignee. The job is queued so the route reports
+  the missing Assignee (R3.32);
+- absent: any other wake. The route on the host reads the first Assignee.
+
+The event sender goes in `writers`; the route checks their write permission (R3.56).
+A wake without a sender (a commit or a check) is `unconditional`.
+
+## Queue
+
+- A job's subject is its repository and Issue, or its repository and commit.
+- A wake merges into the queued (not started) job with the same subject and stage
+  (R4.36): writers are unioned, `unconditional` is ORed, the later `reason` wins, and
+  the later known `assignee` (a user or `null`) wins; a wake that does not know it
+  keeps the job's. The job keeps its place.
+- Only the oldest queued job of a subject starts, and only while none of the subject
+  runs (R4.25, R4.57). Jobs of different subjects pass each other.
+- `route` and `finish` are light: they start on any eligible connected host and take
+  no slot (R5.70). Other stages take a slot of the first provider, in the host's
+  `hello` order, with more slots than running agent jobs (R5.79); the job carries
+  that `provider`.
+- A job with a known `assignee` runs only on that user's hosts; others on any host of
+  this Worker.
+- A job is marked started before it is sent. It leaves the queue only on `done`. A
+  closed socket frees nothing (R4.23); the host's next `hello` sends each of its
+  started jobs again, once (R4.56). With no host online everything waits, in order.
+- `done` keeps a record (repository, Issue or commit, stage, host, start, end,
+  result) for 24 hours (R4.58); older records are removed on the next write or read.
+
+## Host messages
+
+The host sends `{"type": "hello", "slots": {"<provider>": <n>}}` after connecting and
+after every reconnect. Provider names match `^[a-z][a-z0-9-]{0,31}$`, counts are
+integers from 0 to 64, at most 16 providers. `hello` closes the host's other sockets
+(code 4000). Any other message closes the socket (1008); a revoked or replaced key
+closes it with 4001.
+
+The Worker sends `{"type": "job", id, repo, issue | sha, stage, reason?, provider?,
+assignee?, writers, unconditional}`. The host answers with `POST /jobs/{id}/done`.
