@@ -74,8 +74,9 @@ const tokenMarginMs = 5 * 60 * 1000;
 
 const success: Outcome = { result: "success", failed: false };
 
+/** A failure in steps 3 to 6; every error there is an `Error`. */
 function failure(error: unknown): Outcome {
-  const cause = error instanceof Error ? error : new Error(String(error));
+  const cause = error as Error;
   return { result: codeOf(cause) ?? "HOST_JOB_FAILED", failed: true, cause };
 }
 
@@ -249,17 +250,18 @@ export class Host {
   async #follow(entry: Entry, log: JobLog, opened?: JobSocket): Promise<Outcome> {
     const name = containerName(entry.job.id);
     const socket = opened ?? (await this.#openSocket(entry, log));
+    let code: number;
     try {
       await this.#deps.podman.follow(name, log.sink);
-      const code = await this.#deps.podman.wait(name);
-      log.line(`The container exited with code ${code}`);
-      return exitOutcome(code);
+      code = await this.#deps.podman.wait(name);
     } catch (error) {
+      await socket.close();
       this.#hold(entry, codeOf(error) ?? "HOST_PODMAN_FAILED", log, error);
       throw new Stop();
-    } finally {
-      await socket.close();
     }
+    await socket.close();
+    log.line(`The container exited with code ${code}`);
+    return exitOutcome(code);
   }
 
   #openSocket(entry: Entry, log: JobLog): Promise<JobSocket> {

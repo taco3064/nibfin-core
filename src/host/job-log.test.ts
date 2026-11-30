@@ -16,6 +16,7 @@ describe("job logs", () => {
     log.line("token ghs_secret");
     log.sink.write(Buffer.from("out ghs_secret\n"));
     log.close();
+    log.line("dropped");
     const again = new JobLog(path, () => 0);
     again.sink.write("more\n");
     again.close();
