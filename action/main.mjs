@@ -6666,44 +6666,6 @@ async function connectAs(token, login, options = {}, log = noLog) {
     return withActor(octokit, await readUser(octokit, login));
 }
 
-const resources = ["core", "graphql"];
-/**
- * The account's REST (`core`) or GraphQL limit when it has no requests left
- * (`remaining` 0), with its `reset` (epoch seconds) as a date; else `undefined`.
- * `GET /rate_limit` does not count against the limit. The read skips any kept answer,
- * so it sees GitHub's current state. A failed read is logged and returns `undefined`:
- * detection never stops a report.
- */
-async function readExhaustedLimit(client, log) {
-    let data;
-    try {
-        freshReads(client);
-        ({ data } = await read("read the rate limit", () => client.request("GET /rate_limit")));
-    }
-    catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        log(`Could not read the rate limit (${reason}); taken as not exhausted`);
-        return undefined;
-    }
-    for (const resource of resources) {
-        const { remaining, reset } = data.resources?.[resource] ?? {};
-        if (remaining === 0 && typeof reset === "number" && Number.isFinite(reset)) {
-            return { resource, reset: new Date(reset * 1000) };
-        }
-    }
-    return undefined;
-}
-/** What GitHub writes when a request ran out of the account's limit. */
-const githubLimitText = "API rate limit exceeded";
-/**
- * Whether a run's log shows the account's primary rate limit: GitHub's own
- * `API rate limit exceeded` (for example from `actions/checkout`) or the text Core's
- * errors add for a primary limit (`primaryLimitText`).
- */
-function rateLimitedInLog(text) {
-    return text.includes(githubLimitText) || text.includes(primaryLimitText);
-}
-
 /** `owner/repo#n`, used in operation names. */
 function formatIssue(issue) {
     return `${issue.owner}/${issue.repo}#${issue.number}`;
@@ -7437,6 +7399,44 @@ const nibfinLabels = {
     pending: "pending",
 };
 
+const resources = ["core", "graphql"];
+/**
+ * The account's REST (`core`) or GraphQL limit when it has no requests left
+ * (`remaining` 0), with its `reset` (epoch seconds) as a date; else `undefined`.
+ * `GET /rate_limit` does not count against the limit. The read skips any kept answer,
+ * so it sees GitHub's current state. A failed read is logged and returns `undefined`:
+ * detection never stops a report.
+ */
+async function readExhaustedLimit(client, log) {
+    let data;
+    try {
+        freshReads(client);
+        ({ data } = await read("read the rate limit", () => client.request("GET /rate_limit")));
+    }
+    catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        log(`Could not read the rate limit (${reason}); taken as not exhausted`);
+        return undefined;
+    }
+    for (const resource of resources) {
+        const { remaining, reset } = data.resources?.[resource] ?? {};
+        if (remaining === 0 && typeof reset === "number" && Number.isFinite(reset)) {
+            return { resource, reset: new Date(reset * 1000) };
+        }
+    }
+    return undefined;
+}
+/** What GitHub writes when a request ran out of the account's limit. */
+const githubLimitText = "API rate limit exceeded";
+/**
+ * Whether a run's log shows the account's primary rate limit: GitHub's own
+ * `API rate limit exceeded` (for example from `actions/checkout`) or the text Core's
+ * errors add for a primary limit (`primaryLimitText`).
+ */
+function rateLimitedInLog(text) {
+    return text.includes(githubLimitText) || text.includes(primaryLimitText);
+}
+
 /** The marker that starts a Nibfin comment: `<!-- nibfin:<key> -->`. */
 function commentMarker(key) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(key)) {
@@ -8067,6 +8067,23 @@ async function askPersonOnce(client, issue, error, url, stage) {
         return true;
     }
     return requestPerson(client, issue, error, url, repair ? "repair" : undefined);
+}
+/**
+ * Reports a failed route, finish or stage Job on its Issue (`askPersonOnce`), as the
+ * Action's `job-failed` step and nibfin-host do. With `cause`, the original error the
+ * caller saw (such as `STAGE_IMAGE_PULL_FAILED`) is the cause and keeps its code
+ * (R1.14). Without it the cause is `GITHUB_RATE_LIMITED` when the Nibfin account's
+ * GitHub rate limit is exhausted (`readExhaustedLimit`), so the repair stage runs the
+ * stage again by itself, and `JOB_FAILED` otherwise. A `repair` Job skips that read: a
+ * cause naming the repair stage never starts the repair stage again (R4.50). `run` is
+ * the run reference the comment names. Returns whether it wrote.
+ */
+async function reportJobFailed(client, issue, stage, cause, run, log) {
+    const limit = stage === "repair" ? undefined : await readExhaustedLimit(client, log);
+    const error = limit === undefined
+        ? new JobFailedError(stage)
+        : new RateLimitedJobError(stage, limit);
+    return askPersonOnce(client, issue, error, run, stage);
 }
 
 /** The execution repository's workflow that runs every route and stage Job. */
@@ -9130,24 +9147,17 @@ const defaultActionDeps = {
 const lineLog = (io) => (line) => void io.stdout.write(`${line}\n`);
 /**
  * `job-failed`: the last step of a route, finish or stage Job that failed. It adds
- * `pending` unless Core already reported for the Issue (`askPersonOnce`): with
- * `GITHUB_RATE_LIMITED` when the Nibfin account's GitHub rate limit is exhausted
- * (`readExhaustedLimit`), so the repair stage runs the stage again by itself; with
- * `JOB_FAILED` otherwise. While the limit is exhausted, the client's later calls wait
- * for its reset inside this Job. A `repair` Job always gets `JOB_FAILED` without a
- * read: a cause naming the repair stage never starts the repair stage again (R4.50),
- * so `GITHUB_RATE_LIMITED` gains nothing there.
+ * `pending` unless Core already reported for the Issue (`reportJobFailed`): with
+ * `GITHUB_RATE_LIMITED` when the Nibfin account's GitHub rate limit is exhausted, so
+ * the repair stage runs the stage again by itself; with `JOB_FAILED` otherwise. While
+ * the limit is exhausted, the client's later calls wait for its reset inside this Job.
  */
 async function jobFailed(io, deps) {
     const inputs = readJobFailedInputs(deps.env);
     const log = lineLog(io);
     const client = await deps.connect(inputs.token, log);
     const { issue, stage, url } = inputs;
-    const limit = stage === "repair" ? undefined : await readExhaustedLimit(client, log);
-    const cause = limit === undefined
-        ? new JobFailedError(stage)
-        : new RateLimitedJobError(stage, limit);
-    const wrote = await askPersonOnce(client, issue, cause, url, stage);
+    const wrote = await reportJobFailed(client, issue, stage, undefined, url, log);
     const name = formatIssue(issue);
     io.stdout.write(wrote
         ? `Added pending to ${name}\n`
