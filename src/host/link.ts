@@ -1,0 +1,242 @@
+// The host's one outbound WebSocket to its owner's Nibfin Worker (Proposal R6.33):
+// `hello` with the host's slots, then the jobs the Worker pushes. A protocol ping
+// every 25 s and a 75 s silence check only notice a dead socket, which is then
+// dropped and dialled again with backoff; they never start, re-run or retry a job.
+// The Worker's `hello` replay of unacked jobs is what continues the work (R4.56).
+import { WebSocket } from "ws";
+import type { LogLine } from "../github/retry.ts";
+import { type HostJob, InvalidJob, parseJob } from "./job.ts";
+import type { ProviderSettings } from "./settings.ts";
+
+/** What the link reacts to on one connection. */
+export interface ConnectionEvents {
+  open(): void;
+  message(text: string): void;
+  pong(): void;
+  /** `status` is the HTTP status of a refused upgrade; `reason` the error, if any. */
+  close(code: number, status: number | undefined, reason: string | undefined): void;
+}
+
+export interface Connection {
+  send(text: string): void;
+  ping(): void;
+  terminate(): void;
+}
+
+/** Opens one connection to `url` with the host key as `Authorization`. */
+export type Dial = (url: string, key: string, events: ConnectionEvents) => Connection;
+
+/** Runs `fn` after `ms`; the returned function cancels it. */
+export type After = (ms: number, fn: () => void) => () => void;
+
+export const realAfter: After = (ms, fn) => {
+  const timer = setTimeout(fn, ms);
+  return () => clearTimeout(timer);
+};
+
+export type LinkState = "connecting" | "connected" | "key-refused";
+
+export interface LinkDeps {
+  /** The Worker's https origin. */
+  origin: string;
+  key: string;
+  providers: readonly ProviderSettings[];
+  dial: Dial;
+  after: After;
+  log: LogLine;
+  onState(state: LinkState): void;
+  onJob(job: HostJob): void;
+  onInvalidJob(error: InvalidJob): void;
+  /** After each `hello` and each job message: a moment to continue held jobs. */
+  onHostEvent(): void;
+}
+
+export const pingIntervalMs = 25_000;
+export const silenceLimitMs = 75_000;
+export const firstBackoffMs = 1_000;
+export const maxBackoffMs = 60_000;
+/** The Worker's close code for a revoked or replaced host key. */
+const keyRefusedCode = 4001;
+
+/**
+ * The `ws` client: no redirects, a 1 MiB message limit. A refused upgrade (such as a
+ * 401 for a revoked key) ends the handshake and reports its status with the close.
+ */
+export const dialWebSocket: Dial = (url, key, events) => {
+  const socket = new WebSocket(url, {
+    headers: { authorization: `Bearer ${key}` },
+    followRedirects: false,
+    maxPayload: 1 << 20,
+    handshakeTimeout: 30_000,
+  });
+  let status: number | undefined;
+  let reason: string | undefined;
+  socket.on("unexpected-response", (_request, response) => {
+    status = response.statusCode;
+    socket.terminate();
+  });
+  socket.on("open", () => events.open());
+  socket.on("message", (data, isBinary) => {
+    events.message(isBinary ? "" : data.toString("utf8"));
+  });
+  socket.on("pong", () => events.pong());
+  socket.on("error", (error) => {
+    reason = error.message;
+  });
+  socket.on("close", (code) => events.close(code, status, reason));
+  return {
+    send: (text) => socket.send(text),
+    ping: () => socket.ping(),
+    terminate: () => socket.terminate(),
+  };
+};
+
+/** The `hello` message: every provider with slots, in the settings' order (R4.19). */
+export function helloMessage(providers: readonly ProviderSettings[]): string {
+  const slots = Object.fromEntries(
+    providers.filter((p) => p.slots > 0).map((p) => [p.name, p.slots]),
+  );
+  return JSON.stringify({ type: "hello", slots });
+}
+
+export class WorkerLink {
+  readonly #deps: LinkDeps;
+  #state: LinkState = "connecting";
+  #connection: Connection | undefined;
+  /** Counts dials, so a late event of an old connection is ignored. */
+  #generation = 0;
+  #backoff = firstBackoffMs;
+  #cancelPing: () => void = () => undefined;
+  #cancelSilence: () => void = () => undefined;
+  #cancelRedial: () => void = () => undefined;
+  #stopped = false;
+
+  constructor(deps: LinkDeps) {
+    this.#deps = deps;
+  }
+
+  get state(): LinkState {
+    return this.#state;
+  }
+
+  start(): void {
+    this.#dial();
+  }
+
+  /** Closes the link for good (SIGTERM). Running job containers are not touched. */
+  stop(): void {
+    this.#stopped = true;
+    this.#cancelTimers();
+    this.#cancelRedial();
+    this.#connection?.terminate();
+    this.#connection = undefined;
+  }
+
+  /**
+   * The Worker refused the host key (a 401, or close code 4001): the key was revoked
+   * or replaced, so the link stops dialling until gh-nibfin restarts the host with a
+   * new key (R6.33). Running jobs still finish.
+   */
+  refuse(): void {
+    if (this.#state === "key-refused") {
+      return;
+    }
+    this.#deps.log(
+      "HOST_KEY_INVALID: the Worker refused the host key; it was revoked or replaced. " +
+        "Register the host again with gh nibfin runner add",
+    );
+    this.stop();
+    this.#setState("key-refused");
+  }
+
+  #setState(state: LinkState): void {
+    this.#state = state;
+    this.#deps.onState(state);
+  }
+
+  #cancelTimers(): void {
+    this.#cancelPing();
+    this.#cancelSilence();
+  }
+
+  #dial(): void {
+    if (this.#stopped) {
+      return;
+    }
+    const generation = ++this.#generation;
+    const current = () => generation === this.#generation && !this.#stopped;
+    const url = `${this.#deps.origin.replace(/^http/, "ws")}/hosts/connect`;
+    this.#setState("connecting");
+    this.#connection = this.#deps.dial(url, this.#deps.key, {
+      open: () => current() && this.#opened(),
+      message: (text) => current() && this.#message(text),
+      pong: () => current() && this.#alive(),
+      close: (code, status, reason) => current() && this.#closed(code, status, reason),
+    });
+  }
+
+  #opened(): void {
+    this.#backoff = firstBackoffMs;
+    this.#setState("connected");
+    this.#alive();
+    this.#schedulePing();
+    this.#connection!.send(helloMessage(this.#deps.providers));
+    this.#deps.log("Connected to the Worker; sent hello");
+    this.#deps.onHostEvent();
+  }
+
+  #schedulePing(): void {
+    this.#cancelPing = this.#deps.after(pingIntervalMs, () => {
+      this.#connection!.ping();
+      this.#schedulePing();
+    });
+  }
+
+  /** Any pong or message: the socket is alive for another 75 s. */
+  #alive(): void {
+    this.#cancelSilence();
+    this.#cancelSilence = this.#deps.after(silenceLimitMs, () => {
+      const seconds = silenceLimitMs / 1000;
+      this.#deps.log(`No answer from the Worker for ${seconds} s; reconnecting`);
+      this.#connection!.terminate();
+    });
+  }
+
+  #message(text: string): void {
+    this.#alive();
+    let message: unknown;
+    try {
+      message = JSON.parse(text);
+    } catch {
+      message = undefined;
+    }
+    const record = message as Record<string, unknown> | null | undefined;
+    if (typeof record !== "object" || record === null || record.type !== "job") {
+      this.#deps.log("Ignored a Worker message that is not a job");
+      return;
+    }
+    try {
+      this.#deps.onJob(parseJob(record));
+    } catch (error) {
+      this.#deps.onInvalidJob(error as InvalidJob);
+    }
+    this.#deps.onHostEvent();
+  }
+
+  #closed(code: number, status: number | undefined, reason: string | undefined): void {
+    this.#cancelTimers();
+    this.#connection = undefined;
+    if (code === keyRefusedCode || status === 401) {
+      this.refuse();
+      return;
+    }
+    const why = [`close ${code}`, status && `HTTP ${status}`, reason]
+      .filter(Boolean)
+      .join(", ");
+    const delay = this.#backoff;
+    this.#backoff = Math.min(this.#backoff * 2, maxBackoffMs);
+    this.#deps.log(`Worker link closed (${why}); reconnecting in ${delay / 1000} s`);
+    this.#setState("connecting");
+    this.#cancelRedial = this.#deps.after(delay, () => this.#dial());
+  }
+}

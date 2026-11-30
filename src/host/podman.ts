@@ -1,0 +1,259 @@
+// The Podman calls nibfin-host makes through the image's podman-remote client, which
+// reaches the user's rootless Podman service at `CONTAINER_HOST`. Job containers are
+// named `nibfin-job-<id>` and labelled, so a restarted or reconnected host finds them
+// again instead of starting a second one.
+import type { ByteSink } from "../agent/process.ts";
+import { childEnvironment } from "../agent/environment.ts";
+import { PodmanExit, type RunPodman } from "../action/pull-image.ts";
+import { HostError } from "./errors.ts";
+import { type HostJob, InvalidJob, parseJob } from "./job.ts";
+
+/** The label prefix the Actions route's job containers carry too. */
+export const labelPrefix = "io.github.taco3064.nibfin";
+
+export function containerName(id: string): string {
+  return `nibfin-job-${id}`;
+}
+
+/** A job container's state: running, or exited with its code. */
+export interface ContainerState {
+  running: boolean;
+  exitCode: number;
+}
+
+export interface Captured {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+function textSink(chunks: string[], also?: ByteSink): ByteSink {
+  return {
+    write: (chunk) => {
+      chunks.push(Buffer.from(chunk).toString("utf8"));
+      return also?.write(chunk);
+    },
+  };
+}
+
+interface CaptureOptions {
+  extra?: Record<string, string>;
+  stdout?: ByteSink;
+  stderr?: ByteSink;
+}
+
+export class Podman {
+  readonly #run: RunPodman;
+  readonly #env: NodeJS.ProcessEnv;
+
+  /** `parent` gives the allowlisted variables and `CONTAINER_HOST`, nothing else. */
+  constructor(run: RunPodman, parent: NodeJS.ProcessEnv) {
+    this.#run = run;
+    const { CONTAINER_HOST: host } = parent;
+    const extra: Record<string, string> =
+      host === undefined ? {} : { CONTAINER_HOST: host };
+    this.#env = childEnvironment(parent, extra);
+  }
+
+  /** The environment every podman call runs with. */
+  get env(): NodeJS.ProcessEnv {
+    return this.#env;
+  }
+
+  /** The podman runner, for `pullImage`. */
+  get runner(): RunPodman {
+    return this.#run;
+  }
+
+  /**
+   * One podman call with its output captured. `extra` is added to this one child's
+   * environment only; `stderr` and `stdout`, when given, also get the output.
+   */
+  async capture(
+    args: readonly string[],
+    options: CaptureOptions = {},
+  ): Promise<Captured> {
+    const out: string[] = [];
+    const err: string[] = [];
+    const status = await this.#run({
+      args,
+      env: { ...this.#env, ...options.extra },
+      stdout: textSink(out, options.stdout),
+      stderr: textSink(err, options.stderr),
+    });
+    return { exitCode: status.exitCode, stdout: out.join(""), stderr: err.join("") };
+  }
+
+  /** `capture` that fails with `HOST_PODMAN_FAILED` unless podman exits 0. */
+  async required(args: readonly string[], stderr?: ByteSink): Promise<string> {
+    const result = await this.capture(args, { stderr });
+    if (result.exitCode !== 0) {
+      const exit = new PodmanExit(
+        { exitCode: result.exitCode, signal: null },
+        result.stderr,
+      );
+      throw new HostError(
+        "HOST_PODMAN_FAILED",
+        `podman ${args.slice(0, 2).join(" ")} failed: ${exit.message}`,
+        exit,
+      );
+    }
+    return result.stdout;
+  }
+
+  /** The container `name`'s state, or `undefined` when there is none. */
+  async state(name: string): Promise<ContainerState | undefined> {
+    const exists = await this.capture(["container", "exists", name]);
+    if (exists.exitCode === 1) {
+      return undefined;
+    }
+    if (exists.exitCode !== 0) {
+      await this.required(["container", "exists", name]);
+    }
+    const out = await this.required([
+      "container",
+      "inspect",
+      "--format",
+      "{{.State.Running}} {{.State.ExitCode}}",
+      name,
+    ]);
+    const [running, code] = out.trim().split(" ");
+    return { running: running === "true", exitCode: Number(code) };
+  }
+
+  /** Streams the container's output into `sink` until it exits. */
+  async follow(name: string, sink: ByteSink): Promise<void> {
+    const options = { stdout: sink, stderr: sink };
+    const { exitCode } = await this.capture(["logs", "--follow", name], options);
+    if (exitCode !== 0) {
+      sink.write(`podman logs ended with exit code ${exitCode}\n`);
+    }
+  }
+
+  /** Waits for the container to exit and returns its exit code. */
+  async wait(name: string): Promise<number> {
+    const out = await this.required(["wait", name]);
+    const code = Number(out.trim());
+    if (!Number.isInteger(code)) {
+      throw new HostError("HOST_PODMAN_FAILED", `podman wait ${name} gave no exit code`);
+    }
+    return code;
+  }
+
+  /** Removes the container, running or not; a container already gone is fine. */
+  async remove(name: string): Promise<void> {
+    await this.required(["rm", "--force", "--ignore", name]);
+  }
+
+  /**
+   * `image` as `repository@digest`: a digest reference stays; a tag is resolved with
+   * `podman image inspect` after the pull, as the own-channel template does.
+   */
+  async resolveImage(image: string): Promise<string> {
+    if (image.includes("@")) {
+      return image;
+    }
+    const digest = (
+      await this.required(["image", "inspect", "--format", "{{.Digest}}", image])
+    ).trim();
+    return `${repositoryOf(image)}@${digest}`;
+  }
+
+  /**
+   * Removes the other images of `ref`'s repository, then prunes dangling images, as
+   * the stage template does before an agent Job. A refusal is logged and kept.
+   */
+  async pruneOthers(ref: string, log: (line: string) => void): Promise<void> {
+    const repository = repositoryOf(ref);
+    try {
+      const id = (await this.required(["image", "inspect", "--format", "{{.Id}}", ref]))
+        .trim();
+      const list = await this.required(["images", "--format", "{{.ID}} {{.Repository}}"]);
+      const others = new Set(
+        list
+          .split("\n")
+          .map((line) => line.trim().split(" "))
+          .filter(([other, repo]) => repo === repository && !id.startsWith(other))
+          .map(([other]) => other),
+      );
+      for (const other of others) {
+        const removed = await this.capture(["image", "rm", other]);
+        if (removed.exitCode !== 0) {
+          log(`Kept image ${other}: podman refused to remove it`);
+        }
+      }
+      await this.required(["image", "prune", "--force"]);
+    } catch (error) {
+      log(`Kept older images: ${(error as Error).message}`);
+    }
+  }
+
+  /** Starts a detached container; `extra` holds the values `--env NAME` reads. */
+  async start(
+    args: readonly string[],
+    extra: Record<string, string>,
+    stderr: ByteSink,
+  ): Promise<void> {
+    const result = await this.capture(["run", "--detach", ...args], { extra, stderr });
+    if (result.exitCode !== 0) {
+      const exit = new PodmanExit(
+        { exitCode: result.exitCode, signal: null },
+        result.stderr,
+      );
+      throw new HostError(
+        "HOST_CONTAINER_START_FAILED",
+        `The job container did not start (podman run ${exit.message})`,
+        exit,
+      );
+    }
+  }
+
+  /**
+   * The jobs of this host's exited containers (label `user`), rebuilt from their
+   * labels; a container whose labels are not a valid job is left alone.
+   */
+  async exitedJobs(user: number): Promise<HostJob[]> {
+    const out = await this.required([
+      "ps",
+      "--all",
+      "--filter",
+      `label=${labelPrefix}.user=${user}`,
+      "--filter",
+      "status=exited",
+      "--format",
+      "json",
+    ]);
+    const list = JSON.parse(out.trim() === "" ? "[]" : out) as Array<{
+      Labels?: Record<string, string> | null;
+    }>;
+    const jobs: HostJob[] = [];
+    for (const { Labels: labels } of list) {
+      const label = (name: string) => labels?.[`${labelPrefix}.${name}`];
+      const issue = label("issue");
+      try {
+        jobs.push(parseJob({
+          id: label("job"),
+          repo: label("repo"),
+          ...(issue === undefined ? { sha: label("sha") } : { issue: Number(issue) }),
+          stage: label("stage"),
+          provider: label("provider"),
+          writers: [],
+          unconditional: false,
+        }));
+      } catch (error) {
+        if (!(error instanceof InvalidJob)) {
+          throw error;
+        }
+      }
+    }
+    return jobs;
+  }
+}
+
+/** The repository part of an image reference, without its tag or digest. */
+export function repositoryOf(image: string): string {
+  const name = image.split("@")[0];
+  const slash = name.lastIndexOf("/");
+  const colon = name.lastIndexOf(":");
+  return colon > slash ? name.slice(0, colon) : name;
+}
