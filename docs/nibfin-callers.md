@@ -113,7 +113,7 @@ Nothing below is done by Nibfin; the Owner does it once.
   other value keeps them. With limits off, `NIBFIN_MEMORY` still sets the memory check
   threshold (default `3g`), and `NIBFIN_MEMORY_HIGH`, `NIBFIN_PIDS_LIMIT` and
   `NIBFIN_CPUS` have no effect.
-- The image package `ghcr.io/taco3064/nibfin` is public (see the README). Jobs pull
+- The image package `ghcr.io/taco3064/nibfin` is public (see development.md). Jobs pull
   `:main`, which the Image workflow moves forward after each build on `main`.
 
 ### gh-nibfin and nibfin-e2e
