@@ -111,6 +111,20 @@ async function postWake(scope: WorkerScope, wake: JobWake): Promise<boolean> {
 }
 
 /**
+ * Hands the Issue's route to `assignee` through the Worker: a `route` job that names
+ * the Assignee runs only on that user's hosts, and the Worker answers `ignored` when it
+ * does not serve them (Proposal R4.22). Returns whether the Worker queued it.
+ */
+export function routeForAssignee(
+  scope: WorkerScope,
+  repo: Repo,
+  issue: number,
+  assignee: number,
+): Promise<boolean> {
+  return postWake(scope, { repo, issue, stage: "route", assignee });
+}
+
+/**
  * Dispatches a route run for the target; never deduplicated, so no wake is lost. An
  * Issue is sent as `issue`; a commit as `sha` and a branch as `branch`, each also as
  * `ref`, which names the run `Nibfin · <owner>/<repo>@<ref> · route` as the shared
