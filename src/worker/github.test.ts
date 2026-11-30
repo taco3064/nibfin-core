@@ -3,9 +3,9 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import { describe, it, mock } from "node:test";
 import { fakeDeps, userConfig } from "./fake-worker.test.ts";
 import {
+  appIdentity,
   appJwt,
   botOf,
-  checkApp,
   hookConfig,
   installationToken,
   isActiveAdmin,
@@ -273,11 +273,11 @@ describe("App webhook settings", () => {
 
   it("checks the App and reads and writes its webhook with the JWT", async () => {
     const deps = fakeDeps({
-      "GET /app": { status: 200, body: { slug: "nibfin" } },
+      "GET /app": { status: 200, body: { slug: "nibfin", id: 7 } },
       [`GET ${hook}`]: { status: 200, body: { url: "https://w/webhook", secret: "s" } },
       [`PATCH ${hook}`]: { status: 200, body: {} },
     });
-    await checkApp(deps, "JWT");
+    assert.deepEqual(await appIdentity(deps, "JWT"), { slug: "nibfin", id: 7 });
     assert.deepEqual(await hookConfig(deps, "JWT"), {
       url: "https://w/webhook",
       secret: "s",
@@ -294,6 +294,24 @@ describe("App webhook settings", () => {
     assert.deepEqual(deps.calls[2].body, { url: "https://w/webhook", secret: "s" });
   });
 
+  it("refuses an App answer without a slug or id", async () => {
+    const bodies = [
+      { id: 7 },
+      { slug: "nibfin" },
+      { slug: 5, id: 7 },
+      { slug: "nibfin", id: "7" },
+      null,
+    ];
+    for (const body of bodies) {
+      const deps = fakeDeps({ "GET /app": { status: 200, body } });
+      await assert.rejects(appIdentity(deps, "JWT"), {
+        status: 502,
+        code: "GITHUB_UNAVAILABLE",
+        message: "GitHub returned no App slug or id",
+      });
+    }
+  });
+
   it("reads a webhook without a URL as null", async () => {
     for (const body of [{}, { url: 5 }, null]) {
       const deps = fakeDeps({ [`GET ${hook}`]: { status: 200, body } });
@@ -303,7 +321,10 @@ describe("App webhook settings", () => {
 
   it("names a refused App and an outage after the retries", async () => {
     for (const [run, what] of [
-      [(deps: ReturnType<typeof fakeDeps>) => checkApp(deps, "JWT"), "Reading the App"],
+      [
+        (deps: ReturnType<typeof fakeDeps>) => appIdentity(deps, "JWT"),
+        "Reading the App",
+      ],
       [(deps: ReturnType<typeof fakeDeps>) => hookConfig(deps, "JWT"),
         "Reading the App webhook"],
       [
