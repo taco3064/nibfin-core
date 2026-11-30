@@ -6,11 +6,12 @@ import type { DurableObjectState, HostSocket } from "cloudflare:workers";
 import type { Config } from "./config.ts";
 import { decideDelivery } from "./events.ts";
 import {
+  type AppIdentity,
+  appIdentity,
   appInstallation,
   appJwt,
   type Bot,
   botOf,
-  checkApp,
   type GitHubDeps,
   hookConfig,
   installationToken,
@@ -622,7 +623,8 @@ export class Service {
 
   /**
    * `GET /app/status` (R5.85, R5.88): whether the Worker holds a key GitHub accepts,
-   * and for a usable key the App's webhook URL, whether it is this Worker's, how its
+   * and for a usable key the App's slug and id (from the same `GET /app` read that
+   * checks the key), its webhook URL, whether it is this Worker's, how its
    * secret compares, and whether the App is installed on the Worker's account: the
    * organization for an organization Worker, otherwise the owner the caller was just
    * verified to be. Neither the key nor a secret is answered or logged.
@@ -635,8 +637,9 @@ export class Service {
     if (typeof jwt !== "string") {
       answer = { key: jwt.key, worker_url: workerUrl };
     } else {
+      let app: AppIdentity;
       try {
-        await checkApp(this.deps, jwt);
+        app = await appIdentity(this.deps, jwt);
       } catch (error) {
         if (!(error instanceof WorkerError && error.code === "APP_AUTH_REJECTED")) {
           throw error;
@@ -652,6 +655,7 @@ export class Service {
       answer = {
         key: "usable",
         worker_url: workerUrl,
+        app: { slug: app.slug, id: app.id },
         hook: {
           url: hook.url,
           url_matches: hook.url === workerUrl,

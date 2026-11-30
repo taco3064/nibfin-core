@@ -366,16 +366,29 @@ export interface HookConfig {
   secret: unknown;
 }
 
+/** The App's public identity as `GET /app` reports it. */
+export interface AppIdentity {
+  slug: string;
+  id: number;
+}
+
 /**
- * Reads the App itself with `jwt` (`GET /app`), which proves GitHub accepts the key:
- * a refusal is `500 APP_AUTH_REJECTED`.
+ * Reads the App itself with `jwt` (`GET /app`), which proves GitHub accepts the key,
+ * and returns its slug and id: a refusal is `500 APP_AUTH_REJECTED`, and an answer
+ * without a string slug or a numeric id is `502 GITHUB_UNAVAILABLE`.
  */
-export async function checkApp(deps: GitHubDeps, jwt: string): Promise<void> {
+export async function appIdentity(deps: GitHubDeps, jwt: string): Promise<AppIdentity> {
+  let answer: Answer;
   try {
-    await call(deps, { method: "GET", path: "/app", auth: jwt });
+    answer = await call(deps, { method: "GET", path: "/app", auth: jwt });
   } catch (error) {
     throw unavailable("Reading the App", error, "app");
   }
+  const { slug, id } = record(answer.data);
+  if (typeof slug !== "string" || typeof id !== "number") {
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App slug or id");
+  }
+  return { slug, id };
 }
 
 function hookOf(data: unknown): HookConfig {

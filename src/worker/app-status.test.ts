@@ -72,7 +72,7 @@ describe("worker App maintenance", () => {
   const workerSecret = "WEBHOOK-SECRET-VALUE";
   const appSecret = "APP-SECRET-SET-BY-HAND";
   const hookPath = "/app/hook/config";
-  const app: Reply = { status: 200, body: { slug: "nibfin" } };
+  const app: Reply = { status: 200, body: { slug: "nibfin-acme", id: 4242 } };
   const hookReply = (url: string | null, secret: unknown): Reply =>
     ({ status: 200, body: { content_type: "json", insecure_ssl: "0", url, secret } });
   const membership = "GET /user/memberships/orgs/acme";
@@ -155,6 +155,7 @@ describe("worker App maintenance", () => {
       assert.deepEqual(answer.body, {
         key: "usable",
         worker_url: workerUrl,
+        app: { slug: "nibfin-acme", id: 4242 },
         hook: {
           url: "https://elsewhere.example/hook",
           url_matches: false,
@@ -196,6 +197,15 @@ describe("worker App maintenance", () => {
       .filter((line) => line.code === "APP_STATUS_READ")
       .map((line) => line.key);
     assert.deepEqual(keyStates, ["missing", "invalid", "rejected"]);
+  });
+
+  it("answers 502 and no partial App when GitHub omits the App's slug", async () => {
+    const w = worker({ "GET /app": { status: 200, body: { id: 4242 } } });
+    const answer = await call(w, "/app/status", { token: ghToken });
+    assert.equal(answer.status, 502);
+    assert.deepEqual(Object.keys(answer.body).sort(), ["code", "message"]);
+    assert.equal(answer.body.code, "GITHUB_UNAVAILABLE");
+    assert.equal(w.deps.calls.filter((item) => item.url.startsWith("/app")).length, 1);
   });
 
   it("reports whether the App is installed on the owner's account", async () => {

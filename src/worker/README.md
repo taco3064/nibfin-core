@@ -61,13 +61,16 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}` |
 | `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
-| `GET /app/status` | owner's gh token | `{key, worker_url, hook?, installed?, repository_selection?}`, see below |
+| `GET /app/status` | owner's gh token | `{key, worker_url, app?, hook?, installed?, repository_selection?}`, see below |
 | `POST /app/sync` | owner's gh token | `{state: "synced", url, secret}`, see below |
 
 `worker_url` is this Worker's `/webhook` URL, taken from the request's origin. In
 `/app/status`, `key` is `missing` (no key secret), `invalid` (not a usable PEM key),
 `rejected` (GitHub refused its JWT on `GET /app`) or `usable`. Only a usable key
-adds `hook: {url, url_matches, secret}`: the App's webhook URL from
+adds `app: {slug, id}`: the App's slug and id from the same `GET /app` answer
+that checks the key with the App JWT, because the owner's gh token cannot read the
+App's slug; an answer without them is `502 GITHUB_UNAVAILABLE`. It also adds
+`hook: {url, url_matches, secret}`: the App's webhook URL from
 `GET /app/hook/config`, whether it is `worker_url`, and how the App's webhook secret
 compares with the Worker's: `match`, `mismatch`, `absent` (GitHub returned none) or
 `hidden` (GitHub returned it masked as `*`). The comparison runs in constant time;
