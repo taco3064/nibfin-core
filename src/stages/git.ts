@@ -77,6 +77,25 @@ export function redactToken(text: string, token: string): string {
   return text.split(token).join("***").split(basicCredential(token)).join("***");
 }
 
+/**
+ * The environment that lets one Git child reach `remoteUrl` with `token`: no global or
+ * system config and no askpass, only the remote URL's protocol allowed, and the
+ * `Authorization` header Git sends to github.com (as actions/checkout does) through
+ * `GIT_CONFIG_COUNT`, never through arguments or a config file.
+ */
+export function gitAuthEnvironment(
+  token: string,
+  remoteUrl: string,
+): Record<string, string> {
+  return {
+    ...isolated,
+    GIT_ALLOW_PROTOCOL: /^https:\/\//.test(remoteUrl) ? "https" : "file",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basicCredential(token)}`,
+  };
+}
+
 export class Git {
   readonly workspace: string;
   readonly coreRepo: string;
@@ -98,18 +117,9 @@ export class Git {
     this.#run = options.run;
   }
 
-  /** The `Authorization` header Git sends to github.com, as actions/checkout does. */
-  #header(): string {
-    return `AUTHORIZATION: basic ${basicCredential(this.#token)}`;
-  }
-
   /** `text` without the token or the header that carries it. */
   redact(text: string): string {
     return redactToken(text, this.#token);
-  }
-
-  #allowedProtocol(): string {
-    return /^https:\/\//.test(this.remoteUrl) ? "https" : "file";
   }
 
   async #call(
@@ -157,13 +167,7 @@ export class Git {
    * config file, and only the remote URL's protocol is allowed.
    */
   async remote(args: readonly string[]): Promise<GitOutput> {
-    const auth = {
-      ...isolated,
-      GIT_ALLOW_PROTOCOL: this.#allowedProtocol(),
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
-      GIT_CONFIG_VALUE_0: this.#header(),
-    };
+    const auth = gitAuthEnvironment(this.#token, this.remoteUrl);
     return this.#call([...coreArgs, ...args], auth, this.coreRepo);
   }
 

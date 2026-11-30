@@ -32,6 +32,7 @@
   "dependencies": {
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
-    "eta": "^4.6.0"
+    "eta": "^4.6.0",
+    "ws": "8.21.0"
   }
 }

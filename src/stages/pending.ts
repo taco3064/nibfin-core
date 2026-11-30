@@ -17,6 +17,7 @@ import {
   setLabels,
   upsertMarkedComment,
 } from "../github/index.ts";
+import { readExhaustedLimit } from "../github/rate-limit.ts";
 import type { ConfigErrorCode } from "../config/index.ts";
 import { NoProgressError } from "./errors.ts";
 import {
@@ -577,4 +578,34 @@ export async function askPersonOnce(
     return true;
   }
   return requestPerson(client, issue, error, url, repair ? "repair" : undefined);
+}
+
+/**
+ * Reports a failed route, finish or stage Job on its Issue (`askPersonOnce`), as the
+ * Action's `job-failed` step and nibfin-host do. With `cause`, the original error the
+ * caller saw (such as `STAGE_IMAGE_PULL_FAILED`) is the cause and keeps its code
+ * (R1.14). Without it the cause is `GITHUB_RATE_LIMITED` when the Nibfin account's
+ * GitHub rate limit is exhausted (`readExhaustedLimit`), so the repair stage runs the
+ * stage again by itself, and `JOB_FAILED` otherwise. A `repair` Job skips that read: a
+ * cause naming the repair stage never starts the repair stage again (R4.50). `run` is
+ * the run reference the comment names. Returns whether it wrote.
+ */
+export async function reportJobFailed(
+  client: ActingClient,
+  issue: IssueRef,
+  stage: string,
+  cause: Error | undefined,
+  run: string | undefined,
+  log: (line: string) => void,
+): Promise<boolean> {
+  if (cause !== undefined) {
+    return askPersonOnce(client, issue, cause, run, stage);
+  }
+  const limit =
+    stage === "repair" ? undefined : await readExhaustedLimit(client, log);
+  const error =
+    limit === undefined
+      ? new JobFailedError(stage)
+      : new RateLimitedJobError(stage, limit);
+  return askPersonOnce(client, issue, error, run, stage);
 }

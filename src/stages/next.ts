@@ -56,7 +56,7 @@ export async function writeNextAction(
 }
 
 const stages = ["scope", "shape", "deliver", "review", "finish", null];
-const repoPattern = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+export const repoPattern = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 
 function isWakeTarget(value: unknown): value is WakeTarget {
   const target = value as Partial<WakeTarget> | null;
