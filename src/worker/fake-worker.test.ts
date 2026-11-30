@@ -78,9 +78,20 @@ export class FakeState implements DurableObjectState {
     this.accepted.push({ socket: socket as FakeSocket, tags });
   }
 
+  /**
+   * When set, a closed socket stays listed until `finishClosing`, as on Cloudflare
+   * while the close handshake is still running.
+   */
+  lingerClosed = false;
+
+  /** Ends the close handshake of every closed socket. */
+  finishClosing(): void {
+    this.lingerClosed = false;
+  }
+
   getWebSockets(tag?: string): HostSocket[] {
     return this.accepted
-      .filter((item) => item.socket.closed === undefined)
+      .filter((item) => this.lingerClosed || item.socket.closed === undefined)
       .filter((item) => tag === undefined || item.tags.includes(tag))
       .map((item) => item.socket);
   }
