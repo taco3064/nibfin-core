@@ -545,6 +545,26 @@ describe("worker identity", () => {
     assert.deepEqual(jobIds(other), [first.body.id, second.body.id]);
   });
 
+  it("never restarts a revoked host's jobs on its still-closing socket", async () => {
+    const w = worker();
+    await registerRepo(w);
+    const key = await checkIn(w);
+    const spare = await checkIn(w, "desktop");
+    const socket = await connect(w, key, { claude: 1 });
+    const { body } = await webhook(w, "issues", issuePayload(2));
+    assert.deepEqual(jobIds(socket), [body.id]);
+    w.state.lingerClosed = true;
+    await call(w, "/hosts/self", { method: "DELETE", token: key });
+    assert.deepEqual(socket.closed, { code: 4001, reason: "HOST_KEY_INVALID" });
+    assert.ok(w.state.getWebSockets().includes(socket));
+    const status = await call(w, "/status", { token: spare });
+    assert.equal(status.body.queued, 1);
+    assert.equal(status.body.running, 0);
+    w.state.finishClosing();
+    const other = await connect(w, spare, { claude: 1 });
+    assert.deepEqual(jobIds(other), [body.id]);
+  });
+
   it("replaces a host's key, closing its sockets and keeping its jobs", async () => {
     const w = worker();
     await registerRepo(w);

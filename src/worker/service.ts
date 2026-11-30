@@ -190,11 +190,16 @@ export class Service {
     });
   }
 
-  /** The hosts that said `hello` on an open socket. */
-  private connected(): HostView[] {
+  /**
+   * The hosts that said `hello` on an open socket and are still registered. A socket
+   * the Worker has just closed (for example on revoke) can stay in `getWebSockets()`
+   * until its close handshake ends, so a host whose record is gone is left out.
+   */
+  private async connected(): Promise<HostView[]> {
+    const registered = new Set((await listHosts(this.storage)).map((host) => host.id));
     const hosts = new Map<string, HostView>();
     for (const { attachment } of this.attached()) {
-      if (attachment.slots !== undefined) {
+      if (attachment.slots !== undefined && registered.has(attachment.hostId)) {
         const { hostId: id, userId, slots } = attachment;
         hosts.set(id, { id, userId, slots });
       }
@@ -224,7 +229,7 @@ export class Service {
 
   /** Starts what `plan` allows: each job is marked started in storage, then sent. */
   async pump(): Promise<void> {
-    const starts = plan(await this.jobs(), this.connected());
+    const starts = plan(await this.jobs(), await this.connected());
     for (const start of starts) {
       const job: Job = { ...start.job, host: start.host, startedAt: this.deps.now() };
       if (start.provider !== undefined) {
@@ -385,7 +390,7 @@ export class Service {
 
   private async counts() {
     const jobs = await this.jobs();
-    const online = this.connected();
+    const online = await this.connected();
     const slots: Record<string, { total: number; busy: number }> = {};
     for (const host of online) {
       for (const [provider, count] of host.slots) {
