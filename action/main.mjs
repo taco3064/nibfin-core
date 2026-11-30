@@ -7,6 +7,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { pipeline, Readable } from 'node:stream';
+import { request as request$1 } from 'node:http';
 import { tmpdir } from 'node:os';
 
 var commonjsGlobal = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : typeof global !== 'undefined' ? global : typeof self !== 'undefined' ? self : {};
@@ -6600,7 +6601,8 @@ const noLog = () => { };
 /** The throttling plugin never retries by itself: every retry is Nibfin's (R4.37). */
 const noPluginRetry = () => false;
 /**
- * An Octokit instance authenticated with `token`, without the account it writes as
+ * An Octokit instance authenticated with `token` (none: the caller sets the
+ * `authorization` header itself, as `connectBot` does), without the account it writes as
  * (`withActor` adds it). The token is used only here; Octokit sends it as the
  * `authorization` header and redacts it from request errors.
  *
@@ -6618,7 +6620,7 @@ function buildOctokit(token, options, log) {
     const octokit = new NibfinOctokit({
         userAgent: "nibfin-core",
         ...octokitOptions,
-        auth: token,
+        ...(token === undefined ? {} : { auth: token }),
         throttle: {
             ...octokitOptions.throttle,
             onRateLimit: noPluginRetry,
@@ -6866,6 +6868,16 @@ async function readPullRequestsMergedAt(client, repo, sha) {
     return pulls
         .filter((pull) => pull.merged_at !== null && pull.merge_commit_sha === sha)
         .map(summarizePullRequest);
+}
+/**
+ * Whether `login` counts as a write-capable source of an Issue or event (Proposal
+ * R3.56): a GitHub App bot (`<slug>[bot]`) acts on the repository only through its
+ * installation there, such as a plugin the user installed, so it counts without a
+ * read (GitHub answers `none` for a bot's collaborator permission). Any other login
+ * needs `hasWritePermission`.
+ */
+async function isWriteSource(client, repo, login) {
+    return login.endsWith("[bot]") || hasWritePermission(client, repo, login);
 }
 
 /** A failure that names its cause and keeps the tool's original exit code. */
@@ -7444,35 +7456,51 @@ function commentMarker(key) {
     }
     return `<!-- nibfin:${key} -->`;
 }
-/** The oldest of `comments` by the actor that starts with the marker of `key`. */
-function oldestMarked(comments, actor, marker) {
-    return comments
-        .filter((comment) => comment.authorId === actor && comment.body.startsWith(marker))
-        .toSorted((a, b) => a.id - b.id)
-        .at(0);
+/**
+ * The oldest of `comments` that starts with `marker` and was written by the actor;
+ * without one, the oldest by another of the client's own authors (the owner of a
+ * user-owned Nibfin App, Proposal R4.61). Comments of other authors never count.
+ */
+function oldestMarked(comments, client, marker) {
+    const marked = comments
+        .filter((comment) => comment.body.startsWith(marker))
+        .toSorted((a, b) => a.id - b.id);
+    const own = client.ownAuthors ?? [];
+    return (marked.find((comment) => comment.authorId === client.actor.id) ??
+        marked.find((comment) => comment.authorId !== null && own.includes(comment.authorId)));
 }
 /**
- * The actor's oldest marked comment of `key` on Issue `issue` as the Issue record reads
- * it, with its number of versions.
+ * Nibfin's oldest marked comment of `key` on Issue `issue` as the Issue record reads
+ * it, with its number of versions: the actor's, else another own author's (see
+ * `oldestMarked`).
  */
 async function readMarkedComment(client, issue, key) {
     const marker = commentMarker(key);
     const { comments } = await readIssueRecord(client, issue);
-    return oldestMarked(comments, client.actor.id, marker);
+    return oldestMarked(comments, client, marker);
 }
 /**
  * The oldest comment on `target` that starts with the marker of `key` and was written by
- * the client's actor. Comments of other authors never count. An Issue's comments come
- * from its Issue record; a pull request's from the REST comment list.
+ * the client's actor, else by another of its own authors (see `oldestMarked`).
+ * Comments of other authors never count. An Issue's comments come from its Issue
+ * record; a pull request's from the REST comment list.
  */
 async function findMarkedComment(client, target, key, on = "issue") {
+    return (await findOwnMarked(client, target, key, on))?.comment;
+}
+async function findOwnMarked(client, target, key, on) {
     const marker = commentMarker(key);
-    if (on === "issue") {
-        const found = await readMarkedComment(client, target, key);
-        return found === undefined
-            ? undefined
-            : { id: found.id, body: found.body, url: found.url };
-    }
+    const found = on === "issue"
+        ? await readMarkedComment(client, target, key)
+        : await readPullComment(client, target, marker);
+    return found === undefined
+        ? undefined
+        : {
+            comment: { id: found.id, body: found.body, url: found.url },
+            byActor: found.authorId === client.actor.id,
+        };
+}
+async function readPullComment(client, target, marker) {
     const comments = await read(`list comments of ${formatIssue(target)}`, () => client.paginate("GET /repos/{owner}/{repo}/issues/{issue_number}/comments", {
         owner: target.owner,
         repo: target.repo,
@@ -7484,20 +7512,24 @@ async function findMarkedComment(client, target, key, on = "issue") {
         authorId: user?.id ?? null,
         body: body ?? "",
         url: html_url,
-    })), client.actor.id, marker);
+    })), client, marker);
 }
 /**
  * Writes `<marker>\n<body>` as the actor's marked comment of `key`: updates the oldest
  * one in place (others are left alone), creates it when there is none, and skips the
- * write when the body is unchanged. Returns the comment as re-read.
+ * write when the body is unchanged. A comment another own author wrote (the App
+ * owner, Proposal R4.61) is never edited: an unchanged one is returned as it is, a
+ * changed one gets the actor's own comment, which every later read finds first, so a
+ * redo updates it instead of adding another (R3.42). Returns the comment as re-read.
  */
 async function upsertMarkedComment(client, target, key, body, on = "issue") {
     const desired = `${commentMarker(key)}\n${body}`;
     const find = () => findMarkedComment(client, target, key, on);
-    const existing = await find();
-    if (existing?.body === desired) {
-        return existing;
+    const own = await findOwnMarked(client, target, key, on);
+    if (own?.comment.body === desired) {
+        return own.comment;
     }
+    const existing = own?.byActor === true ? own.comment : undefined;
     const confirm = async () => {
         const comment = await find();
         return comment?.body === desired ? comment : undefined;
@@ -8086,6 +8118,82 @@ async function reportJobFailed(client, issue, stage, cause, run, log) {
     return askPersonOnce(client, issue, error, run, stage);
 }
 
+// Core's side of the job socket nibfin-host serves in a Worker-route job container
+// (src/host/job-socket.ts): `POST /token` renews the job's installation token, and
+// `POST /jobs` relays a wake to the Worker. The host already retries its Worker calls
+// (Proposal R4.37), so each call here is one request.
+/**
+ * A job-socket call that failed, with the host's or the Worker's own code (Proposal
+ * R1.14), or Core's `HOST_SOCKET_UNREACHABLE` or `HOST_SOCKET_ANSWER_INVALID`.
+ */
+class HostSocketError extends Error {
+    code;
+    constructor(code, message) {
+        super(message);
+        this.name = "HostSocketError";
+        this.code = code;
+    }
+}
+/** The largest answer read from the socket. */
+const maxAnswerBytes = 65536;
+/**
+ * `POST <path>` on the Unix socket `socket`, with `body` as JSON when given. A
+ * connection failure is `HOST_SOCKET_UNREACHABLE`; an answer that is not JSON is
+ * `HOST_SOCKET_ANSWER_INVALID`. A non-2xx answer is returned, not thrown.
+ */
+const postHost = (socket, path, body) => new Promise((resolve, reject) => {
+    const text = body === undefined ? "" : JSON.stringify(body);
+    const sent = request$1({
+        socketPath: socket,
+        path,
+        method: "POST",
+        headers: {
+            "content-type": "application/json",
+            "content-length": Buffer.byteLength(text),
+        },
+    }, (response) => {
+        const chunks = [];
+        let size = 0;
+        response.on("data", (chunk) => {
+            size += chunk.length;
+            if (size <= maxAnswerBytes) {
+                chunks.push(chunk);
+            }
+        });
+        response.on("end", () => {
+            const raw = Buffer.concat(chunks).toString("utf8");
+            try {
+                if (size > maxAnswerBytes) {
+                    throw new Error("too large");
+                }
+                resolve({ status: response.statusCode, body: JSON.parse(raw) });
+            }
+            catch {
+                reject(new HostSocketError("HOST_SOCKET_ANSWER_INVALID", `The job socket's answer to POST ${path} is not JSON`));
+            }
+        });
+    });
+    sent.on("error", (error) => {
+        reject(new HostSocketError("HOST_SOCKET_UNREACHABLE", `POST ${path} on the job socket failed: ${error.message}`));
+    });
+    sent.end(text);
+});
+const codePattern = /^[A-Z][A-Z0-9_]{0,63}$/;
+/**
+ * The failure a refused answer stands for, with the host's or the Worker's own code
+ * (Proposal R1.14) when the body has one, else `HOST_SOCKET_ANSWER_INVALID`.
+ */
+function refusalOf(path, answer) {
+    const { code } = (typeof answer.body === "object" && answer.body !== null
+        ? answer.body
+        : {});
+    if (typeof code === "string" && codePattern.test(code)) {
+        const message = `POST ${path} on the job socket answered ${answer.status}`;
+        return new HostSocketError(code, message);
+    }
+    return new HostSocketError("HOST_SOCKET_ANSWER_INVALID", `POST ${path} on the job socket answered ${answer.status} without a code`);
+}
+
 /** The execution repository's workflow that runs every route and stage Job. */
 const sharedRunnerWorkflow = "nibfin-shared-runner.yml";
 const repoName = (repo) => `${repo.owner}/${repo.repo}`;
@@ -8094,12 +8202,53 @@ async function dispatch(scope, title, inputs) {
     scope.log(`Dispatched ${title}${url === undefined ? "" : `: ${url}`}`);
 }
 /**
+ * Sends `wake` to the Worker through the job socket and returns whether it queued
+ * (`202`, a new or merged job). `200 ignored` (the Worker does not serve the
+ * Assignee, an ordinary assignment, Proposal R4.22) and `404 REPO_NOT_REGISTERED` (a
+ * repository this Worker does not handle) are logged, not errors. Any other answer
+ * fails with the host's or the Worker's code (R1.14).
+ */
+async function postWake(scope, wake) {
+    const name = `${repoName(wake.repo)}#${wake.issue} · ${wake.stage}`;
+    const body = {
+        repo: repoName(wake.repo),
+        issue: wake.issue,
+        stage: wake.stage,
+        ...({} ),
+        ...(wake.assignee === undefined ? {} : { assignee: wake.assignee }),
+    };
+    const answer = await (scope.post ?? postHost)(scope.socket, "/jobs", body);
+    const { state, id, code } = (answer.body ?? {});
+    if (answer.status === 202) {
+        scope.log(`Sent ${name} to the Worker: ${String(state)} as job ${String(id)}`);
+        return true;
+    }
+    if (answer.status === 200 && state === "ignored") {
+        scope.log(`${name}: the Worker does not serve this Assignee (${String(code)}); an ` +
+            "ordinary assignment, nothing dispatched");
+        return false;
+    }
+    if (answer.status === 404 && code === "REPO_NOT_REGISTERED") {
+        scope.log(`${name}: ${repoName(wake.repo)} is not handled by this Worker; skipped`);
+        return false;
+    }
+    throw refusalOf("/jobs", answer);
+}
+/**
  * Dispatches a route run for the target; never deduplicated, so no wake is lost. An
  * Issue is sent as `issue`; a commit as `sha` and a branch as `branch`, each also as
  * `ref`, which names the run `Nibfin · <owner>/<repo>@<ref> · route` as the shared
- * runner does.
+ * runner does. Under the Worker route only an Issue is woken, with `reason` when given
+ * (the commit signal of `runRoute`); a commit or branch is mapped to its Issues first.
  */
-async function dispatchRoute(scope, repo, target) {
+async function dispatchRoute(scope, repo, target, reason) {
+    if (scope.kind === "worker") {
+        if (!("issue" in target)) {
+            throw new TypeError("The Worker route wakes only Issues");
+        }
+        await postWake(scope, { repo, issue: target.issue, stage: "route"});
+        return;
+    }
     const inputs = { stage: "route", repo: repoName(repo) };
     if ("issue" in target) {
         const title = nibfinRunTitle(repo, target.issue, "route");
@@ -8363,10 +8512,11 @@ async function askPeople(client, input, target, error, log) {
 }
 /**
  * Wakes the event's Issue (`wakeOf`): a skipped event logs why and never connects.
- * Otherwise it connects, checks the writer's permission (`hasWritePermission`; without
- * it nothing is routed) and dispatches the route run (`dispatchRoute`). When that
- * fails, each Issue of the target is asked about once (`askPersonOnce`) and the failure
- * is thrown on, so the run fails.
+ * Otherwise it connects, checks the writer's permission (`isWriteSource`: an App bot,
+ * or a login with admin or write permission; without it nothing is routed) and
+ * dispatches the route run (`dispatchRoute`). When that fails, each Issue of the
+ * target is asked about once (`askPersonOnce`) and the failure is thrown on, so the
+ * run fails.
  */
 async function runWake(input, connect, log) {
     const decision = wakeOf(input.eventName, input.payload, input.repo, input.executionRepo);
@@ -8377,7 +8527,7 @@ async function runWake(input, connect, log) {
     const client = await connect();
     const { target, writer } = decision;
     try {
-        if (writer !== undefined && !(await hasWritePermission(client, input.repo, writer))) {
+        if (writer !== undefined && !(await isWriteSource(client, input.repo, writer))) {
             log(`${writer} has no admin or write permission; not routed`);
             return;
         }

@@ -234,6 +234,35 @@ adding `pending` (Proposal R3.6, R3.8, R3.9), and the Issues it publishes contin
 through `wake` (#734). Without `NIBFIN_NEXT_FILE` nothing is
 dispatched.
 
+## Worker route
+
+Under the Worker route (`NIBFIN_JOB`, see `src/stages/README.md`) the scope is a
+`WorkerScope`: every dispatch goes to the Worker through the job socket's
+`POST /jobs {repo, issue, stage, reason?, assignee?}` (Proposal R4.32), and no
+workflow is dispatched or run listed.
+
+- `202` (queued or merged) is a dispatch. `200 ignored` (`ASSIGNEE_NOT_SERVED`: this
+  Worker does not serve the Assignee) is an ordinary assignment, logged with nothing
+  written (R4.22). `404 REPO_NOT_REGISTERED` (a downstream repository this Worker does
+  not handle) is logged and skipped. Any other answer, `HOST_WAKE_OUT_OF_SCOPE`
+  included, fails with that code (R1.14).
+- `dispatchRoute` wakes only Issues; `nibfin route --sha` maps the commit to its
+  Issues first. `planDispatch` takes only the first Assignee (R4.20) and reads no
+  runners, waiting runs or consent: the Worker merges duplicate jobs (R4.36), and the
+  stage's own job asks for consent when it starts. `repairDispatcher` never finds a
+  waiting run. `stopUndelivered` writes when the Issue has a first Assignee.
+- `nibfin route` checks the job's writers before routing (R3.56): a job that is not
+  `unconditional` needs one writer that is an App bot (`<slug>[bot]`, acting through
+  its installation) or has admin or write permission; otherwise it logs "not routed"
+  and exits 0 with nothing written. `runWake` accepts App bot senders the same way.
+- CD has no Nibfin push workflow to read (R3.35). The commit job of a push to the
+  default branch wakes each Issue whose newest merge is that commit with the reason
+  `commit:<sha>`; the Issue's route passes it on to `finish`. A merge's push runs
+  count as known once it has a push run or carries that signal, so an empty set
+  closes as "no CD" only after an event on the merge commit (until then
+  `awaiting-cd`, `push-pending`). Push heads for a red merge (#772) come from the
+  repository's activity list (`GET /repos/{owner}/{repo}/activity`).
+
 ## Failures
 
 Any failure of `nibfin run` or `nibfin route` once the Issue is known goes through

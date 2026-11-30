@@ -2,7 +2,7 @@
 // nibfin-host started Core in a job container (src/host/README.md): connect as the
 // Nibfin App bot with the job's renewing installation token, send every wake to the
 // Worker, check the job's writers, and ask for consent when the job starts.
-import { connectBot } from "../github/client.ts";
+import { type ClientOptions, connectBot } from "../github/client.ts";
 import {
   type ActingClient,
   type IssueRef,
@@ -34,10 +34,18 @@ export type ConnectJob = (
  * Connects as the Nibfin App bot: asks the job socket for the job's token (`POST
  * /token`), whose answer names the bot (Proposal R4.60); it must be
  * `NIBFIN_GITHUB_BOT`. The client renews the token through the socket when due, and
- * carries the job's commit signal for CD.
+ * carries the job's commit signal for CD. `post` and `options` replace the socket
+ * call and the client options in tests.
  */
-export const connectJob: ConnectJob = async (route, token, log) => {
-  const { tokens, bot } = await openJobToken(route.socket, token);
+export const connectJobWith = (
+  post?: HostPost,
+  options: ClientOptions = {},
+): ConnectJob => async (route, token, log) => {
+  const { tokens, bot } = await openJobToken(
+    route.socket,
+    token,
+    post === undefined ? {} : { post },
+  );
   if (bot.login.toLowerCase() !== route.bot.toLowerCase()) {
     throw new StageError(
       "STAGE_INPUT_INVALID",
@@ -46,9 +54,12 @@ export const connectJob: ConnectJob = async (route, token, log) => {
   }
   const seenCommit = seenCommitOf(route);
   const identity = seenCommit === undefined ? { bot } : { bot, seenCommit };
-  const client = await connectBot(tokens, identity, {}, log);
+  const client = await connectBot(tokens, identity, options, log);
   return { client, tokens };
 };
+
+/** `connectJobWith` on the real job socket and GitHub. */
+export const connectJob: ConnectJob = connectJobWith();
 
 /** The dispatch scope of a Worker-route job. */
 export function workerScope(

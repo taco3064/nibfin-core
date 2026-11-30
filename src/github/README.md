@@ -21,6 +21,22 @@ reads the actor of a token `GET /user` cannot read, such as a job's `GITHUB_TOKE
 by its account (`readUser`, `GET /users/{login}`): the runner request (#776) answers
 as `github-actions[bot]`.
 
+Under the Worker route, `connectBot(tokens, { bot, seenCommit? }, options?, log?)`
+writes as the Nibfin App bot the job socket's token answer names (Proposal R4.34,
+R4.60). Each request takes its `authorization` from `tokens.current()`, which renews
+the installation token when due. It reads `GET /apps/{slug}` once: the client's
+`ownAuthors` are the bot and, for an App owned by a user account, that owner (R4.61).
+A client without `ownAuthors` counts only its actor. The marked-comment reads take the
+actor's oldest marked comment, else the oldest by another own author;
+`upsertMarkedComment` never edits such an owner comment: an unchanged one is kept, a
+changed one gets the bot's own comment once, which later reads find first (R3.42).
+Comments of any other account never count. `findCreatedIssue` lists a bot's Issues
+by author id instead of `creator`. The client also carries `cd`, the Worker-route CD
+source: `readCdRuns` counts a merge's push runs as known once it has a push run or is
+`seenCommit` (the commit whose push woke the job), and `readBaseHeads` reads the
+repository's activity list instead of Nibfin's push workflow runs (R3.35).
+`isWriteSource` counts an App bot (`<slug>[bot]`) as a write-capable source (R3.56).
+
 Retries (#748, Proposal R4.37–R4.39): every GitHub API call is retried on any error up
 to 3 times (`maxRetries`) after its first attempt, whatever the error is: no
 response, a 5xx, any 4xx, a rate limit, a GraphQL `errors` answer or a merge

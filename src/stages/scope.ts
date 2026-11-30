@@ -24,13 +24,13 @@ import {
   type StageJob,
 } from "./agent.ts";
 import type { JobContext } from "./context.ts";
+import { runReference } from "./job-route.ts";
 import { tokenSourceOf } from "./job-token.ts";
 import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
 import {
   describeFailure,
   pendingBody,
   pendingCauseOf,
-  runUrl,
   upsertCauseComment,
 } from "./pending.ts";
 import { trackProgress } from "./progress.ts";
@@ -437,7 +437,7 @@ async function askAfterPublish(
   }
   const { error } = outcome;
   deps.log(`nibfin: ${describeFailure(error)}`);
-  const url = runUrl(context.runRepo, context.runId);
+  const url = runReference(context);
   try {
     const comment = await upsertCauseComment(
       client,

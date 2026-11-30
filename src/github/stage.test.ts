@@ -588,3 +588,23 @@ describe("deliveryOutcome: a red merge on the base branch (#772)", () => {
     assert.equal(stage.failedOn, undefined);
   });
 });
+
+describe("deliveryOutcome: CD under the Worker route", () => {
+  function workerMerge(known: boolean, runs: WorkflowRunSummary[] = []) {
+    const merged = pr(2, { merged: true, nibfinRun: known, runs });
+    merged.cd!.route = "worker";
+    return deliveryOutcome(snapshot({ delivery: [merged] }));
+  }
+
+  it("waits for the push signal while no push run is known", () => {
+    assert.deepEqual(stageOf(workerMerge(false)), ["awaiting-cd", "push-pending"]);
+  });
+
+  it("closes an empty CD set once the push is known, and waits on pending runs", () => {
+    assert.equal(workerMerge(true).stage, "done");
+    assert.deepEqual(stageOf(workerMerge(true, [run(1, "pending")])), [
+      "awaiting-cd",
+      "cd-runs-pending",
+    ]);
+  });
+});

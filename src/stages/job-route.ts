@@ -131,3 +131,23 @@ export function seenCommitOf(route: JobRoute): string | undefined {
 export function commitReason(sha: string): string {
   return `commit:${sha}`;
 }
+
+/**
+ * Reads the route of `nibfin run` from `env` and, under the Worker route, checks the
+ * command's `stage` and `context` against the job and sets `context.route`. Returns
+ * `context`.
+ */
+export function attachJobRoute<
+  T extends { repo: Repo; issue: number; route?: JobRoute },
+>(
+  context: T,
+  env: NodeJS.ProcessEnv,
+  stage: string,
+): T {
+  const route = readJobRoute(env);
+  checkJobSubject(route, { repo: context.repo, issue: context.issue, stage });
+  if (route.kind === "worker") {
+    context.route = route;
+  }
+  return context;
+}

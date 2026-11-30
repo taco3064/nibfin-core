@@ -16,7 +16,8 @@ import {
   runShapeStage,
   StageError,
 } from "../stages/index.ts";
-import { runReference } from "../stages/job-route.ts";
+import type { HostPost } from "../stages/host-socket.ts";
+import { attachJobRoute, runReference } from "../stages/job-route.ts";
 import { runHost } from "../host/cli.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
 import { renderWorkflowsCommand } from "./render-workflows.ts";
@@ -82,6 +83,8 @@ export interface RunDeps {
   clock?: RepairClock;
   /** How a Worker-route job connects; `connectJob` by default. */
   connectJob?: ConnectJob;
+  /** The Worker-route job socket call; `postHost` by default. */
+  post?: HostPost;
 }
 
 export const defaultRunDeps: RunDeps = {
@@ -175,11 +178,11 @@ async function runStage(
   let client: ActingClient;
   try {
     if (stage === "finish") {
-      const finish = readFinishContext(args, deps.env);
+      const finish = attachJobRoute(readFinishContext(args, deps.env), deps.env, stage);
       context = finish;
       runner = (acting) => deps.stages.finish(finish, acting);
     } else {
-      const job = readJobContext(args, deps.env);
+      const job = attachJobRoute(readJobContext(args, deps.env), deps.env, stage);
       context = job;
       runner = (acting) => deps.stages[stage](job, acting);
     }
@@ -191,14 +194,14 @@ async function runStage(
   try {
     const { route } = context;
     if (route?.kind === "worker") {
-      const scope = workerScope(route, client, lineLog(io));
+      const scope = workerScope(route, client, lineLog(io), deps.post);
       if (await askWorkerConsent(scope, { ...context.repo, number: context.issue })) {
         return 0;
       }
     }
     const code = await runner(client);
     if (code === 0 && stage !== "repair") {
-      await routeAfterStage(io, client, context, stage);
+      await routeAfterStage(io, client, context, stage, deps.post);
     }
     return code;
   } catch (error) {
@@ -235,7 +238,7 @@ export async function run(
       deps.env,
       deps.connect,
       deps.clock,
-      deps.connectJob,
+      { connectJob: deps.connectJob, post: deps.post },
     );
   }
   if (args[0] === "host") {

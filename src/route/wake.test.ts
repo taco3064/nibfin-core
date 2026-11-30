@@ -458,3 +458,17 @@ describe("runWake", () => {
     assert.equal(world.logs.at(-1), "acme/app#2: Nibfin's stop stands; left as it is");
   });
 });
+
+describe("runWake for an App bot sender (Proposal R3.56)", () => {
+  it("routes an Issue another installed App's bot opened, with no read", async () => {
+    const world = wakeWorld(["scope"], "none");
+    await world.wake("issues", issueEvent({ sender: { login: "nibfin-plus[bot]" } }));
+    assert.deepEqual(world.run.dispatched, [
+      { stage: "route", repo: "acme/app", issue: "1" },
+    ]);
+    const permission = world.github.calls.filter((call) =>
+      call.path.includes("/collaborators/"),
+    );
+    assert.deepEqual(permission, []);
+  });
+});
