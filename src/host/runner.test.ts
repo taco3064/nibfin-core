@@ -6,11 +6,17 @@ import { makeTempDir } from "../agent/fake-cli.test.ts";
 import type { ActingClient } from "../github/client.ts";
 import type { GitCall } from "../stages/git.ts";
 import { HostError } from "./errors.ts";
-import { digestImage, jobId, otherJobId, settingsJson } from "./fixtures.test.ts";
+import {
+  digestImage,
+  fakePodman,
+  jobId,
+  otherJobId,
+  type PodmanReply,
+  settingsJson,
+} from "./fixtures.test.ts";
 import { type HostJob, InvalidJob } from "./job.ts";
 import type { JobSocketDeps } from "./job-socket.ts";
 import { Podman } from "./podman.ts";
-import { fakePodman, type PodmanReply } from "./podman.test.ts";
 import { Host } from "./runner.ts";
 import { parseSettings } from "./settings.ts";
 import { type JobToken, WorkerCallError } from "./worker-api.ts";

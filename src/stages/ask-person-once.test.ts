@@ -10,6 +10,7 @@ import {
   pendingCauseOf,
   RateLimitedJobError,
   readPendingCause,
+  reportJobFailed,
   requestPerson,
   temporarySentence,
   upsertCauseComment,
@@ -333,5 +334,27 @@ describe("askPersonOnce for a repair Job", () => {
     assert.equal(await once(issues, repairFailed(), other, "repair"), false);
     assert.equal(pendingComment(issues).body, before);
     assert.equal(readPendingCause(before).code, "STAGE_GIT_FAILED");
+  });
+});
+
+describe("reportJobFailed", () => {
+  it("names the cause the caller knows, keeping its code", async () => {
+    const issues = fakeIssues(fakeIssue({ labels: ["deliver"] }));
+    const pull = new StageError("STAGE_IMAGE_PULL_FAILED", "podman pull failed");
+    const run = "job 0f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b";
+    const lines: string[] = [];
+    const wrote = await reportJobFailed(
+      issues.github.client, issue, "deliver", pull, run, (line) => lines.push(line),
+    );
+    assert.equal(wrote, true);
+    const { body } = pendingComment(issues);
+    assert.ok(body.includes("- Code: `STAGE_IMAGE_PULL_FAILED`\n"));
+    assert.ok(body.includes(`- Run: ${run}\n`));
+    assert.deepEqual(lines, []);
+    assert.equal(
+      await reportJobFailed(issues.github.client, issue, "deliver", pull, run, () => {}),
+      false,
+    );
+    assert.equal(issues.marked("pending").length, 1);
   });
 });
