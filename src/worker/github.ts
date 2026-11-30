@@ -383,6 +383,40 @@ function hookOf(data: unknown): HookConfig {
   return { url: typeof url === "string" ? url : null, secret };
 }
 
+/** Whether the App is installed on an account, and on which repositories when it is. */
+export type AppInstallation =
+  | { installed: false }
+  | { installed: true; repository_selection: string };
+
+/**
+ * Reads the App's installation on a user account or organization with `jwt`
+ * (`GET /users/{login}/installation` or `GET /orgs/{login}/installation`, which only
+ * the App JWT can read). GitHub's 404 means the App is not installed there.
+ */
+export async function appInstallation(
+  deps: GitHubDeps,
+  jwt: string,
+  account: { login: string; organization: boolean },
+): Promise<AppInstallation> {
+  const kind = account.organization ? "orgs" : "users";
+  const path = `/${kind}/${encodeURIComponent(account.login)}/installation`;
+  let answer: Answer;
+  try {
+    answer = await call(deps, { method: "GET", path, auth: jwt }, true);
+  } catch (error) {
+    throw unavailable("Reading the App installation", error, "app");
+  }
+  if (answer.status === 404) {
+    return { installed: false };
+  }
+  const { id, repository_selection: selection } = record(answer.data);
+  if (typeof id !== "number" || typeof selection !== "string") {
+    const message = "GitHub returned no App installation";
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
+  }
+  return { installed: true, repository_selection: selection };
+}
+
 /** The App's webhook settings (`GET /app/hook/config`). */
 export async function hookConfig(deps: GitHubDeps, jwt: string): Promise<HookConfig> {
   let answer: Answer;
