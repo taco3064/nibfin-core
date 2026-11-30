@@ -78,6 +78,11 @@ defect; one the approved Shape prescribes is blocked, with the cause.
   test that cannot reach its assertion is a defect in the test.
 - Distinguish simulated evidence from real provider or host evidence. Do not present one
   as the other.
+- Verify with what the Job can reach: the code, the scripted provider and small checks in
+  `/tmp`. A check that needs a real provider or a host the Job cannot reach, even one the
+  Shape asks for, is not a reason to block. Name it in your report as unverified, left to
+  the pre-release run, and judge the rest. Return blocked only when what the Issue
+  requires is that real behavior itself and reading the code cannot establish it.
 - In a fix run, confirm by reading the diff against the cited failed run or review comment
   that it is actually resolved; do not re-run CI to show it. The next PR CI run decides
   that run's checks.
