@@ -206,6 +206,11 @@ whose contract fits; for a compatible extension, say how existing callers keep t
 behavior. Extract shared logic when callers need the same rule; keep paths separate when
 their contracts differ. Leave unrelated cleanup out of the Issue.
 
+When the change alters a shared helper, flow, order or timing that other code relies on,
+search the repository for every caller and every place that relies on it, scenarios that
+run it included. List them in the Shape, each with what it relies on that must stay true,
+and keep those as conditions in Expected behavior.
+
 ### Decision questions
 
 An uncertainty is not automatically a question for the owner. Before asking:
