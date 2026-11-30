@@ -7,7 +7,17 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
-RUN npm run build && npm prune --omit=dev
+# The Nibfin Worker bundled by the pinned wrangler (no Cloudflare login is needed for a
+# dry run), with its config pointing at the bundle; gh nibfin setup deploys the two.
+RUN npm run build \
+  && WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run \
+    --config src/worker/wrangler.jsonc --outdir /src/worker-dist \
+  && sed 's/"main": "index.ts"/"main": "index.js"/' src/worker/wrangler.jsonc \
+    > /src/worker-dist/wrangler.jsonc \
+  && grep -q '"main": "index.js"' /src/worker-dist/wrangler.jsonc \
+  && test -f /src/worker-dist/index.js \
+  && rm -f /src/worker-dist/README.md \
+  && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
 
@@ -43,8 +53,14 @@ RUN npm install --global @openai/codex @anthropic-ai/claude-code rulesync \
   && npm cache clean --force
 
 COPY --from=build /src/package.json /opt/nibfin/package.json
+# wrangler at the version package.json pins, so gh nibfin setup deploys the Worker
+# bundle of this image with the wrangler that built it.
+RUN npm install --global \
+    "wrangler@$(node -p 'require("/opt/nibfin/package.json").devDependencies.wrangler')" \
+  && npm cache clean --force
 COPY --from=build /src/node_modules /opt/nibfin/node_modules
 COPY --from=build /src/dist /opt/nibfin/dist
+COPY --from=build /src/worker-dist /opt/nibfin/worker
 COPY skills /opt/nibfin/skills
 COPY templates /opt/nibfin/templates
 RUN chmod +x /opt/nibfin/dist/cli/main.js \
