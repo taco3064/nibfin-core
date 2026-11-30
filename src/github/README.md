@@ -178,6 +178,16 @@ any-source check, the newest commit status of that context (statuses carry no ap
 Check runs of Nibfin's own workflow runs (name prefix `Nibfin ·`, matched through their
 check suite) never count.
 
+When the base requires no checks, CI is every check on the PR head (Proposal R3.57):
+one result per check run, the newest by id for each (check suite, name), and one per
+commit status context, the newest. Each GitHub Actions workflow run has its own check
+suite, so two workflows with a `build` job stay two results; a run without a suite is
+its own result. Nibfin's own check runs are left out as above. `CiState.basis` says
+which rule applied: `required` or `all`. A head with no checks on the `all` basis
+has no CI. A check that appears only after the stage was read is seen at the next read:
+the review stage re-derives the stage when it starts, after the reviewer and right
+before merging, and the CI completion events wake the Issue.
+
 CD is the push runs of the merge commit on the base branch, newest per workflow `path`,
 without Nibfin's own workflows. Nibfin's own push run for that commit is the signal that
 the set is complete. `readCdRuns` also keeps that run's `workflow_id` as
@@ -218,10 +228,14 @@ The delivery outcome on the current branch:
 | -------------------------------------- | ------------------------------------------ |
 | No PR, or only closed-unmerged PRs     | `deliver`                                  |
 | Open PR, conflicts with the base       | `conflict` (`mergeable: false`, before CI) |
-| Open PR, no required checks            | `review`                                   |
 | Open PR, a required check failed       | `ci-failed` (wins over pending)            |
 | Open PR, a required check not done     | `awaiting-ci`                              |
 | Open PR, all required checks succeeded | `review`                                   |
+| Open PR, none required, no checks      | `review`                                   |
+| Open PR, none required, a check failed | `ci-failed` (wins over pending)            |
+| Open PR, none required, a check not    | `awaiting-ci`                              |
+| done                                   |                                            |
+| Open PR, none required, all succeeded  | `review`                                   |
 | Merged, no Nibfin push run yet         | `awaiting-cd` (`nibfin-push-run-missing`)  |
 | Merged, a CD run failed                | `cd-failed` (wins over pending), unless    |
 |                                        | the red-merge rule below says otherwise    |
@@ -255,7 +269,8 @@ branch, and its PR follows the same rules.
 Results: `success`, `neutral`, `skipped` succeed; `failure`, `cancelled`, `timed_out`,
 `startup_failure`, `stale` and status `error`/`failure` fail; anything else, including
 `action_required` and a missing conclusion, is pending. The CI stages return the
-required checks and their results for the merge admission (#673). A result from a
+required checks, the results the stage was derived from (every check on the head when
+none is required) and the `basis` for the merge admission (#673). A result from a
 check run also carries `checkRunId` and the app's `appSlug` (`null` when GitHub names
 none); for a GitHub Actions check run (`github-actions`) the id is the job id (#672).
 
