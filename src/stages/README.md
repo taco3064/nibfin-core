@@ -70,6 +70,45 @@ its code and message, writes nothing and exits 0. Any other failure prints its c
 and message, sets `pending` (see Pending) or reports that it could not, and exits 1,
 so a non-zero exit always means a person must act.
 
+### Worker route
+
+When nibfin-host starts Core in a job container (`src/host/README.md`), `NIBFIN_JOB`
+is set and Core runs under the Worker route; without it everything above holds (the
+Actions route). The route is read from Core's own environment before any agent runs
+(`readJobRoute`, `src/stages/job-route.ts`):
+
+| Variable             | Use                                                         |
+| -------------------- | ----------------------------------------------------------- |
+| `NIBFIN_JOB`         | The job the Worker sent, checked again with the host's      |
+|                      | `parseJob`; `--repo` (without case), `--issue` or `--sha`   |
+|                      | and the stage must be the job's                             |
+| `NIBFIN_GITHUB_BOT`  | The Nibfin App bot, `<slug>[bot]`; must be the bot the      |
+|                      | token answer names                                          |
+| `NIBFIN_HOST_SOCKET` | The job socket (absolute): `POST /token` and `POST /jobs`   |
+
+`NIBFIN_JOB` together with `NIBFIN_RUN_REPO` or `NIBFIN_RUN_ID`, or a missing or
+malformed Worker variable, is `STAGE_INPUT_INVALID` naming the variable, never its
+value. Under the Worker route Core:
+
+- asks the socket for the job's installation token once (`POST /token`, `{token,
+  expires_at, bot}`) and asks again when less than ten minutes remain, on demand
+  before a GitHub request or a Git remote command, never on a timer (Proposal R4.33,
+  R1.15). Every token held, `NIBFIN_GITHUB_TOKEN` included, is masked in Core's
+  output. A refused socket call keeps the host's or the Worker's code (R1.14);
+- writes as the bot from the token answer (R4.34, R4.60), never reading `GET /user`.
+  It reads `GET /apps/{slug}` once: for an App owned by a user account, that owner's
+  earlier marked comments also count as Nibfin's (R4.61; see `src/github`);
+- names `job <id>` instead of a run URL in `pending` and cause comments (R4.59);
+- sends the next stage and every wake to the Worker (`POST /jobs`, R4.32; see
+  `src/route`);
+- asks for consent when the job starts (R4.26): a first Assignee who does not own the
+  Issue's repository and has no Nibfin `consent-<id>` comment gets `pause` and that
+  one comment, and the job exits 0 without running the stage;
+- skips the Writer check's run listing (see the Deliver stage).
+
+A failure Core cannot report, such as a crash, is reported by nibfin-host with
+`job <id>` (R5.7); `run-ended` stays on the Actions route.
+
 ## Pending
 
 `requestPerson(client, issue, error, runUrl)` asks a person to act: it upserts the
@@ -997,6 +1036,12 @@ decision that was not stored yet before it replaces its record (see What decides
    `Nibfin · <owner>/<repo>#<n> · deliver` (run name or workflow name) is
    `STAGE_WRITER_ACTIVE`: Pending, nothing written. GitHub offers no query for a
    concurrency holder.
+   Under the Worker route nothing is listed: the Worker starts one job per Issue
+   at a time, and a started job stays started until its host acks it after the
+   container exited, offline hosts included (Proposal R4.23, R4.36). This does not
+   hold after a host is revoked: the Worker then requeues its started jobs while
+   their containers may still run until their token expires (at most an hour), and
+   Core cannot tell such a requeued Deliver from a first one.
 3. **Branch.** The base is the workspace's checked-out branch. Before anything else
    on it, Core builds the protected set from that base checkout (see
    [Protected paths](#protected-paths)). Core fetches the base and the

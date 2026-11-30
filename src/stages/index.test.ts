@@ -41,7 +41,6 @@ test("the stages module exports its public API", () => {
     "runReviewStage",
     "runScopeStage",
     "runShapeStage",
-    "runUrl",
     "shapeNextAction",
     "systemClock",
   ]);

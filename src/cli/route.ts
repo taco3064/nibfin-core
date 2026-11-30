@@ -33,6 +33,7 @@ import {
   StageError,
   systemClock,
 } from "../stages/index.ts";
+import type { HostPost } from "../stages/host-socket.ts";
 import {
   checkJobSubject,
   commitReason,
@@ -141,6 +142,12 @@ export function readRouteInput(
   };
 }
 
+/** What the Worker route uses; tests replace the connection and the job socket. */
+export interface WorkerDeps {
+  connectJob?: ConnectJob;
+  post?: HostPost;
+}
+
 /** Writes one line to the Job log (stdout). */
 export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${line}\n`);
 
@@ -169,8 +176,9 @@ export async function runRoute(
   env: NodeJS.ProcessEnv,
   connect: Connect,
   clock: RepairClock = systemClock,
-  connectWorker: ConnectJob = connectJob,
+  worker: WorkerDeps = {},
 ): Promise<number> {
+  const connectWorker = worker.connectJob ?? connectJob;
   let input: RouteInput;
   let client: ActingClient;
   let issues: number[];
@@ -193,7 +201,7 @@ export async function runRoute(
   const { repo, target, route } = input;
   const scope: DispatchScope = route === undefined
     ? { client, runRepo: input.runRepo!, runId: input.runId, log }
-    : workerScope(route, client, log);
+    : workerScope(route, client, log, worker.post);
   const name = `${repo.owner}/${repo.repo}`;
   if (issues.length === 0) {
     log(`${name}: ${JSON.stringify(target)} belongs to no Issue; nothing to route`);
@@ -312,6 +320,7 @@ export async function routeAfterStage(
     "repo" | "issue" | "reason" | "runRepo" | "runId" | "nextFile" | "route"
   >,
   stage: "scope" | "shape" | "deliver" | "review" | "finish",
+  post?: HostPost,
 ): Promise<void> {
   if (context.nextFile === undefined) {
     io.stdout.write("NIBFIN_NEXT_FILE is not set; nothing is dispatched\n");
@@ -320,7 +329,7 @@ export async function routeAfterStage(
   const log = lineLog(io);
   let scope: DispatchScope;
   if (context.route?.kind === "worker") {
-    scope = workerScope(context.route, client, log);
+    scope = workerScope(context.route, client, log, post);
   } else if (context.runRepo === undefined) {
     throw invalid("NIBFIN_RUN_REPO is missing");
   } else {

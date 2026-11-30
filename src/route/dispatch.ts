@@ -212,6 +212,7 @@ export async function findWaitingRun(
  * comment `consent-<user id>` on the Issue yet, it adds `pause` and writes those
  * comments (`consent`); removing `pause` is the go-ahead. The check comes after the
  * waiting-run check so a queued run is never paused under itself. Otherwise `ready`.
+ * Under the Worker route the plan is `planWorker`'s.
  */
 export async function planDispatch(
   scope: DispatchScope,
@@ -322,7 +323,8 @@ export async function dispatchPlanned(
 /**
  * Dispatches the stage of `route` for the Issue to one of its Assignees (#739): it
  * plans the dispatch (`planDispatch`) and dispatches only when the plan is `ready`.
- * Returns whether it dispatched.
+ * Returns whether it dispatched; under the Worker route, whether the Worker queued
+ * the job (a new or merged one).
  */
 export async function dispatchStage(
   scope: DispatchScope,
@@ -344,7 +346,8 @@ export async function dispatchStage(
 /**
  * The repair stage's dispatcher for the Issue (#778): plans and dispatches the
  * `repair` stage to one of `assignees`, and finds a repair run of the Issue that has
- * not started.
+ * not started. Under the Worker route there is no such run to find: the Worker merges
+ * a repeated repair job into the queued one (Proposal R4.36).
  */
 export function repairDispatcher(
   scope: DispatchScope,

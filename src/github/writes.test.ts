@@ -721,3 +721,81 @@ describe("the last retry of a write", () => {
     assert.equal(unreadable.writes().length, 4);
   });
 });
+
+describe("marked comments of a user-owned Nibfin App (Proposal R4.61)", () => {
+  const appOwner = 77;
+  /** The fake's client as an App bot whose owner account is `appOwner`. */
+  function asApp(github: FakeGitHub) {
+    Object.assign(github.client, { ownAuthors: [fakeActor.id, appOwner] });
+  }
+
+  it("recognises the owner's comment when the bot has none", async () => {
+    const { github } = issueFake([
+      comment(5, 7, marked("collaborator")),
+      comment(6, appOwner, marked("owner")),
+    ]);
+    asApp(github);
+    assert.equal((await findMarkedComment(github.client, target, "shape"))?.id, 6);
+    const pr = fakeGitHub({
+      "GET /repos/acme/app/issues/7/comments": paged([comment(6, appOwner, marked("o"))]),
+    });
+    asApp(pr);
+    const found = await findMarkedComment(
+      pr.client,
+      { ...target, number: 7 },
+      "shape",
+      "pull-request",
+    );
+    assert.equal(found?.id, 6);
+  });
+
+  it("prefers the bot's own comment, even a newer one", async () => {
+    const { github } = issueFake([
+      comment(6, appOwner, marked("owner")),
+      comment(9, fakeActor.id, marked("bot")),
+    ]);
+    asApp(github);
+    assert.equal((await findMarkedComment(github.client, target, "shape"))?.id, 9);
+  });
+
+  it("keeps an unchanged owner comment without a write", async () => {
+    const { github } = issueFake([comment(6, appOwner, marked("same"))]);
+    asApp(github);
+    const written = await upsertMarkedComment(github.client, target, "shape", "same");
+    assert.equal(written.id, 6);
+    assert.deepEqual(github.writes(), []);
+  });
+
+  it("writes the bot's own comment once instead of editing the owner's", async () => {
+    const { github, model } = issueFake([comment(6, appOwner, marked("old"))]);
+    asApp(github);
+    const written = await upsertMarkedComment(github.client, target, "shape", "new");
+    assert.deepEqual([written.id, written.body], [100, marked("new")]);
+    assert.equal(model.comments[0]?.body, marked("old"));
+    github.routes.set("PATCH /repos/acme/app/issues/comments/100", (call) => {
+      model.comments[1].body = (call.body as { body: string }).body;
+      return { data: model.comments[1] };
+    });
+    const again = await upsertMarkedComment(github.client, target, "shape", "newer");
+    assert.deepEqual([again.id, again.body], [100, marked("newer")]);
+    assert.deepEqual(
+      github.writes().map((call) => `${call.method} ${call.path}`),
+      [
+        "POST /repos/acme/app/issues/1/comments",
+        "PATCH /repos/acme/app/issues/comments/100",
+      ],
+    );
+  });
+
+  it("never recognises an organization's or a collaborator's comment", async () => {
+    const { github, model } = issueFake([
+      comment(5, 7, marked("collaborator")),
+      comment(6, appOwner, marked("organization")),
+    ]);
+    Object.assign(github.client, { ownAuthors: [fakeActor.id] });
+    assert.equal(await findMarkedComment(github.client, target, "shape"), undefined);
+    const written = await upsertMarkedComment(github.client, target, "shape", "bot");
+    assert.equal(written.id, 100);
+    assert.equal(model.comments.length, 3);
+  });
+});

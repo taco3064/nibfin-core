@@ -14,14 +14,14 @@ const hasFailure = (cd: CdState) => cd.runs.some((run) => run.state === "failed"
 
 /**
  * Wakes the Issues that may wait on push head `sha` of the default branch (#772):
- * once `sha`'s CD is complete (its push runs known, see `nibfinRunPresent`, and no run
- * pending; under the Worker route a commit without runs counts only when its own push
- * woke this job), and `sha`
- * is on the page of push heads, the candidates are the head just newer than `sha`
- * when its CD has a failure, and the heads older than `sha` walking back while their
- * CD has a failure. Each Issue of a candidate (every Issue merged to it, #771), when
- * open and not in `exclude`, gets one route run (a repeated wake is harmless,
- * R4.35). Returns the woken Issues.
+ * once `sha`'s CD is complete (Nibfin's push run present and no run pending; under
+ * the Worker route, which has no Nibfin push workflow, no run pending: it is called
+ * only from the push wake of `sha` itself or for a closed Issue's merge, when GitHub
+ * is taken to have created that push's runs), and `sha` is on the page of push heads,
+ * the candidates are the head just newer than `sha` when its CD has a failure, and the
+ * heads older than `sha` walking back while their CD has a failure. Each Issue of a
+ * candidate (every Issue merged to it, #771), when open and not in `exclude`, gets one
+ * route run (a repeated wake is harmless, R4.35). Returns the woken Issues.
  */
 export async function cdWaiters(
   scope: DispatchScope,
@@ -33,8 +33,10 @@ export async function cdWaiters(
   const name = `${repo.owner}/${repo.repo}`;
   const base = await readDefaultBranch(client, repo);
   const cd = await readCdRuns(client, repo, base, sha);
-  const complete = cd.nibfinRunPresent && cd.runs.every((run) => run.state !== "pending");
-  if (!complete || (cd.route !== "worker" && cd.nibfinWorkflowId === undefined)) {
+  const worker = cd.route === "worker";
+  const known = worker || cd.nibfinRunPresent;
+  const complete = known && cd.runs.every((run) => run.state !== "pending");
+  if (!complete || (!worker && cd.nibfinWorkflowId === undefined)) {
     log(`${name}@${sha}: CD is not complete on ${base}; no waiting Issue is woken`);
     return [];
   }
