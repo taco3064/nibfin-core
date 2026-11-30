@@ -1,6 +1,7 @@
 // `nibfin host …`: nibfin-host's service and the two reads gh-nibfin and the
 // Dashboard use through `podman exec` (src/host/README.md).
-import { mkdir, readFile, watch } from "node:fs/promises";
+import { watch } from "node:fs";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type RunPodman, realPodman } from "../action/pull-image.ts";
 import { type ActingClient, connectAs } from "../github/client.ts";
@@ -38,9 +39,9 @@ export interface HostCliDeps {
   wait: Wait;
   now: () => number;
   /** Calls `stop` once on SIGTERM or SIGINT. */
-  onSignal(stop: () => void): void;
+  onSignal: (stop: () => void) => void;
   /** Ends the process after the service stopped, while job children may still run. */
-  exit(code: number): void;
+  exit: (code: number) => void;
   /** Ends `host status --follow`; it never fires outside tests. */
   signal?: AbortSignal;
 }
@@ -165,19 +166,17 @@ async function status(args: readonly string[], io: HostIo, deps: HostCliDeps) {
     io.stdout.write(await readFile(path, "utf8"));
     return 0;
   }
-  const changes = watch(dir, { signal: deps.signal });
-  await printStatus(io, path);
-  try {
-    for await (const { filename } of changes) {
+  await new Promise<void>((resolve, reject) => {
+    // Every rewrite renames a new status.json into the directory.
+    const watcher = watch(dir, { signal: deps.signal }, (_event, filename) => {
       if (filename === "status.json") {
-        await printStatus(io, path);
+        void printStatus(io, path);
       }
-    }
-  } catch (error) {
-    if ((error as Error).name !== "AbortError") {
-      throw error;
-    }
-  }
+    });
+    watcher.on("close", resolve);
+    watcher.on("error", reject);
+    void printStatus(io, path);
+  });
   return 0;
 }
 

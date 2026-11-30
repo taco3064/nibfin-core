@@ -1,6 +1,7 @@
 // Shared test support for nibfin-host: fixed values, a fake fetch and timers the test
 // moves. It holds no tests of its own.
 import assert from "node:assert/strict";
+import type { PodmanRequest } from "../action/pull-image.ts";
 import type { After } from "./link.ts";
 
 export const jobId = "0f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b";
@@ -72,4 +73,25 @@ export function manualTimers() {
     now = end;
   };
   return { after, advance, pending: () => timers.filter((t) => t.live).length };
+}
+
+/** One podman call's answer: its output and exit code, chosen by its arguments. */
+export interface PodmanReply {
+  exitCode: number | null;
+  stdout?: string;
+  stderr?: string;
+}
+
+/** A fake podman: `answer` picks each call's reply; every call is recorded. */
+export function fakePodman(answer: (args: readonly string[]) => PodmanReply) {
+  const calls: PodmanRequest[] = [];
+  const run = async (request: PodmanRequest) => {
+    calls.push(request);
+    await Promise.resolve();
+    const reply = answer(request.args);
+    request.stdout.write(reply.stdout ?? "");
+    request.stderr.write(reply.stderr ?? "");
+    return { exitCode: reply.exitCode, signal: null };
+  };
+  return { run, calls };
 }

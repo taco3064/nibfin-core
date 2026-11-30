@@ -1,0 +1,213 @@
+# nibfin-host
+
+nibfin-host runs on each user host in place of the GitHub Actions runner (Proposal
+R5.7, R5.79, R6.33). It keeps one outbound WebSocket to its owner's Nibfin Worker
+(`src/worker/README.md`), receives jobs, and runs each one in rootless Podman from the
+Nibfin image, as `templates/workflows/nibfin-job.yml.eta` runs a Job: check out, pull
+the image, `podman run`, clean up. Then it reports a failure on the Issue and acks the
+job. It ships in the Nibfin image as `nibfin host …`; gh-nibfin installs it as a
+rootless Podman quadlet (a systemd user service).
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `nibfin host run` | The service, the quadlet's command. SIGTERM closes the link and leaves running job containers alone; the next start re-attaches to them. |
+| `nibfin host status [--follow]` | Prints `status.json`; `--follow` prints it again on every change (`fs.watch`, no polling). |
+| `nibfin host log <job id>` | Prints the job's log. |
+
+gh-nibfin and the Dashboard run the last two through `podman exec` on every platform,
+inside `podman machine` included.
+
+## Files
+
+Everything lives under `NIBFIN_HOST_DIR`, an absolute host path that the quadlet mounts
+into the nibfin-host container at the same path, so the paths nibfin-host hands to
+Podman are valid on the host.
+
+| Path | Written by | Content |
+| --- | --- | --- |
+| `settings.json` | gh-nibfin | The settings below; read once at start, so a change needs a restart (R6.26) |
+| `host-key` | gh-nibfin (`runner add`), mode 0600 | The host key the Worker issued |
+| `status.json` | nibfin-host | The status feed below |
+| `logs/<id>.log` | nibfin-host | One job's log, kept 7 days |
+| `jobs/<id>/workspace`, `jobs/<id>/out` | nibfin-host | One job's checkout and output directory, removed after its ack |
+
+`settings.json`:
+
+```json
+{
+  "worker": "https://<worker host>",
+  "user": 123,
+  "name": "<host name>",
+  "image": "ghcr.io/taco3064/nibfin@sha256:… or a tag",
+  "providers": { "claude": { "slots": 2, "model": "optional" } },
+  "limits": { "enabled": true, "memory": "3g", "memoryHigh": "2560m", "pids": 4096, "cpus": "4" }
+}
+```
+
+- `worker` is the Worker's `https:` origin; `user` is the GitHub user id this
+  instance runs for (R5.75).
+- `providers` are `claude`, `codex` or `scripted` (R8.26) with 0 to 64 slots each; only
+  these settings choose a provider and its model (R4.17, R6.26, R6.27). Their order is
+  the order `hello` sends, which is the order in which the Worker fills free slots
+  (R4.19).
+- `limits` and each field in it are optional, with the defaults shown. `enabled:
+  false` leaves the container limits out; Core's memory check still runs (R6.3).
+- A malformed file stops the service with `HOST_SETTINGS_INVALID`, naming the field but
+  not its value. A missing or malformed `host-key` is `HOST_KEY_INVALID`.
+
+The host key is read into memory only. It is sent only as `Authorization` to the
+`worker` origin, with redirects refused, and never reaches an environment, an argument,
+a job container or a log.
+
+## Worker link
+
+- Connects to `wss://<worker>/hosts/connect` and sends `hello` with every provider
+  that has slots.
+- Sends a protocol ping every 25 s; any pong or message counts as life. After 75 s of
+  silence it drops the socket.
+- Reconnects after 1 s, doubling up to 60 s; the wait resets after an open. These
+  timers only notice a dead socket. Jobs continue through the Worker's push and its
+  `hello` replay of unacked jobs (R4.56), never through a timer.
+- A `401` on the upgrade, or close code 4001, means the key was revoked or replaced: the
+  link stops, the status shows `key-refused`, and the log has `HOST_KEY_INVALID`.
+  Running jobs still finish. gh-nibfin restarts the service with a new key.
+- A job message is checked before any value is used: a UUID id, an `owner/name`
+  repository, a positive Issue or a 40-hex commit (route only), a known stage, and the
+  Worker's patterns for `reason` and `provider`. An invalid job is acked with
+  `JOB_INVALID`.
+- Worker calls (`token`, `done`, `POST /jobs`) retry any failure up to 3 times with
+  k² s waits (the R4.37 model).
+
+## Running a job
+
+A job whose id is running is a replay and is ignored. Every other job starts at once:
+the Worker sends an agent job only when its provider has a free slot, and `route` and
+`finish` take no slot (R5.70, R5.74).
+
+1. A container `nibfin-job-<id>` that still exists is re-attached: a running one is
+   followed, an exited one gives its exit code. Then step 7.
+2. `POST /jobs/{id}/token` gives the token and the App bot (R4.33, R4.60).
+   `JOB_NOT_YOURS` drops the job without an ack; `HOST_KEY_INVALID` stops the link;
+   `APP_NOT_INSTALLED` acks the job with that code (the Worker's 24 h record shows it);
+   any other failure holds the job (below).
+3. `jobs/<id>` is emptied (directories made writable, links never followed) and
+   `out/` is created.
+4. Agent stages only: `git clone --depth 1` of the repository into `workspace`, with
+   the token only in that Git child's environment (`gitAuthEnvironment`), no hooks and
+   no credential helper. The stored URL has no credential. A failure is
+   `STAGE_GIT_FAILED` with Git's error, token masked.
+5. `podman pull` with 3 retries (R4.53, `STAGE_IMAGE_PULL_FAILED`); a tag is resolved
+   to `repository@digest`. Agent stages then remove the repository's other images and
+   prune dangling ones; a refusal is logged and kept.
+6. The job socket opens, then `podman run --detach` starts the container (below). A
+   failed start is `HOST_CONTAINER_START_FAILED` with Podman's error. `podman logs
+   --follow` streams into the job log and `podman wait` gives the exit code.
+7. Exit 0 is the result `success`. A non-zero exit is `JOB_FAILED`; a failure in steps
+   3 to 6 keeps its own code (R1.14). For an Issue job, a failure is reported with
+   `reportJobFailed` as the App bot: `pending` and one comment whose run is `job <id>`
+   (R5.7, R4.59). A commit job has no Issue to write to. An expiring token is renewed
+   first.
+8. `POST /jobs/{id}/done {result}`; only after it succeeds are the container and
+   `jobs/<id>` removed.
+
+**Held jobs.** A job that cannot go on for a passing reason (no token, a failed report,
+a failed `done`, Podman unable to follow the container) is held: it is not acked, so
+the Worker keeps it as its subject's running job and no later job of the Issue
+overtakes it (R4.25, R4.57). It shows as `held` with its code in `status.json`. It
+continues on the next host event (a `hello`, a job message, another job leaving the
+host), on its own replay, or after a restart. A held job keeps the result it already
+has, so it is reported and acked without running again. No timer retries it.
+
+**Restart.** On start, nibfin-host finishes every exited container labelled with its
+`user` from step 7 (the start-up sweep). Running containers come back through the
+Worker's `hello` replay and are re-attached.
+
+## Job containers
+
+Each job container is created through the user's Podman socket with a fixed argument
+list. It never gets the Podman socket, the host key, the host settings,
+`--privileged` or `CONTAINER_HOST`.
+
+- `--name nibfin-job-<id> --userns=keep-id:uid=1000,gid=1000`.
+- Labels `io.github.taco3064.nibfin.{repo,issue,sha,job,stage,provider,user}`.
+- Volumes: `jobs/<id>/out:/nibfin/out:Z` for every job; agent stages add
+  `jobs/<id>/workspace:/workspace:Z`, `nibfin-home-<provider>:/nibfin/home` (the CLI's
+  login, R6.12) and `nibfin-tools:/nibfin/tools`.
+- Agent stages get the limits `--pids-limit --memory --cpus --cgroup-conf memory.high`
+  unless `limits.enabled` is false (R6.2, R6.3).
+- Environment, for every job:
+  - `NIBFIN_GITHUB_TOKEN`: the job's installation token;
+  - `NIBFIN_GITHUB_BOT`: the App bot's login;
+  - `NIBFIN_JOB`: the checked job message as JSON;
+  - `NIBFIN_HOST_SOCKET=/nibfin/out/host.sock`.
+
+  The first three are passed as `--env NAME`, with their values only in the
+  podman-remote child's environment, which podman-remote reads on the client side, so
+  no value is in an argument (R3.49). Finish and agent stages add
+  `NIBFIN_NEXT_FILE=/nibfin/out/next.json`; agent stages add `NIBFIN_AGENT_HOME`,
+  `NIBFIN_WORKSPACE`, `NIBFIN_TOOL_CACHE` and `NIBFIN_MEMORY_REQUIRED` as the stage
+  template does.
+- Command: `nibfin route --repo R (--issue N | --sha S)`, `nibfin run --stage finish
+  --repo R --issue N`, or `nibfin run --stage S --repo R --issue N --provider P
+  [--model M] [--reason X]`.
+
+Core in the container reads this job input once it supports the Worker route; until
+then it rejects the environment and exits non-zero, and the job is reported and acked
+as a failure.
+
+## Job socket
+
+`jobs/<id>/out/host.sock` is an HTTP server on a Unix socket file, never a port. It is
+open while the job's container runs.
+
+| Request | Answer |
+| --- | --- |
+| `POST /token` | This job's `POST /jobs/{id}/token` answer, passed through: `{token, expires_at, bot}` |
+| `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, at most 4 KiB | Relayed to the Worker's `POST /jobs`; its status and body |
+| Anything else | `404 NOT_FOUND` |
+
+`POST /jobs` takes any stage for the job's own repository (compared without case),
+whose Issues the job's token already writes, and only `route` without a `reason` for
+another repository, which wakes an Issue Core blocks there (Core's after-stage
+continuation, R4.32). Anything else is `403 HOST_WAKE_OUT_OF_SCOPE` and is not
+forwarded. A malformed body is `400 BODY_INVALID`, a larger one `413 BODY_TOO_LARGE`,
+and a Worker that cannot be reached `502 HOST_WORKER_UNREACHABLE`. Each request is
+logged in the job log as `{code, path, status}`, never with its body.
+
+## Status feed
+
+`status.json` is rewritten on every change through a temporary file and a rename:
+
+```json
+{
+  "name": "desk",
+  "user": 123,
+  "worker": { "state": "connecting | connected | key-refused", "since": "…" },
+  "slots": { "claude": { "total": 2, "busy": 1 } },
+  "jobs": [
+    { "id": "…", "repo": "o/r", "issue": 7, "stage": "deliver", "provider": "claude",
+      "state": "running | held", "code": "…", "startedAt": "…", "log": "…/logs/<id>.log" }
+  ],
+  "updatedAt": "…"
+}
+```
+
+Agent jobs, running or held, count as busy slots of their provider. The Worker's queue
+and its 24 h records stay a Worker read (`GET /status`).
+
+## Job logs
+
+`logs/<id>.log` holds the host's own step lines, the error output of its Git and
+Podman children, then the container's output (R1.14). Every write masks the job's
+token (R3.49). Logs older than 7 days are removed when a job starts.
+
+## Quadlet requirements (gh-nibfin)
+
+- `UserNS=keep-id:uid=1000,gid=1000` and `SecurityLabelDisable=true`.
+- The user's `podman.socket` (`%t/podman/podman.sock`) mounted, with `CONTAINER_HOST`
+  pointing at it.
+- `NIBFIN_HOST_DIR` mounted at the same absolute path, and set.
+- `Exec=nibfin host run`.
+- One instance per GitHub user id, each with its own `NIBFIN_HOST_DIR` (R5.75).

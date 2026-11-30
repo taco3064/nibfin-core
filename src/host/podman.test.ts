@@ -1,30 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { PodmanRequest } from "../action/pull-image.ts";
 import { captureSink } from "../agent/fake-cli.test.ts";
-import { digestImage, jobId } from "./fixtures.test.ts";
+import { digestImage, fakePodman, jobId, type PodmanReply } from "./fixtures.test.ts";
 import { containerName, Podman, repositoryOf } from "./podman.ts";
-
-/** One podman call's answer: its output and exit code, chosen by its arguments. */
-export interface PodmanReply {
-  exitCode: number | null;
-  stdout?: string;
-  stderr?: string;
-}
-
-/** A fake podman: `answer` picks each call's reply; every call is recorded. */
-export function fakePodman(answer: (args: readonly string[]) => PodmanReply) {
-  const calls: PodmanRequest[] = [];
-  const run = async (request: PodmanRequest) => {
-    calls.push(request);
-    await Promise.resolve();
-    const reply = answer(request.args);
-    request.stdout.write(reply.stdout ?? "");
-    request.stderr.write(reply.stderr ?? "");
-    return { exitCode: reply.exitCode, signal: null };
-  };
-  return { run, calls };
-}
 
 const ok = (stdout = ""): PodmanReply => ({ exitCode: 0, stdout });
 
