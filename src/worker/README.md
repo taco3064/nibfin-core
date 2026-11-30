@@ -61,7 +61,7 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}` |
 | `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
-| `GET /app/status` | owner's gh token | `{key, worker_url, hook?}`, see below |
+| `GET /app/status` | owner's gh token | `{key, worker_url, hook?, installed?, repository_selection?}`, see below |
 | `POST /app/sync` | owner's gh token | `{state: "synced", url, secret}`, see below |
 
 `worker_url` is this Worker's `/webhook` URL, taken from the request's origin. In
@@ -72,6 +72,16 @@ adds `hook: {url, url_matches, secret}`: the App's webhook URL from
 compares with the Worker's: `match`, `mismatch`, `absent` (GitHub returned none) or
 `hidden` (GitHub returned it masked as `*`). The comparison runs in constant time;
 neither secret is ever answered or logged.
+
+A usable key also adds `installed`: whether the App is installed on the Worker's
+account, read with the App JWT, because the owner's gh token cannot read it. An
+organization Worker reads `GET /orgs/{NIBFIN_OWNER}/installation`, never the calling
+admin's own account; a user Worker reads `GET /users/{login}/installation` for the
+caller it has just verified as the owner by id. GitHub's 404 is `installed: false`
+and is not retried. When installed, `repository_selection` is the installation's
+`all` or `selected`. Any other failure answers as the other App reads do:
+`500 APP_AUTH_REJECTED` for a refused JWT, otherwise `502 GITHUB_UNAVAILABLE`. A
+suspended installation still counts as installed.
 
 `/app/sync` needs a usable key. It sets the App's webhook URL to `worker_url` and its
 secret to the Worker's (`PATCH /app/hook/config`, leaving the content type and TLS

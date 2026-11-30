@@ -6,6 +6,7 @@ import type { DurableObjectState, HostSocket } from "cloudflare:workers";
 import type { Config } from "./config.ts";
 import { decideDelivery } from "./events.ts";
 import {
+  appInstallation,
   appJwt,
   type Bot,
   botOf,
@@ -621,8 +622,10 @@ export class Service {
 
   /**
    * `GET /app/status` (R5.85, R5.88): whether the Worker holds a key GitHub accepts,
-   * and for a usable key the App's webhook URL, whether it is this Worker's, and how
-   * its secret compares. Neither the key nor a secret is answered or logged.
+   * and for a usable key the App's webhook URL, whether it is this Worker's, how its
+   * secret compares, and whether the App is installed on the Worker's account: the
+   * organization for an organization Worker, otherwise the owner the caller was just
+   * verified to be. Neither the key nor a secret is answered or logged.
    */
   async appStatus(request: Request): Promise<Response> {
     const user = await this.identify(request, true);
@@ -642,6 +645,10 @@ export class Service {
         return json(200, { key: "rejected", worker_url: workerUrl });
       }
       const hook = await hookConfig(this.deps, jwt);
+      const account = this.config.organization
+        ? { login: this.config.owner, organization: true }
+        : { login: user.login, organization: false };
+      const installation = await appInstallation(this.deps, jwt, account);
       answer = {
         key: "usable",
         worker_url: workerUrl,
@@ -650,6 +657,7 @@ export class Service {
           url_matches: hook.url === workerUrl,
           secret: await compareSecret(this.config.webhookSecret, hook.secret),
         },
+        ...installation,
       };
     }
     log("APP_STATUS_READ", { login: user.login, key: answer.key as string });
