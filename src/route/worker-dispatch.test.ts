@@ -175,14 +175,46 @@ describe("stopUndelivered under the Worker route", () => {
     }],
   };
 
-  it("writes the stop for an Issue with a first Assignee", async () => {
+  it("writes the stop from the Issue's job that names its first Assignee", async () => {
     const issues = fakeIssues(fakeIssue({ labels: ["scope", "shaped"] }));
-    const t = scopeOf();
+    const t = scopeOf({ assignee: 7 });
+    const scope = { ...t.scope, client: issues.github.client };
+    const ref = { ...repo, number: 1 };
+    const state = { stage: blocked, assignees: [ann, bob] } as UndeliveredState;
+    assert.equal(await stopUndelivered(scope, ref, state, "job x"), true);
+    assert.equal(issues.marked("pending").length, 1);
+    assert.deepEqual(t.host.wakes, []);
+  });
+
+  it("hands the stop to a route job for the first Assignee otherwise", async () => {
+    const jobs = [{}, { assignee: 8 }, { assignee: null }, { issue: 2, assignee: 7 }];
+    for (const job of jobs) {
+      const issues = fakeIssues(fakeIssue({ labels: ["scope", "shaped"] }));
+      const t = scopeOf(job);
+      const scope = { ...t.scope, client: issues.github.client };
+      const ref = { ...repo, number: 1 };
+      const state = { stage: blocked, assignees: [ann, bob] } as UndeliveredState;
+      assert.equal(await stopUndelivered(scope, ref, state, "job x"), true);
+      assert.deepEqual(issues.github.writes(), []);
+      assert.deepEqual(t.host.wakes, [
+        { repo: "acme/app", issue: 1, stage: "route", assignee: 7 },
+      ]);
+      assert.match(t.logs[0], /the stop is left to a route job for the first Assignee/);
+    }
+  });
+
+  it("writes nothing when the Worker does not serve the first Assignee", async () => {
+    const issues = fakeIssues(fakeIssue({ labels: ["scope", "shaped"] }));
+    const t = scopeOf({}, () => ({
+      status: 200,
+      body: { state: "ignored", code: "ASSIGNEE_NOT_SERVED" },
+    }));
     const scope = { ...t.scope, client: issues.github.client };
     const ref = { ...repo, number: 1 };
     const state = { stage: blocked, assignees: [ann] } as UndeliveredState;
     assert.equal(await stopUndelivered(scope, ref, state, "job x"), true);
-    assert.equal(issues.marked("pending").length, 1);
+    assert.deepEqual(issues.github.writes(), []);
+    assert.match(t.logs[1], /does not serve this Assignee/);
   });
 
   it("only logs for an Issue without an Assignee", async () => {
@@ -193,7 +225,8 @@ describe("stopUndelivered under the Worker route", () => {
     const state = { stage: blocked, assignees: [] } as UndeliveredState;
     assert.equal(await stopUndelivered(scope, ref, state, "job x"), true);
     assert.deepEqual(issues.github.writes(), []);
-    assert.match(t.logs[0], /no Assignee has a Nibfin runner, so nothing is written/);
+    assert.match(t.logs[0], /no Assignee, so nothing is written/);
+    assert.deepEqual(t.host.wakes, []);
   });
 });
 

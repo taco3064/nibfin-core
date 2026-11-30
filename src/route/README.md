@@ -250,7 +250,10 @@ workflow is dispatched or run listed.
   Issues first. `planDispatch` takes only the first Assignee (R4.20) and reads no
   runners, waiting runs or consent: the Worker merges duplicate jobs (R4.36), and the
   stage's own job asks for consent when it starts. `repairDispatcher` never finds a
-  waiting run. `stopUndelivered` writes when the Issue has a first Assignee.
+  waiting run. `stopUndelivered` writes only from the Issue's own job that names its
+  first Assignee, which the Worker starts only on that user's hosts; any other job
+  (a route job without an Assignee may run on any host) sends a `route` job naming
+  the first Assignee, which the Worker ignores when it does not serve them (R4.22).
 - `nibfin route` checks the job's writers before routing (R3.56): a job that is not
   `unconditional` needs one writer that is an App bot (`<slug>[bot]`, acting through
   its installation) or has admin or write permission; otherwise it logs "not routed"
