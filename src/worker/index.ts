@@ -1,6 +1,6 @@
 // The Nibfin Worker's entry: it checks webhook signatures (R4.54) with the secret
 // only it holds, then hands every request to the single `NibfinQueue` object.
-import { readConfig, type WorkerEnv } from "./config.ts";
+import { keyOptional, readConfig, type WorkerEnv } from "./config.ts";
 import { failure, log, WorkerError } from "./http.ts";
 import { verifySignature } from "./signature.ts";
 
@@ -10,9 +10,10 @@ export { NibfinQueue } from "./object.ts";
 export const queueName = "queue";
 
 async function handle(request: Request, env: WorkerEnv): Promise<Response> {
-  const config = readConfig(env);
+  const { pathname } = new URL(request.url);
+  const config = readConfig(env, keyOptional(pathname));
   const stub = env.QUEUE.get(env.QUEUE.idFromName(queueName));
-  if (new URL(request.url).pathname !== "/webhook") {
+  if (pathname !== "/webhook") {
     return stub.fetch(request);
   }
   if (request.method !== "POST") {

@@ -21,6 +21,11 @@ export interface Config {
   /** An organization Worker serves its members' hosts (R5.86). */
   organization: boolean;
   clientId: string;
+  /**
+   * The App key. It is empty only when `readConfig` was asked to tolerate a missing
+   * key (the App maintenance endpoints, which report it); everywhere else a missing key
+   * fails the request.
+   */
   privateKey: string;
   webhookSecret: string;
 }
@@ -39,11 +44,20 @@ function invalid(name: Name): WorkerError {
   return new WorkerError(500, "WORKER_CONFIG_INVALID", `${name} is not valid`);
 }
 
+/** The path prefix of the App maintenance endpoints, which work without the App key. */
+const appPrefix = "/app/";
+
+/** Whether a request to `path` may run while the App key is missing (R5.85, R5.88). */
+export function keyOptional(path: string): boolean {
+  return path.startsWith(appPrefix);
+}
+
 /**
  * The Worker's settings; a missing one is `500 WORKER_CONFIG_MISSING` and a malformed
- * one `500 WORKER_CONFIG_INVALID`, each naming the variable and never its value.
+ * one `500 WORKER_CONFIG_INVALID`, each naming the variable and never its value. With
+ * `optionalKey`, a missing App key is an empty `privateKey` instead of an error.
  */
-export function readConfig(env: WorkerEnv): Config {
+export function readConfig(env: WorkerEnv, optionalKey = false): Config {
   const owner = value(env, "NIBFIN_OWNER");
   const id = value(env, "NIBFIN_OWNER_ID");
   if (!/^[1-9]\d{0,15}$/.test(id)) {
@@ -58,7 +72,10 @@ export function readConfig(env: WorkerEnv): Config {
     ownerId: Number(id),
     organization: type === "Organization",
     clientId: value(env, "NIBFIN_APP_CLIENT_ID"),
-    privateKey: value(env, "NIBFIN_APP_PRIVATE_KEY"),
+    privateKey:
+      optionalKey && (env.NIBFIN_APP_PRIVATE_KEY ?? "").trim() === ""
+        ? ""
+        : value(env, "NIBFIN_APP_PRIVATE_KEY"),
     webhookSecret: value(env, "NIBFIN_WEBHOOK_SECRET"),
   };
 }

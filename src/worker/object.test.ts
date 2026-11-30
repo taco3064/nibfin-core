@@ -54,6 +54,18 @@ describe("NibfinQueue", () => {
     assert.equal(answer.code, "WORKER_CONFIG_MISSING");
   });
 
+  it("answers the App status without the key and nothing else", async () => {
+    const keyless = { ...env, NIBFIN_APP_PRIVATE_KEY: undefined };
+    const queue = new NibfinQueue(new FakeState(), keyless);
+    const status = await queue.fetch(new Request("https://w.example/app/status"));
+    assert.equal(status.status, 401);
+    assert.equal(((await status.json()) as { code: string }).code, "GH_TOKEN_MISSING");
+    const live = await queue.fetch(new Request("https://w.example/live"));
+    assert.equal(((await live.json()) as { code: string }).code, "WORKER_CONFIG_MISSING");
+    await queue.webSocketMessage(new FakeSocket(), "{}");
+    assert.ok(logs.at(-1)?.includes("WORKER_CONFIG_MISSING"));
+  });
+
   it("hands host messages to the service and logs a failure", async () => {
     const socket = new FakeSocket();
     await new NibfinQueue(new FakeState(), env).webSocketMessage(socket, "{}");

@@ -1,7 +1,7 @@
 // The Nibfin Worker's single Durable Object, `NibfinQueue`: every request and host
 // message goes through it, so changes to the queue never interleave.
 import { DurableObject, type HostSocket } from "cloudflare:workers";
-import { readConfig, type WorkerEnv } from "./config.ts";
+import { keyOptional, readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure } from "./http.ts";
 import { route } from "./routes.ts";
@@ -9,13 +9,16 @@ import { Service } from "./service.ts";
 import { cloudflareSockets } from "./socket.ts";
 
 export class NibfinQueue extends DurableObject<WorkerEnv> {
-  private service(): Service {
-    return new Service(this.ctx, readConfig(this.env), realDeps, cloudflareSockets);
+  /** The service for a request to `path`; host messages read the strict settings. */
+  private service(path = ""): Service {
+    const config = readConfig(this.env, keyOptional(path));
+    return new Service(this.ctx, config, realDeps, cloudflareSockets);
   }
 
   async fetch(request: Request): Promise<Response> {
     try {
-      return await route(this.service(), request);
+      const { pathname } = new URL(request.url);
+      return await route(this.service(pathname), request);
     } catch (error) {
       return failure(error);
     }
