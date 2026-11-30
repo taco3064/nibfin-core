@@ -626,6 +626,17 @@ describe("Host: ack and recovery", () => {
     assert.match(log, /Kept the container: HOST_PODMAN_FAILED/);
   });
 
+  it("holds a job whose log cannot be opened", async () => {
+    const h = await harness();
+    await writeFile(join(h.dir, "logs"), "not a directory");
+    h.host.handle(agentJob);
+    await h.host.idle();
+    assert.equal(h.host.jobs()[0].code, "EEXIST");
+    assert.match(h.lines.join("\n"), new RegExp(`job ${jobId}: EEXIST: .*\\n` +
+      `job ${jobId}: Held with EEXIST`));
+    assert.deepEqual(h.runs(), []);
+  });
+
   it("logs a job directory it cannot remove", async () => {
     const h = await harness();
     h.world.containers.set(`nibfin-job-${jobId}`, { running: false, exitCode: 0 });

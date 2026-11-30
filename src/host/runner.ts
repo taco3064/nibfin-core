@@ -183,9 +183,17 @@ export class Host {
   async #execute(entry: Entry): Promise<void> {
     const { dir } = this.#deps.settings;
     const { id } = entry.job;
-    await mkdir(join(dir, "logs"), { recursive: true });
-    await pruneLogs(join(dir, "logs"), this.#deps.now()).catch(() => undefined);
-    const log = new JobLog(logPath(dir, id), () => this.#deps.now());
+    let log: JobLog;
+    try {
+      await mkdir(join(dir, "logs"), { recursive: true });
+      await pruneLogs(join(dir, "logs"), this.#deps.now()).catch(() => undefined);
+      log = new JobLog(logPath(dir, id), () => this.#deps.now());
+    } catch (error) {
+      // Without its log the job cannot run; it is held and the service log says why.
+      // These are file-system errors, which always carry their code (such as EACCES).
+      this.#hold(entry, codeOf(error)!, undefined, error);
+      return;
+    }
     try {
       await this.#run(entry, log);
     } catch (error) {
@@ -432,13 +440,16 @@ export class Host {
     this.#jobs.delete(id);
   }
 
-  #hold(entry: Entry, code: string, log: JobLog, error?: unknown): void {
+  /** Holds the job; `log` is absent when the job log could not be opened. */
+  #hold(entry: Entry, code: string, log: JobLog | undefined, error?: unknown): void {
+    const line = (text: string) =>
+      log === undefined ? this.#deps.log(`job ${entry.job.id}: ${text}`) : log.line(text);
     if (error !== undefined) {
-      log.line(describeFailure(error));
+      line(describeFailure(error));
     }
     entry.state = "held";
     entry.code = code;
-    log.line(`Held with ${code}; it continues on the next host event`);
+    line(`Held with ${code}; it continues on the next host event`);
     this.#deps.log(`job ${entry.job.id}: held with ${code}`);
   }
 }
