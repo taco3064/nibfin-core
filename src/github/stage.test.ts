@@ -60,7 +60,11 @@ function pr(number: number, options: PrOptions = {}): PullRequestState {
     url: "",
     ci:
       state === "open" && options.ci !== null
-        ? { requiredChecks: options.checks ?? [], results: options.results ?? [] }
+        ? {
+            requiredChecks: options.checks ?? [],
+            results: options.results ?? [],
+            basis: (options.checks ?? []).length > 0 ? "required" : "all",
+          }
         : null,
     cd:
       merged && options.cd !== null
@@ -275,6 +279,25 @@ describe("deliveryOutcome: pull requests and CI", () => {
     assert.equal(outcome.stage, "review");
     assert.ok("requiredChecks" in outcome);
     assert.deepEqual(outcome.requiredChecks, []);
+  });
+
+  it("derives the stage from every check on the head when none is required", () => {
+    const build: RequiredCheck = { context: "build", integrationId: 15368 };
+    const status: RequiredCheck = { context: "deploy", integrationId: null };
+    const cases: Array<[RequiredCheckResult[], string]> = [
+      [[], "review"],
+      [[result(build, "success"), result(status, "success")], "review"],
+      [[result(build, "success"), result(status, "pending")], "awaiting-ci"],
+      [[result(build, "failed"), result(status, "success")], "ci-failed"],
+      [[result(build, "pending"), result(status, "failed")], "ci-failed"],
+    ];
+    for (const [results, expected] of cases) {
+      const outcome = deliveryOutcome(snapshot({ delivery: [pr(2, { results })] }));
+      assert.equal(outcome.stage, expected);
+      assert.ok("basis" in outcome);
+      assert.equal(outcome.basis, "all");
+      assert.deepEqual(outcome.results, results);
+    }
   });
 
   it("waits for CI when the PR has no CI data", () => {

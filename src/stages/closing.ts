@@ -1,5 +1,6 @@
 import {
   type CdState,
+  type CiState,
   closeDelivered,
   deriveStage,
   findMarkedComment,
@@ -12,10 +13,9 @@ import {
   readForcePushedHeads,
   readIssueSnapshot,
   readPullRequestCommits,
-  readRequiredCheckResults,
+  readCiResults,
   readRequiredChecks,
   type RequiredCheck,
-  type RequiredCheckResult,
   type Stage,
   upsertMarkedComment,
 } from "../github/index.ts";
@@ -41,17 +41,21 @@ export function closedAsDelivered(snapshot: IssueSnapshot): boolean {
   return snapshot.issue.labels.includes(nibfinLabels.delivered);
 }
 
-/** Required checks per base branch and their results per commit, read once each. */
+/**
+ * Required checks per base branch, read once each, and the CI of each commit against
+ * them, read once each: the required checks' results, or every check on the commit
+ * when the base requires none (Proposal R3.57).
+ */
 class CiReader {
   readonly #scope: ReviewScope;
   readonly #checks = new Map<string, Promise<RequiredCheck[]>>();
-  readonly #results = new Map<string, Promise<RequiredCheckResult[]>>();
+  readonly #results = new Map<string, Promise<CiState>>();
 
   constructor(scope: ReviewScope) {
     this.#scope = scope;
   }
 
-  results(base: string, sha: string): Promise<RequiredCheckResult[]> {
+  results(base: string, sha: string): Promise<CiState> {
     const { client, context } = this.#scope;
     const key = `${base}\u0000${sha}`;
     let known = this.#results.get(key);
@@ -62,7 +66,7 @@ class CiReader {
         this.#checks.set(base, checks);
       }
       known = checks.then((required) =>
-        readRequiredCheckResults(client, context.repo, required, sha),
+        readCiResults(client, context.repo, required, sha),
       );
       this.#results.set(key, known);
     }
@@ -83,10 +87,11 @@ function pullLine(pull: PullRequestState): string {
     : `- ${where}: closed without merging`;
 }
 
-function ciLines(pull: PullRequestState, results: RequiredCheckResult[]): string[] {
+/** A head's CI results; none only when its base requires no checks and it has none. */
+function ciLines(pull: PullRequestState, { results }: CiState): string[] {
   const at = `#${pull.number} at \`${pull.headSha}\``;
   if (results.length === 0) {
-    return [`- ${at}: no required checks`];
+    return [`- ${at}: no checks`];
   }
   return results.map(
     (result) => `- ${at}: ${result.context}: ${result.state} (${result.url ?? "no URL"})`,
@@ -149,14 +154,14 @@ async function pullRequestCommits(scope: ReviewScope, pull: PullRequestState) {
 }
 
 /**
- * Commits of the Issue's pull requests with a failed required check, counted once,
- * including heads a force push replaced.
+ * Commits of the Issue's pull requests with a failed check (a required one, or any
+ * when the base requires none), counted once, including heads a force push replaced.
  */
 async function ciFixRounds(scope: ReviewScope, ci: CiReader, pulls: PullRequestState[]) {
   const failed = new Set<string>();
   for (const pull of pulls) {
     for (const sha of await pullRequestCommits(scope, pull)) {
-      const results = await ci.results(pull.baseRef, sha);
+      const { results } = await ci.results(pull.baseRef, sha);
       if (results.some((result) => result.state === "failed")) {
         failed.add(sha);
       }
@@ -181,7 +186,8 @@ async function reviewRounds(scope: ReviewScope, pulls: PullRequestState[]) {
 
 /**
  * The closing comment, built only from GitHub data: every pull request of the
- * Issue's branches with its merge commit, the required checks of each merged head,
+ * Issue's branches with its merge commit, the CI of each merged head (its required
+ * checks, or every check on it when the base requires none),
  * the CD runs of each merge (and of the newer base head that passed for a red merge,
  * #772), and the fix and review counts.
  */
@@ -209,7 +215,7 @@ export async function closingComment(
     "",
     ...pulls.map(pullLine),
     "",
-    "### CI (required checks of each merged head)",
+    "### CI of each merged head",
     "",
     ...ciSection,
     "",

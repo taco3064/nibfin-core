@@ -11,22 +11,26 @@ export interface ReviewSources {
   head: string;
   base: string;
   diff: string;
-  /** One result per required check of the base, for the pinned head. */
+  /**
+   * The CI of the pinned head: one result per required check of the base, or every
+   * check on the head when the base requires none (Proposal R3.57).
+   */
   results: RequiredCheckResult[];
 }
 
 function ciText(sources: ReviewSources): string {
+  // Results are empty only when the base requires no checks and the head has none.
   if (sources.results.length === 0) {
-    return `\`${sources.base}\` requires no checks.`;
+    return `\`${sources.base}\` requires no checks and the head has none.`;
   }
   const lines = sources.results.map(
     (result) => `- ${result.context}: ${result.state} (${result.url ?? "no URL"})`,
   );
-  return [
-    `Required checks of \`${sources.base}\` on ${sources.head}:`,
-    "",
-    ...lines,
-  ].join("\n");
+  const title =
+    sources.pullRequest.ci?.basis === "all"
+      ? `\`${sources.base}\` requires no checks; all checks on ${sources.head}:`
+      : `Required checks of \`${sources.base}\` on ${sources.head}:`;
+  return [title, "", ...lines].join("\n");
 }
 
 function authorityText(base: string): string {

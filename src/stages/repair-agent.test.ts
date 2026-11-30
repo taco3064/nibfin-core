@@ -491,7 +491,7 @@ describe("runRepairStage", () => {
       "(no description)",
       "Run: unknown",
       "Not available: the `pending` comment names no run",
-      "Required checks:\n\nNone reported.",
+      "Checks on the head:\n\nNone reported.",
       "Changed files:\n\nNone.",
       "## Open Issues of acme/app\n\nNone.",
     ]) {

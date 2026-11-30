@@ -2,7 +2,7 @@ import type { BaseCd } from "./base-cd.ts";
 import type { CdState, WorkflowRunSummary } from "./cd-runs.ts";
 import type { DependencyIssue } from "./dependencies.ts";
 import { nibfinLabels } from "./labels.ts";
-import type { RequiredCheck, RequiredCheckResult } from "./required-checks.ts";
+import type { CiBasis, RequiredCheck, RequiredCheckResult } from "./required-checks.ts";
 import type { RunState } from "./run-state.ts";
 import type { IssueSnapshot, PullRequestState } from "./snapshot.ts";
 
@@ -21,11 +21,13 @@ export type DeliveryOutcome =
       branch: string;
       pullRequest: PullRequestState;
       /**
-       * The pull request's required checks, which the CI stage is derived from, and
-       * the check results matched against them (#673).
+       * The pull request's required checks and the check results the CI stage is
+       * derived from: one per required check on the `required` basis, every check on
+       * the head on the `all` basis, when the base requires none (Proposal R3.57).
        */
       requiredChecks: RequiredCheck[];
       results: RequiredCheckResult[];
+      basis: CiBasis;
     }
   | {
       stage: "awaiting-cd";
@@ -162,12 +164,14 @@ export function deliveryOutcome(snapshot: IssueSnapshot): DeliveryOutcome {
 function ciOutcome(branch: string, pullRequest: PullRequestState): DeliveryOutcome {
   const requiredChecks = pullRequest.ci?.requiredChecks ?? [];
   const results = pullRequest.ci?.results ?? [];
-  const outcome = { branch, pullRequest, requiredChecks, results };
+  const basis = pullRequest.ci?.basis ?? "required";
+  const outcome = { branch, pullRequest, requiredChecks, results, basis };
   if (pullRequest.ci === null) {
     return { stage: "awaiting-ci", ...outcome };
   }
-  if (requiredChecks.length === 0) {
-    return { stage: "review", ...outcome };
+  if (basis === "all") {
+    // No required checks: every check on the head counts, none at all is no CI.
+    return { stage: ciStage(results.map((result) => result.state)), ...outcome };
   }
   const states = requiredChecks.map((check) => resultOf(check, results));
   return { stage: ciStage(states), ...outcome };

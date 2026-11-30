@@ -99,6 +99,7 @@ describe("runDeliverStage for ci-failure", () => {
     for (const run of [writerRun, acceptorRun]) {
       assert.match(run.prompt, /## Fix reason\n\nReason: ci-failure/);
       assert.match(run.prompt, /Pull request: https:\/\/github\.com\/acme\/app\/pull\/7/);
+      assert.match(run.prompt, /\nFailed required checks:\n/);
       assert.match(
         run.prompt,
         /### verify\n\nURL: https:\/\/github\.com\/acme\/app\/runs\/55/,
@@ -113,6 +114,34 @@ describe("runDeliverStage for ci-failure", () => {
     assert.match(writerRun.prompt, /Fix what the fix reason below points at/);
     assert.match(writerRun.prompt, /pushes only after a fresh Accept passes/);
     assert.deepEqual(next(world), { stage: null, reason: null, progressed: true });
+  });
+
+  it("fixes failed checks on the head when the base requires none", async () => {
+    const { world, head } = await openPullWorld({
+      reason: "ci-failure",
+      steps: [
+        fixingWriter(
+          () => world,
+          () => head,
+        ),
+        () => pass,
+      ],
+    });
+    world.checkRuns.set(head, [
+      failedActionsCheck(55, "build"),
+      checkRun(56, "lint"),
+    ]);
+    world.issues.github.routes.set("GET /repos/acme/app/actions/jobs/55/logs", {
+      data: "build broke\n",
+    });
+    assert.equal(await world.run(), 0);
+    assert.equal(pushes(world).length, 1);
+    for (const run of world.agent.runs) {
+      assert.match(run.prompt, /\nFailed checks:\n/);
+      assert.match(run.prompt, /### build\n\nURL: https:\/\/github\.com\/.*\/runs\/55/);
+      assert.match(run.prompt, /build broke/);
+      assert.doesNotMatch(run.prompt, /### lint/);
+    }
   });
 
   it("pushes nothing when the Writer is blocked on an open PR", async () => {

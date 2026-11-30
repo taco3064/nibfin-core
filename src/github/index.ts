@@ -88,7 +88,8 @@ export {
 } from "./pull-request.ts";
 export type { IssueRef, Repo } from "./repo.ts";
 export {
-  readRequiredCheckResults,
+  type CiState,
+  readCiResults,
   readRequiredChecks,
   type RequiredCheck,
   type RequiredCheckResult,

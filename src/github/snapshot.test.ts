@@ -206,7 +206,7 @@ describe("readIssueSnapshot", () => {
         [fixHead]: [pull(11, { head: fixHead, sha: "h11" })],
       },
     });
-    const ci = { requiredChecks: [], results: [] };
+    const ci = { requiredChecks: [], results: [], basis: "all" as const };
     const cd = { mergeCommitSha: "m10", nibfinRunPresent: true, runs: [] };
     const snapshot = await readIssueSnapshot(github.client, repo, 1, {
       readCi: () => Promise.resolve(ci),
