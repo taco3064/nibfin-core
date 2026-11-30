@@ -1,32 +1,50 @@
-<img src="assets/nibfin-logo.png" alt="Nibfin logo" width="600">
+<p align="center">
+  <img src="assets/nibfin-logo.png" alt="Nibfin" width="360">
+</p>
 
-# Nibfin Core
+<h1 align="center">Nibfin Core</h1>
 
-Nibfin Core runs the Scope, Shape, Deliver and Accept roles against a GitHub repository,
-keeping all delivery state in Git and GitHub.
+<p align="center">The delivery engine of Nibfin: roles, stages, workflows and the Job image.</p>
+
+<p align="center">
+  <a href="https://github.com/taco3064/nibfin-core"><b>Core</b></a> ·
+  <a href="https://github.com/taco3064/gh-nibfin">gh nibfin</a> ·
+  <a href="https://github.com/taco3064/nibfin-e2e">e2e</a> ·
+  <a href="https://taco3064.github.io/gh-nibfin/">Website</a> ·
+  <a href="https://taco3064.github.io/gh-nibfin/live/">Live</a>
+</p>
+
+## Nibfin
+
+Nibfin delivers software from a Proposal without anyone watching: it opens Issues for
+the rules, designs and builds each change, reviews and merges it, and checks the result
+end to end against the Proposal. All state lives in Git and GitHub.
+
+| Repository | Role |
+| --- | --- |
+| [nibfin-core](https://github.com/taco3064/nibfin-core) | Delivery engine: the Scope, Shape, Deliver and Accept roles, the stages, the workflows and the Job image |
+| [gh-nibfin](https://github.com/taco3064/gh-nibfin) | `gh nibfin`, the GitHub CLI extension: runners, repository setup, status and the Dashboard |
+| [nibfin-e2e](https://github.com/taco3064/nibfin-e2e) | End-to-end acceptance of Core and gh nibfin against the Proposal |
 
 ## Status
 
-Core is being rebuilt. This repository currently holds only the TypeScript baseline:
-the toolchain, CI and a `nibfin` CLI that supports `--help` and `--version`. Later Issues
-(#666–#674) add the image, GitHub state, agent runner, configuration, stages and
-workflows. The previous implementation is kept for reference at the tag
-`legacy-2026-11-23`. There is no release yet.
+No release yet. The previous implementation is kept for reference at the tag
+`legacy-2026-11-23`.
 
 ## Layout
 
-| Path             | Responsibility                                              |
+| Path             | Responsibility |
 | ---------------- | ----------------------------------------------------------- |
-| `src/cli/`       | The `nibfin` command-line entry                             |
-| `src/github/`    | GitHub state: Issues, pull requests and checks (#667)       |
-| `src/agent/`     | Agent CLI runner (#668)                                     |
-| `src/config/`    | `.nibfin.json`, role skill text and tools (#669)            |
-| `src/stages/`    | Delivery stages (#671–#673)                                 |
-| `src/route/`     | What runs next for an Issue, and its dispatch (#674)        |
+| `src/cli/`       | The `nibfin` command-line entry |
+| `src/github/`    | GitHub state: Issues, pull requests and checks (#667) |
+| `src/agent/`     | Agent CLI runner (#668) |
+| `src/config/`    | `.nibfin.json`, role skill text and tools (#669) |
+| `src/stages/`    | Delivery stages (#671–#673) |
+| `src/route/`     | What runs next for an Issue, and its dispatch (#674) |
 | `src/workflows/` | Renders the Nibfin workflow files from the templates (#775) |
-| `skills/`        | Role Skills, rewritten by #670                              |
-| `templates/`     | Workflow templates, shipped in the image (#775)             |
-| `docs/`          | Workflow callers and hand setup (#674)                      |
+| `skills/`        | Role Skills, rewritten by #670 |
+| `templates/`     | Workflow templates, shipped in the image (#775) |
+| `docs/`          | Workflow callers and hand setup (#674) |
 
 Tests sit next to the code as `src/**/*.test.ts`.
 
