@@ -81,21 +81,36 @@ export function commentMarker(key: string): string {
 /** What a marked comment is on: an Issue (the default) or a pull request. */
 export type CommentTarget = "issue" | "pull-request";
 
-/** The oldest of `comments` by the actor that starts with the marker of `key`. */
-function oldestMarked<T extends { id: number; body: string }>(
-  comments: ReadonlyArray<T & { authorId: number | null }>,
-  actor: number,
+/**
+ * The oldest of `comments` that starts with `marker` and was written by the actor;
+ * without one, the oldest by another of the client's own authors (the owner of a
+ * user-owned Nibfin App, Proposal R4.61). Comments of other authors never count.
+ */
+function oldestMarked<T extends { id: number; body: string; authorId: number | null }>(
+  comments: readonly T[],
+  client: ActingClient,
   marker: string,
 ): T | undefined {
-  return comments
-    .filter((comment) => comment.authorId === actor && comment.body.startsWith(marker))
-    .toSorted((a, b) => a.id - b.id)
-    .at(0);
+  const marked = comments
+    .filter((comment) => comment.body.startsWith(marker))
+    .toSorted((a, b) => a.id - b.id);
+  const own = client.ownAuthors ?? [];
+  return (
+    marked.find((comment) => comment.authorId === client.actor.id) ??
+    marked.find((comment) => comment.authorId !== null && own.includes(comment.authorId))
+  );
+}
+
+/** A marked comment and whether the actor itself wrote it. */
+interface FoundComment {
+  comment: MarkedComment;
+  byActor: boolean;
 }
 
 /**
- * The actor's oldest marked comment of `key` on Issue `issue` as the Issue record reads
- * it, with its number of versions.
+ * Nibfin's oldest marked comment of `key` on Issue `issue` as the Issue record reads
+ * it, with its number of versions: the actor's, else another own author's (see
+ * `oldestMarked`).
  */
 export async function readMarkedComment(
   client: ActingClient,
@@ -104,13 +119,14 @@ export async function readMarkedComment(
 ): Promise<RecordComment | undefined> {
   const marker = commentMarker(key);
   const { comments } = await readIssueRecord(client, issue);
-  return oldestMarked(comments, client.actor.id, marker);
+  return oldestMarked(comments, client, marker);
 }
 
 /**
  * The oldest comment on `target` that starts with the marker of `key` and was written by
- * the client's actor. Comments of other authors never count. An Issue's comments come
- * from its Issue record; a pull request's from the REST comment list.
+ * the client's actor, else by another of its own authors (see `oldestMarked`).
+ * Comments of other authors never count. An Issue's comments come from its Issue
+ * record; a pull request's from the REST comment list.
  */
 export async function findMarkedComment(
   client: ActingClient,
@@ -118,13 +134,28 @@ export async function findMarkedComment(
   key: string,
   on: CommentTarget = "issue",
 ): Promise<MarkedComment | undefined> {
+  return (await findOwnMarked(client, target, key, on))?.comment;
+}
+
+async function findOwnMarked(
+  client: ActingClient,
+  target: IssueRef,
+  key: string,
+  on: CommentTarget,
+): Promise<FoundComment | undefined> {
   const marker = commentMarker(key);
-  if (on === "issue") {
-    const found = await readMarkedComment(client, target, key);
-    return found === undefined
-      ? undefined
-      : { id: found.id, body: found.body, url: found.url };
-  }
+  const found = on === "issue"
+    ? await readMarkedComment(client, target, key)
+    : await readPullComment(client, target, marker);
+  return found === undefined
+    ? undefined
+    : {
+        comment: { id: found.id, body: found.body, url: found.url },
+        byActor: found.authorId === client.actor.id,
+      };
+}
+
+async function readPullComment(client: ActingClient, target: IssueRef, marker: string) {
   const comments = await read(`list comments of ${formatIssue(target)}`, () =>
     client.paginate("GET /repos/{owner}/{repo}/issues/{issue_number}/comments", {
       owner: target.owner,
@@ -140,7 +171,7 @@ export async function findMarkedComment(
       body: body ?? "",
       url: html_url,
     })),
-    client.actor.id,
+    client,
     marker,
   );
 }
@@ -148,7 +179,10 @@ export async function findMarkedComment(
 /**
  * Writes `<marker>\n<body>` as the actor's marked comment of `key`: updates the oldest
  * one in place (others are left alone), creates it when there is none, and skips the
- * write when the body is unchanged. Returns the comment as re-read.
+ * write when the body is unchanged. A comment another own author wrote (the App
+ * owner, Proposal R4.61) is never edited: an unchanged one is returned as it is, a
+ * changed one gets the actor's own comment, which every later read finds first, so a
+ * redo updates it instead of adding another (R3.42). Returns the comment as re-read.
  */
 export async function upsertMarkedComment(
   client: ActingClient,
@@ -159,10 +193,11 @@ export async function upsertMarkedComment(
 ): Promise<MarkedComment> {
   const desired = `${commentMarker(key)}\n${body}`;
   const find = () => findMarkedComment(client, target, key, on);
-  const existing = await find();
-  if (existing?.body === desired) {
-    return existing;
+  const own = await findOwnMarked(client, target, key, on);
+  if (own?.comment.body === desired) {
+    return own.comment;
   }
+  const existing = own?.byActor === true ? own.comment : undefined;
   const confirm = async () => {
     const comment = await find();
     return comment?.body === desired ? comment : undefined;

@@ -35,7 +35,7 @@ import {
 } from "./agent.ts";
 import type { JobContext } from "./context.ts";
 import { jobLogTail } from "./fix-context.ts";
-import { redactToken } from "./git.ts";
+import { tokenSourceOf } from "./job-token.ts";
 import { readCause } from "./pending.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
 import { pendingEvidence, readRepairNeed, release, type RepairNeed } from "./repair.ts";
@@ -146,7 +146,7 @@ async function writeRecord(
     { ...record.text, evidence: `${pendingEvidence(need.pending)}${items}` },
   );
   const issue = issueOf(job.context);
-  const redacted = redactToken(body, job.context.token);
+  const redacted = tokenSourceOf(job.context).redact(body);
   await upsertMarkedComment(job.client, issue, repairCommentKey, redacted);
 }
 
@@ -237,7 +237,7 @@ function runOf(url: string | undefined, runRepo: Repo | undefined) {
 }
 
 const redactor = (job: StageJob) => (text: string) =>
-  redactToken(text, job.context.token);
+  tokenSourceOf(job.context).redact(text);
 
 async function describeFailedRun(job: StageJob, runId: number): Promise<string> {
   const runRepo = job.context.runRepo!;

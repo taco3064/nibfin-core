@@ -417,3 +417,18 @@ export async function readPullRequestsMergedAt(
     .filter((pull) => pull.merged_at !== null && pull.merge_commit_sha === sha)
     .map(summarizePullRequest);
 }
+
+/**
+ * Whether `login` counts as a write-capable source of an Issue or event (Proposal
+ * R3.56): a GitHub App bot (`<slug>[bot]`) acts on the repository only through its
+ * installation there, such as a plugin the user installed, so it counts without a
+ * read (GitHub answers `none` for a bot's collaborator permission). Any other login
+ * needs `hasWritePermission`.
+ */
+export async function isWriteSource(
+  client: GitHubClient,
+  repo: Repo,
+  login: string,
+): Promise<boolean> {
+  return login.endsWith("[bot]") || hasWritePermission(client, repo, login);
+}

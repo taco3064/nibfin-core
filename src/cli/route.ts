@@ -1,6 +1,7 @@
 import {
   type ActingClient,
   freshReads,
+  type IssueRef,
   newestMergeOf,
   type Repo,
 } from "../github/index.ts";
@@ -29,11 +30,23 @@ import {
   type RepairOutcome,
   required,
   runRepair,
-  runUrl,
   StageError,
   systemClock,
 } from "../stages/index.ts";
+import {
+  checkJobSubject,
+  commitReason,
+  readJobRoute,
+  runReference,
+  type WorkerRoute,
+} from "../stages/job-route.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
+import {
+  type ConnectJob,
+  connectJob,
+  hasWriteSource,
+  workerScope,
+} from "./worker.ts";
 
 /**
  * How the CLI connects to GitHub: a client that writes as the token's account and
@@ -44,12 +57,14 @@ export type Connect = (
   log: (line: string) => void,
 ) => Promise<ActingClient>;
 
+/** The input of `nibfin route`: the Actions run, or the Worker-route job (`route`). */
 interface RouteInput {
   repo: Repo;
   target: RouteTarget;
   token: string;
-  runRepo: Repo;
-  runId: number | undefined;
+  runRepo?: Repo;
+  runId?: number | undefined;
+  route?: WorkerRoute;
 }
 
 const routeFlags = ["--repo", "--issue", "--sha", "--branch"];
@@ -96,16 +111,28 @@ function readTarget(options: Map<string, string>): RouteTarget {
   return { branch: value };
 }
 
-/** The `nibfin route` options and environment; names a bad field, never its value. */
+/**
+ * The `nibfin route` options and environment; names a bad field, never its value.
+ * Under the Worker route (`NIBFIN_JOB`) the command must name the job's repository
+ * and Issue or commit, and no Actions variable is read.
+ */
 export function readRouteInput(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
 ): RouteInput {
   const options = routeOptions(args);
-  return {
+  const route = readJobRoute(env);
+  const input = {
     repo: readRepo(options.get("--repo"), "--repo"),
     target: readTarget(options),
     token: required(env.NIBFIN_GITHUB_TOKEN, "NIBFIN_GITHUB_TOKEN"),
+  };
+  if (route.kind === "worker") {
+    checkJobSubject(route, { repo: input.repo, stage: "route", ...input.target });
+    return { ...input, route };
+  }
+  return {
+    ...input,
     runRepo: readRepo(env.NIBFIN_RUN_REPO, "NIBFIN_RUN_REPO"),
     runId:
       env.NIBFIN_RUN_ID === undefined
@@ -142,26 +169,36 @@ export async function runRoute(
   env: NodeJS.ProcessEnv,
   connect: Connect,
   clock: RepairClock = systemClock,
+  connectWorker: ConnectJob = connectJob,
 ): Promise<number> {
   let input: RouteInput;
   let client: ActingClient;
   let issues: number[];
+  const log = lineLog(io);
   try {
     input = readRouteInput(args, env);
-    client = await connect(input.token, lineLog(io));
+    const { route } = input;
+    client = route === undefined
+      ? await connect(input.token, log)
+      : (await connectWorker(route, input.token, log)).client;
+    if (route !== undefined && !(await hasWriteSource(route, client, input.repo))) {
+      log("No writer of this job has write access; not routed");
+      return 0;
+    }
     issues = await routeEvent(client, input.repo, input.target);
   } catch (error) {
     printFailure(io, error);
     return 1;
   }
-  const { repo, target } = input;
-  const log = lineLog(io);
-  const scope = { client, runRepo: input.runRepo, runId: input.runId, log };
+  const { repo, target, route } = input;
+  const scope: DispatchScope = route === undefined
+    ? { client, runRepo: input.runRepo!, runId: input.runId, log }
+    : workerScope(route, client, log);
   const name = `${repo.owner}/${repo.repo}`;
   if (issues.length === 0) {
     log(`${name}: ${JSON.stringify(target)} belongs to no Issue; nothing to route`);
   }
-  const url = runUrl(input.runRepo, input.runId);
+  const url = runReference(input);
   let code = 0;
   for (const issue of issues) {
     const ref = { ...repo, number: issue };
@@ -204,7 +241,8 @@ export async function runRoute(
           await wakeAfterClose(scope, repo, issue);
         }
       } else {
-        await dispatchRoute(scope, repo, { issue });
+        const reason = await commitSignal(scope, target, ref);
+        await dispatchRoute(scope, repo, { issue }, reason);
       }
     } catch (error) {
       printFailure(io, error);
@@ -225,6 +263,24 @@ export async function runRoute(
     }
   }
   return code;
+}
+
+/**
+ * Under the Worker route, the reason a commit wake gives the route of Issue `ref`:
+ * `commit:<sha>` when the woken commit is the Issue's newest merge, so its route and
+ * finish know that merge's push runs (Proposal R3.35; see `CdSource`). None
+ * otherwise, and none under the Actions route.
+ */
+async function commitSignal(
+  scope: DispatchScope,
+  target: RouteTarget,
+  ref: IssueRef,
+): Promise<string | undefined> {
+  if (scope.kind !== "worker" || !("sha" in target)) {
+    return undefined;
+  }
+  const { merge } = await newestMergeOf(scope.client, ref, ref.number);
+  return merge?.sha === target.sha ? commitReason(target.sha) : undefined;
 }
 
 /**
@@ -253,7 +309,7 @@ export async function routeAfterStage(
   client: ActingClient,
   context: Pick<
     JobContext,
-    "repo" | "issue" | "reason" | "runRepo" | "runId" | "nextFile"
+    "repo" | "issue" | "reason" | "runRepo" | "runId" | "nextFile" | "route"
   >,
   stage: "scope" | "shape" | "deliver" | "review" | "finish",
 ): Promise<void> {
@@ -261,16 +317,16 @@ export async function routeAfterStage(
     io.stdout.write("NIBFIN_NEXT_FILE is not set; nothing is dispatched\n");
     return;
   }
-  if (context.runRepo === undefined) {
+  const log = lineLog(io);
+  let scope: DispatchScope;
+  if (context.route?.kind === "worker") {
+    scope = workerScope(context.route, client, log);
+  } else if (context.runRepo === undefined) {
     throw invalid("NIBFIN_RUN_REPO is missing");
+  } else {
+    scope = { client, runRepo: context.runRepo, runId: context.runId, log };
   }
   const record = await readNextAction(context.nextFile);
-  const scope = {
-    client,
-    runRepo: context.runRepo,
-    runId: context.runId,
-    log: lineLog(io),
-  };
   const finished = {
     repo: context.repo,
     issue: context.issue,

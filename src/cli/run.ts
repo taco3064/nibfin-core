@@ -14,14 +14,20 @@ import {
   runReviewStage,
   runScopeStage,
   runShapeStage,
-  runUrl,
   StageError,
 } from "../stages/index.ts";
+import { runReference } from "../stages/job-route.ts";
 import { runHost } from "../host/cli.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
 import { renderWorkflowsCommand } from "./render-workflows.ts";
 import { type Connect, lineLog, routeAfterStage, runRoute } from "./route.ts";
 import { readVersion } from "./version.ts";
+import {
+  askWorkerConsent,
+  type ConnectJob,
+  connectJob,
+  workerScope,
+} from "./worker.ts";
 
 export type { CliIo } from "./failure.ts";
 
@@ -74,6 +80,8 @@ export interface RunDeps {
   stages: Readonly<StageRunners>;
   /** The repair stage's clock (`nibfin route`); the system clock by default. */
   clock?: RepairClock;
+  /** How a Worker-route job connects; `connectJob` by default. */
+  connectJob?: ConnectJob;
 }
 
 export const defaultRunDeps: RunDeps = {
@@ -95,19 +103,45 @@ export const defaultRunDeps: RunDeps = {
 
 /**
  * After the repair Job removed `pending`: reads the Issue's route and dispatches it
- * once from the execution repository (#778).
+ * once, from the execution repository (#778) or, under the Worker route, through the
+ * Worker.
  */
 export async function rerouteAfterRepair(
   context: JobContext,
   client: ActingClient,
 ): Promise<void> {
+  const log = (line: string) => void process.stdout.write(`${line}\n`);
+  if (context.route?.kind === "worker") {
+    const scope = workerScope(context.route, client, log);
+    await rerouteIssue(scope, context.repo, context.issue);
+    return;
+  }
   const { runRepo } = context;
   if (runRepo === undefined) {
     throw new StageError("STAGE_INPUT_INVALID", "NIBFIN_RUN_REPO is missing");
   }
-  const log = (line: string) => void process.stdout.write(`${line}\n`);
   const scope = { client, runRepo, runId: context.runId, log };
   await rerouteIssue(scope, context.repo, context.issue);
+}
+
+/**
+ * The stage's client: under the Actions route `deps.connect` with the fixed token;
+ * under the Worker route the App bot with the job's renewing token, which then becomes
+ * the context's token source, so Git and redaction use it too.
+ */
+async function connectStage(
+  context: FinishContext,
+  io: CliIo,
+  deps: RunDeps,
+): Promise<ActingClient> {
+  const { route } = context;
+  if (route?.kind !== "worker") {
+    return deps.connect(context.token, lineLog(io));
+  }
+  const connect = deps.connectJob ?? connectJob;
+  const connected = await connect(route, context.token, lineLog(io));
+  context.tokens = connected.tokens;
+  return connected.client;
 }
 
 function stageName(args: readonly string[], deps: RunDeps): StageName | undefined {
@@ -149,12 +183,19 @@ async function runStage(
       context = job;
       runner = (acting) => deps.stages[stage](job, acting);
     }
-    client = await deps.connect(context.token, lineLog(io));
+    client = await connectStage(context, io, deps);
   } catch (error) {
     printFailure(io, error);
     return 1;
   }
   try {
+    const { route } = context;
+    if (route?.kind === "worker") {
+      const scope = workerScope(route, client, lineLog(io));
+      if (await askWorkerConsent(scope, { ...context.repo, number: context.issue })) {
+        return 0;
+      }
+    }
     const code = await runner(client);
     if (code === 0 && stage !== "repair") {
       await routeAfterStage(io, client, context, stage);
@@ -166,7 +207,7 @@ async function runStage(
       return 0;
     }
     const issue = { ...context.repo, number: context.issue };
-    const url = runUrl(context.runRepo, context.runId);
+    const url = runReference(context);
     await askPerson(
       io,
       client,
@@ -188,7 +229,14 @@ export async function run(
     return runStage(args.slice(1), io, deps);
   }
   if (args[0] === "route") {
-    return runRoute(args.slice(1), io, deps.env, deps.connect, deps.clock);
+    return runRoute(
+      args.slice(1),
+      io,
+      deps.env,
+      deps.connect,
+      deps.clock,
+      deps.connectJob,
+    );
   }
   if (args[0] === "host") {
     return runHost(args.slice(1), io);

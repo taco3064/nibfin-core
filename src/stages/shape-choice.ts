@@ -24,7 +24,7 @@ import {
 } from "./choice.ts";
 import { describeStage } from "./deliver-eligibility.ts";
 import { StageError } from "./errors.ts";
-import { redactToken } from "./git.ts";
+import { tokenSourceOf } from "./job-token.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
 import { parseIssueUrl } from "./repair-roles.ts";
 import { blockShape } from "./shape-publish.ts";
@@ -126,7 +126,7 @@ export async function applyChoice(
   initial: ChoiceState,
 ): Promise<IssueSnapshot | undefined> {
   const { client, deps, context } = job;
-  const redact = (text: string) => redactToken(text, context.token);
+  const redact = (text: string) => tokenSourceOf(context).redact(text);
   let state = initial;
   for (;;) {
     const { choice } = state;

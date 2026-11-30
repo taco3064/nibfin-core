@@ -24,7 +24,7 @@ import {
   type StageJob,
 } from "./agent.ts";
 import type { JobContext } from "./context.ts";
-import { redactToken } from "./git.ts";
+import { tokenSourceOf } from "./job-token.ts";
 import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
 import {
   describeFailure,
@@ -165,7 +165,7 @@ async function scopeRound(
 ): Promise<ScopeEnd> {
   const { client } = job;
   const sources = await readScopeSources(client, snapshot, (text) =>
-    redactToken(text, job.context.token),
+    tokenSourceOf(job.context).redact(text),
   );
   deps.log(`Round ${round}: ${investigationRole.title}`);
   const judgment = await investigate(job, sources);
