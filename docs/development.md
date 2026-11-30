@@ -1,7 +1,8 @@
 # Nibfin Core development
 
 The layout, the checks, the Job image and browser support. For what Nibfin does and
-how to use it, see the [website](https://taco3064.github.io/gh-nibfin/).
+how to use it, see the [website](https://taco3064.github.io/gh-nibfin/). There is no
+release yet; the previous implementation is kept at the tag `legacy-2026-11-23`.
 
 ## Layout
 
