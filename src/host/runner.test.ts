@@ -374,7 +374,11 @@ describe("Host: failures", () => {
     h.world.startFails = true;
     h.host.handle(agentJob);
     await h.host.idle();
-    assert.equal((h.reports[0][3] as StageErrorLike).code, "HOST_CONTAINER_START_FAILED");
+    const cause = h.reports[0][3] as StageErrorLike & { cause?: { stderr?: string } };
+    assert.equal(cause.code, "HOST_CONTAINER_START_FAILED");
+    assert.match(cause.message, /Error: crun: cgroup \*\*\*/);
+    assert.doesNotMatch(cause.message, /ghs_one/);
+    assert.doesNotMatch(String(cause.cause?.stderr), /ghs_one/);
     assert.deepEqual(h.done, [[jobId, "HOST_CONTAINER_START_FAILED"]]);
     assert.equal(h.sockets[0].closed, true);
     const log = await h.log(jobId);

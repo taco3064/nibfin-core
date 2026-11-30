@@ -5,6 +5,7 @@
 import type { ByteSink } from "../agent/process.ts";
 import { childEnvironment } from "../agent/environment.ts";
 import { PodmanExit, type RunPodman } from "../action/pull-image.ts";
+import { redactToken } from "../stages/git.ts";
 import { HostError } from "./errors.ts";
 import { type HostJob, parseJob } from "./job.ts";
 
@@ -189,10 +190,12 @@ export class Podman {
   ): Promise<void> {
     const result = await this.capture(["run", "--detach", ...args], { extra, stderr });
     if (result.exitCode !== 0) {
-      const exit = new PodmanExit(
-        { exitCode: result.exitCode, signal: null },
-        result.stderr,
-      );
+      // This child's environment holds the job's token, so its error output is masked
+      // before it becomes the error that the Issue's `pending` comment quotes.
+      const token = extra.NIBFIN_GITHUB_TOKEN;
+      const stderr =
+        token === undefined ? result.stderr : redactToken(result.stderr, token);
+      const exit = new PodmanExit({ exitCode: result.exitCode, signal: null }, stderr);
       throw new HostError(
         "HOST_CONTAINER_START_FAILED",
         `The job container did not start (podman run ${exit.message})`,
