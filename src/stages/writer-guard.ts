@@ -22,11 +22,23 @@ function missing(field: string): StageError {
  * lists the in-progress workflow runs of the execution repository (all workflows,
  * every page) other than this Job's run, and matches the run name. Another match is
  * `STAGE_WRITER_ACTIVE`: the outcome is Pending and nothing is written.
+ *
+ * Under the Worker route there are no Actions runs to list, and nothing is read. The
+ * Worker starts one job per Issue at a time, and a started job stays started until
+ * its host acks it after the container exited, also while that host is offline
+ * (Proposal R4.23, R4.36); that is what keeps a second Writer out. It does not hold
+ * after a host is revoked: the Worker then requeues that host's started jobs while
+ * their containers may still run, until their installation token expires (at most
+ * an hour). Core sees no difference between such a requeued Deliver and a first one,
+ * so this check cannot confirm the previous Writer stopped in that case.
  */
 export async function requireNoOtherWriter(
   client: GitHubClient,
   context: JobContext,
 ): Promise<void> {
+  if (context.route?.kind === "worker") {
+    return;
+  }
   const { runRepo, runId } = context;
   if (runRepo === undefined) {
     throw missing("NIBFIN_RUN_REPO");

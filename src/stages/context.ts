@@ -3,6 +3,8 @@ import { jobProviders, type Provider, providers } from "../agent/index.ts";
 import type { Repo } from "../github/index.ts";
 import { StageError } from "./errors.ts";
 import { parseMemory } from "./host-memory.ts";
+import { checkJobSubject, type JobRoute, readJobRoute } from "./job-route.ts";
+import type { TokenSource } from "./job-token.ts";
 
 /** The fix reasons of a Deliver run. */
 export const fixReasons = ["ci-failure", "review", "cd-failure", "conflict"] as const;
@@ -33,6 +35,14 @@ export interface JobContext {
   nextFile?: string;
   /** Bytes the host must have available before the first agent run. */
   memoryRequired?: number;
+  /** The Worker route (`NIBFIN_JOB`); absent under the Actions route. */
+  route?: JobRoute;
+  /**
+   * The token the client and Git remote calls use now, and the masking of every token
+   * held; set once connected under the Worker route, where the token is renewed. When
+   * absent, `token` is used as it is.
+   */
+  tokens?: TokenSource;
 }
 
 /** The options `nibfin run` takes, each as `--<name> <value>`. */
@@ -182,6 +192,7 @@ export function readJobContext(
   env: NodeJS.ProcessEnv,
 ): JobContext {
   const options = parseJobOptions(args);
+  const route = readJobRoute(env);
   const context: JobContext = {
     repo: readRepo(options.repo, "--repo"),
     issue: positiveInteger(options.issue, "--issue"),
@@ -191,7 +202,21 @@ export function readJobContext(
     workspace: absolutePath(env.NIBFIN_WORKSPACE, "NIBFIN_WORKSPACE"),
     toolCache: absolutePath(env.NIBFIN_TOOL_CACHE, "NIBFIN_TOOL_CACHE"),
   };
-  return { ...context, ...optionalFields(options, env, context.workspace) };
+  checkJobSubject(route, { ...subjectOf(context), stage: options.stage ?? "" });
+  return {
+    ...context,
+    ...optionalFields(options, env, context.workspace),
+    ...workerRoute(route),
+  };
+}
+
+function subjectOf(context: Pick<JobContext, "repo" | "issue">) {
+  return { repo: context.repo, issue: context.issue };
+}
+
+/** The `route` field, set only under the Worker route. */
+function workerRoute(route: JobRoute): Pick<JobContext, "route"> {
+  return route.kind === "worker" ? { route } : {};
 }
 
 /**
@@ -201,7 +226,7 @@ export function readJobContext(
  */
 export type FinishContext = Pick<
   JobContext,
-  "repo" | "issue" | "token" | "runRepo" | "runId" | "nextFile"
+  "repo" | "issue" | "token" | "runRepo" | "runId" | "nextFile" | "route" | "tokens"
 >;
 
 /** Whether a context carries what an agent run needs (every stage but finish). */
@@ -226,11 +251,14 @@ export function readFinishContext(
       throw invalid(`--${name}`, "is not valid with --stage finish");
     }
   }
+  const route = readJobRoute(env);
   const context: FinishContext = {
     repo: readRepo(options.repo, "--repo"),
     issue: positiveInteger(options.issue, "--issue"),
     token: required(env.NIBFIN_GITHUB_TOKEN, "NIBFIN_GITHUB_TOKEN"),
+    ...workerRoute(route),
   };
+  checkJobSubject(route, { ...subjectOf(context), stage: "finish" });
   if (env.NIBFIN_RUN_REPO !== undefined) {
     context.runRepo = readRepo(env.NIBFIN_RUN_REPO, "NIBFIN_RUN_REPO");
   }

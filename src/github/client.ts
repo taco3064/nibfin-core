@@ -21,8 +21,32 @@ export type NibfinOctokit = InstanceType<typeof NibfinOctokit>;
 /** What the modules of `src/github` need from Octokit. */
 export type GitHubClient = Pick<Octokit, "request" | "paginate">;
 
-/** A client that also knows the account it writes as. */
-export type ActingClient = GitHubClient & { readonly actor: Actor };
+/**
+ * Where the CD of a merge is read from under the Worker route, which has no Nibfin
+ * push workflow (Proposal R3.35): `seenCommit` is the commit whose push woke this job,
+ * so its push runs are known even when there are none. Absent under the Actions route.
+ */
+export interface CdSource {
+  kind: "worker";
+  seenCommit?: string;
+}
+
+/**
+ * A client that also knows the account it writes as. `ownAuthors` are the accounts
+ * whose marked comments count as Nibfin's own: the actor when absent, and for a
+ * user-owned Nibfin App also its owner (Proposal R4.61). `cd` is the Worker-route CD
+ * source (see `CdSource`).
+ */
+export type ActingClient = GitHubClient & {
+  readonly actor: Actor;
+  readonly ownAuthors?: readonly number[];
+  readonly cd?: CdSource;
+};
+
+/** The CD source a client carries, if any. */
+export function cdSourceOf(client: GitHubClient): CdSource | undefined {
+  return (client as { cd?: CdSource }).cd;
+}
 
 type LimitHandlers = "onRateLimit" | "onSecondaryRateLimit";
 
@@ -45,7 +69,8 @@ const noLog: LogLine = () => {};
 const noPluginRetry = () => false;
 
 /**
- * An Octokit instance authenticated with `token`, without the account it writes as
+ * An Octokit instance authenticated with `token` (none: the caller sets the
+ * `authorization` header itself, as `connectBot` does), without the account it writes as
  * (`withActor` adds it). The token is used only here; Octokit sends it as the
  * `authorization` header and redacts it from request errors.
  *
@@ -59,7 +84,7 @@ const noPluginRetry = () => false;
  * limits. Reads are kept per Job (`freshReads`).
  */
 export function buildOctokit(
-  token: string,
+  token: string | undefined,
   options: ClientOptions,
   log: LogLine,
 ): NibfinOctokit {
@@ -67,7 +92,7 @@ export function buildOctokit(
   const octokit = new NibfinOctokit({
     userAgent: "nibfin-core",
     ...octokitOptions,
-    auth: token,
+    ...(token === undefined ? {} : { auth: token }),
     throttle: {
       ...octokitOptions.throttle,
       onRateLimit: noPluginRetry,
@@ -132,4 +157,54 @@ export async function connectAs(
 ): Promise<NibfinOctokit & ActingClient> {
   const octokit = buildOctokit(token, options, log);
   return withActor(octokit, await readUser(octokit, login));
+}
+
+/** The token a Worker-route client sends, renewed by its source when due. */
+export interface CurrentToken {
+  current(): Promise<string>;
+}
+
+/** What `connectBot` needs: the App bot from the job's token answer (R4.60). */
+export interface BotIdentity {
+  bot: Actor;
+  /** The commit whose push woke the job, from its `commit:<sha>` reason. */
+  seenCommit?: string;
+}
+
+/**
+ * A client for the Worker route that writes as the Nibfin App bot `bot` (Proposal
+ * R4.34, R4.60) with the job's installation token: each request takes its
+ * `authorization` from `tokens.current()`, so a token near its expiry is renewed
+ * first; Octokit redacts the header from request errors. It reads the App once with
+ * `GET /apps/{slug}` (an installation token cannot call `GET /user` or `GET /app`);
+ * for an App owned by a user account, that owner's marked comments also count as
+ * Nibfin's own (R4.61). The client carries the Worker-route CD source.
+ */
+export async function connectBot(
+  tokens: CurrentToken,
+  identity: BotIdentity,
+  options: ClientOptions = {},
+  log: LogLine = noLog,
+): Promise<NibfinOctokit & ActingClient> {
+  const octokit = buildOctokit(undefined, options, log);
+  octokit.hook.before("request", async (request) => {
+    request.headers.authorization = `token ${await tokens.current()}`;
+  });
+  const { bot } = identity;
+  const slug = bot.login.replace(/\[bot\]$/, "");
+  const { data } = await read(`read the App ${slug}`, () =>
+    octokit.request("GET /apps/{app_slug}", { app_slug: slug }),
+  );
+  const owner = data?.owner as { id?: unknown; type?: unknown } | null | undefined;
+  const ownerId = owner?.type === "User" && typeof owner.id === "number"
+    ? [owner.id]
+    : [];
+  const acting = withActor(octokit, bot);
+  return Object.assign(acting, {
+    ownAuthors: Object.freeze([bot.id, ...ownerId]),
+    cd: Object.freeze({
+      kind: "worker" as const,
+      ...(identity.seenCommit === undefined ? {} : { seenCommit: identity.seenCommit }),
+    }),
+  });
 }

@@ -1,4 +1,4 @@
-import type { GitHubClient } from "./client.ts";
+import { cdSourceOf, type GitHubClient } from "./client.ts";
 import { read } from "./errors.ts";
 import { isNibfinWorkflow } from "./nibfin-workflows.ts";
 import type { Repo } from "./repo.ts";
@@ -18,10 +18,15 @@ export interface WorkflowRunSummary {
 export interface CdState {
   mergeCommitSha: string;
   /**
-   * True once a push run of Nibfin's own workflow exists for the merge commit: the
-   * signal that GitHub has created the runs of that push.
+   * True once the push runs of the merge commit are known. Under the Actions route: a
+   * push run of Nibfin's own workflow exists for it, the signal that GitHub has
+   * created the runs of that push. Under the Worker route, which has no such workflow
+   * (Proposal R3.35): the commit has a push run, or its push woke this job (the
+   * client's `seenCommit`).
    */
   nibfinRunPresent: boolean;
+  /** Set under the Worker route, where `nibfinRunPresent` has its Worker meaning. */
+  route?: "worker";
   /** The CD set: the newest run per workflow `path`, excluding Nibfin's workflows. */
   runs: WorkflowRunSummary[];
   /**
@@ -52,7 +57,10 @@ function nibfinWorkflowIdOf(
   return known.length === 0 ? undefined : Math.min(...known.map((run) => run.id));
 }
 
-/** All push runs of `mergeCommitSha` on `baseRef`, split into Nibfin's and the CD set. */
+/**
+ * All push runs of `mergeCommitSha` on `baseRef`, split into Nibfin's and the CD set;
+ * whether they are known follows the client's route (see `nibfinRunPresent`).
+ */
 export async function readCdRuns(
   client: GitHubClient,
   repo: Repo,
@@ -81,9 +89,16 @@ export async function readCdRuns(
   }
   const nibfinRuns = pushRuns.filter((run) => isNibfinWorkflow(run.name));
   const nibfinWorkflowId = nibfinWorkflowIdOf(nibfinRuns);
+  const source = cdSourceOf(client);
+  const known = source === undefined
+    ? { nibfinRunPresent: nibfinRuns.length > 0 }
+    : {
+        nibfinRunPresent: pushRuns.length > 0 || source.seenCommit === mergeCommitSha,
+        route: "worker" as const,
+      };
   return {
     mergeCommitSha,
-    nibfinRunPresent: nibfinRuns.length > 0,
+    ...known,
     ...(nibfinWorkflowId === undefined ? {} : { nibfinWorkflowId }),
     runs: [...newest.values()].map((run) => ({
       id: run.id,

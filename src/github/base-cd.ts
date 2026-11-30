@@ -1,6 +1,6 @@
 import { issueOfBranch } from "./branches.ts";
 import { type CdState, readCdRuns } from "./cd-runs.ts";
-import type { GitHubClient } from "./client.ts";
+import { cdSourceOf, type GitHubClient } from "./client.ts";
 import { absentProbe, read, readOptional } from "./errors.ts";
 import { readIssueRecord } from "./issue-query.ts";
 import { readPullRequestsMergedAt } from "./pull-request.ts";
@@ -9,23 +9,43 @@ import type { Repo } from "./repo.ts";
 /** How many push heads of the base branch one read lists (one page). */
 export const baseHeadPage = 100;
 
+/** The ref updates of the activity list that move a branch to a new head. */
+const headActivities = new Set(["push", "force_push", "pr_merge", "merge_queue_merge"]);
+
 /**
- * The push heads of `baseRef`, newest first: one page of the runs of Nibfin's push
- * workflow (`nibfinWorkflowId`), which runs once on every push to the base branch
- * (R3.35), so other workflows' runs take no slot. Sorted by run id, newest first,
- * one SHA per run (a repeated SHA keeps its newest run).
+ * The push heads of `baseRef`, newest first. Under the Actions route: one page of the
+ * runs of Nibfin's push workflow (`nibfinWorkflowId`, required there), which runs
+ * once on every push to the base branch (R3.35), so other workflows' runs take no
+ * slot; sorted by run id, newest first, one SHA per run (a repeated SHA keeps its
+ * newest run). Under the Worker route, which has no Nibfin workflow: one page of the
+ * repository's activity list for the branch, newest first, the `after` commit of each
+ * push, force push or merge, one SHA each (a repeated SHA keeps its newest place).
  */
 export async function readBaseHeads(
   client: GitHubClient,
   repo: Repo,
   baseRef: string,
-  nibfinWorkflowId: number,
+  nibfinWorkflowId?: number,
 ): Promise<string[]> {
   const operation = `list push heads of ${repo.owner}/${repo.repo}@${baseRef}`;
+  if (cdSourceOf(client) !== undefined) {
+    const { data } = await read(operation, () =>
+      client.request("GET /repos/{owner}/{repo}/activity", {
+        ...repo,
+        ref: baseRef,
+        direction: "desc",
+        per_page: baseHeadPage,
+      }),
+    );
+    const heads = data
+      .filter((item) => headActivities.has(item.activity_type))
+      .map((item) => item.after);
+    return [...new Set(heads)];
+  }
   const { data } = await read(operation, () =>
     client.request("GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", {
       ...repo,
-      workflow_id: nibfinWorkflowId,
+      workflow_id: nibfinWorkflowId!,
       event: "push",
       branch: baseRef,
       per_page: baseHeadPage,
@@ -203,7 +223,7 @@ export async function readBaseCd(
   ownCd: CdState,
   issueNumber: number,
 ): Promise<BaseCd | null> {
-  if (ownCd.nibfinWorkflowId === undefined) {
+  if (ownCd.route !== "worker" && ownCd.nibfinWorkflowId === undefined) {
     return null;
   }
   const heads = await readBaseHeads(client, repo, baseRef, ownCd.nibfinWorkflowId);

@@ -3,7 +3,7 @@
 // route decides what runs (R4.35). The Action's `wake` command runs it (#776); the
 // payload rules themselves live in `wake-target.ts`, shared with the Nibfin Worker.
 import type { ActingClient } from "../github/client.ts";
-import { hasWritePermission } from "../github/pull-request.ts";
+import { isWriteSource } from "../github/pull-request.ts";
 import { formatIssue, type Repo } from "../github/repo.ts";
 import { readRepo } from "../stages/context.ts";
 import { StageError } from "../stages/errors.ts";
@@ -125,10 +125,11 @@ async function askPeople(
 
 /**
  * Wakes the event's Issue (`wakeOf`): a skipped event logs why and never connects.
- * Otherwise it connects, checks the writer's permission (`hasWritePermission`; without
- * it nothing is routed) and dispatches the route run (`dispatchRoute`). When that
- * fails, each Issue of the target is asked about once (`askPersonOnce`) and the failure
- * is thrown on, so the run fails.
+ * Otherwise it connects, checks the writer's permission (`isWriteSource`: an App bot,
+ * or a login with admin or write permission; without it nothing is routed) and
+ * dispatches the route run (`dispatchRoute`). When that fails, each Issue of the
+ * target is asked about once (`askPersonOnce`) and the failure is thrown on, so the
+ * run fails.
  */
 export async function runWake(
   input: WakeInput,
@@ -148,7 +149,7 @@ export async function runWake(
   const client = await connect();
   const { target, writer } = decision;
   try {
-    if (writer !== undefined && !(await hasWritePermission(client, input.repo, writer))) {
+    if (writer !== undefined && !(await isWriteSource(client, input.repo, writer))) {
       log(`${writer} has no admin or write permission; not routed`);
       return;
     }

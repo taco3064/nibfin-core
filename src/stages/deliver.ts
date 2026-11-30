@@ -48,6 +48,7 @@ import {
   reportWrongShape,
 } from "./deliver-shape-wrong.ts";
 import { StageError } from "./errors.ts";
+import { tokenSourceOf } from "./job-token.ts";
 import { describeFix } from "./fix-context.ts";
 import {
   checkedOutBranch,
@@ -517,7 +518,7 @@ async function startRun(
     workspace: context.workspace,
     coreRepo,
     remoteUrl: deps.remoteUrl(context.repo),
-    token: context.token,
+    token: tokenSourceOf(context),
     run: deps.runGit,
   });
   const base = await checkedOutBranch(git);

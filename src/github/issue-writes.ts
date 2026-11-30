@@ -27,6 +27,7 @@ interface RestIssue {
   title: string;
   body?: string | null;
   pull_request?: unknown;
+  user?: { id: number } | null;
 }
 
 function handleOf(repo: Repo, issue: RestIssue): IssueHandle {
@@ -74,7 +75,9 @@ export async function readIssueId(
 /**
  * The newest Issue (not a pull request) the actor created in `repo` with exactly
  * `title` and `body`, from the first page (100) of the repository's Issue listing,
- * newest first; never search. `undefined` when there is none.
+ * newest first; never search. A user actor is filtered with `creator`; an App bot
+ * (`<slug>[bot]`) lists every Issue and keeps those whose author id is the bot's.
+ * `undefined` when there is none.
  */
 export async function findCreatedIssue(
   client: ActingClient,
@@ -82,12 +85,13 @@ export async function findCreatedIssue(
   title: string,
   body: string,
 ): Promise<IssueHandle | undefined> {
+  const bot = client.actor.login.endsWith("[bot]");
   const { data } = await read(`list Issues of ${repo.owner}/${repo.repo}`, () =>
     client.request("GET /repos/{owner}/{repo}/issues", {
       owner: repo.owner,
       repo: repo.repo,
       state: "all",
-      creator: client.actor.login,
+      ...(bot ? {} : { creator: client.actor.login }),
       sort: "created",
       direction: "desc",
       per_page: 100,
@@ -96,6 +100,7 @@ export async function findCreatedIssue(
   const found = (data as RestIssue[]).find(
     (issue) =>
       issue.pull_request === undefined &&
+      (!bot || issue.user?.id === client.actor.id) &&
       issue.title === title &&
       (issue.body ?? "") === body,
   );

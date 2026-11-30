@@ -1,4 +1,5 @@
 import {
+  type Actor,
   type DependencyIssue,
   type IssueRef,
   readBlocking,
@@ -53,9 +54,7 @@ export async function stopUndelivered(
   }
   const name = nameOf(issue);
   const urls = dead.map((blocker) => blocker.url).join(", ");
-  const ids = state.assignees.map((assignee) => assignee.id);
-  const runners = ids.length === 0 ? [] : await readRunners(scope.client, scope.runRepo);
-  if (chooseAssignee(ids, runners) === undefined) {
+  if (!(await usesNibfin(scope, state.assignees))) {
     scope.log(
       `${name}: ${urls} closed without delivered; no Assignee has a Nibfin runner, ` +
         "so nothing is written",
@@ -65,6 +64,23 @@ export async function stopUndelivered(
   await requestPerson(scope.client, issue, undeliveredError(dead), url);
   scope.log(`${name}: added pending, ${urls} closed without delivered`);
   return true;
+}
+
+/**
+ * Whether an Assignee of the Issue uses Nibfin: under the Actions route, one of them
+ * has a Nibfin runner of the execution repository; under the Worker route, the Issue
+ * has a first Assignee (Proposal R4.20), whose route job this Worker runs.
+ */
+async function usesNibfin(
+  scope: DispatchScope,
+  assignees: readonly Actor[],
+): Promise<boolean> {
+  if (scope.kind === "worker") {
+    return assignees.length > 0;
+  }
+  const ids = assignees.map((assignee) => assignee.id);
+  const runners = ids.length === 0 ? [] : await readRunners(scope.client, scope.runRepo);
+  return chooseAssignee(ids, runners) !== undefined;
 }
 
 /**

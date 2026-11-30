@@ -61,12 +61,15 @@ export type DeliveryOutcome =
     };
 
 /**
- * Why a merged Issue waits for CD: no Nibfin push run yet; CD runs still pending;
- * the push before its red merge still runs CD; that push is red and its open Issue
- * has not merged a fix since; or that Issue's fix has no complete CD on a newer head.
+ * Why a merged Issue waits for CD: no Nibfin push run yet (Actions route), or the
+ * merge's push runs not known yet (`push-pending`, Worker route); CD runs still
+ * pending; the push before its red merge still runs CD; that push is red and its open
+ * Issue has not merged a fix since; or that Issue's fix has no complete CD on a newer
+ * head.
  */
 export type AwaitingCdReason =
   | "nibfin-push-run-missing"
+  | "push-pending"
   | "cd-runs-pending"
   | "previous-cd-pending"
   | "previous-cd-red"
@@ -200,10 +203,15 @@ interface CdBase {
 }
 
 /**
- * The CD of the current branch's merged pull request `M`: waiting while Nibfin's
- * push run is missing; then a red M goes to `redMergeOutcome`; then waiting while
- * runs are pending; else `done`.
+ * The CD of the current branch's merged pull request `M`: waiting while its push runs
+ * are not known (`unknownReason`); then a red M goes to `redMergeOutcome`; then
+ * waiting while runs are pending; else `done`.
  */
+/** Why the push runs of a merge are not known yet, by the route that reads them. */
+function unknownReason(cd: CdState | null): AwaitingCdReason {
+  return cd?.route === "worker" ? "push-pending" : "nibfin-push-run-missing";
+}
+
 function cdOutcome(
   base: CdBase,
   baseCd: BaseCd | null,
@@ -214,7 +222,7 @@ function cdOutcome(
   if (!pullRequest.cd?.nibfinRunPresent) {
     return {
       stage: "awaiting-cd",
-      reason: "nibfin-push-run-missing",
+      reason: unknownReason(pullRequest.cd),
       branch,
       pullRequest,
       runs,

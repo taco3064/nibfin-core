@@ -3,6 +3,7 @@ import { childEnvironment } from "../agent/index.ts";
 import { runCaptured } from "../agent/process.ts";
 import type { Actor, Repo } from "../github/index.ts";
 import { StageError } from "./errors.ts";
+import type { TokenSource } from "./job-token.ts";
 
 /** One Git child process. */
 export interface GitCall {
@@ -100,26 +101,36 @@ export class Git {
   readonly workspace: string;
   readonly coreRepo: string;
   readonly remoteUrl: string;
-  readonly #token: string;
+  readonly #tokens: TokenSource;
   readonly #run: GitRunner;
 
+  /**
+   * `token` is a fixed token, or a source whose current token each remote command
+   * reads (the Worker route renews it) and which masks every token it has held.
+   */
   constructor(options: {
     workspace: string;
     coreRepo: string;
     remoteUrl: string;
-    token: string;
+    token: string | TokenSource;
     run: GitRunner;
   }) {
     this.workspace = options.workspace;
     this.coreRepo = options.coreRepo;
     this.remoteUrl = options.remoteUrl;
-    this.#token = options.token;
+    const { token } = options;
+    this.#tokens = typeof token === "string"
+      ? {
+          current: () => Promise.resolve(token),
+          redact: (text) => redactToken(text, token),
+        }
+      : token;
     this.#run = options.run;
   }
 
   /** `text` without the token or the header that carries it. */
   redact(text: string): string {
-    return redactToken(text, this.#token);
+    return this.#tokens.redact(text);
   }
 
   async #call(
@@ -167,7 +178,7 @@ export class Git {
    * config file, and only the remote URL's protocol is allowed.
    */
   async remote(args: readonly string[]): Promise<GitOutput> {
-    const auth = gitAuthEnvironment(this.#token, this.remoteUrl);
+    const auth = gitAuthEnvironment(await this.#tokens.current(), this.remoteUrl);
     return this.#call([...coreArgs, ...args], auth, this.coreRepo);
   }
 

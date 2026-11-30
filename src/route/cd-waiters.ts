@@ -14,7 +14,9 @@ const hasFailure = (cd: CdState) => cd.runs.some((run) => run.state === "failed"
 
 /**
  * Wakes the Issues that may wait on push head `sha` of the default branch (#772):
- * once `sha`'s CD is complete (Nibfin's push run present, no run pending), and `sha`
+ * once `sha`'s CD is complete (its push runs known, see `nibfinRunPresent`, and no run
+ * pending; under the Worker route a commit without runs counts only when its own push
+ * woke this job), and `sha`
  * is on the page of push heads, the candidates are the head just newer than `sha`
  * when its CD has a failure, and the heads older than `sha` walking back while their
  * CD has a failure. Each Issue of a candidate (every Issue merged to it, #771), when
@@ -32,7 +34,7 @@ export async function cdWaiters(
   const base = await readDefaultBranch(client, repo);
   const cd = await readCdRuns(client, repo, base, sha);
   const complete = cd.nibfinRunPresent && cd.runs.every((run) => run.state !== "pending");
-  if (!complete || cd.nibfinWorkflowId === undefined) {
+  if (!complete || (cd.route !== "worker" && cd.nibfinWorkflowId === undefined)) {
     log(`${name}@${sha}: CD is not complete on ${base}; no waiting Issue is woken`);
     return [];
   }
