@@ -24,7 +24,11 @@ export function isWriteRoute(route: unknown): boolean {
   return !text.startsWith("GET ") && !text.startsWith("POST /graphql");
 }
 
-/** Wraps `client` so that its writes mark progress. */
+/**
+ * Wraps `client` so that its writes mark progress. The wrapper keeps the client's
+ * `ownAuthors` and `cd`, so a stage under the Worker route still recognises the App
+ * owner's comments and reads CD without Nibfin's push workflow.
+ */
 export function trackProgress(client: ActingClient): Progress {
   let progressed = false;
   const request = Object.assign((route: unknown, parameters?: unknown) => {
@@ -38,7 +42,13 @@ export function trackProgress(client: ActingClient): Progress {
   }, client.request) as Request;
   return {
     client: shareReadCache(
-      { actor: client.actor, paginate: client.paginate, request },
+      {
+        actor: client.actor,
+        paginate: client.paginate,
+        request,
+        ...(client.ownAuthors === undefined ? {} : { ownAuthors: client.ownAuthors }),
+        ...(client.cd === undefined ? {} : { cd: client.cd }),
+      },
       client,
     ),
     get progressed() {
