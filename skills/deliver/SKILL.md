@@ -68,8 +68,9 @@ Issues or change native dependencies.
 Run the repository's hooks and required checks as part of committing and finishing the
 work. Never bypass them (for example with `--no-verify`). A failing required check is a
 defect to fix, not a result to report as passing. For tests, run the ones related to your
-change; leave the full test suite to PR CI, whose failure comes back to you as a
-`ci-failure` fix.
+change, including the tests of every caller and use the Shape lists for a shared helper or
+flow, and check that what each one relies on still holds; leave the full test suite to PR
+CI, whose failure comes back to you as a `ci-failure` fix.
 
 Before relying on a check, trace it from its entry point to the code it actually
 exercises. When a test depends on filesystem ownership, permissions, a mount or another
