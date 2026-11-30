@@ -74,7 +74,9 @@ the Action's `wake` command (see `src/action/README.md`, #776). Events only wake
 Issue (R4.35).
 
 `wakeOf(eventName, payload, repo, executionRepo)` decides from the event payload
-alone, before any token is used, in this order:
+alone, before any token is used. Its payload rules live in `wake-target.ts`
+(`wakeTargetOf`), which imports no Node or GitHub client code so the Nibfin Worker
+(`src/worker`) applies the same rules. The order:
 
 1. every event but `pull_request_review` first needs `NIBFIN_EXECUTION_REPO`;
 2. `issues`: the Issue needs `scope` or `request`; a `labeled` or `unlabeled`

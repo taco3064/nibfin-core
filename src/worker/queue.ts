@@ -1,0 +1,209 @@
+// The queue rules of the Nibfin Worker, as pure functions over the stored jobs: one
+// job at a time per Issue or commit, in arrival order (R4.25, R4.57); duplicate wakes
+// merge (R4.36); light jobs never wait for agent slots (R5.70); slots count per
+// provider (R5.79). The Durable Object (`service.ts`) stores and sends what they plan.
+
+/** The stages a job runs; `route` and `finish` run no agent. */
+export const stages = [
+  "route",
+  "scope",
+  "shape",
+  "deliver",
+  "review",
+  "finish",
+  "repair",
+] as const;
+
+export type Stage = (typeof stages)[number];
+
+const lightStages: ReadonlySet<Stage> = new Set(["route", "finish"]);
+
+export function isStage(value: unknown): value is Stage {
+  return (stages as readonly unknown[]).includes(value);
+}
+
+export function isLight(stage: Stage): boolean {
+  return lightStages.has(stage);
+}
+
+/** What a job is about: an Issue, or a commit the host maps to its Issues. */
+export type Subject = { issue: number } | { sha: string };
+
+/** One wake to queue, from a webhook or from Core after a stage. */
+export interface Wake {
+  /** `owner/name` as GitHub spells it. */
+  repo: string;
+  subject: Subject;
+  stage: Stage;
+  reason?: string;
+  /**
+   * The first Assignee's user id when the wake knows it, `null` when it knows the
+   * Issue has none, and absent when it does not know.
+   */
+  assignee?: number | null;
+  /** Event senders whose write permission the route checks (R3.56). */
+  writers: string[];
+  /** True when one of the merged wakes needs no permission check. */
+  unconditional: boolean;
+}
+
+export interface Job extends Wake {
+  id: string;
+  /** Arrival order; a merge or a requeue keeps it. */
+  seq: number;
+  queuedAt: number;
+  /** Set while the job runs on a host (`host` is its host id). */
+  host?: string;
+  provider?: string;
+  startedAt?: number;
+}
+
+/** `repo#issue` or `repo@sha`, compared without case for the repository. */
+export function subjectKey(job: Wake): string {
+  const repo = job.repo.toLowerCase();
+  return "issue" in job.subject
+    ? `${repo}#${job.subject.issue}`
+    : `${repo}@${job.subject.sha}`;
+}
+
+export function isStarted(job: Job): boolean {
+  return job.startedAt !== undefined;
+}
+
+/**
+ * The queued (not started) job `wake` merges into: the same subject and stage. The
+ * reason, Assignee and writers are not part of the match.
+ */
+export function mergeTarget(jobs: readonly Job[], wake: Wake): Job | undefined {
+  const key = subjectKey(wake);
+  return jobs.find(
+    (job) => !isStarted(job) && job.stage === wake.stage && subjectKey(job) === key,
+  );
+}
+
+/**
+ * `job` with `wake` merged in: writers unioned, `unconditional` ORed, the later reason,
+ * and the later Assignee when the wake knows one (a user or none, R4.24); a wake that
+ * does not know the Assignee keeps the job's. The place in line (`seq`) stays.
+ */
+export function merged(job: Job, wake: Wake): Job {
+  const next: Job = {
+    ...job,
+    writers: [...new Set([...job.writers, ...wake.writers])],
+    unconditional: job.unconditional || wake.unconditional,
+  };
+  if (wake.reason !== undefined) {
+    next.reason = wake.reason;
+  }
+  if (wake.assignee !== undefined) {
+    next.assignee = wake.assignee;
+  }
+  return next;
+}
+
+/** A connected host that said `hello`: its user and its slots per provider, in order. */
+export interface HostView {
+  id: string;
+  userId: number;
+  slots: ReadonlyArray<readonly [string, number]>;
+}
+
+/** A job the plan starts on `host`, with the provider whose slot it takes. */
+export interface Start {
+  job: Job;
+  host: string;
+  provider?: string;
+}
+
+/**
+ * Whether `host` may run `job`: a job whose first Assignee is known runs only on that
+ * user's hosts; any other job on any host of this Worker, all of which belong to its
+ * owner (a user Worker) or to members (an organization Worker).
+ */
+function eligible(job: Job, host: HostView): boolean {
+  return typeof job.assignee === "number" ? host.userId === job.assignee : true;
+}
+
+const slotKey = (host: string, provider: string) => `${host}\n${provider}`;
+
+/**
+ * The jobs to start now on the connected `hosts`. Only the oldest queued job of each
+ * subject may start, and only while none of its subject runs; later jobs of the same
+ * subject never pass it. Across subjects jobs pass each other: a light job takes any
+ * eligible host and no slot, and an agent job takes the first provider, in the host's
+ * declared order, that has more slots than running agent jobs.
+ */
+export function plan(jobs: readonly Job[], hosts: readonly HostView[]): Start[] {
+  const ordered = [...jobs].sort((a, b) => a.seq - b.seq);
+  const used = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const job of ordered.filter(isStarted)) {
+    seen.add(subjectKey(job));
+    if (job.provider !== undefined && job.host !== undefined) {
+      const key = slotKey(job.host, job.provider);
+      used.set(key, (used.get(key) ?? 0) + 1);
+    }
+  }
+  const starts: Start[] = [];
+  for (const job of ordered) {
+    const subject = subjectKey(job);
+    if (seen.has(subject)) {
+      continue;
+    }
+    seen.add(subject);
+    const candidates = hosts.filter((host) => eligible(job, host));
+    if (isLight(job.stage)) {
+      if (candidates.length > 0) {
+        starts.push({ job, host: candidates[0].id });
+      }
+      continue;
+    }
+    const free = candidates
+      .flatMap((host) =>
+        host.slots.map(([provider, count]) => ({ host, provider, count })))
+      .find(({ host, provider, count }) =>
+        (used.get(slotKey(host.id, provider)) ?? 0) < count);
+    if (free !== undefined) {
+      const key = slotKey(free.host.id, free.provider);
+      used.set(key, (used.get(key) ?? 0) + 1);
+      starts.push({ job, host: free.host.id, provider: free.provider });
+    }
+  }
+  return starts;
+}
+
+/** A job back in the queue at its original place, as when its host is revoked. */
+export function requeued(job: Job): Job {
+  const queued = { ...job };
+  delete queued.host;
+  delete queued.provider;
+  delete queued.startedAt;
+  return queued;
+}
+
+/** What `status` and the Dashboard read of a finished job (R4.58). */
+export interface JobRecord {
+  repo: string;
+  issue?: number;
+  sha?: string;
+  stage: Stage;
+  host: string;
+  startedAt: number;
+  endedAt: number;
+  result: string;
+}
+
+/** How long job records are kept. */
+export const recordAge = 24 * 60 * 60 * 1000;
+
+export function recordOf(job: Job, host: string, result: string, now: number): JobRecord {
+  return {
+    repo: job.repo,
+    ...job.subject,
+    stage: job.stage,
+    host,
+    startedAt: job.startedAt ?? now,
+    endedAt: now,
+    result,
+  };
+}

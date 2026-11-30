@@ -26,7 +26,8 @@
     "knip": "^6.49.0",
     "rollup": "^4.68.9",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.73.0"
+    "typescript-eslint": "^8.73.0",
+    "wrangler": "4.169.1"
   },
   "dependencies": {
     "@octokit/plugin-throttling": "^11.0.5",

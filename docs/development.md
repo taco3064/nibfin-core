@@ -15,6 +15,7 @@ release yet; the previous implementation is kept at the tag `legacy-2026-11-23`.
 | `src/stages/`    | Delivery stages (#671–#673) |
 | `src/route/`     | What runs next for an Issue, and its dispatch (#674) |
 | `src/workflows/` | Renders the Nibfin workflow files from the templates (#775) |
+| `src/worker/`    | The Nibfin Worker: webhooks, job queue and host connections (#848) |
 | `skills/`        | Role Skills, rewritten by #670 |
 | `templates/`     | Workflow templates, shipped in the image (#775) |
 | `docs/`          | Workflow callers and hand setup (#674) |

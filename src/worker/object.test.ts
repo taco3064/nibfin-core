@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import "./fake-cloudflare.test.ts";
+import { FakeSocket, FakeState } from "./fake-worker.test.ts";
+
+const { NibfinQueue } = await import("./object.ts");
+
+const env = {
+  QUEUE: {
+    idFromName: () => "id",
+    get: () => ({ fetch: () => Promise.resolve(new Response()) }),
+  },
+  NIBFIN_OWNER: "ann",
+  NIBFIN_OWNER_ID: "100",
+  NIBFIN_OWNER_TYPE: "User",
+  NIBFIN_APP_CLIENT_ID: "Iv1.client",
+  NIBFIN_APP_PRIVATE_KEY: "KEY",
+  NIBFIN_WEBHOOK_SECRET: "SECRET",
+};
+
+let logs: string[] = [];
+let logMock: ReturnType<typeof mock.method>;
+
+beforeEach(() => {
+  logs = [];
+  logMock = mock.method(console, "log", (line: string) => {
+    logs.push(line);
+  });
+});
+
+afterEach(() => {
+  logMock.mock.restore();
+});
+
+describe("NibfinQueue", () => {
+  it("answers requests through the routes", async () => {
+    const queue = new NibfinQueue(new FakeState(), env);
+    const response = await queue.fetch(new Request("https://w.example/live"));
+    assert.deepEqual(await response.json(), {
+      hosts: { online: 0, total: 0 },
+      slots: {},
+      queued: 0,
+      running: 0,
+    });
+    const missing = await queue.fetch(new Request("https://w.example/nothing"));
+    assert.equal(missing.status, 404);
+  });
+
+  it("answers a missing setting with its code", async () => {
+    const queue = new NibfinQueue(new FakeState(), { ...env, NIBFIN_OWNER: undefined });
+    const response = await queue.fetch(new Request("https://w.example/live"));
+    assert.equal(response.status, 500);
+    const answer = (await response.json()) as { code: string };
+    assert.equal(answer.code, "WORKER_CONFIG_MISSING");
+  });
+
+  it("hands host messages to the service and logs a failure", async () => {
+    const socket = new FakeSocket();
+    await new NibfinQueue(new FakeState(), env).webSocketMessage(socket, "{}");
+    assert.deepEqual(socket.closed, { code: 4001, reason: "HOST_KEY_INVALID" });
+    const broken = new NibfinQueue(new FakeState(), { ...env, NIBFIN_OWNER_ID: "x" });
+    await broken.webSocketMessage(new FakeSocket(), "{}");
+    assert.ok(logs.some((line) => line.includes("WORKER_CONFIG_INVALID")));
+  });
+
+  it("completes a close and frees nothing", () => {
+    const queue = new NibfinQueue(new FakeState(), env);
+    const socket = new FakeSocket();
+    queue.webSocketClose(socket);
+    assert.deepEqual(socket.closed, { code: 1000, reason: "closed" });
+    const gone = new FakeSocket();
+    gone.failClose = true;
+    queue.webSocketError(gone);
+    assert.equal(gone.closed, undefined);
+  });
+});

@@ -4,3 +4,4 @@ coverage/
 .env*
 !.env.example
 .test-tmp/
+.wrangler/
