@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { request } from "node:http";
+import { access, mkdir, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { describe, it, type TestContext } from "node:test";
+import { makeTempDir } from "../agent/fake-cli.test.ts";
+import { jobId } from "./fixtures.test.ts";
+import type { HostJob } from "./job.ts";
+import { maxBodyBytes, openJobSocket, socketName, wakeOf } from "./job-socket.ts";
+import type { WorkerAnswer } from "./worker-api.ts";
+
+const job: HostJob = {
+  id: jobId, repo: "Octo/App", issue: 3, stage: "deliver", provider: "claude",
+  writers: [], unconditional: true,
+};
+
+/**
+ * One request over the Unix socket at `path`, connected by its name inside its
+ * directory, as a path over 108 bytes cannot be connected to directly.
+ */
+export function ask(
+  path: string,
+  method: string,
+  route: string,
+  body?: string,
+): Promise<{ status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const cwd = process.cwd();
+    process.chdir(dirname(path));
+    const req = request({ socketPath: basename(path), method, path: route }, (res) => {
+      let text = "";
+      res.setEncoding("utf8").on("data", (chunk: string) => (text += chunk));
+      res.on("end", () => resolve({ status: res.statusCode!, body: JSON.parse(text) }));
+    });
+    process.chdir(cwd);
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+/** Serves a job socket; it is closed when the test ends, even on a failure. */
+async function serve(
+  t: TestContext,
+  answer: (method: string, path: string, body?: unknown) => Promise<WorkerAnswer>,
+) {
+  const dir = await makeTempDir("host-socket-");
+  // A deep directory: the absolute socket path is over 108 bytes.
+  const out = join(dir, "x".repeat(60), "jobs", jobId, "out");
+  await mkdir(out, { recursive: true });
+  const path = join(out, socketName);
+  await writeFile(path, "leftover");
+  const calls: unknown[][] = [];
+  const lines: string[] = [];
+  const socket = await openJobSocket(path, {
+    job,
+    call: (...args) => {
+      calls.push(args);
+      return answer(...args);
+    },
+    log: (line) => lines.push(line),
+  });
+  t.after(() => socket.close());
+  return { path, socket, calls, lines };
+}
+
+describe("the job socket", () => {
+  it("passes this job's token through and relays wakes in scope", async (t) => {
+    const h = await serve(t, (_method, path) =>
+      Promise.resolve(path === "/jobs"
+        ? { status: 202, body: { state: "queued", id: "q" } }
+        : { status: 200, body: { token: "t" } }));
+    assert.ok(h.path.length > 108);
+    assert.deepEqual(await ask(h.path, "POST", "/token"),
+      { status: 200, body: { token: "t" } });
+    const own = { repo: "octo/app", issue: 9, stage: "review", reason: "ci-failure",
+      assignee: 5, extra: true };
+    assert.deepEqual(await ask(h.path, "POST", "/jobs", JSON.stringify(own)),
+      { status: 202, body: { state: "queued", id: "q" } });
+    const other = { repo: "octo/lib", issue: 2, stage: "route", assignee: null };
+    assert.equal((await ask(h.path, "POST", "/jobs", JSON.stringify(other))).status, 202);
+    assert.deepEqual(h.calls, [
+      ["POST", `/jobs/${jobId}/token`],
+      ["POST", "/jobs", { repo: "octo/app", issue: 9, stage: "review",
+        reason: "ci-failure", assignee: 5 }],
+      ["POST", "/jobs", { repo: "octo/lib", issue: 2, stage: "route", assignee: null }],
+    ]);
+    assert.deepEqual(h.lines.map((l) => JSON.parse(l) as unknown), [
+      { code: "HOST_SOCKET_RELAYED", path: "/token", status: 200 },
+      { code: "HOST_SOCKET_RELAYED", path: "/jobs", status: 202 },
+      { code: "HOST_SOCKET_RELAYED", path: "/jobs", status: 202 },
+    ]);
+    await h.socket.close();
+    await assert.rejects(access(h.path), /ENOENT/);
+  });
+
+  it("refuses wakes out of scope, bad bodies, other paths and big bodies", async (t) => {
+    const h = await serve(t, () => Promise.reject(new Error("Worker down")));
+    const wake = (body: unknown) =>
+      ask(h.path, "POST", "/jobs", JSON.stringify(body)).then((r) => r.status);
+    assert.equal(await wake({ repo: "octo/lib", issue: 2, stage: "deliver" }), 403);
+    assert.equal(
+      await wake({ repo: "octo/lib", issue: 2, stage: "route", reason: "x" }), 403);
+    assert.equal(await wake({ repo: "octo/app", issue: 0, stage: "route" }), 400);
+    assert.equal((await ask(h.path, "POST", "/jobs", "{")).status, 400);
+    assert.equal((await ask(h.path, "POST", "/jobs", "null")).status, 400);
+    assert.equal((await ask(h.path, "GET", "/token")).status, 404);
+    assert.equal((await ask(h.path, "POST", "/x")).status, 404);
+    const big = JSON.stringify({ pad: "x".repeat(maxBodyBytes) });
+    assert.deepEqual(await ask(h.path, "POST", "/jobs", big), {
+      status: 413,
+      body: { code: "BODY_TOO_LARGE", message: `The body is over ${maxBodyBytes} bytes` },
+    });
+    assert.deepEqual(await ask(h.path, "POST", "/token"), {
+      status: 502,
+      body: { code: "HOST_WORKER_UNREACHABLE", message: "Worker down" },
+    });
+    assert.deepEqual(JSON.parse(h.lines[0]),
+      { code: "HOST_WAKE_OUT_OF_SCOPE", path: "/jobs", status: 403 });
+    assert.equal(h.calls.length, 1);
+    await h.socket.close();
+  });
+
+  it("fails when the socket cannot be bound", async () => {
+    const dir = await makeTempDir("host-socket-");
+    await assert.rejects(
+      openJobSocket(join(dir, "missing", socketName), {
+        job, call: () => assert.fail(), log: () => undefined,
+      }),
+      /ENOENT/,
+    );
+    assert.equal(process.cwd().endsWith("missing"), false);
+  });
+});
+
+describe("wakeOf", () => {
+  it("compares repositories without case", () => {
+    assert.deepEqual(wakeOf('{"repo":"OCTO/app","issue":1,"stage":"shape"}', job),
+      { repo: "OCTO/app", issue: 1, stage: "shape" });
+  });
+});

@@ -6,7 +6,7 @@ import type { ByteSink } from "../agent/process.ts";
 import { childEnvironment } from "../agent/environment.ts";
 import { PodmanExit, type RunPodman } from "../action/pull-image.ts";
 import { HostError } from "./errors.ts";
-import { type HostJob, InvalidJob, parseJob } from "./job.ts";
+import { type HostJob, parseJob } from "./job.ts";
 
 /** The label prefix the Actions route's job containers carry too. */
 export const labelPrefix = "io.github.taco3064.nibfin";
@@ -88,15 +88,7 @@ export class Podman {
   async required(args: readonly string[], stderr?: ByteSink): Promise<string> {
     const result = await this.capture(args, { stderr });
     if (result.exitCode !== 0) {
-      const exit = new PodmanExit(
-        { exitCode: result.exitCode, signal: null },
-        result.stderr,
-      );
-      throw new HostError(
-        "HOST_PODMAN_FAILED",
-        `podman ${args.slice(0, 2).join(" ")} failed: ${exit.message}`,
-        exit,
-      );
+      throw podmanFailed(args, result);
     }
     return result.stdout;
   }
@@ -108,7 +100,7 @@ export class Podman {
       return undefined;
     }
     if (exists.exitCode !== 0) {
-      await this.required(["container", "exists", name]);
+      throw podmanFailed(["container", "exists"], exists);
     }
     const out = await this.required([
       "container",
@@ -166,8 +158,9 @@ export class Podman {
   async pruneOthers(ref: string, log: (line: string) => void): Promise<void> {
     const repository = repositoryOf(ref);
     try {
-      const id = (await this.required(["image", "inspect", "--format", "{{.Id}}", ref]))
-        .trim();
+      const format = ["--format", "{{.Id}}"];
+      const inspected = await this.required(["image", "inspect", ...format, ref]);
+      const id = inspected.trim().replace(/^sha256:/, "");
       const list = await this.required(["images", "--format", "{{.ID}} {{.Repository}}"]);
       const others = new Set(
         list
@@ -240,14 +233,22 @@ export class Podman {
           writers: [],
           unconditional: false,
         }));
-      } catch (error) {
-        if (!(error instanceof InvalidJob)) {
-          throw error;
-        }
+      } catch {
+        // Not a job container this host can finish: left alone.
       }
     }
     return jobs;
   }
+}
+
+/** `HOST_PODMAN_FAILED` for a podman call that exited without success. */
+function podmanFailed(args: readonly string[], result: Captured): HostError {
+  const exit = new PodmanExit({ exitCode: result.exitCode, signal: null }, result.stderr);
+  return new HostError(
+    "HOST_PODMAN_FAILED",
+    `podman ${args.slice(0, 2).join(" ")} failed: ${exit.message}`,
+    exit,
+  );
 }
 
 /** The repository part of an image reference, without its tag or digest. */

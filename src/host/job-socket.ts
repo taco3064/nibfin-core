@@ -105,7 +105,8 @@ function send(response: ServerResponse, status: number, body: unknown): void {
 }
 
 async function answer(request: IncomingMessage, deps: JobSocketDeps) {
-  const path = request.url ?? "";
+  // A server request always has a URL.
+  const path = request.url!;
   if (request.method === "POST" && path === "/token") {
     return deps.call("POST", `/jobs/${deps.job.id}/token`);
   }
@@ -128,7 +129,7 @@ export async function openJobSocket(
 ): Promise<JobSocket> {
   await rm(path, { force: true });
   const server = createServer((request, response) => {
-    const url = request.url ?? "";
+    const url = request.url!;
     answer(request, deps).then(
       ({ status, body }) => {
         deps.log(JSON.stringify({ code: "HOST_SOCKET_RELAYED", path: url, status }));
