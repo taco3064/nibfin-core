@@ -33,12 +33,20 @@ const ghToken = "gho_OWNER_TOKEN";
 const installationToken = "ghs_INSTALLATION_TOKEN";
 const owner: Reply = { status: 200, body: { id: ownerId, login: "ann" } };
 const tokenRoutes: Record<string, Reply> = {
-  "GET /repos/acme/app/installation": { status: 200, body: { id: 42 } },
+  "GET /repos/acme/app/installation": {
+    status: 200,
+    body: { id: 42, app_slug: "nibfin-acme" },
+  },
   "POST /app/installations/42/access_tokens": {
     status: 201,
     body: { token: installationToken, expires_at: "2026-11-30T10:00:00Z" },
   },
+  "GET /users/nibfin-acme%5Bbot%5D": {
+    status: 200,
+    body: { login: "nibfin-acme[bot]", id: 7, type: "Bot" },
+  },
 };
+const bot = { login: "nibfin-acme[bot]", id: 7 };
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const pem = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
@@ -338,6 +346,7 @@ describe("worker installation tokens", () => {
     assert.deepEqual(minted.body, {
       token: installationToken,
       expires_at: "2026-11-30T10:00:00Z",
+      bot,
     });
     assert.equal(minted.response.headers.get("cache-control"), "no-store");
     assert.equal((await call(w, path, { method: "POST", token: other })).status, 403);
@@ -358,6 +367,51 @@ describe("worker installation tokens", () => {
     const answer = await call(w, path, { method: "POST", token: key });
     assert.equal(answer.status, 409);
     assert.equal(answer.body.code, "APP_NOT_INSTALLED");
+  });
+
+  it("looks the App bot up once, and again only for a renamed App", async () => {
+    const installation = "GET /repos/acme/app/installation";
+    const w = worker({
+      [installation]: [
+        tokenRoutes[installation],
+        tokenRoutes[installation],
+        { status: 200, body: { id: 42, app_slug: "nibfin-renamed" } },
+      ],
+      "GET /users/nibfin-renamed%5Bbot%5D": {
+        status: 200,
+        body: { login: "nibfin-renamed[bot]", id: 8 },
+      },
+    });
+    await registerRepo(w);
+    const key = await checkIn(w);
+    await connect(w, key);
+    const { body } = await webhook(w, "issues", issuePayload(5));
+    const path = `/jobs/${body.id as string}/token`;
+    const lookups = (login: string) =>
+      w.deps.calls.filter((c) => c.url === `/users/${login}%5Bbot%5D`).length;
+    assert.deepEqual((await call(w, path, { method: "POST", token: key })).body.bot, bot);
+    assert.deepEqual((await call(w, path, { method: "POST", token: key })).body.bot, bot);
+    assert.equal(lookups("nibfin-acme"), 1);
+    const kept = await w.state.storage.get("meta:bot");
+    assert.deepEqual(kept, { slug: "nibfin-acme", ...bot });
+    const renamed = await call(w, path, { method: "POST", token: key });
+    assert.deepEqual(renamed.body.bot, { login: "nibfin-renamed[bot]", id: 8 });
+    assert.equal(lookups("nibfin-renamed"), 1);
+    assert.equal(lookups("nibfin-acme"), 1);
+  });
+
+  it("answers 502 without a token when the bot cannot be read", async () => {
+    const w = worker({ "GET /users/nibfin-acme%5Bbot%5D": { status: 500 } });
+    await registerRepo(w);
+    const key = await checkIn(w);
+    await connect(w, key);
+    const { body } = await webhook(w, "issues", issuePayload(5));
+    const path = `/jobs/${body.id as string}/token`;
+    const answer = await call(w, path, { method: "POST", token: key });
+    assert.equal(answer.status, 502);
+    assert.equal(answer.body.code, "GITHUB_UNAVAILABLE");
+    assert.equal(answer.body.token, undefined);
+    assert.equal(await w.state.storage.get("meta:bot"), undefined);
   });
 });
 
@@ -384,6 +438,7 @@ describe("worker secrets", () => {
       assert.ok(!seen.includes(secret), secret);
     }
     assert.equal(minted.body.token, installationToken);
+    assert.deepEqual(minted.body.bot, bot);
   });
 });
 

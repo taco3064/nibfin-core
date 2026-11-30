@@ -7,6 +7,8 @@ import type { Config } from "./config.ts";
 import { decideDelivery } from "./events.ts";
 import {
   appJwt,
+  type Bot,
+  botOf,
   checkApp,
   type GitHubDeps,
   hookConfig,
@@ -53,6 +55,8 @@ interface Attachment {
 
 const jobKey = (id: string) => `job:${id}`;
 const seqKey = "meta:seq";
+/** The App's bot account, kept with the slug it was looked up for. */
+const botKey = "meta:bot";
 const recordKey = (record: JobRecord, id: string) =>
   `rec:${String(record.endedAt).padStart(15, "0")}:${id}`;
 
@@ -393,13 +397,34 @@ export class Service {
 
   /**
    * `POST /jobs/{id}/token`: an installation token for the repository of a job that
-   * runs on this host, and for nothing else (R4.33). It is neither stored nor logged.
+   * runs on this host, and for nothing else (R4.33), with the App's bot account
+   * (R4.60). The token is neither stored nor logged.
    */
   async token(host: HostRecord, id: string): Promise<Response> {
     const job = await this.ownJob(host, id);
-    const token = await installationToken(this.deps, this.config, job.repo);
-    log("TOKEN_MINTED", { id, repo: job.repo });
-    return json(200, token);
+    const { token, expires_at, slug } = await installationToken(
+      this.deps,
+      this.config,
+      job.repo,
+    );
+    const bot = await this.bot(token, slug);
+    log("TOKEN_MINTED", { id, repo: job.repo, bot: bot.login });
+    return json(200, { token, expires_at, bot });
+  }
+
+  /**
+   * The bot account of the App called `slug`. It is looked up once and kept in
+   * storage, so later tokens and a restarted object reuse it; a different slug, as
+   * after renaming the App, looks it up again.
+   */
+  private async bot(token: string, slug: string): Promise<Bot> {
+    const kept = await this.storage.get<Bot & { slug: string }>(botKey);
+    if (kept?.slug === slug) {
+      return { login: kept.login, id: kept.id };
+    }
+    const bot = await botOf(this.deps, token, slug);
+    await this.storage.put(botKey, { slug, ...bot });
+    return bot;
   }
 
   /** The records of the last 24 hours, removing older ones (no timer does it). */

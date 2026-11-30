@@ -4,6 +4,7 @@ import { describe, it, mock } from "node:test";
 import { fakeDeps, userConfig } from "./fake-worker.test.ts";
 import {
   appJwt,
+  botOf,
   checkApp,
   hookConfig,
   installationToken,
@@ -168,12 +169,17 @@ describe("installation tokens", () => {
   const mint = "POST /app/installations/42/access_tokens";
   const token = { token: "ghs_x", expires_at: "2026-11-30T10:00:00Z" };
 
+  const installed = { status: 200, body: { id: 42, app_slug: "nibfin-acme" } };
+
   it("mints a token for the one repository with the App JWT", async () => {
     const deps = fakeDeps({
-      [installation]: { status: 200, body: { id: 42 } },
+      [installation]: installed,
       [mint]: { status: 201, body: { ...token, permissions: {} } },
     });
-    assert.deepEqual(await installationToken(deps, config, "acme/app"), token);
+    assert.deepEqual(await installationToken(deps, config, "acme/app"), {
+      ...token,
+      slug: "nibfin-acme",
+    });
     assert.deepEqual(deps.calls[1].body, { repositories: ["app"] });
     const jwt = deps.calls[0].auth?.replace("Bearer ", "") ?? "";
     checkJwt(jwt, deps.now());
@@ -200,7 +206,7 @@ describe("installation tokens", () => {
       { status: 500, code: "APP_AUTH_REJECTED" },
     );
     const outage = fakeDeps({
-      [installation]: { status: 200, body: { id: 42 } },
+      [installation]: installed,
       [mint]: { status: 500 },
     });
     await assert.rejects(installationToken(outage, config, "acme/app"), {
@@ -208,13 +214,57 @@ describe("installation tokens", () => {
       message: "Minting the token failed (500)",
     });
     const empty = fakeDeps({
-      [installation]: { status: 200, body: { id: 42 } },
+      [installation]: installed,
       [mint]: { status: 201, body: { token: "x" } },
     });
     await assert.rejects(installationToken(empty, config, "acme/app"), {
       code: "GITHUB_UNAVAILABLE",
       message: "GitHub returned no token",
     });
+    const slugless = fakeDeps({
+      [installation]: { status: 200, body: { id: 42 } },
+      [mint]: { status: 201, body: token },
+    });
+    await assert.rejects(installationToken(slugless, config, "acme/app"), {
+      status: 502,
+      code: "GITHUB_UNAVAILABLE",
+      message: "GitHub returned no App slug",
+    });
+    assert.equal(slugless.calls.length, 1);
+  });
+});
+
+describe("the App bot", () => {
+  const user = "GET /users/nibfin-acme%5Bbot%5D";
+
+  it("reads <slug>[bot] with the installation token", async () => {
+    const deps = fakeDeps({
+      [user]: { status: 200, body: { login: "nibfin-acme[bot]", id: 7, type: "Bot" } },
+    });
+    assert.deepEqual(await botOf(deps, "ghs_x", "nibfin-acme"), {
+      login: "nibfin-acme[bot]",
+      id: 7,
+    });
+    assert.equal(deps.calls.length, 1);
+    assert.equal(deps.calls[0].auth, "Bearer ghs_x");
+  });
+
+  it("answers 502 for a malformed answer, a refused token and an outage", async () => {
+    const malformed = fakeDeps({ [user]: { status: 200, body: { login: "x" } } });
+    await assert.rejects(botOf(malformed, "ghs_x", "nibfin-acme"), {
+      status: 502,
+      code: "GITHUB_UNAVAILABLE",
+      message: "GitHub returned no App bot",
+    });
+    for (const status of [401, 500]) {
+      const deps = fakeDeps({ [user]: { status } });
+      await assert.rejects(botOf(deps, "ghs_x", "nibfin-acme"), {
+        status: 502,
+        code: "GITHUB_UNAVAILABLE",
+        message: `Reading the App bot failed (${status})`,
+      });
+      assert.equal(deps.calls.length, 4);
+    }
   });
 });
 

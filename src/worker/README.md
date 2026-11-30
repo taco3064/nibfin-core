@@ -56,7 +56,7 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
 | `GET /hosts/connect` | host key | WebSocket upgrade |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}` | host key | as `/webhook`; Core's wake after a stage (R4.32) |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done |
-| `POST /jobs/{id}/token` | host key | `{token, expires_at}` for the job's repository only |
+| `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token is for the job's repository only |
 | `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, records}` |
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}` |
@@ -77,6 +77,11 @@ neither secret is ever answered or logged.
 secret to the Worker's (`PATCH /app/hook/config`, leaving the content type and TLS
 setting), then reads it back; `secret` is the read-back's comparison. Running it again
 writes the same values and changes nothing.
+
+`bot` is the App's bot account `<app_slug>[bot]` and its GitHub user id, which the
+hosts and Core write as and use to recognise Nibfin's own comments (R4.34, R4.60).
+The Worker takes the slug from the installation it reads before minting, looks the
+bot up once and keeps it until the installation reports a different slug.
 
 Every failure answers `{code, message}` with its status, and every log line is
 `{code, ...}` JSON without bodies, tokens, keys or secrets. Codes:
