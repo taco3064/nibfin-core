@@ -1,7 +1,7 @@
 // The Worker's GitHub calls, with plain fetch: who a gh token belongs to, whether it is
 // an active organization member or admin, repository-scoped installation tokens signed
-// with the App key, and the App's own webhook settings. Error text never carries a
-// token, the JWT, the key or a secret.
+// with the App key, the App's bot account and the App's own webhook settings. Error
+// text never carries a token, the JWT, the key or a secret.
 import type { Config } from "./config.ts";
 import { WorkerError } from "./http.ts";
 
@@ -95,17 +95,21 @@ async function call(
   throw new CallFailed(answer.status);
 }
 
+/** Which credential a failed call used, to name a 401 after it. */
+type Caller = "gh" | "app" | "installation";
+
 /**
  * The answer to a call that failed: a gh token GitHub refused is
  * `401 GH_TOKEN_INVALID`, an App JWT it refused `500 APP_AUTH_REJECTED` (the Worker's
- * client ID or key is wrong), anything else `502 GITHUB_UNAVAILABLE`.
+ * client ID or key is wrong), anything else, including an installation token the
+ * Worker has just minted, `502 GITHUB_UNAVAILABLE`.
  */
-function unavailable(what: string, error: unknown, app = false): WorkerError {
+function unavailable(what: string, error: unknown, caller: Caller = "gh"): WorkerError {
   const status = error instanceof CallFailed ? error.status : 0;
-  if (status === 401 && app) {
+  if (status === 401 && caller === "app") {
     return new WorkerError(500, "APP_AUTH_REJECTED", "GitHub did not accept the App");
   }
-  if (status === 401) {
+  if (status === 401 && caller === "gh") {
     return new WorkerError(401, "GH_TOKEN_INVALID", "GitHub did not accept the token");
   }
   return new WorkerError(502, "GITHUB_UNAVAILABLE", `${what} failed (${status})`);
@@ -273,15 +277,17 @@ export async function appJwt(config: Config, now: number): Promise<string> {
   return `${unsigned}.${base64url(new Uint8Array(signature))}`;
 }
 
-/** A short-lived installation token and when it expires. */
+/** A short-lived installation token, when it expires and the slug of its App. */
 export interface InstallationToken {
   token: string;
   expires_at: string;
+  slug: string;
 }
 
 /**
  * An installation token of the App for `repo` (`owner/name`) alone (R4.33): a
- * repository the App is not installed on is `409 APP_NOT_INSTALLED`.
+ * repository the App is not installed on is `409 APP_NOT_INSTALLED`. The App's slug
+ * comes from the same installation answer, since only a JWT may read `GET /app`.
  */
 export async function installationToken(
   deps: GitHubDeps,
@@ -299,12 +305,15 @@ export async function installationToken(
       true,
     );
   } catch (error) {
-    throw unavailable("Reading the installation", error, true);
+    throw unavailable("Reading the installation", error, "app");
   }
-  const id = record(installation.data).id;
+  const { id, app_slug: slug } = record(installation.data);
   if (installation.status === 404 || typeof id !== "number") {
     const message = `The App is not installed on ${repo}`;
     throw new WorkerError(409, "APP_NOT_INSTALLED", message);
+  }
+  if (typeof slug !== "string") {
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App slug");
   }
   let minted: Answer;
   try {
@@ -315,13 +324,39 @@ export async function installationToken(
       body: { repositories: [name] },
     });
   } catch (error) {
-    throw unavailable("Minting the token", error, true);
+    throw unavailable("Minting the token", error, "app");
   }
   const { token, expires_at: expiresAt } = record(minted.data);
   if (typeof token !== "string" || typeof expiresAt !== "string") {
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no token");
   }
-  return { token, expires_at: expiresAt };
+  return { token, expires_at: expiresAt, slug };
+}
+
+/** The GitHub account Nibfin writes as (R4.34). */
+export interface Bot {
+  login: string;
+  id: number;
+}
+
+/**
+ * The App's bot account `<slug>[bot]` and its user id, read with an installation
+ * token of the App (R4.60). The token was just minted, so GitHub refusing it is an
+ * outage, not a wrong user credential.
+ */
+export async function botOf(deps: GitHubDeps, token: string, slug: string): Promise<Bot> {
+  const path = `/users/${encodeURIComponent(`${slug}[bot]`)}`;
+  let answer: Answer;
+  try {
+    answer = await call(deps, { method: "GET", path, auth: token });
+  } catch (error) {
+    throw unavailable("Reading the App bot", error, "installation");
+  }
+  const { id, login } = record(answer.data);
+  if (typeof id !== "number" || typeof login !== "string") {
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App bot");
+  }
+  return { login, id };
 }
 
 /** The App's webhook URL and secret as GitHub holds them. */
@@ -339,7 +374,7 @@ export async function checkApp(deps: GitHubDeps, jwt: string): Promise<void> {
   try {
     await call(deps, { method: "GET", path: "/app", auth: jwt });
   } catch (error) {
-    throw unavailable("Reading the App", error, true);
+    throw unavailable("Reading the App", error, "app");
   }
 }
 
@@ -354,7 +389,7 @@ export async function hookConfig(deps: GitHubDeps, jwt: string): Promise<HookCon
   try {
     answer = await call(deps, { method: "GET", path: "/app/hook/config", auth: jwt });
   } catch (error) {
-    throw unavailable("Reading the App webhook", error, true);
+    throw unavailable("Reading the App webhook", error, "app");
   }
   return hookOf(answer.data);
 }
@@ -377,6 +412,6 @@ export async function updateHookConfig(
       body: { url: hook.url, secret: hook.secret },
     });
   } catch (error) {
-    throw unavailable("Updating the App webhook", error, true);
+    throw unavailable("Updating the App webhook", error, "app");
   }
 }
