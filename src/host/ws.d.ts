@@ -20,7 +20,7 @@ declare module "ws" {
   export class WebSocket extends EventEmitter {
     constructor(url: string, options?: ClientOptions);
     readonly readyState: number;
-    send(data: string): void;
+    send(data: string | Buffer, options?: { binary?: boolean }): void;
     ping(): void;
     close(code?: number, reason?: string): void;
     terminate(): void;
