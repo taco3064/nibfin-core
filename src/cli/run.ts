@@ -17,6 +17,7 @@ import {
   runUrl,
   StageError,
 } from "../stages/index.ts";
+import { runHost } from "../host/cli.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
 import { renderWorkflowsCommand } from "./render-workflows.ts";
 import { type Connect, lineLog, routeAfterStage, runRoute } from "./route.ts";
@@ -37,6 +38,9 @@ export const usage = `Usage: nibfin <option>
                   [--model <model>]
        nibfin run --stage finish --repo <owner>/<repo> --issue <n>
        nibfin route --repo <owner>/<repo> (--issue <n> | --sha <sha> | --branch <b>)
+       nibfin host run
+       nibfin host status [--follow]
+       nibfin host log <job id>
        nibfin render-workflows --set execution|peer --channel own|user [--image <ref>]
                   [--commit <sha>] --default-branch <branch> [--workflow <name>]...
 
@@ -46,7 +50,8 @@ Options:
 
 The run and route commands read the rest of their context from the environment;
 see src/stages/README.md and src/route/README.md. render-workflows prints the
-rendered workflow files as JSON; see src/workflows/README.md.
+rendered workflow files as JSON; see src/workflows/README.md. host runs
+nibfin-host on a user host; see src/host/README.md.
 `;
 
 type StageName = "scope" | "shape" | "deliver" | "review" | "repair" | "finish";
@@ -184,6 +189,9 @@ export async function run(
   }
   if (args[0] === "route") {
     return runRoute(args.slice(1), io, deps.env, deps.connect, deps.clock);
+  }
+  if (args[0] === "host") {
+    return runHost(args.slice(1), io);
   }
   if (args[0] === "render-workflows") {
     return renderWorkflowsCommand(args.slice(1), io);

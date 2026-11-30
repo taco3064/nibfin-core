@@ -7,7 +7,6 @@ import {
   connectClient,
   type LogLine,
 } from "../github/client.ts";
-import { readExhaustedLimit } from "../github/rate-limit.ts";
 import { formatIssue } from "../github/repo.ts";
 import { realWait, type Wait } from "../github/retry.ts";
 import { dispatchRepository } from "../github/workflow-dispatch.ts";
@@ -15,12 +14,7 @@ import { runWake } from "../route/wake.ts";
 import { type Age, createAge } from "../runner-request/age.ts";
 import { answerRequest } from "../runner-request/answer.ts";
 import { required } from "../stages/context.ts";
-import {
-  askPersonOnce,
-  describeFailure,
-  JobFailedError,
-  RateLimitedJobError,
-} from "../stages/pending.ts";
+import { describeFailure, reportJobFailed } from "../stages/pending.ts";
 import { checkEndedRun } from "../stages/run-ended.ts";
 import {
   type ActionCommand,
@@ -83,26 +77,17 @@ const lineLog = (io: ActionIo) => (line: string) => void io.stdout.write(`${line
 
 /**
  * `job-failed`: the last step of a route, finish or stage Job that failed. It adds
- * `pending` unless Core already reported for the Issue (`askPersonOnce`): with
- * `GITHUB_RATE_LIMITED` when the Nibfin account's GitHub rate limit is exhausted
- * (`readExhaustedLimit`), so the repair stage runs the stage again by itself; with
- * `JOB_FAILED` otherwise. While the limit is exhausted, the client's later calls wait
- * for its reset inside this Job. A `repair` Job always gets `JOB_FAILED` without a
- * read: a cause naming the repair stage never starts the repair stage again (R4.50),
- * so `GITHUB_RATE_LIMITED` gains nothing there.
+ * `pending` unless Core already reported for the Issue (`reportJobFailed`): with
+ * `GITHUB_RATE_LIMITED` when the Nibfin account's GitHub rate limit is exhausted, so
+ * the repair stage runs the stage again by itself; with `JOB_FAILED` otherwise. While
+ * the limit is exhausted, the client's later calls wait for its reset inside this Job.
  */
 async function jobFailed(io: ActionIo, deps: ActionDeps): Promise<number> {
   const inputs = readJobFailedInputs(deps.env);
   const log = lineLog(io);
   const client = await deps.connect(inputs.token, log);
   const { issue, stage, url } = inputs;
-  const limit =
-    stage === "repair" ? undefined : await readExhaustedLimit(client, log);
-  const cause =
-    limit === undefined
-      ? new JobFailedError(stage)
-      : new RateLimitedJobError(stage, limit);
-  const wrote = await askPersonOnce(client, issue, cause, url, stage);
+  const wrote = await reportJobFailed(client, issue, stage, undefined, url, log);
   const name = formatIssue(issue);
   io.stdout.write(
     wrote
