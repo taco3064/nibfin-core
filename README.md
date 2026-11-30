@@ -26,36 +26,16 @@ end to end against the Proposal. All state lives in Git and GitHub.
 | [gh-nibfin](https://github.com/taco3064/gh-nibfin) | `gh nibfin`, the GitHub CLI extension: runners, repository setup, status and the Dashboard |
 | [nibfin-e2e](https://github.com/taco3064/nibfin-e2e) | End-to-end acceptance of Core and gh nibfin against the Proposal |
 
-## Status
+## This repository
 
-No release yet. The previous implementation is kept for reference at the tag
-`legacy-2026-11-23`.
-
-## What is here
-
-- The `nibfin` CLI that runs inside every Job: routing, the Scope, Shape, Deliver,
-  Accept and repair stages, and the agent runner.
-- The role skills (`skills/`) and the workflow templates (`templates/`).
-- The Job image, built in the cloud and published as `ghcr.io/taco3064/nibfin`.
-
-Users do not install Core: [gh nibfin](https://github.com/taco3064/gh-nibfin) sets up a
-repository and its Runners, and the Jobs pull this image.
+Core is the engine behind Nibfin. It holds the `nibfin` CLI that runs inside every
+Job (routing and the Scope, Shape, Deliver, Accept and repair stages), the role skills,
+the workflow templates, and the Job image published as `ghcr.io/taco3064/nibfin`.
+Nobody installs Core directly: `gh nibfin` sets a repository up and its Jobs pull
+this image.
 
 ## Documentation
 
-- [Website](https://taco3064.github.io/gh-nibfin/): how Nibfin works and how to set it up.
-- [docs/development.md](docs/development.md): layout, checks, the Job image and browsers.
-- [src/stages/README.md](src/stages/README.md): what each stage does.
-- [docs/nibfin-callers.md](docs/nibfin-callers.md): the workflows Nibfin's own
-  repositories run.
-
-## Development
-
-Use Node.js 24 and npm.
-
-```sh
-npm ci
-npm run check   # typecheck and lint
-npm test
-npm run build
-```
+Usage, setup and how Nibfin works are on the [website](https://taco3064.github.io/gh-nibfin/).
+Details for contributors, such as the layout, checks and the Job image, are in
+[docs/development.md](docs/development.md).
