@@ -1,0 +1,19 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // Production mode (`knip --production`, run by `npm run check`) leaves out
+  // test files, so code that only tests call is reported as unused.
+  "entry": [
+    // The `nibfin` bin; the image builds and links the same file.
+    "src/cli/main.ts!",
+    // The JS Action, bundled by action/rollup.config.mjs into action/main.mjs.
+    "src/action/main.ts!",
+    // The workflow renderer, run by `npm run render:workflows`.
+    "src/workflows/regenerate.ts!"
+  ],
+  // Only the TypeScript sources; generated files (action/main.mjs, dist/,
+  // rendered workflows) and templates are never checked.
+  "project": ["src/**/*.ts!"],
+  // An export also used inside its own module is kept; the export only lets
+  // tests reach a helper that production code calls.
+  "ignoreExportsUsedInFile": true
+}

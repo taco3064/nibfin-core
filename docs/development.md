@@ -27,7 +27,7 @@ Use Node.js 24 or later and npm.
 
 ```sh
 npm ci
-npm run check   # typecheck, lint and format check
+npm run check   # typecheck, lint, format check and dead-code check
 npm test        # node:test with 100% line, branch and function coverage
 npm run build   # compile src/ to dist/
 node dist/cli/main.js --version
@@ -37,6 +37,11 @@ npm run render:workflows   # rewrite .github/workflows/nibfin-*.yml from templat
 CI runs the same commands as the `verify` job on pull requests and pushes to `main`. On
 pull requests, `verify` also builds the amd64 image from `Containerfile` and smoke-tests
 it.
+
+The dead-code check is `knip --production`: it leaves out test files, so it reports
+unused files, exports and dependencies, and code that only tests call. A new way to
+start Core (a new command or script entry file) is registered as an entry in
+`knip.jsonc`.
 
 ## Image
 
