@@ -1,10 +1,21 @@
 // The Nibfin Worker's state and operations inside its single Durable Object, which
 // serializes every change to the queue. It stores jobs, hosts, registrations and
-// records, and pushes jobs to connected hosts over hibernatable WebSockets.
+// records, and pushes jobs to connected hosts over hibernatable WebSockets. It also
+// answers the owner's App maintenance requests about the App's webhook settings.
 import type { DurableObjectState, HostSocket } from "cloudflare:workers";
 import type { Config } from "./config.ts";
 import { decideDelivery } from "./events.ts";
-import { type GitHubDeps, installationToken, isActiveMember, userOf } from "./github.ts";
+import {
+  appJwt,
+  checkApp,
+  type GitHubDeps,
+  hookConfig,
+  installationToken,
+  isActiveAdmin,
+  isActiveMember,
+  updateHookConfig,
+  userOf,
+} from "./github.ts";
 import {
   checkIn,
   type HostRecord,
@@ -30,6 +41,7 @@ import {
   type Wake,
 } from "./queue.ts";
 import { isRegistered, listRepos, register, repoName, unregister } from "./registry.ts";
+import { compareSecret } from "./signature.ts";
 import type { SocketPlatform } from "./socket.ts";
 
 /** What a socket keeps across hibernation: its host and, after `hello`, its slots. */
@@ -128,9 +140,13 @@ export class Service {
 
   /**
    * The GitHub user of the request's gh token, who must be this Worker's owner (a user
-   * Worker) or an active member (an organization Worker, R5.86).
+   * Worker) or an active member (an organization Worker, R5.86). With `admin`, an
+   * organization Worker takes only an active admin of the organization (R5.88).
    */
-  async identify(request: Request): Promise<{ id: number; login: string }> {
+  async identify(
+    request: Request,
+    admin = false,
+  ): Promise<{ id: number; login: string }> {
     const token = bearer(request);
     if (token === undefined) {
       throw new WorkerError(401, "GH_TOKEN_MISSING", "A gh token is required");
@@ -141,6 +157,18 @@ export class Service {
     }
     if (
       this.config.organization &&
+      admin &&
+      !(await isActiveAdmin(this.deps, token, this.config.owner))
+    ) {
+      throw new WorkerError(
+        403,
+        "NOT_ADMIN",
+        `${user.login} is not an active admin of ${this.config.owner}`,
+      );
+    }
+    if (
+      this.config.organization &&
+      !admin &&
       !(await isActiveMember(this.deps, token, this.config.owner))
     ) {
       throw new WorkerError(
@@ -541,5 +569,94 @@ export class Service {
       at,
     }));
     return json(200, { repos });
+  }
+
+  /**
+   * The App JWT, or the key's state when there is none: `missing` without the key
+   * secret, `invalid` when it is not a usable key.
+   */
+  private async jwtOrState(): Promise<string | { key: "missing" | "invalid" }> {
+    if (this.config.privateKey === "") {
+      return { key: "missing" };
+    }
+    try {
+      return await appJwt(this.config, this.deps.now());
+    } catch (error) {
+      if (error instanceof WorkerError && error.code === "APP_KEY_INVALID") {
+        return { key: "invalid" };
+      }
+      throw error;
+    }
+  }
+
+  /** The webhook URL GitHub should send this Worker's deliveries to. */
+  private static webhookUrl(request: Request): string {
+    return `${new URL(request.url).origin}/webhook`;
+  }
+
+  /**
+   * `GET /app/status` (R5.85, R5.88): whether the Worker holds a key GitHub accepts,
+   * and for a usable key the App's webhook URL, whether it is this Worker's, and how
+   * its secret compares. Neither the key nor a secret is answered or logged.
+   */
+  async appStatus(request: Request): Promise<Response> {
+    const user = await this.identify(request, true);
+    const workerUrl = Service.webhookUrl(request);
+    const jwt = await this.jwtOrState();
+    let answer: Record<string, unknown>;
+    if (typeof jwt !== "string") {
+      answer = { key: jwt.key, worker_url: workerUrl };
+    } else {
+      try {
+        await checkApp(this.deps, jwt);
+      } catch (error) {
+        if (!(error instanceof WorkerError && error.code === "APP_AUTH_REJECTED")) {
+          throw error;
+        }
+        log("APP_STATUS_READ", { login: user.login, key: "rejected" });
+        return json(200, { key: "rejected", worker_url: workerUrl });
+      }
+      const hook = await hookConfig(this.deps, jwt);
+      answer = {
+        key: "usable",
+        worker_url: workerUrl,
+        hook: {
+          url: hook.url,
+          url_matches: hook.url === workerUrl,
+          secret: await compareSecret(this.config.webhookSecret, hook.secret),
+        },
+      };
+    }
+    log("APP_STATUS_READ", { login: user.login, key: answer.key as string });
+    return json(200, answer);
+  }
+
+  /**
+   * `POST /app/sync` (R5.85, R5.88): points the App's webhook at this Worker with the
+   * Worker's secret, then reads it back. A read-back that differs is
+   * `502 APP_HOOK_NOT_SYNCED`.
+   */
+  async appSync(request: Request): Promise<Response> {
+    const user = await this.identify(request, true);
+    const url = Service.webhookUrl(request);
+    const jwt = await this.jwtOrState();
+    if (typeof jwt !== "string" && jwt.key === "missing") {
+      const message = "NIBFIN_APP_PRIVATE_KEY is not set";
+      throw new WorkerError(500, "WORKER_CONFIG_MISSING", message);
+    }
+    if (typeof jwt !== "string") {
+      const message = "The App private key cannot be used";
+      throw new WorkerError(500, "APP_KEY_INVALID", message);
+    }
+    await updateHookConfig(this.deps, jwt, { url, secret: this.config.webhookSecret });
+    const hook = await hookConfig(this.deps, jwt);
+    const secret = await compareSecret(this.config.webhookSecret, hook.secret);
+    if (hook.url !== url || secret === "mismatch") {
+      log("APP_HOOK_NOT_SYNCED", { login: user.login, secret });
+      const message = "The App webhook read back differs from this Worker";
+      throw new WorkerError(502, "APP_HOOK_NOT_SYNCED", message);
+    }
+    log("APP_HOOK_SYNCED", { login: user.login, secret });
+    return json(200, { state: "synced", url, secret });
   }
 }
