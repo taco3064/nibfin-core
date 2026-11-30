@@ -104,4 +104,26 @@ describe("Worker entry", () => {
     assert.equal(response.status, 500);
     assert.equal(forwarded.length, 0);
   });
+
+  it("forwards only the App maintenance paths when the App key is missing", async () => {
+    for (const key of [undefined, ""]) {
+      const { env, forwarded } = fakeEnv();
+      const keyless = { ...env, NIBFIN_APP_PRIVATE_KEY: key };
+      for (const path of ["/app/status", "/app/sync"]) {
+        await worker.fetch(new Request(`https://w.example${path}`), keyless);
+      }
+      assert.equal(forwarded.length, 2);
+      for (const path of ["/live", "/hosts", "/repos", "/app"]) {
+        const request = new Request(`https://w.example${path}`);
+        const response = await worker.fetch(request, keyless);
+        assert.equal(response.status, 500);
+        const answer = (await response.json()) as { code: string; message: string };
+        assert.equal(answer.code, "WORKER_CONFIG_MISSING");
+        assert.equal(answer.message, "NIBFIN_APP_PRIVATE_KEY is not set");
+      }
+      const hook = await worker.fetch(webhook(signature), keyless);
+      assert.equal(hook.status, 500);
+      assert.equal(forwarded.length, 2);
+    }
+  });
 });

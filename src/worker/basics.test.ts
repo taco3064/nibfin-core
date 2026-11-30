@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it, mock } from "node:test";
-import { readConfig, type WorkerEnv } from "./config.ts";
+import { keyOptional, readConfig, type WorkerEnv } from "./config.ts";
 import { hostName } from "./hosts.ts";
 import { bearer, failure, json, readBody, WorkerError } from "./http.ts";
 import { repoName } from "./registry.ts";
-import { verifySignature } from "./signature.ts";
+import { compareSecret, verifySignature } from "./signature.ts";
 
 const env = (overrides: Partial<WorkerEnv> = {}): WorkerEnv => ({
   QUEUE: {
@@ -71,6 +71,25 @@ describe("worker config", () => {
       "WORKER_CONFIG_INVALID",
       "NIBFIN_OWNER_TYPE is not valid",
     );
+  });
+
+  it("tolerates a missing App key only when asked, for the App paths", () => {
+    for (const key of [undefined, " "]) {
+      const config = readConfig(env({ NIBFIN_APP_PRIVATE_KEY: key }), true);
+      assert.equal(config.privateKey, "");
+    }
+    assert.equal(readConfig(env(), true).privateKey, "KEY");
+    rejectsWith(
+      () => readConfig(env({ NIBFIN_APP_PRIVATE_KEY: "", NIBFIN_OWNER: "" }), true),
+      500,
+      "WORKER_CONFIG_MISSING",
+      "NIBFIN_OWNER is not set",
+    );
+    assert.equal(keyOptional("/app/status"), true);
+    assert.equal(keyOptional("/app/sync"), true);
+    for (const path of ["/app", "/webhook", "/live", "/hosts", "/repos"]) {
+      assert.equal(keyOptional(path), false, path);
+    }
   });
 });
 
@@ -155,5 +174,21 @@ describe("webhook signature", () => {
     assert.equal(await verifySignature("s", body, sign("s").toUpperCase()), false);
     assert.equal(await verifySignature("s", body, "sha1=00"), false);
     assert.equal(await verifySignature("s", body, null), false);
+  });
+});
+
+describe("webhook secret comparison", () => {
+  it("compares in constant time and answers only the outcome", async () => {
+    assert.equal(await compareSecret("s3cret", "s3cret"), "match");
+    assert.equal(await compareSecret("s3cret", "s3creT"), "mismatch");
+    assert.equal(await compareSecret("s3cret", "s3cret-longer"), "mismatch");
+    assert.equal(await compareSecret("s3cret", "s"), "mismatch");
+  });
+
+  it("says when GitHub returns no secret or a masked one", async () => {
+    for (const value of [null, undefined, "", 5]) {
+      assert.equal(await compareSecret("s3cret", value), "absent");
+    }
+    assert.equal(await compareSecret("s3cret", "********"), "hidden");
   });
 });
