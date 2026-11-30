@@ -19,6 +19,21 @@ RUN npm run build \
   && rm -f /src/worker-dist/README.md \
   && npm prune --omit=dev
 
+# The static podman-remote client of containers/podman's release PODMAN_VERSION, checked
+# against that release's shasums; built apart so the archive stays out of the image.
+FROM node:24-bookworm-slim AS podman
+ARG PODMAN_VERSION=v6.2.1
+ARG TARGETARCH
+ADD https://github.com/containers/podman/releases/download/${PODMAN_VERSION}/shasums \
+  /tmp/podman/
+ADD https://github.com/containers/podman/releases/download/${PODMAN_VERSION}/podman-remote-static-linux_${TARGETARCH}.tar.gz \
+  /tmp/podman/
+RUN cd /tmp/podman \
+  && archive="podman-remote-static-linux_${TARGETARCH}.tar.gz" \
+  && grep " ${archive}$" shasums | sha256sum --check --strict - \
+  && tar -xzf "${archive}" \
+  && install -m 0755 "bin/podman-remote-static-linux_${TARGETARCH}" /podman
+
 FROM node:24-bookworm-slim
 
 # GitHub CLI from its official apt repository (cli.github.com/packages). The slim base
@@ -44,6 +59,11 @@ RUN apt-get update \
 RUN npm exec --yes --package=playwright@latest -- playwright --version \
   && npm exec --yes --package=playwright@latest -- playwright install-deps chromium \
   && rm -rf /var/lib/apt/lists/* /root/.npm
+
+# The static podman-remote client, installed as podman: nibfin-host drives the user's
+# rootless Podman service through it (CONTAINER_HOST). It is only a client; a job
+# container has no Podman socket to reach.
+COPY --from=podman /podman /usr/local/bin/podman
 
 # uv from Astral's official image, outside HOME so a login volume cannot shadow it.
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /uvx /usr/local/bin/
