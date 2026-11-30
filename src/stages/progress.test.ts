@@ -26,6 +26,18 @@ describe("trackProgress", () => {
     assert.equal(progress.progressed, true);
   });
 
+  it("keeps the Worker-route own authors and CD source of its client", () => {
+    const client = Object.assign(fakeGitHub().client, {
+      ownAuthors: [42, 7001],
+      cd: { kind: "worker" as const, seenCommit: "a".repeat(40) },
+    });
+    const wrapped = trackProgress(client).client;
+    assert.deepEqual(wrapped.ownAuthors, [42, 7001]);
+    assert.deepEqual(wrapped.cd, client.cd);
+    const plain = trackProgress(fakeGitHub().client).client;
+    assert.equal("ownAuthors" in plain || "cd" in plain, false);
+  });
+
   it("records a push or a moved head by mark", () => {
     const progress = trackProgress(fakeGitHub().client);
     progress.mark();

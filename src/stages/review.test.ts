@@ -9,12 +9,14 @@ import { commitFile, fixtureGit, git } from "./fake-git.test.ts";
 import {
   addPullComment,
   addReview,
+  mergePull,
   requireApprovals,
   type ReviewWorld,
   reviewWorld,
 } from "./fake-review.test.ts";
 import { agentResult, type AgentStep, shapeVersion } from "./fake-job.test.ts";
 import { checkoutReviewedHead } from "./git.ts";
+import { runFinishStage } from "./review.ts";
 
 const basic = Buffer.from(`x-access-token:${fakeToken}`).toString("base64");
 
@@ -443,5 +445,60 @@ describe("runReviewStage with the scripted provider", () => {
     assert.match(prCommentBodies(w)[0], new RegExp(`Reviewed head: ${w.head}\n`));
     assert.match(prCommentBodies(w)[0], /- Name the widget\.$/);
     assert.deepEqual(w.mergeRequests, []);
+  });
+});
+
+describe("runFinishStage under the Worker route", () => {
+  /** The world's client as `connectBot` builds it, with Worker-route fields. */
+  function workerClient(w: ReviewWorld, extra: Record<string, unknown>) {
+    return Object.assign(w.issues.github.client, extra);
+  }
+
+  function finish(w: ReviewWorld, client: ReturnType<typeof workerClient>) {
+    const { repo, issue, token, runRepo, runId, nextFile } = w.context;
+    const context = { repo, issue, token, runRepo, runId, nextFile };
+    return runFinishStage(context, client, w.reviewDeps);
+  }
+
+  /** Merges PR 7 without Nibfin's push run, which the Worker route does not have. */
+  function mergeWithoutNibfinRun(w: ReviewWorld, cdRun: boolean) {
+    mergePull(w, w.pull);
+    w.pushRuns.splice(0, cdRun ? 1 : 2);
+  }
+
+  it("closes after green push runs without Nibfin's push workflow", async () => {
+    const w = await world(() => []);
+    mergeWithoutNibfinRun(w, true);
+    assert.equal(await finish(w, workerClient(w, { cd: { kind: "worker" } })), 0);
+    assert.equal(w.issues.main.state, "closed");
+    assert.ok(w.issues.main.labels.includes("delivered"));
+  });
+
+  it("closes as no CD once the job saw the merge commit's push", async () => {
+    const w = await world(() => []);
+    mergeWithoutNibfinRun(w, false);
+    const cd = { kind: "worker", seenCommit: "merge-7" };
+    assert.equal(await finish(w, workerClient(w, { cd })), 0);
+    assert.equal(w.issues.main.state, "closed");
+    assert.ok(w.issues.main.labels.includes("delivered"));
+  });
+
+  it("recognises an approval-wait comment the App owner wrote", async () => {
+    const w = await world(() => []);
+    requireApprovals(w, 1);
+    const ownerId = 7001;
+    const body =
+      `<!-- nibfin:approval-wait -->\nReviewed head: ${w.head}\n` +
+      `Reviewed Shape: ${shapeVersion(w.issues)}\n\nThe Shape review passed.`;
+    addPullComment(w, 7, body, ownerId);
+    addReview(w, { id: 1, login: "ann", state: "APPROVED" });
+    w.mergeableState = "clean";
+    const ownAuthors = [w.issues.github.client.actor.id, ownerId];
+    assert.equal(await finish(w, workerClient(w, { ownAuthors })), 0);
+    assert.deepEqual(w.agent.runs, []);
+    assert.deepEqual(
+      w.mergeRequests.map((request) => request.body),
+      [{ sha: w.head, merge_method: "rebase" }],
+    );
   });
 });
