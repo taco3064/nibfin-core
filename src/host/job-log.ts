@@ -20,6 +20,7 @@ export class JobLog {
   readonly #fd: number;
   readonly #now: () => number;
   readonly #secrets: string[] = [];
+  #closed = false;
 
   constructor(path: string, now: () => number) {
     this.path = path;
@@ -36,19 +37,26 @@ export class JobLog {
     return this.#secrets.reduce((result, secret) => redactToken(result, secret), text);
   }
 
+  /** Writes `text` masked; a write after `close` (a late child chunk) is dropped. */
+  #write(text: string): void {
+    if (!this.#closed) {
+      writeSync(this.#fd, this.#redact(text));
+    }
+  }
+
   /** One host step line. */
   line(text: string): void {
     const at = new Date(this.#now()).toISOString();
-    writeSync(this.#fd, this.#redact(`[nibfin-host ${at}] ${text}\n`));
+    this.#write(`[nibfin-host ${at}] ${text}\n`);
   }
 
   /** A sink for a child's output, masked. */
   readonly sink: ByteSink = {
-    write: (chunk) =>
-      writeSync(this.#fd, this.#redact(Buffer.from(chunk).toString("utf8"))),
+    write: (chunk) => this.#write(Buffer.from(chunk).toString("utf8")),
   };
 
   close(): void {
+    this.#closed = true;
     closeSync(this.#fd);
   }
 }
