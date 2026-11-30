@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import {
   currentCause,
-  formatDecision,
   formatOptions,
   formatRepairRecord,
   isNibfinComment,
@@ -11,8 +10,8 @@ import {
   parseOptions,
   parseRepairRecord,
   pendingDigest,
+  recordApplies,
   type RepairState,
-  repairStatus,
   type RepairStatusInput,
   recordReason,
 } from "./repair-record.ts";
@@ -127,7 +126,7 @@ describe("repair record", () => {
   });
 });
 
-describe("repairStatus", () => {
+describe("recordApplies", () => {
   const record = (status: RepairState["status"], forDigest = digest): RepairState => ({
     for: forDigest,
     status,
@@ -142,36 +141,36 @@ describe("repairStatus", () => {
     ...overrides,
   });
 
-  it("is null without the pending label", () => {
-    assert.equal(repairStatus(input({ hasPendingLabel: false })), null);
+  it("is false without the pending label", () => {
+    assert.equal(recordApplies(input({ hasPendingLabel: false })), false);
   });
 
-  it("gives the record's status when it covers the current comment", () => {
-    assert.equal(repairStatus(input({})), "repairing");
+  it("is true when the record covers the current comment", () => {
+    assert.equal(recordApplies(input({})), true);
     const later = { lastUnlabeledPendingAt: "2026-11-27T09:59:59Z" };
-    assert.equal(repairStatus(input(later)), "repairing");
+    assert.equal(recordApplies(input(later)), true);
     const choice = input({ record: record("waiting-for-choice") });
-    assert.equal(repairStatus(choice), "waiting-for-choice");
+    assert.equal(recordApplies(choice), true);
   });
 
-  it("is needs-person without a record or a current comment", () => {
-    assert.equal(repairStatus(input({ record: null })), "needs-person");
-    assert.equal(repairStatus(input({ record: undefined })), "needs-person");
-    assert.equal(repairStatus(input({ pendingComment: null })), "needs-person");
+  it("is false without a record or a current comment", () => {
+    assert.equal(recordApplies(input({ record: null })), false);
+    assert.equal(recordApplies(input({ record: undefined })), false);
+    assert.equal(recordApplies(input({ pendingComment: null })), false);
   });
 
-  it("is needs-person when the record covers another body (a new stop)", () => {
+  it("is false when the record covers another body (a new stop)", () => {
     const other = input({ record: record("repairing", pendingDigest("older stop")) });
-    assert.equal(repairStatus(other), "needs-person");
+    assert.equal(recordApplies(other), false);
   });
 
-  it("is needs-person when pending came back without a new pending comment", () => {
+  it("is false when pending came back without a new pending comment", () => {
     // After a successful retry Scope (or a workflow) adds `pending` again without
     // rewriting Nibfin's `pending` comment: the old `repairing` record still matches
     // its digest, but the comment predates the `unlabeled` event.
     for (const at of ["2026-11-27T10:00:00Z", "2026-11-27T10:00:01Z"]) {
       const stale = input({ lastUnlabeledPendingAt: at });
-      assert.equal(repairStatus(stale), "needs-person", at);
+      assert.equal(recordApplies(stale), false, at);
     }
   });
 
@@ -194,10 +193,10 @@ describe("repairStatus", () => {
       lastUnlabeledPendingAt: removed,
       record: record("repairing", pendingDigest(scope.body)),
     });
-    assert.equal(repairStatus(covered), "repairing");
+    assert.equal(recordApplies(covered), true);
     // A record for the old `pending` comment does not apply to the Scope stop.
     const old = { ...covered, record: record("repairing") };
-    assert.equal(repairStatus(old), "needs-person");
+    assert.equal(recordApplies(old), false);
   });
 });
 
@@ -237,12 +236,9 @@ describe("currentCause", () => {
 });
 
 describe("decision comment", () => {
-  it("formats and parses the marked decision", () => {
-    assert.equal(formatDecision(2), "<!-- nibfin:decision option=2 -->");
-    assert.equal(parseDecision(formatDecision(2)), 2);
-    assert.equal(parseDecision(`${formatDecision(13)}\nBecause.`), 13);
-    assert.throws(() => formatDecision(0), TypeError);
-    assert.throws(() => formatDecision(1.5), TypeError);
+  it("parses the marked decision", () => {
+    assert.equal(parseDecision("<!-- nibfin:decision option=2 -->"), 2);
+    assert.equal(parseDecision("<!-- nibfin:decision option=13 -->\nBecause."), 13);
   });
 
   it("takes a body that is only a number", () => {
@@ -272,7 +268,7 @@ describe("isNibfinComment", () => {
 
   it("is false for the Dashboard's decision and a person's words", () => {
     for (const body of [
-      formatDecision(2),
+      "<!-- nibfin:decision option=2 -->",
       "<!-- nibfin:decision -->",
       "Text\n<!-- nibfin:choice -->",
       "<!-- nibfin:Choice -->",

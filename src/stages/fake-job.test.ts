@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
-import type { RunAgentOptions } from "../agent/index.ts";
+import type { RunAgentOptions } from "../agent/run.ts";
 import type { NibfinConfig } from "../config/index.ts";
 import {
   type FakeGitHub,

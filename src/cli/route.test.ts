@@ -4,8 +4,6 @@ import { failure, fakeToken, type Handler, paged } from "../github/fake-github.t
 import { issue as issueJson, pull } from "../github/fixtures.test.ts";
 import { freshReads, GitHubError } from "../github/index.ts";
 import {
-  parseRepairRecord,
-  repairStatus,
   requestPerson,
   StageError,
 } from "../stages/index.ts";
@@ -21,6 +19,7 @@ import {
 import { capture } from "./fake-io.test.ts";
 import { readRouteInput } from "./route.ts";
 import type { RunDeps } from "./run.ts";
+import { parseRepairRecord, recordApplies } from "../stages/repair-record.ts";
 
 const env: NodeJS.ProcessEnv = {
   NIBFIN_GITHUB_TOKEN: fakeToken,
@@ -540,7 +539,7 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
     const removed = (t.issues.main.events ?? []).filter(
       (event) => event.event === "unlabeled" && event.label?.name === "pending",
     );
-    return repairStatus({
+    const input = {
       hasPendingLabel: t.issues.main.labels.includes("pending"),
       pendingComment:
         pending === undefined
@@ -548,7 +547,10 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
           : { body: pending.body, updatedAt: pending.updatedAt! },
       lastUnlabeledPendingAt: removed.at(-1)?.created_at ?? null,
       record: record === undefined ? null : parseRepairRecord(record.body),
-    });
+    };
+    // A record that covers the current cause comment shows its status; otherwise
+    // the Issue needs a person.
+    return recordApplies(input) ? input.record!.status : "needs-person";
   }
 
   async function route(t: ReturnType<typeof routeDeps>) {

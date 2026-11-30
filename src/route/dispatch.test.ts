@@ -10,8 +10,8 @@ import {
   type Actor,
   freshReads,
   GitHubError,
-  notStartedStatuses,
 } from "../github/index.ts";
+import { notStartedStatuses } from "../github/workflow-dispatch.ts";
 import { fakeIssue, fakeIssues, seedComment } from "../stages/fake-job.test.ts";
 import {
   chooseAssignee,

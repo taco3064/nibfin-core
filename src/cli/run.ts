@@ -22,7 +22,7 @@ import { renderWorkflowsCommand } from "./render-workflows.ts";
 import { type Connect, lineLog, routeAfterStage, runRoute } from "./route.ts";
 import { readVersion } from "./version.ts";
 
-export type { CliIo, OutputStream } from "./failure.ts";
+export type { CliIo } from "./failure.ts";
 
 export const usage = `Usage: nibfin <option>
        nibfin run --stage scope --repo <owner>/<repo> --issue <n> --provider <p>

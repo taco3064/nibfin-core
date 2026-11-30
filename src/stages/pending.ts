@@ -32,7 +32,7 @@ import {
 } from "./repair-record.ts";
 import { unconfirmed } from "./shape-wrong.ts";
 
-export { pendingCommentKey, scopeRequestCommentKey } from "./repair-record.ts";
+export { pendingCommentKey } from "./repair-record.ts";
 
 /** Failures that usually pass on their own: network, GitHub or a single agent run. */
 export const temporaryCodes: ReadonlySet<string> = new Set([

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { AgentError } from "../agent/index.ts";
-import { ConfigError } from "../config/index.ts";
+import { ConfigError } from "../config/errors.ts";
 import {
   type FakeRequest,
   failure,
@@ -22,12 +22,12 @@ import {
   readPendingMessage,
   requestPerson,
   runUrl,
-  scopeRequestCommentKey,
   stopLine,
   temporaryCodes,
   temporarySentence,
   upsertCauseComment,
 } from "./pending.ts";
+import { scopeRequestCommentKey } from "./repair-record.ts";
 
 const issue = { owner: "acme", repo: "app", number: 1 };
 const url = "https://github.com/acme/runner/actions/runs/900";

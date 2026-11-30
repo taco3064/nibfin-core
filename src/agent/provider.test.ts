@@ -6,7 +6,6 @@ import { makeTempDir } from "./fake-cli.test.ts";
 import { newLogState } from "./log.ts";
 import {
   type HeadlessRun,
-  isCliProvider,
   jobProviders,
   loginCommand,
   providers,
@@ -35,7 +34,6 @@ describe("providerSpecs", () => {
   it("offers only the CLI providers and accepts scripted for a Job", () => {
     assert.deepEqual(providers, ["codex", "claude"]);
     assert.deepEqual(jobProviders, ["codex", "claude", "scripted"]);
-    assert.deepEqual(jobProviders.filter(isCliProvider), providers);
   });
 
   it("describes Claude Code", () => {

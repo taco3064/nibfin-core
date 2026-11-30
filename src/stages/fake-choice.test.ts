@@ -3,7 +3,7 @@
 // of its own.
 import { upsertMarkedComment } from "../github/index.ts";
 import { type FakeComment, type FakeIssues, seedComment } from "./fake-job.test.ts";
-import { formatDecision, formatOptions, formatRepairRecord } from "./repair-record.ts";
+import { formatOptions, formatRepairRecord } from "./repair-record.ts";
 import type { RepairOption } from "./repair-roles.ts";
 
 export const issueRef = { owner: "acme", repo: "app", number: 1 };
@@ -59,7 +59,8 @@ export function decide(
   body: number | string,
   userId = 7,
 ): FakeComment {
-  const text = typeof body === "number" ? formatDecision(body) : body;
+  const text =
+    typeof body === "number" ? `<!-- nibfin:decision option=${body} -->` : body;
   return seedComment(issues, issues.main, text, userId);
 }
 

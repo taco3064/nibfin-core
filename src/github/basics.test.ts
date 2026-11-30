@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { connectAs, connectClient, createClient, readActor, readUser } from "./client.ts";
+import {
+  buildOctokit,
+  connectAs,
+  connectClient,
+  readActor,
+  readUser,
+  withActor,
+} from "./client.ts";
 import { GitHubError } from "./errors.ts";
 import { failure, fakeGitHub, rejection } from "./fake-github.test.ts";
 import { nibfinLabels } from "./labels.ts";
@@ -9,13 +16,13 @@ import {
   nibfinRunTitle,
   nibfinWorkflowPrefix,
 } from "./nibfin-workflows.ts";
-import { formatIssue, labelNames, parseRepositoryUrl } from "./repo.ts";
+import { formatIssue } from "./repo.ts";
 import { commitStatusState, runState } from "./run-state.ts";
 
-describe("createClient", () => {
+describe("buildOctokit and withActor", () => {
   it("authenticates with the token and carries a frozen copy of the actor", async () => {
     const actor = { id: 7, login: "bot" };
-    const client = createClient("secret-token", actor);
+    const client = withActor(buildOctokit("secret-token", {}, () => {}), actor);
     actor.id = 8;
     assert.deepEqual(client.actor, { id: 7, login: "bot" });
     assert.ok(Object.isFrozen(client.actor));
@@ -118,27 +125,6 @@ describe("Nibfin workflows", () => {
 describe("repository helpers", () => {
   it("formats an Issue reference", () => {
     assert.equal(formatIssue({ owner: "acme", repo: "app", number: 3 }), "acme/app#3");
-  });
-
-  it("parses a repository API URL, including GitHub Enterprise paths", () => {
-    assert.deepEqual(parseRepositoryUrl("https://api.github.com/repos/acme/app"), {
-      owner: "acme",
-      repo: "app",
-    });
-    assert.deepEqual(parseRepositoryUrl("https://ghe.example/api/v3/repos/a%20b/c.d"), {
-      owner: "a b",
-      repo: "c.d",
-    });
-  });
-
-  it("rejects URLs that are not repository API URLs", () => {
-    for (const url of ["https://api.github.com/acme/app", "https://api.github.com/app"]) {
-      assert.throws(() => parseRepositoryUrl(url), TypeError);
-    }
-  });
-
-  it("reads label names from objects and strings", () => {
-    assert.deepEqual(labelNames(["a", { name: "b" }, {}]), ["a", "b"]);
   });
 });
 

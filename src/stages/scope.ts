@@ -68,11 +68,8 @@ import {
 
 export type { RequestPlan } from "./scope-roles.ts";
 export {
-  type PublishedIssue,
   type PublishOutcome,
   type PublishScope,
-  type Recheck,
-  scopeRequestCommentKey,
 } from "./scope-publish.ts";
 
 /** The stage's dependencies plus the publication of a verified `PLAN_READY` plan. */
