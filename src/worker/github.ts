@@ -1,6 +1,7 @@
 // The Worker's GitHub calls, with plain fetch: who a gh token belongs to, whether it is
-// an active organization member, and repository-scoped installation tokens signed
-// with the App key. Error text never carries a token, the JWT or the key.
+// an active organization member or admin, repository-scoped installation tokens signed
+// with the App key, and the App's own webhook settings. Error text never carries a
+// token, the JWT, the key or a secret.
 import type { Config } from "./config.ts";
 import { WorkerError } from "./http.ts";
 
@@ -135,14 +136,15 @@ export async function userOf(
 }
 
 /**
- * Whether the gh token's user is an active member of `org`: a 404 is no, and a token
- * that may not read the membership is `403 ORG_MEMBERSHIP_UNREADABLE`.
+ * The gh token's user's membership of `org` (`state` `active` or `pending`, `role`
+ * `admin`, `member` or `billing_manager`), or undefined for none (404). A token that
+ * may not read it is `403 ORG_MEMBERSHIP_UNREADABLE`.
  */
-export async function isActiveMember(
+async function membershipOf(
   deps: GitHubDeps,
   token: string,
   org: string,
-): Promise<boolean> {
+): Promise<{ state: unknown; role: unknown } | undefined> {
   const path = `/user/memberships/orgs/${encodeURIComponent(org)}`;
   let answer: Answer;
   try {
@@ -157,7 +159,30 @@ export async function isActiveMember(
     }
     throw unavailable("Reading the membership", error);
   }
-  return answer.status !== 404 && record(answer.data).state === "active";
+  if (answer.status === 404) {
+    return undefined;
+  }
+  const { state, role } = record(answer.data);
+  return { state, role };
+}
+
+/** Whether the gh token's user is an active member of `org` (R5.86). */
+export async function isActiveMember(
+  deps: GitHubDeps,
+  token: string,
+  org: string,
+): Promise<boolean> {
+  return (await membershipOf(deps, token, org))?.state === "active";
+}
+
+/** Whether the gh token's user is an active admin of `org` (R5.80, R5.88). */
+export async function isActiveAdmin(
+  deps: GitHubDeps,
+  token: string,
+  org: string,
+): Promise<boolean> {
+  const membership = await membershipOf(deps, token, org);
+  return membership?.state === "active" && membership.role === "admin";
 }
 
 function base64url(bytes: Uint8Array): string {
@@ -297,4 +322,61 @@ export async function installationToken(
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no token");
   }
   return { token, expires_at: expiresAt };
+}
+
+/** The App's webhook URL and secret as GitHub holds them. */
+export interface HookConfig {
+  url: string | null;
+  /** Only for comparing inside the Worker; never answered or logged. */
+  secret: unknown;
+}
+
+/**
+ * Reads the App itself with `jwt` (`GET /app`), which proves GitHub accepts the key:
+ * a refusal is `500 APP_AUTH_REJECTED`.
+ */
+export async function checkApp(deps: GitHubDeps, jwt: string): Promise<void> {
+  try {
+    await call(deps, { method: "GET", path: "/app", auth: jwt });
+  } catch (error) {
+    throw unavailable("Reading the App", error, true);
+  }
+}
+
+function hookOf(data: unknown): HookConfig {
+  const { url, secret } = record(data);
+  return { url: typeof url === "string" ? url : null, secret };
+}
+
+/** The App's webhook settings (`GET /app/hook/config`). */
+export async function hookConfig(deps: GitHubDeps, jwt: string): Promise<HookConfig> {
+  let answer: Answer;
+  try {
+    answer = await call(deps, { method: "GET", path: "/app/hook/config", auth: jwt });
+  } catch (error) {
+    throw unavailable("Reading the App webhook", error, true);
+  }
+  return hookOf(answer.data);
+}
+
+/**
+ * Sets the App's webhook URL and secret (`PATCH /app/hook/config`), leaving its
+ * content type and TLS setting as they are. Writing the same values again changes
+ * nothing, so the call's retries are safe (R1.12).
+ */
+export async function updateHookConfig(
+  deps: GitHubDeps,
+  jwt: string,
+  hook: { url: string; secret: string },
+): Promise<void> {
+  try {
+    await call(deps, {
+      method: "PATCH",
+      path: "/app/hook/config",
+      auth: jwt,
+      body: { url: hook.url, secret: hook.secret },
+    });
+  } catch (error) {
+    throw unavailable("Updating the App webhook", error, true);
+  }
 }

@@ -1,6 +1,7 @@
 // The HTTP routes of the Nibfin Worker's Durable Object. Only `/webhook` (already
 // signature-checked by the Worker) and `/live` (counts only) need no credential;
-// `/hosts` and `/repos` take a gh token, everything else a host key.
+// `/hosts` and `/repos` take a gh token, `/app/status` and `/app/sync` the owner's gh
+// token, everything else a host key.
 import { WorkerError } from "./http.ts";
 import type { Service } from "./service.ts";
 
@@ -54,6 +55,12 @@ export async function route(service: Service, request: Request): Promise<Respons
   }
   if (method === "GET" && path === "/repos") {
     return service.repos(request);
+  }
+  if (method === "GET" && path === "/app/status") {
+    return service.appStatus(request);
+  }
+  if (method === "POST" && path === "/app/sync") {
+    return service.appSync(request);
   }
   if (repo !== null && (method === "PUT" || method === "DELETE")) {
     const [owner, name] = [repo[1], repo[2]].map(decodeURIComponent);

@@ -4,11 +4,15 @@ import { describe, it, mock } from "node:test";
 import { fakeDeps, userConfig } from "./fake-worker.test.ts";
 import {
   appJwt,
+  checkApp,
+  hookConfig,
   installationToken,
+  isActiveAdmin,
   isActiveMember,
   maxRetries,
   pkcs8Of,
   realDeps,
+  updateHookConfig,
   userOf,
 } from "./github.ts";
 
@@ -130,6 +134,21 @@ describe("GitHub user and membership", () => {
     assert.equal(absent.calls.length, 1);
   });
 
+  it("is an admin only with an active admin membership", async () => {
+    const path = "GET /user/memberships/orgs/acme";
+    const admin = (reply: { status: number; body?: unknown }) =>
+      isActiveAdmin(fakeDeps({ [path]: reply }), "t", "acme");
+    const body = (state: string, role: string) =>
+      ({ status: 200, body: { state, role } });
+    assert.equal(await admin(body("active", "admin")), true);
+    assert.equal(await admin(body("active", "member")), false);
+    assert.equal(await admin(body("active", "billing_manager")), false);
+    assert.equal(await admin(body("pending", "admin")), false);
+    assert.equal(await admin({ status: 404 }), false);
+    assert.equal(await admin({ status: 200 }), false);
+    await assert.rejects(admin({ status: 403 }), { code: "ORG_MEMBERSHIP_UNREADABLE" });
+  });
+
   it("says when the token cannot read the membership", async () => {
     const path = "GET /user/memberships/orgs/acme";
     const member = (status: number) =>
@@ -196,6 +215,67 @@ describe("installation tokens", () => {
       code: "GITHUB_UNAVAILABLE",
       message: "GitHub returned no token",
     });
+  });
+});
+
+describe("App webhook settings", () => {
+  const hook = "/app/hook/config";
+
+  it("checks the App and reads and writes its webhook with the JWT", async () => {
+    const deps = fakeDeps({
+      "GET /app": { status: 200, body: { slug: "nibfin" } },
+      [`GET ${hook}`]: { status: 200, body: { url: "https://w/webhook", secret: "s" } },
+      [`PATCH ${hook}`]: { status: 200, body: {} },
+    });
+    await checkApp(deps, "JWT");
+    assert.deepEqual(await hookConfig(deps, "JWT"), {
+      url: "https://w/webhook",
+      secret: "s",
+    });
+    await updateHookConfig(deps, "JWT", { url: "https://w/webhook", secret: "s" });
+    assert.deepEqual(
+      deps.calls.map(({ method, url, auth }) => [method, url, auth]),
+      [
+        ["GET", "/app", "Bearer JWT"],
+        ["GET", hook, "Bearer JWT"],
+        ["PATCH", hook, "Bearer JWT"],
+      ],
+    );
+    assert.deepEqual(deps.calls[2].body, { url: "https://w/webhook", secret: "s" });
+  });
+
+  it("reads a webhook without a URL as null", async () => {
+    for (const body of [{}, { url: 5 }, null]) {
+      const deps = fakeDeps({ [`GET ${hook}`]: { status: 200, body } });
+      assert.equal((await hookConfig(deps, "JWT")).url, null);
+    }
+  });
+
+  it("names a refused App and an outage after the retries", async () => {
+    for (const [run, what] of [
+      [(deps: ReturnType<typeof fakeDeps>) => checkApp(deps, "JWT"), "Reading the App"],
+      [(deps: ReturnType<typeof fakeDeps>) => hookConfig(deps, "JWT"),
+        "Reading the App webhook"],
+      [
+        (deps: ReturnType<typeof fakeDeps>) =>
+          updateHookConfig(deps, "JWT", { url: "u", secret: "s" }),
+        "Updating the App webhook",
+      ],
+    ] as const) {
+      const refused = fakeDeps({
+        "GET /app": { status: 401 },
+        [`GET ${hook}`]: { status: 401 },
+        [`PATCH ${hook}`]: { status: 401 },
+      });
+      await assert.rejects(run(refused), { status: 500, code: "APP_AUTH_REJECTED" });
+      const down = fakeDeps();
+      await assert.rejects(run(down), {
+        status: 502,
+        code: "GITHUB_UNAVAILABLE",
+        message: `${what} failed (500)`,
+      });
+      assert.equal(down.calls.length, maxRetries + 1);
+    }
   });
 });
 

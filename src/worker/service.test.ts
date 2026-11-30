@@ -670,3 +670,251 @@ describe("worker registry and routes", () => {
     }
   });
 });
+
+describe("worker App maintenance", () => {
+  const workerUrl = "https://worker.example/webhook";
+  const workerSecret = "WEBHOOK-SECRET-VALUE";
+  const appSecret = "APP-SECRET-SET-BY-HAND";
+  const hookPath = "/app/hook/config";
+  const app: Reply = { status: 200, body: { slug: "nibfin" } };
+  const hookReply = (url: string | null, secret: unknown): Reply =>
+    ({ status: 200, body: { content_type: "json", insecure_ssl: "0", url, secret } });
+  const membership = "GET /user/memberships/orgs/acme";
+  const role = (state: string, value: string): Reply =>
+    ({ status: 200, body: { state, role: value } });
+
+  function keyed(privateKey: string, routes: Record<string, Reply | Reply[]> = {}) {
+    return fakeWorker({
+      routes: { "GET /user": owner, ...routes },
+      config: { ...userConfig, privateKey },
+    });
+  }
+
+  it("serves only the owner of a user Worker", async () => {
+    const w = worker({
+      "GET /user": { status: 200, body: { id: 7, login: "bob" } },
+      "GET /app": app,
+    });
+    for (const [method, path] of [["GET", "/app/status"], ["POST", "/app/sync"]]) {
+      const other = await call(w, path, { method, token: "gho_bob" });
+      assert.equal(other.status, 403);
+      assert.equal(other.body.code, "NOT_OWNER");
+      const missing = await call(w, path, { method });
+      assert.equal(missing.status, 401);
+      assert.equal(missing.body.code, "GH_TOKEN_MISSING");
+    }
+    const refused = await call(worker({ "GET /user": { status: 401 } }), "/app/status", {
+      token: "gho_bad",
+    });
+    assert.equal(refused.status, 401);
+    assert.equal(refused.body.code, "GH_TOKEN_INVALID");
+    assert.ok(!w.deps.calls.some((item) => item.url.startsWith("/app")));
+  });
+
+  it("serves only an active admin of an organization Worker", async () => {
+    const routes = { "GET /app": app, [`GET ${hookPath}`]: hookReply(workerUrl, "x") };
+    const admin = worker({ ...routes, [membership]: role("active", "admin") }, true);
+    assert.equal((await call(admin, "/app/status", { token: ghToken })).status, 200);
+    for (const reply of [
+      role("active", "member"),
+      role("pending", "admin"),
+      { status: 404 },
+    ] as Reply[]) {
+      const w = worker({ ...routes, [membership]: reply }, true);
+      for (const [method, path] of [["GET", "/app/status"], ["POST", "/app/sync"]]) {
+        const answer = await call(w, path, { method, token: ghToken });
+        assert.equal(answer.status, 403);
+        assert.equal(answer.body.code, "NOT_ADMIN");
+      }
+      assert.ok(!w.deps.calls.some((item) => item.url.startsWith("/app")));
+    }
+    const member = worker({ [membership]: role("active", "member") }, true);
+    assert.ok(await checkIn(member), "members still check in hosts");
+  });
+
+  it("reports a usable key, the App's webhook and how its secret compares", async () => {
+    for (const [secret, expected] of [
+      [workerSecret, "match"],
+      [appSecret, "mismatch"],
+      [null, "absent"],
+      ["********", "hidden"],
+    ]) {
+      const w = worker({
+        "GET /app": app,
+        [`GET ${hookPath}`]: hookReply("https://elsewhere.example/hook", secret),
+      });
+      const answer = await call(w, "/app/status", { token: ghToken });
+      assert.equal(answer.status, 200);
+      assert.deepEqual(answer.body, {
+        key: "usable",
+        worker_url: workerUrl,
+        hook: {
+          url: "https://elsewhere.example/hook",
+          url_matches: false,
+          secret: expected,
+        },
+      });
+      assert.equal(answer.response.headers.get("cache-control"), "no-store");
+    }
+    const matching = worker({
+      "GET /app": app,
+      [`GET ${hookPath}`]: hookReply(workerUrl, workerSecret),
+    });
+    const answer = await call(matching, "/app/status", { token: ghToken });
+    assert.deepEqual(answer.body.hook, {
+      url: workerUrl,
+      url_matches: true,
+      secret: "match",
+    });
+    assert.ok(logs.some((line) => line.includes('"APP_STATUS_READ"')));
+  });
+
+  it("reports a missing, invalid or rejected key without hook data", async () => {
+    const missing = await call(keyed(""), "/app/status", { token: ghToken });
+    assert.deepEqual(missing.body, { key: "missing", worker_url: workerUrl });
+    const invalid = await call(keyed("not a key"), "/app/status", { token: ghToken });
+    assert.deepEqual(invalid.body, { key: "invalid", worker_url: workerUrl });
+    const rejected = await call(
+      worker({ "GET /app": { status: 401 } }),
+      "/app/status",
+      { token: ghToken },
+    );
+    assert.equal(rejected.status, 200);
+    assert.deepEqual(rejected.body, { key: "rejected", worker_url: workerUrl });
+    const keyStates = logs
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line.code === "APP_STATUS_READ")
+      .map((line) => line.key);
+    assert.deepEqual(keyStates, ["missing", "invalid", "rejected"]);
+  });
+
+  it("passes on a signing failure that is not about the key", async () => {
+    const signing = mock.method(crypto.subtle, "sign", () =>
+      Promise.reject(new Error("engine down")));
+    try {
+      const answer = await call(worker(), "/app/status", { token: ghToken });
+      assert.equal(answer.status, 500);
+      assert.equal(answer.body.code, "WORKER_FAILED");
+    } finally {
+      signing.mock.restore();
+    }
+  });
+
+  it("answers a GitHub outage as one", async () => {
+    const down = await call(worker({ "GET /app": { status: 503 } }), "/app/status", {
+      token: ghToken,
+    });
+    assert.equal(down.status, 502);
+    assert.equal(down.body.code, "GITHUB_UNAVAILABLE");
+    const hookDown = await call(
+      worker({ "GET /app": app, [`GET ${hookPath}`]: { status: 503 } }),
+      "/app/status",
+      { token: ghToken },
+    );
+    assert.equal(hookDown.body.code, "GITHUB_UNAVAILABLE");
+    const patchDown = await call(
+      worker({ [`PATCH ${hookPath}`]: { status: 503 } }),
+      "/app/sync",
+      { method: "POST", token: ghToken },
+    );
+    assert.equal(patchDown.status, 502);
+    assert.equal(patchDown.body.code, "GITHUB_UNAVAILABLE");
+  });
+
+  it("points the App webhook back at this Worker and reads it back", async () => {
+    const w = worker({
+      [`PATCH ${hookPath}`]: { status: 200, body: {} },
+      [`GET ${hookPath}`]: hookReply(workerUrl, workerSecret),
+    });
+    const answer = await call(w, "/app/sync", { method: "POST", token: ghToken });
+    assert.equal(answer.status, 200);
+    assert.deepEqual(answer.body, { state: "synced", url: workerUrl, secret: "match" });
+    const patch = w.deps.calls.find((item) => item.method === "PATCH");
+    assert.deepEqual(patch?.body, { url: workerUrl, secret: workerSecret });
+    assert.match(patch?.auth ?? "", /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+    const again = await call(w, "/app/sync", { method: "POST", token: ghToken });
+    assert.deepEqual(again.body, answer.body);
+    const patches = w.deps.calls.filter((item) => item.method === "PATCH");
+    assert.deepEqual(patches[1].body, patches[0].body);
+    assert.ok(logs.some((line) => line.includes('"APP_HOOK_SYNCED"')));
+    const hidden = worker({
+      [`PATCH ${hookPath}`]: { status: 200, body: {} },
+      [`GET ${hookPath}`]: hookReply(workerUrl, "********"),
+    });
+    const masked = await call(hidden, "/app/sync", { method: "POST", token: ghToken });
+    assert.deepEqual(masked.body, { state: "synced", url: workerUrl, secret: "hidden" });
+  });
+
+  it("refuses a read-back that differs", async () => {
+    for (const reply of [
+      hookReply("https://elsewhere.example/hook", workerSecret),
+      hookReply(workerUrl, appSecret),
+      hookReply(null, workerSecret),
+    ]) {
+      const w = worker({
+        [`PATCH ${hookPath}`]: { status: 200, body: {} },
+        [`GET ${hookPath}`]: reply,
+      });
+      const answer = await call(w, "/app/sync", { method: "POST", token: ghToken });
+      assert.equal(answer.status, 502);
+      assert.equal(answer.body.code, "APP_HOOK_NOT_SYNCED");
+    }
+  });
+
+  it("syncs only with a usable key", async () => {
+    const sync = { method: "POST", token: ghToken };
+    const missing = await call(keyed(""), "/app/sync", sync);
+    assert.equal(missing.status, 500);
+    assert.deepEqual(missing.body, {
+      code: "WORKER_CONFIG_MISSING",
+      message: "NIBFIN_APP_PRIVATE_KEY is not set",
+    });
+    const invalid = await call(keyed("not a key"), "/app/sync", {
+      method: "POST",
+      token: ghToken,
+    });
+    assert.equal(invalid.status, 500);
+    assert.equal(invalid.body.code, "APP_KEY_INVALID");
+    const rejected = await call(
+      worker({ [`PATCH ${hookPath}`]: { status: 401 } }),
+      "/app/sync",
+      { method: "POST", token: ghToken },
+    );
+    assert.equal(rejected.status, 500);
+    assert.equal(rejected.body.code, "APP_AUTH_REJECTED");
+  });
+
+  it("never answers or logs the key, the JWT or a secret", async () => {
+    const seen: string[] = [];
+    const jwts: string[] = [];
+    for (const [routes, method, path] of [
+      [{ "GET /app": app, [`GET ${hookPath}`]: hookReply(workerUrl, appSecret) },
+        "GET", "/app/status"],
+      [{ "GET /app": app, [`GET ${hookPath}`]: hookReply(workerUrl, workerSecret) },
+        "GET", "/app/status"],
+      [{
+        [`PATCH ${hookPath}`]: { status: 200, body: {} },
+        [`GET ${hookPath}`]: hookReply(workerUrl, workerSecret),
+      }, "POST", "/app/sync"],
+      [{
+        [`PATCH ${hookPath}`]: { status: 200, body: {} },
+        [`GET ${hookPath}`]: hookReply(workerUrl, appSecret),
+      }, "POST", "/app/sync"],
+      [{ [`PATCH ${hookPath}`]: { status: 401 } }, "POST", "/app/sync"],
+    ] as Array<[Record<string, Reply>, string, string]>) {
+      const w = worker(routes);
+      const answer = await call(w, path, { method, token: ghToken });
+      seen.push(JSON.stringify(answer.body), JSON.stringify([...w.state.storage.data]));
+      jwts.push(
+        ...w.deps.calls
+          .filter((item) => item.url.startsWith("/app"))
+          .map((item) => (item.auth ?? "").replace("Bearer ", "")),
+      );
+    }
+    const text = [...seen, logs.join("\n")].join("\n");
+    assert.ok(jwts.length > 0);
+    for (const secret of [keyLine, workerSecret, appSecret, ghToken, ...jwts]) {
+      assert.ok(!text.includes(secret), secret);
+    }
+  });
+});

@@ -4,9 +4,10 @@ A Cloudflare Worker with one Durable Object (`NibfinQueue`) that each account de
 into its own Cloudflare account (`gh nibfin setup`). GitHub sends the account's Nibfin
 App webhooks to it; the Worker checks them, decides which Issue to wake, queues the
 work and hands it to the account's connected hosts over WebSocket (Proposal
-R4.54–R4.58). It also mints installation tokens for the hosts (R4.33). It writes
-nothing to GitHub and keeps no delivery state: Core still decides each stage from
-GitHub (R1.18, R4.35).
+R4.54–R4.58). It also mints installation tokens for the hosts (R4.33), and lets its
+owner check the App key and point the App's webhook back at the Worker (R5.85, R5.88).
+Apart from that webhook setting it writes nothing to GitHub, and it keeps no delivery
+state: Core still decides each stage from GitHub (R1.18, R4.35).
 
 The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
 (`index.js`, `wrangler.jsonc`) and `wrangler` at the version `package.json` pins.
@@ -15,6 +16,9 @@ The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
 
 `gh nibfin setup` writes these; a missing one is `500 WORKER_CONFIG_MISSING` and a
 malformed one `500 WORKER_CONFIG_INVALID`, naming the variable but never its value.
+The one exception is a missing `NIBFIN_APP_PRIVATE_KEY` on `/app/status` and
+`/app/sync`: those still answer, so `setup` can learn that the key is gone (R5.85);
+every other endpoint fails.
 
 | Name | Kind | Value |
 | --- | --- | --- |
@@ -34,6 +38,9 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
   takes only its owner (`NIBFIN_OWNER_ID`); an organization Worker only an active
   member (`GET /user/memberships/orgs/{org}`, which needs `read:org`, R5.86). It is
   used for that request and never stored.
+- **owner's gh token** (`Authorization: Bearer`): `/app/status` and `/app/sync`. A
+  user Worker takes only its owner; an organization Worker only an active admin
+  (`role: admin` in the same membership read, R5.80, R5.88).
 - **host key** (`Authorization: Bearer`): every other endpoint except `/webhook` and
   `/live`. `POST /hosts` returns it once; only its SHA-256 is stored.
 - **webhook signature**: `/webhook` needs a valid `X-Hub-Signature-256`.
@@ -54,6 +61,22 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}` |
 | `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
+| `GET /app/status` | owner's gh token | `{key, worker_url, hook?}`, see below |
+| `POST /app/sync` | owner's gh token | `{state: "synced", url, secret}`, see below |
+
+`worker_url` is this Worker's `/webhook` URL, taken from the request's origin. In
+`/app/status`, `key` is `missing` (no key secret), `invalid` (not a usable PEM key),
+`rejected` (GitHub refused its JWT on `GET /app`) or `usable`. Only a usable key
+adds `hook: {url, url_matches, secret}`: the App's webhook URL from
+`GET /app/hook/config`, whether it is `worker_url`, and how the App's webhook secret
+compares with the Worker's: `match`, `mismatch`, `absent` (GitHub returned none) or
+`hidden` (GitHub returned it masked as `*`). The comparison runs in constant time;
+neither secret is ever answered or logged.
+
+`/app/sync` needs a usable key. It sets the App's webhook URL to `worker_url` and its
+secret to the Worker's (`PATCH /app/hook/config`, leaving the content type and TLS
+setting), then reads it back; `secret` is the read-back's comparison. Running it again
+writes the same values and changes nothing.
 
 Every failure answers `{code, message}` with its status, and every log line is
 `{code, ...}` JSON without bodies, tokens, keys or secrets. Codes:
@@ -65,12 +88,14 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 401 | `WEBHOOK_SIGNATURE_INVALID` | A missing or wrong signature; nothing is queued |
 | 401 | `HOST_KEY_INVALID`, `GH_TOKEN_MISSING`, `GH_TOKEN_INVALID` | A credential that is missing or refused |
 | 403 | `NOT_OWNER`, `NOT_MEMBER`, `ORG_MEMBERSHIP_UNREADABLE` | The gh token's user may not use this Worker |
+| 403 | `NOT_ADMIN` | `/app/...` on an organization Worker by someone who is not an active admin |
 | 403 | `JOB_NOT_YOURS` | The job is unknown, not started, or runs on another host |
 | 404 | `REPO_NOT_REGISTERED`, `NOT_FOUND` | |
 | 409 | `APP_NOT_INSTALLED` | The App is not installed on the job's repository |
 | 426 | `UPGRADE_REQUIRED` | `/hosts/connect` without a WebSocket upgrade |
 | 500 | `WORKER_CONFIG_MISSING`, `WORKER_CONFIG_INVALID`, `APP_KEY_INVALID`, `APP_AUTH_REJECTED`, `WORKER_FAILED` | The Worker's own setup |
 | 502 | `GITHUB_UNAVAILABLE` | GitHub failed after 3 retries (R4.37) |
+| 502 | `APP_HOOK_NOT_SYNCED` | `/app/sync` read back another URL or a different secret |
 
 Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
 `REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`.
