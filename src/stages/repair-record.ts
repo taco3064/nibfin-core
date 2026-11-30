@@ -207,27 +207,6 @@ export function recordApplies(input: RepairStatusInput): boolean {
 }
 
 /**
- * The reader rule (R9.52), shared by the stage and gh-nibfin: `null` without the
- * `pending` label; the record's `status` when it covers the current cause comment
- * (pass the one `currentCause` picks as `pendingComment`); otherwise `needs-person`.
- * A record not tied to the current cause comment is never `repairing`.
- */
-export function repairStatus(input: RepairStatusInput): RepairStatus | null {
-  if (!input.hasPendingLabel) {
-    return null;
-  }
-  return recordApplies(input) ? input.record!.status : "needs-person";
-}
-
-/** A decision comment for option `option` (R4.51), as the Dashboard writes it. */
-export function formatDecision(option: number): string {
-  if (!Number.isSafeInteger(option) || option < 1) {
-    throw new TypeError(`Invalid option: ${option}`);
-  }
-  return `<!-- nibfin:decision option=${option} -->`;
-}
-
-/**
  * The option a comment chooses: the `<!-- nibfin:decision option=N -->` marker on its
  * first line, or a body that is only a number once trimmed; otherwise `undefined`.
  */

@@ -11,7 +11,6 @@ import {
   RateLimitedJobError,
   readPendingCause,
   requestPerson,
-  scopeRequestCommentKey,
   temporarySentence,
   upsertCauseComment,
 } from "./pending.ts";
@@ -19,7 +18,7 @@ import {
   formatRepairRecord,
   pendingDigest,
   type RepairAction,
-  type RepairStatus,
+  type RepairStatus, scopeRequestCommentKey,
 } from "./repair-record.ts";
 
 const issue = { owner: "acme", repo: "app", number: 1 };

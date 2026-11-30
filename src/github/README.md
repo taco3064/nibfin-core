@@ -8,9 +8,9 @@ answer or a `GitHubError`, and every write is safe to repeat after an interrupti
 
 ## Client
 
-`createClient(token, actor, options?, log?)` returns an `@octokit/rest` instance with
-the official `@octokit/plugin-throttling`, carrying
-`actor` (`{ id, login }`), the account Nibfin writes as. `connectClient(token,
+`buildOctokit(token, options, log)` returns an `@octokit/rest` instance with the
+official `@octokit/plugin-throttling`, and `withActor(octokit, actor)` adds `actor`
+(`{ id, login }`), the account Nibfin writes as. `connectClient(token,
 options?, log?)` reads that actor once with `GET /user` (`readActor`) through the same
 instance and returns the client (#674): Nibfin's token is a user's gh login token, for
 which `GET /user` works (it does not for installation tokens or `GITHUB_TOKEN`). The
@@ -43,8 +43,8 @@ operation, run)` reruns the whole read up to 3 times. Each retry is logged as
   GitHub rather than the read cache. After the third retry it logs the give-up line
   and throws the last error, whose message ends `(incomplete answer)`. The reads that
   do so: `readIssueRecord` (with its follow-up queries), `readBlockingRecord`,
-  `readOriginIssues`, `readRepositoryInventory`, `readCommentVersions`,
-  `readCommentWithVersions` and `readForcePushedHeads`. Other errors pass through at
+  `readOriginIssues`, `readRepositoryInventory`, `readCommentVersions` and
+  `readForcePushedHeads`. Other errors pass through at
   once (the request hook already retried them), as do definite answers such as "is a
   pull request", so retries never multiply; an error a nested `retryIncomplete` gave
   up on is not retried again.
@@ -459,9 +459,6 @@ wake (R4.35) or retest is harmless, so it is re-sent on any error without a pre-
 - `readCommentVersions(client, repo, commentId)`: the comment's versions from GraphQL
   `userContentEdits`, which is empty for a comment never edited (1 version) and once
   edited lists every edit plus the original (`totalCount` versions).
-- `readCommentWithVersions(client, repo, commentId)`: the comment's `body` and its
-  versions (as above) from one GraphQL query on the comment node, so the body read
-  is the one the versions count (the Shape version of #686).
 
 Classic branch protection details (required approvals, allowed methods) need
 Administration, so they are not read; GitHub still enforces them on the merge.

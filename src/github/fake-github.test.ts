@@ -2,8 +2,9 @@ import {
   type ActingClient,
   type Actor,
   type ClientOptions,
-  createClient,
+  buildOctokit,
   type NibfinOctokit,
+  withActor,
 } from "./client.ts";
 import {
   answerRecordQuery,
@@ -160,11 +161,11 @@ export function fakeGitHub(routes: Record<string, Route> = {}): FakeGitHub {
   };
   const log: string[] = [];
   const waits: number[] = [];
-  const client = createClient(
-    fakeToken,
+  const client = withActor(
+    buildOctokit(fakeToken, testClientOptions(fetch, waits), (line) => {
+      log.push(line);
+    }),
     fakeActor,
-    testClientOptions(fetch, waits),
-    (line) => void log.push(line),
   );
   return {
     client,

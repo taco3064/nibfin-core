@@ -111,9 +111,12 @@ async function nextFor(
 }
 
 /**
- * Reads the Issue and derives what runs next for it (see `routeIssue`). A route has
- * at least one Assignee; with several, all are candidates (#739). An Issue that
- * derives `ineligible (pending)` also gets its repair need (`readRepairNeed`).
+ * Reads the Issue and derives what runs next for it: the one authority for that
+ * (#674). `route` is the stage, its reason and the Issue's Assignees in GitHub's order
+ * (`dispatchStage` chooses one, #739), or `null` when nothing should run (paused,
+ * `pending`, no scope, blocked, no Assignee, waiting for CI or CD, …). A route has at
+ * least one Assignee; with several, all are candidates. An Issue that derives
+ * `ineligible (pending)` also gets its repair need (`readRepairNeed`).
  */
 export async function readRoute(
   client: ActingClient,
@@ -134,19 +137,4 @@ export async function readRoute(
   }
   const route = { stage: next.stage, reason: next.reason, assignees };
   return { open, route, stage, assignees, repair };
-}
-
-/**
- * The one authority for what runs next for an Issue (#674): the stage, its reason
- * and the Issue's Assignees in GitHub's order (`dispatchStage` chooses one, #739),
- * or `null` when nothing should run (paused, `pending`, no scope, blocked, no
- * Assignee, waiting for CI or CD, …).
- */
-export async function routeIssue(
-  client: ActingClient,
-  repo: Repo,
-  issue: number,
-  log: (line: string) => void,
-): Promise<IssueRoute | null> {
-  return (await readRoute(client, repo, issue, log)).route;
 }

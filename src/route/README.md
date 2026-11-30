@@ -6,7 +6,7 @@ authority for "what runs next".
 
 ## Route
 
-`routeIssue(client, repo, issue, log)` derives `{ stage, reason, assignee, assignees } | null`
+`readRoute(client, repo, issue, log)` derives `route`, `{ stage, reason, assignees } | null`,
 from the snapshot, composing the stages' own rules:
 
 1. derived `scope` (an open `request` without `scope`, #734) → `scope`; derived

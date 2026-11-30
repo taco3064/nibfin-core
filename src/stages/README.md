@@ -448,8 +448,9 @@ dispatches, as for `retry`.
 
 ### Reader rule
 
-`repairStatus({ hasPendingLabel, pendingComment, lastUnlabeledPendingAt, record })`
-is what the Dashboard shows for a `pending` Issue (R9.52):
+What the Dashboard shows for a `pending` Issue (R9.52) follows this rule; Core's part
+of it is `recordApplies({ hasPendingLabel, pendingComment, lastUnlabeledPendingAt,
+record })` (step 3):
 
 1. no `pending` label → `null`;
 2. `pendingComment` is the cause comment `currentCause([pending, scopeRequest],
@@ -475,8 +476,8 @@ not tied to the current cause comment means `needs-person`, never `repairing`; o
 
 ### Decision comment
 
-`formatDecision(n)` is `<!-- nibfin:decision option=n -->` (n ≥ 1), what the
-Dashboard writes for option n (R4.51). `parseDecision(body)` gives n when that marker
+The Dashboard writes `<!-- nibfin:decision option=n -->` (n ≥ 1) for option n
+(R4.51). `parseDecision(body)` gives n when that marker
 is the first line, or when the trimmed body is only a number; anything else names no
 option.
 

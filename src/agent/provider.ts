@@ -33,11 +33,6 @@ export const providers: readonly CliProvider[] = ["codex", "claude"];
  */
 export const jobProviders: readonly Provider[] = [...providers, "scripted"];
 
-/** Whether `provider` runs its agent through a CLI. */
-export function isCliProvider(provider: Provider): provider is CliProvider {
-  return provider !== "scripted";
-}
-
 /** What one headless CLI run is given. */
 export interface HeadlessRun {
   model: string | undefined;

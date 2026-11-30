@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createClient, maxRetries, retryDelay } from "./client.ts";
+import { connectClient } from "./client.ts";
 import { absentProbe, GitHubError, read, rateLimitOf, readOptional } from "./errors.ts";
 import {
   failure,
-  fakeActor,
   fakeGitHub,
   fakeToken,
   type FakeResponse,
@@ -15,7 +14,7 @@ import {
   testClientOptions,
 } from "./fake-github.test.ts";
 import { retrySettingsOf } from "./read-cache.ts";
-import { realWait, requestName, retryCause } from "./retry.ts";
+import { maxRetries, realWait, requestName, retryCause, retryDelay } from "./retry.ts";
 
 const repo = { owner: "acme", repo: "app" };
 
@@ -175,12 +174,15 @@ describe("retries of reads", () => {
     let calls = 0;
     const fetch = () => {
       calls += 1;
-      const { status, data, headers } = calls === 1 ? primary : { status: 200, data: {} };
+      const { status, data, headers } =
+        calls === 1
+          ? { status: 200, data: { id: 1, login: "bot" } }
+          : calls === 2 ? primary : { status: 200, data: {} };
       return Promise.resolve(Response.json(data, { status, headers }));
     };
-    const client = createClient(fakeToken, fakeActor, testClientOptions(fetch));
+    const client = await connectClient(fakeToken, testClientOptions(fetch));
     await client.request("GET /rate_limit");
-    assert.equal(calls, 2);
+    assert.equal(calls, 3);
   });
 });
 

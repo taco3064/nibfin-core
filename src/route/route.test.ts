@@ -35,7 +35,7 @@ import {
   writeOptionsRecord,
 } from "../stages/fake-choice.test.ts";
 import { shapeWrongBody } from "../stages/shape-wrong.ts";
-import { readRoute, routeEvent, routeIssue } from "./route.ts";
+import { readRoute, routeEvent } from "./route.ts";
 
 const repo = { owner: "acme", repo: "app" };
 const log = () => {};
@@ -145,7 +145,7 @@ const assignees = [{ id: 5, login: "taco" }];
 const route = (stage: NextAction["stage"], reason: NextAction["reason"]) =>
   stage === null ? null : { stage, reason, assignees };
 
-describe("routeIssue", () => {
+describe("readRoute: the route", () => {
   const table: Array<[string, Build, ReturnType<typeof route>]> = [
     ["shape", plain({ labels: ["scope"] }), route("shape", null)],
     ["a request", plain({ labels: ["request"] }), route("scope", null)],
@@ -292,17 +292,17 @@ describe("routeIssue", () => {
   ];
   for (const [name, build, expected] of table) {
     it(`routes ${name}`, async () => {
-      assert.deepEqual(await routeIssue(await build(), repo, 1, log), expected);
+      assert.deepEqual((await readRoute(await build(), repo, 1, log)).route, expected);
     });
   }
 
   it("routes a request to scope again once its pending is removed", async () => {
     const issues = fakeIssues(fakeIssue({ labels: ["request", "pending"] }));
     const { client } = issues.github;
-    assert.equal(await routeIssue(client, repo, 1, log), null);
+    assert.equal((await readRoute(client, repo, 1, log)).route, null);
     issues.main.labels = ["request"];
     freshReads(client);
-    assert.deepEqual(await routeIssue(client, repo, 1, log), route("scope", null));
+    assert.deepEqual((await readRoute(client, repo, 1, log)).route, route("scope", null));
   });
 
   it("routes a shape Issue from one Issue-record query", async () => {
@@ -341,7 +341,7 @@ describe("routeIssue", () => {
     assert.equal(state.open, false);
     issues.main.assignees = [];
     freshReads(issues.github.client);
-    assert.equal(await routeIssue(issues.github.client, repo, 1, log), null);
+    assert.equal((await readRoute(issues.github.client, repo, 1, log)).route, null);
   });
 
   it("routes a closed Issue delivered by hand to the finish stage's wake", async () => {
@@ -349,14 +349,14 @@ describe("routeIssue", () => {
       fakeIssue({ state: "closed", labels: ["scope", "delivered"] }),
     );
     assert.deepEqual(
-      await routeIssue(issues.github.client, repo, 1, log),
+      (await readRoute(issues.github.client, repo, 1, log)).route,
       route("finish", null),
     );
   });
 
   it("does not route a closed Issue without delivered", async () => {
     const issues = fakeIssues(fakeIssue({ state: "closed", labels: ["scope"] }));
-    assert.equal(await routeIssue(issues.github.client, repo, 1, log), null);
+    assert.equal((await readRoute(issues.github.client, repo, 1, log)).route, null);
   });
 
   it("routes with every Assignee in GitHub's order", async () => {
@@ -396,7 +396,7 @@ describe("routeIssue", () => {
  * stage leaves behind: the route on that state asks for the same run, except two
  * cases that end the same way (see the comments).
  */
-describe("routeIssue and the stages' next actions", () => {
+describe("readRoute and the stages' next actions", () => {
   const rows: Array<[string, Build, NextAction, NextAction]> = [
     ["Deliver opened the PR", atReview(), r("review", null), r("review", null)],
     [
@@ -475,7 +475,7 @@ describe("routeIssue and the stages' next actions", () => {
   ];
   for (const [name, build, written, routed] of rows) {
     it(`${name}: ${JSON.stringify(written)} → ${JSON.stringify(routed)}`, async () => {
-      const result = await routeIssue(await build(), repo, 1, log);
+      const result = (await readRoute(await build(), repo, 1, log)).route;
       assert.deepEqual(result, route(routed.stage, routed.reason));
     });
   }
@@ -648,7 +648,8 @@ describe("a commit two Nibfin pull requests merged to (#771)", () => {
       const { client } = world.issues.github;
       const issues = await routeEvent(client, repo, { sha });
       assert.deepEqual(issues, associated ? [1, 2] : [2, 1]);
-      assert.deepEqual(await routeIssue(client, repo, 1, log), route("finish", null));
+      const { route: next } = await readRoute(client, repo, 1, log);
+      assert.deepEqual(next, route("finish", null));
       assert.equal(await world.finish(), 0);
       assert.equal(world.issues.main.state, "closed");
       assert.ok(world.issues.main.labels.includes("delivered"));

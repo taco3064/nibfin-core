@@ -13,21 +13,9 @@ const versionsQuery = `query($id: ID!) {
   }
 }`;
 
-const bodyAndVersionsQuery = `query($id: ID!) {
-  node(id: $id) {
-    ... on IssueComment {
-      body
-      userContentEdits(first: 1) {
-        totalCount
-      }
-    }
-  }
-}`;
-
 interface CommentNodeResponse {
   data?: {
     node?: {
-      body?: unknown;
       userContentEdits?: { totalCount?: unknown } | null;
     } | null;
   };
@@ -96,38 +84,5 @@ export async function readCommentVersions(
       operation,
     );
     return versionsOf(operation, response);
-  });
-}
-
-/** A comment's body together with its number of versions, from one read. */
-export interface CommentWithVersions {
-  body: string;
-  versions: number;
-}
-
-/**
- * The body and the number of versions of an Issue or pull request comment, both from
- * one GraphQL query on the comment node, so the counted versions include that body.
- */
-export async function readCommentWithVersions(
-  client: GitHubClient,
-  repo: Repo,
-  commentId: number,
-): Promise<CommentWithVersions> {
-  const operation = operationOf(repo, commentId);
-  return retryIncomplete(client, operation, async () => {
-    const response = await queryComment(
-      client,
-      repo,
-      commentId,
-      bodyAndVersionsQuery,
-      operation,
-    );
-    const versions = versionsOf(operation, response);
-    const body = response.data?.node?.body;
-    if (typeof body !== "string") {
-      throw incompleteRead(operation, "GraphQL returned no comment body");
-    }
-    return { body, versions };
   });
 }

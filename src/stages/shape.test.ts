@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { before, describe, it } from "node:test";
 import { AgentError } from "../agent/index.ts";
-import { ConfigError } from "../config/index.ts";
+import { ConfigError } from "../config/errors.ts";
 import { fakeActor, rejection } from "../github/fake-github.test.ts";
 import { GitHubError } from "../github/index.ts";
 import { StageError } from "./errors.ts";

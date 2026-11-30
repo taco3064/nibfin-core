@@ -4,7 +4,7 @@ import { read } from "./errors.ts";
 import { installReadCache } from "./read-cache.ts";
 import { installReadRetries, type LogLine, realWait, type Wait } from "./retry.ts";
 
-export { maxRetries, retryDelay, type LogLine, type Wait } from "./retry.ts";
+export { type LogLine, type Wait } from "./retry.ts";
 
 /** The GitHub account Nibfin acts as: the owner of the token (`GET /user`). */
 export interface Actor {
@@ -15,7 +15,7 @@ export interface Actor {
 /** `@octokit/rest` with the official throttling plugin. */
 const NibfinOctokit = Octokit.plugin(throttling);
 
-/** What `createClient` returns. */
+/** What `buildOctokit` returns. */
 export type NibfinOctokit = InstanceType<typeof NibfinOctokit>;
 
 /** What the modules of `src/github` need from Octokit. */
@@ -44,7 +44,21 @@ const noLog: LogLine = () => {};
 /** The throttling plugin never retries by itself: every retry is Nibfin's (R4.37). */
 const noPluginRetry = () => false;
 
-function buildOctokit(
+/**
+ * An Octokit instance authenticated with `token`, without the account it writes as
+ * (`withActor` adds it). The token is used only here; Octokit sends it as the
+ * `authorization` header and redacts it from request errors.
+ *
+ * Retries (Proposal R4.37–R4.39): a read (GET, GraphQL query) that fails with any
+ * error, including a GraphQL `errors` answer, is retried up to `maxRetries` times,
+ * except a 404 sent with `request: { absent404: true }`; writes are retried by
+ * `write()` after a pre-read. A read whose answer arrived but is incomplete (a missing
+ * node or count) is retried at call level by `retryIncomplete`, with fresh reads.
+ * Each retry waits `retryDelay` (a rate limit the time GitHub states) and is logged
+ * with `log`. The throttling plugin only spaces writes and reports GraphQL rate
+ * limits. Reads are kept per Job (`freshReads`).
+ */
+export function buildOctokit(
   token: string,
   options: ClientOptions,
   log: LogLine,
@@ -66,33 +80,14 @@ function buildOctokit(
   return octokit;
 }
 
-function withActor(octokit: NibfinOctokit, actor: Actor): NibfinOctokit & ActingClient {
+/** `octokit` carrying a frozen copy of `actor`, the account it writes as. */
+export function withActor(
+  octokit: NibfinOctokit,
+  actor: Actor,
+): NibfinOctokit & ActingClient {
   return Object.assign(octokit, {
     actor: Object.freeze({ id: actor.id, login: actor.login }),
   });
-}
-
-/**
- * An Octokit instance authenticated with `token`, carrying the `actor` it writes as.
- * The token is used only here; Octokit sends it as the `authorization` header and
- * redacts it from request errors.
- *
- * Retries (Proposal R4.37–R4.39): a read (GET, GraphQL query) that fails with any
- * error, including a GraphQL `errors` answer, is retried up to `maxRetries` times,
- * except a 404 sent with `request: { absent404: true }`; writes are retried by
- * `write()` after a pre-read. A read whose answer arrived but is incomplete (a missing
- * node or count) is retried at call level by `retryIncomplete`, with fresh reads.
- * Each retry waits `retryDelay` (a rate limit the time GitHub states) and is logged
- * with `log`. The throttling plugin only spaces writes and reports GraphQL rate
- * limits. Reads are kept per Job (`freshReads`).
- */
-export function createClient(
-  token: string,
-  actor: Actor,
-  options: ClientOptions = {},
-  log: LogLine = noLog,
-): NibfinOctokit & ActingClient {
-  return withActor(buildOctokit(token, options, log), actor);
 }
 
 /** The account a token belongs to, read with `GET /user` (#674). */

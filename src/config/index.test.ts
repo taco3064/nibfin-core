@@ -1,23 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ConfigError } from "./errors.ts";
 import * as config from "./index.ts";
+import { configFileName, toolNames } from "./schema.ts";
+import { defaultToolExecutables } from "./tools.ts";
 
 test("the config module exports its public API", () => {
   assert.deepEqual(Object.keys(config).toSorted(), [
-    "ConfigError",
-    "configFileName",
-    "defaultBuiltInDir",
-    "defaultToolExecutables",
-    "parseNibfinConfig",
     "prepareTools",
-    "readBuiltInSkillNames",
     "readNibfinConfig",
     "resolveRoleSkill",
-    "toolNames",
   ]);
-  assert.equal(config.configFileName, ".nibfin.json");
-  assert.deepEqual(config.toolNames, ["node", "python", "go"]);
-  assert.deepEqual(config.defaultToolExecutables, {
+  assert.equal(configFileName, ".nibfin.json");
+  assert.deepEqual(toolNames, ["node", "python", "go"]);
+  assert.deepEqual(defaultToolExecutables, {
     tar: { command: "tar", args: [] },
     uv: { command: "uv", args: [] },
   });
@@ -25,7 +21,7 @@ test("the config module exports its public API", () => {
 
 test("ConfigError keeps its code and cause", () => {
   const cause = new Error("inner");
-  const error = new config.ConfigError("CONFIG_INVALID", "msg", cause);
+  const error = new ConfigError("CONFIG_INVALID", "msg", cause);
   assert.equal(error.name, "ConfigError");
   assert.equal(error.code, "CONFIG_INVALID");
   assert.equal(error.message, "msg");

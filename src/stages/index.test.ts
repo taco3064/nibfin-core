@@ -1,61 +1,39 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { loginCommentKey } from "./agent.ts";
+import { deliverBlockedCommentKey } from "./deliver.ts";
+import { reviewCommentKey } from "./deliver-eligibility.ts";
 import * as stages from "./index.ts";
+import { pendingCommentKey } from "./repair-record.ts";
+import { deliveredCommentKey, reviewBlockedCommentKey } from "./review-scope.ts";
+import { shapeBlockedCommentKey } from "./shape-publish.ts";
+import { shapeCommentKey } from "./shape-sources.ts";
+import { shapeWrongCommentKey } from "./shape-wrong.ts";
+import { deliverRunName } from "./writer-guard.ts";
 
 test("the stages module exports its public API", () => {
   assert.deepEqual(Object.keys(stages).toSorted(), [
     "NoProgressError",
     "StageError",
-    "approvalWaitCommentKey",
-    "choiceCommentKey",
     "closedAsDelivered",
-    "codeOf",
-    "composePrompt",
-    "currentCause",
     "currentReview",
-    "defaultDeliverDeps",
-    "defaultReviewDeps",
     "defaultStageDeps",
-    "deliverBlockedCommentKey",
-    "deliverRunName",
-    "deliveredCommentKey",
     "describeFailure",
     "describeStage",
-    "fixReasons",
-    "formatDecision",
-    "formatRepairRecord",
-    "isAgentContext",
     "isDeliveryStage",
-    "isPendingCurrent",
     "isWait",
-    "jobLimitMinutes",
-    "jobOptions",
-    "loginCommentKey",
-    "parseDecision",
-    "parseJobOptions",
-    "parseRepairRecord",
     "pendingChoice",
-    "pendingCommentKey",
-    "pendingDigest",
     "positiveInteger",
-    "prepareStageJob",
     "readApprovalWait",
-    "readCause",
     "readChoice",
     "readFinishContext",
     "readJobContext",
     "readNextAction",
-    "readPendingCause",
     "readPendingReport",
     "readRepairNeed",
     "readRepo",
-    "recordApplies",
-    "repairCommentKey",
-    "repairStatus",
     "requestPerson",
     "required",
-    "reviewBlockedCommentKey",
-    "reviewCommentKey",
     "runDeliverStage",
     "runFinishStage",
     "runRepair",
@@ -63,28 +41,21 @@ test("the stages module exports its public API", () => {
     "runReviewStage",
     "runScopeStage",
     "runShapeStage",
-    "runStageAgent",
     "runUrl",
-    "shapeBlockedCommentKey",
-    "shapeCommentKey",
     "shapeNextAction",
-    "shapeWrongCommentKey",
     "systemClock",
-    "temporaryCodes",
-    "temporarySentence",
-    "writeNextAction",
   ]);
   assert.deepEqual(
     [
-      stages.shapeCommentKey,
-      stages.shapeBlockedCommentKey,
-      stages.loginCommentKey,
-      stages.deliverBlockedCommentKey,
-      stages.reviewCommentKey,
-      stages.reviewBlockedCommentKey,
-      stages.deliveredCommentKey,
-      stages.shapeWrongCommentKey,
-      stages.pendingCommentKey,
+      shapeCommentKey,
+      shapeBlockedCommentKey,
+      loginCommentKey,
+      deliverBlockedCommentKey,
+      reviewCommentKey,
+      reviewBlockedCommentKey,
+      deliveredCommentKey,
+      shapeWrongCommentKey,
+      pendingCommentKey,
     ],
     [
       "shape",
@@ -99,7 +70,7 @@ test("the stages module exports its public API", () => {
     ],
   );
   assert.equal(
-    stages.deliverRunName({ owner: "acme", repo: "app" }, 7),
+    deliverRunName({ owner: "acme", repo: "app" }, 7),
     "Nibfin · acme/app#7 · deliver",
   );
 });

@@ -1,6 +1,5 @@
 // Test support: answers Nibfin's Issue-record GraphQL queries from the fake GitHub's
 // REST route table, so REST fixtures describe both APIs. It holds no tests of its own.
-import { labelNames, parseRepositoryUrl } from "./repo.ts";
 
 export interface RestAnswer {
   status: number;
@@ -71,12 +70,16 @@ interface RestPull {
 }
 
 function labelsOf(labels: RestIssue["labels"]) {
-  const nodes = labelNames(labels).map((name) => ({ name }));
+  const nodes = labels
+    .map((label) => (typeof label === "string" ? label : label.name))
+    .filter((name) => name !== undefined)
+    .map((name) => ({ name }));
   return { totalCount: nodes.length, nodes };
 }
 
 function dependencyNode(issue: RestIssue) {
-  const { owner, repo } = parseRepositoryUrl(issue.repository_url);
+  // `https://api.github.com/repos/<owner>/<repo>`
+  const [owner, repo] = new URL(issue.repository_url).pathname.split("/").slice(-2);
   return {
     number: issue.number,
     state: issue.state.toUpperCase(),

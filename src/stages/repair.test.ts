@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { AgentError } from "../agent/index.ts";
+import { ConfigError } from "../config/errors.ts";
 import { rejection } from "../github/fake-github.test.ts";
 import { freshReads, GitHubError, upsertMarkedComment } from "../github/index.ts";
-import { ConfigError } from "../config/index.ts";
 import { checkRun } from "../github/fixtures.test.ts";
 import { StageError } from "./errors.ts";
 import { deliveryWorld } from "./fake-delivery.test.ts";
@@ -24,7 +24,6 @@ import {
   pendingCommentKey,
   readRepairInput,
   requestPerson,
-  scopeRequestCommentKey,
   stopLine,
   temporarySentence,
   upsertCauseComment,
@@ -43,7 +42,8 @@ import {
   parseRepairRecord,
   pendingDigest,
   type RepairAction,
-  repairStatus,
+  recordApplies,
+  scopeRequestCommentKey,
 } from "./repair-record.ts";
 
 const issue = { owner: "acme", repo: "app", number: 1 };
@@ -786,7 +786,8 @@ describe("the comment that explains the current stop", () => {
     assert.equal(state.action, "agent");
     assert.match(body, /- Evidence: code `none`, \[the `scope-request` comment\]\(/);
     const input = await readRepairInput(issues.github.client, issue, true);
-    assert.equal(repairStatus(input), "repairing");
+    assert.equal(recordApplies(input), true);
+    assert.equal(input.record?.status, "repairing");
   });
 
   it("finds a Scope comment written before the stop line existed", async () => {
@@ -920,7 +921,7 @@ describe("the comment that explains the current stop", () => {
     await scopeStop(issues, person, undefined, new Date("2026-11-28T00:51:27Z"));
     const input = await readRepairInput(issues.github.client, issue, true);
     assert.equal(input.pendingComment?.key, scopeRequestCommentKey);
-    assert.equal(repairStatus(input), "needs-person");
+    assert.equal(recordApplies(input), false);
     assert.equal((await readRepairNeed(issues.github.client, issue))?.kind, "new");
   });
 });

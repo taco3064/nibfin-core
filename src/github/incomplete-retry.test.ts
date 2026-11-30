@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { readCommentVersions, readCommentWithVersions } from "./comment-edits.ts";
+import { readCommentVersions } from "./comment-edits.ts";
 import { GitHubError, IncompleteAnswer, incompleteRead } from "./errors.ts";
 import {
   type FakeGitHub,
@@ -216,29 +216,22 @@ describe("other reads retry an incomplete answer", () => {
     ]);
   });
 
-  it("readCommentVersions and readCommentWithVersions", async () => {
-    const node = { body: "x", userContentEdits: { totalCount: 2 } };
+  it("readCommentVersions", async () => {
     const github = fakeGitHub({
       "GET /repos/acme/app/issues/comments/9": { data: { id: 9, node_id: "IC_9" } },
       "POST /graphql": sequence(
         { data: { data: { node: {} } } },
-        { data: { data: { node } } },
         { data: { data: { node: { userContentEdits: { totalCount: 2 } } } } },
-        { data: { data: { node } } },
       ),
     });
     assert.equal(await readCommentVersions(github.client, repo, 9), 2);
-    assert.deepEqual(await readCommentWithVersions(github.client, repo, 9), {
-      body: "x",
-      versions: 2,
-    });
     const line = retryLine(
       "GitHub read edits of comment acme/app#9",
       1,
       "incomplete answer",
       1,
     );
-    assert.deepEqual(github.log, [line, line]);
+    assert.deepEqual(github.log, [line]);
   });
 
   it("readForcePushedHeads", async () => {

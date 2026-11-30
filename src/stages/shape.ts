@@ -41,9 +41,6 @@ import {
   type ShapeWrongReport,
 } from "./shape-wrong.ts";
 
-export { shapeBlockedCommentKey } from "./shape-publish.ts";
-export { shapeCommentKey } from "./shape-sources.ts";
-
 function describeStage(stage: Stage): string {
   return stage.stage === "ineligible" ? `ineligible (${stage.reason})` : stage.stage;
 }
