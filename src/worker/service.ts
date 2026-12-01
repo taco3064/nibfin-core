@@ -402,19 +402,25 @@ export class Service {
   }
 
   /**
-   * `POST /jobs/{id}/token`: an installation token for the repository of a job that
-   * runs on this host, and for nothing else (R4.33), with the App's bot account
-   * (R4.60). The token is neither stored nor logged.
+   * `POST /jobs/{id}/token`: an installation token for a job that runs on this host,
+   * covering the job's repository and the repositories registered on this Worker that
+   * the same App installation covers, and no other repository (R4.33), with the App's
+   * bot account (R4.60). The token is neither stored nor logged.
    */
   async token(host: HostRecord, id: string): Promise<Response> {
     const job = await this.ownJob(host, id);
-    const { token, expires_at, slug } = await installationToken(
+    const registered = (await listRepos(this.storage)).map(({ repo }) => repo);
+    const { token, expires_at, slug, repos, limited } = await installationToken(
       this.deps,
       this.config,
       job.repo,
+      registered,
     );
     const bot = await this.bot(token, slug);
-    log("TOKEN_MINTED", { id, repo: job.repo, bot: bot.login });
+    log("TOKEN_MINTED", { id, repo: job.repo, repos, bot: bot.login });
+    if (limited !== undefined) {
+      log("TOKEN_REPOS_LIMITED", { id, repo: job.repo, ...limited });
+    }
     return json(200, { token, expires_at, bot });
   }
 

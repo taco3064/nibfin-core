@@ -32,6 +32,16 @@ afterEach(() => {
 const ghToken = "gho_OWNER_TOKEN";
 const installationToken = "ghs_INSTALLATION_TOKEN";
 const owner: Reply = { status: 200, body: { id: ownerId, login: "ann" } };
+/** One page of the installation's repositories, `owner/name` each, out of `total`. */
+function listed(repos: string[], total = repos.length): Reply {
+  const repositories = repos.map((fullName, index) => ({
+    id: index + 1,
+    name: fullName.split("/")[1],
+    full_name: fullName,
+  }));
+  return { status: 200, body: { total_count: total, repositories } };
+}
+
 const tokenRoutes: Record<string, Reply> = {
   "GET /repos/acme/app/installation": {
     status: 200,
@@ -41,6 +51,7 @@ const tokenRoutes: Record<string, Reply> = {
     status: 201,
     body: { token: installationToken, expires_at: "2026-11-30T10:00:00Z" },
   },
+  "GET /installation/repositories": listed(["acme/app", "acme/b", "acme/c"]),
   "GET /users/nibfin-acme%5Bbot%5D": {
     status: 200,
     body: { login: "nibfin-acme[bot]", id: 7, type: "Bot" },
@@ -398,6 +409,91 @@ describe("worker installation tokens", () => {
     assert.deepEqual(renamed.body.bot, { login: "nibfin-renamed[bot]", id: 8 });
     assert.equal(lookups("nibfin-renamed"), 1);
     assert.equal(lookups("nibfin-acme"), 1);
+  });
+
+  it("covers the registered repositories of the job's installation", async () => {
+    const w = worker();
+    await registerRepo(w);
+    await registerRepo(w, "acme/b");
+    await registerRepo(w, "acme/other-installation");
+    const key = await checkIn(w);
+    await connect(w, key);
+    const { body } = await webhook(w, "issues", issuePayload(5));
+    const id = body.id as string;
+    const before = w.deps.calls.length;
+    const minted = await call(w, `/jobs/${id}/token`, { method: "POST", token: key });
+    assert.equal(minted.status, 200);
+    const mints = w.deps.calls.filter((c) => c.url.endsWith("/access_tokens"));
+    assert.deepEqual(mints.at(-1)?.body, { repositories: ["app", "b"] });
+    // Installation, listing token, one page, final token and the bot: 5 of 50.
+    assert.equal(w.deps.calls.length - before, 5);
+    const line = logs.find((text) => text.includes("TOKEN_MINTED")) ?? "";
+    assert.deepEqual(JSON.parse(line), {
+      code: "TOKEN_MINTED",
+      id,
+      repo: "acme/app",
+      repos: 2,
+      bot: bot.login,
+    });
+    assert.ok(!logs.some((text) => text.includes("TOKEN_REPOS_LIMITED")));
+  });
+
+  it("still covers a job repository unregistered while it waited", async () => {
+    const w = worker();
+    await registerRepo(w);
+    await registerRepo(w, "acme/c");
+    const key = await checkIn(w);
+    await connect(w, key);
+    const { body } = await webhook(w, "issues", issuePayload(5));
+    const removed = await call(w, "/repos/acme/app", {
+      method: "DELETE",
+      token: ghToken,
+    });
+    assert.equal(removed.status, 200);
+    const path = `/jobs/${body.id as string}/token`;
+    const minted = await call(w, path, { method: "POST", token: key });
+    assert.equal(minted.status, 200);
+    const mints = w.deps.calls.filter((c) => c.url.endsWith("/access_tokens"));
+    assert.deepEqual(mints.at(-1)?.body, { repositories: ["app", "c"] });
+  });
+
+  it("logs counts when the listing is cut off, and still mints", async () => {
+    const page = (n: number) =>
+      listed(Array.from({ length: 100 }, (_, i) => `acme/p${n}-${i}`), 600);
+    const w = worker({
+      "GET /installation/repositories": [1, 2, 3, 4, 5, 6].map(page),
+    });
+    await registerRepo(w);
+    const key = await checkIn(w);
+    await connect(w, key);
+    const { body } = await webhook(w, "issues", issuePayload(5));
+    const id = body.id as string;
+    const minted = await call(w, `/jobs/${id}/token`, { method: "POST", token: key });
+    assert.equal(minted.status, 200);
+    const line = logs.find((text) => text.includes("TOKEN_REPOS_LIMITED")) ?? "";
+    assert.deepEqual(JSON.parse(line), {
+      code: "TOKEN_REPOS_LIMITED",
+      id,
+      repo: "acme/app",
+      installed: 600,
+      checked: 500,
+      kept: 1,
+    });
+    assert.ok(!logs.join("\n").includes(installationToken));
+  });
+
+  it("answers 502 without a token when the listing fails", async () => {
+    const w = worker({ "GET /installation/repositories": { status: 403 } });
+    await registerRepo(w);
+    const key = await checkIn(w);
+    await connect(w, key);
+    const { body } = await webhook(w, "issues", issuePayload(5));
+    const path = `/jobs/${body.id as string}/token`;
+    const answer = await call(w, path, { method: "POST", token: key });
+    assert.equal(answer.status, 502);
+    assert.equal(answer.body.code, "GITHUB_UNAVAILABLE");
+    assert.equal(answer.body.token, undefined);
+    assert.ok(!logs.join("\n").includes(installationToken));
   });
 
   it("answers 502 without a token when the bot cannot be read", async () => {

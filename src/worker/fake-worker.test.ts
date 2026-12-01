@@ -116,6 +116,8 @@ export type Reply = { status: number; body?: unknown } | "network";
 export interface FetchCall {
   method: string;
   url: string;
+  /** The query string, `?...`, or empty. */
+  query: string;
   auth: string | null;
   body: unknown;
 }
@@ -135,6 +137,7 @@ export function fakeFetch(routes: Record<string, Reply | Reply[]>) {
     calls.push({
       method,
       url: url.pathname,
+      query: url.search,
       auth: headers.get("authorization"),
       body: init?.body === undefined ? undefined : JSON.parse(init.body as string),
     });
