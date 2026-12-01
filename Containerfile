@@ -1,6 +1,19 @@
 # Nibfin job image: the Core CLI with the tools that Nibfin jobs run.
 # Built and published by .github/workflows/image.yml; hosts never build it.
 
+# The nibfin-core commit the image is built from, read from the checkout's .git in the
+# build context. Only the commit string leaves this stage, so .git never reaches the
+# image; the build fails unless HEAD resolves to a full 40-hex commit.
+FROM node:24-bookworm-slim AS commit
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY .git ./.git
+RUN commit="$(git -c safe.directory=/src rev-parse --verify HEAD)" \
+  && printf '%s' "$commit" | grep -Eqx '[0-9a-f]{40}' \
+  && printf '%s\n' "$commit" > /commit
+
 FROM node:24-bookworm-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json .npmrc ./
@@ -9,13 +22,23 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 # The Nibfin Worker bundled by the pinned wrangler (no Cloudflare login is needed for a
 # dry run), with its config pointing at the bundle; gh nibfin setup deploys the two.
-RUN npm run build \
+# The bundle answers the build commit on /live (the define inserts it as a JS string
+# literal) and build.json records the same commit for gh nibfin upgrade to compare;
+# the build fails unless both hold it.
+COPY --from=commit /commit /tmp/nibfin-commit
+RUN commit="$(cat /tmp/nibfin-commit)" \
+  && printf '%s' "$commit" | grep -Eqx '[0-9a-f]{40}' \
+  && npm run build \
   && WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run \
     --config src/worker/wrangler.jsonc --outdir /src/worker-dist \
+    --define "NIBFIN_BUILD:\"$commit\"" \
   && sed 's/"main": "index.ts"/"main": "index.js"/' src/worker/wrangler.jsonc \
     > /src/worker-dist/wrangler.jsonc \
   && grep -q '"main": "index.js"' /src/worker-dist/wrangler.jsonc \
   && test -f /src/worker-dist/index.js \
+  && grep -qF "\"$commit\"" /src/worker-dist/index.js \
+  && printf '{"build": "%s"}\n' "$commit" > /src/worker-dist/build.json \
+  && test "$(node -p 'require("/src/worker-dist/build.json").build')" = "$commit" \
   && rm -f /src/worker-dist/README.md \
   && npm prune --omit=dev
 
