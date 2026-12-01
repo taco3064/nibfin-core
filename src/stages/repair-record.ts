@@ -223,14 +223,24 @@ export function parseDecision(body: string): number | undefined {
 }
 
 /**
- * Whether a comment is one of Nibfin's own: its first line is a marker
- * `<!-- nibfin:<key> -->` other than the Dashboard's `decision` marker. Nibfin writes
- * as the person's own account, so only the marker tells its comments apart.
+ * Whether a comment was written by a tool rather than typed by a person: its first
+ * line is a hidden marker `<!-- <name>:<text> -->`, where the name starts with an
+ * ASCII letter or digit and continues with letters, digits, `.`, `_` or `-`, and
+ * the text right after the colon is not a space. Tools, Nibfin included, may write
+ * with the person's own account, so a leading marker, hidden from the rendered
+ * comment, is the only way to tell their comments apart. This covers Nibfin's
+ * `<!-- nibfin:<key> -->` and `<!-- nibfin:stop at=… -->` and any other tool's
+ * marker without naming it. The Dashboard's decision marker (`<!-- nibfin:decision -->`,
+ * optionally with attributes) is the person's decision, not a machine comment. A
+ * person's own hidden note such as `<!-- TODO: x -->` (a space after the colon) is
+ * not a marker.
  */
-export function isNibfinComment(body: string): boolean {
+export function isMachineComment(body: string): boolean {
   const first = body.split("\n")[0].trim();
-  const key = /^<!-- nibfin:([a-z0-9][a-z0-9-]*) -->$/.exec(first)?.[1];
-  return key !== undefined && key !== "decision";
+  if (/^<!-- nibfin:decision(?: .*)? -->$/.test(first)) {
+    return false;
+  }
+  return /^<!-- [A-Za-z0-9][A-Za-z0-9._-]*:\S.*? -->$/.test(first);
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
