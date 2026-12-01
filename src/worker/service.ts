@@ -127,17 +127,21 @@ export class Service {
   private readonly config: Config;
   private readonly deps: GitHubDeps;
   private readonly sockets: SocketPlatform;
+  /** The nibfin-core commit the Worker bundle was built from, null when unknown. */
+  private readonly build: string | null;
 
   constructor(
     ctx: DurableObjectState,
     config: Config,
     deps: GitHubDeps,
     sockets: SocketPlatform,
+    build: string | null,
   ) {
     this.ctx = ctx;
     this.config = config;
     this.deps = deps;
     this.sockets = sockets;
+    this.build = build;
   }
 
   private get storage() {
@@ -463,11 +467,15 @@ export class Service {
     return { online, slots, queued: jobs.length - running, running, jobs };
   }
 
-  /** `GET /live`: counts only, without any host, Runner, repository or Issue name. */
+  /**
+   * `GET /live`: the bundle's build commit and counts only, without any host, Runner,
+   * repository or Issue name.
+   */
   async live(): Promise<Response> {
     const hosts = await listHosts(this.storage);
     const { online, slots, queued, running } = await this.counts();
     return json(200, {
+      build: this.build,
       hosts: { online: online.length, total: hosts.length },
       slots,
       queued,

@@ -11,6 +11,10 @@ state: Core still decides each stage from GitHub (R1.18, R4.35).
 
 The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
 (`index.js`, `wrangler.jsonc`) and `wrangler` at the version `package.json` pins.
+Next to them, `build.json` is `{"build": "<commit>"}`: the 40-hex nibfin-core commit
+the bundle was built from, the same value the bundle answers as `build` on `/live`, so
+`gh nibfin upgrade` can tell whether a deployed Worker is behind the image (R5.93).
+`wrangler.jsonc` does not reference `build.json`, so deploying does not upload it.
 
 ## Settings
 
@@ -50,7 +54,7 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
 | Method and path | Credential | Answer |
 | --- | --- | --- |
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
-| `GET /live` | none | `{hosts: {online, total}, slots: {<provider>: {total, busy}}, queued, running}` |
+| `GET /live` | none | `{build, hosts: {online, total}, slots: {<provider>: {total, busy}}, queued, running}` |
 | `POST /hosts` `{name}` | gh token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close and its unfinished jobs go back to their place |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
@@ -61,8 +65,12 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}` |
 | `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
-| `GET /app/status` | owner's gh token | `{key, worker_url, app?, hook?, installed?, repository_selection?}`, see below |
+| `GET /app/status` | owner's gh token | `{key, worker_url, app?, hook?, installed?, repository_selection?, permissions?, events?}`, see below |
 | `POST /app/sync` | owner's gh token | `{state: "synced", url, secret}`, see below |
+
+`/live` names no host, Runner, repository or Issue (R9.57). Its `build` is the
+nibfin-core commit the bundle was built from (R5.93), inserted at build time; a bundle
+built without one (tests, `wrangler dev`) answers `build: null`.
 
 `worker_url` is this Worker's `/webhook` URL, taken from the request's origin. In
 `/app/status`, `key` is `missing` (no key secret), `invalid` (not a usable PEM key),
@@ -82,7 +90,10 @@ organization Worker reads `GET /orgs/{NIBFIN_OWNER}/installation`, never the cal
 admin's own account; a user Worker reads `GET /users/{login}/installation` for the
 caller it has just verified as the owner by id. GitHub's 404 is `installed: false`
 and is not retried. When installed, `repository_selection` is the installation's
-`all` or `selected`. Any other failure answers as the other App reads do:
+`all` or `selected`, `permissions` its accepted permissions as GitHub returns them
+(each name mapped to `read`, `write` or `admin`) and `events` the events it is
+subscribed to (R5.88); an answer missing any of them is `502 GITHUB_UNAVAILABLE`.
+Not installed, none of the three is present. Any other failure answers as the other App reads do:
 `500 APP_AUTH_REJECTED` for a refused JWT, otherwise `502 GITHUB_UNAVAILABLE`. A
 suspended installation still counts as installed.
 

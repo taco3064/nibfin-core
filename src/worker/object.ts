@@ -8,11 +8,19 @@ import { route } from "./routes.ts";
 import { Service } from "./service.ts";
 import { cloudflareSockets } from "./socket.ts";
 
+/**
+ * The commit this bundle was built from, or null for a bundle built without one; the
+ * `typeof` check keeps the missing global from throwing a ReferenceError.
+ */
+function bundleBuild(): string | null {
+  return typeof NIBFIN_BUILD === "string" ? NIBFIN_BUILD : null;
+}
+
 export class NibfinQueue extends DurableObject<WorkerEnv> {
   /** The service for a request to `path`; host messages read the strict settings. */
   private service(path = ""): Service {
     const config = readConfig(this.env, keyOptional(path));
-    return new Service(this.ctx, config, realDeps, cloudflareSockets);
+    return new Service(this.ctx, config, realDeps, cloudflareSockets, bundleBuild());
   }
 
   async fetch(request: Request): Promise<Response> {

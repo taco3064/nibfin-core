@@ -488,6 +488,7 @@ describe("worker records and summaries", () => {
     });
     const live = await call(w, "/live");
     assert.deepEqual(live.body, {
+      build: null,
       hosts: { online: 1, total: 1 },
       slots: { claude: { total: 2, busy: 1 }, codex: { total: 1, busy: 0 } },
       queued: 1,
@@ -499,6 +500,15 @@ describe("worker records and summaries", () => {
     assert.deepEqual(offline.body.hosts, [
       { name: "laptop", login: "ann", online: false, slots: {}, busy: 1 },
     ]);
+  });
+
+  it("reports the bundle's build commit without needing a credential", async () => {
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    const built = fakeWorker({ build: commit });
+    const live = await call(built, "/live");
+    assert.equal(live.status, 200);
+    assert.equal(live.body.build, commit);
+    assert.equal((await call(worker(), "/live")).body.build, null);
   });
 
   it("counts a busy provider the host no longer declares", async () => {

@@ -80,8 +80,12 @@ describe("worker App maintenance", () => {
     ({ status: 200, body: { state, role: value } });
   const userInstallation = "GET /users/ann/installation";
   const orgInstallation = "GET /orgs/acme/installation";
-  const installed = (selection: unknown): Reply =>
-    ({ status: 200, body: { id: 42, repository_selection: selection } });
+  const permissions = { issues: "write", contents: "read", administration: "admin" };
+  const events = ["issues", "issue_comment", "pull_request"];
+  const installed = (selection: unknown, extra: Record<string, unknown> = {}): Reply => ({
+    status: 200,
+    body: { id: 42, repository_selection: selection, permissions, events, ...extra },
+  });
 
   function keyed(privateKey: string, routes: Record<string, Reply | Reply[]> = {}) {
     return fakeWorker({
@@ -163,6 +167,8 @@ describe("worker App maintenance", () => {
         },
         installed: true,
         repository_selection: "all",
+        permissions,
+        events,
       });
       assert.equal(answer.response.headers.get("cache-control"), "no-store");
     }
@@ -219,6 +225,8 @@ describe("worker App maintenance", () => {
       assert.equal(answer.status, 200);
       assert.equal(answer.body.installed, true);
       assert.equal(answer.body.repository_selection, selection);
+      assert.deepEqual(answer.body.permissions, permissions);
+      assert.deepEqual(answer.body.events, events);
       const read = w.deps.calls.find((item) => item.url === "/users/ann/installation");
       assert.match(read?.auth ?? "", /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     }
@@ -227,6 +235,8 @@ describe("worker App maintenance", () => {
     assert.equal(answer.status, 200);
     assert.equal(answer.body.installed, false);
     assert.ok(!("repository_selection" in answer.body));
+    assert.ok(!("permissions" in answer.body));
+    assert.ok(!("events" in answer.body));
     assert.equal(
       w.deps.calls.filter((item) => item.url === "/users/ann/installation").length,
       1,
@@ -260,6 +270,13 @@ describe("worker App maintenance", () => {
       [installed(null), 502, "GITHUB_UNAVAILABLE"],
       [{ status: 200, body: { repository_selection: "all" } }, 502, "GITHUB_UNAVAILABLE"],
       [{ status: 200, body: [] }, 502, "GITHUB_UNAVAILABLE"],
+      [installed("all", { permissions: undefined }), 502, "GITHUB_UNAVAILABLE"],
+      [installed("all", { permissions: null }), 502, "GITHUB_UNAVAILABLE"],
+      [installed("all", { permissions: ["issues"] }), 502, "GITHUB_UNAVAILABLE"],
+      [installed("all", { permissions: { issues: 2 } }), 502, "GITHUB_UNAVAILABLE"],
+      [installed("all", { events: undefined }), 502, "GITHUB_UNAVAILABLE"],
+      [installed("all", { events: "issues" }), 502, "GITHUB_UNAVAILABLE"],
+      [installed("all", { events: ["issues", 3] }), 502, "GITHUB_UNAVAILABLE"],
     ] as Array<[Reply, number, string]>) {
       const w = worker({ ...hook, [userInstallation]: reply });
       const answer = await call(w, "/app/status", { token: ghToken });

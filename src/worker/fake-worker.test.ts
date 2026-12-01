@@ -191,12 +191,22 @@ export function fakeSockets(): Omit<SocketPlatform, "pair"> & {
 
 /** A Worker service over fakes, with helpers to drive it like a host or GitHub. */
 export function fakeWorker(
-  options: { config?: Config; routes?: Record<string, Reply | Reply[]> } = {},
+  options: {
+    config?: Config;
+    routes?: Record<string, Reply | Reply[]>;
+    build?: string;
+  } = {},
 ) {
   const state = new FakeState();
   const deps = fakeDeps(options.routes);
   const sockets = fakeSockets();
-  const service = new Service(state, options.config ?? userConfig, deps, sockets);
+  const service = new Service(
+    state,
+    options.config ?? userConfig,
+    deps,
+    sockets,
+    options.build ?? null,
+  );
   return { state, deps, sockets, service };
 }
 
