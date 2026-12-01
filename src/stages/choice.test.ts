@@ -241,6 +241,27 @@ describe("readLiveDecision (R4.51, R4.52)", () => {
     );
   });
 
+  it("never takes a writer's machine-written report as the decision", async () => {
+    const report = "<!-- nibfin-e2e:run 1 -->\n## Release gate failed\n\n2";
+    for (const text of ["Keep it.", "2"]) {
+      const issues = world();
+      await writeOptionsRecord(issues);
+      const valid = decide(issues, text);
+      decide(issues, report);
+      freshReads(issues.github.client);
+      const decision = await readLiveDecision(issues.github.client, issueRef);
+      assert.equal(decision?.comment, valid.id, text);
+      assert.equal(decision?.text, text);
+    }
+
+    const none = world();
+    await writeOptionsRecord(none);
+    decide(none, report);
+    decide(none, "<!-- tool:x -->");
+    freshReads(none.github.client);
+    assert.equal(await readLiveDecision(none.github.client, issueRef), null);
+  });
+
   it("ends the window when pending is removed after the record (R4.52)", async () => {
     const issues = world();
     await writeOptionsRecord(issues);

@@ -13,7 +13,7 @@ import {
   upsertMarkedComment,
 } from "../github/index.ts";
 import {
-  isNibfinComment,
+  isMachineComment,
   parseDecision,
   parseOptions,
   parseRepairRecord,
@@ -209,9 +209,10 @@ export function parseChoice(
  * after the record's last update and, once `pending` was removed after that update,
  * at or before that removal, newest first, the first whose author has write access
  * to the Issue's repository (one permission read per login). Comments without an
- * author, empty ones and Nibfin's own marked comments are skipped; a non-writer's
- * comment never ends the search. The Dashboard's marked comment or a body that is
- * only a number the record lists maps to that option; any other body is a decision
+ * author, empty ones and machine-written marked comments (`isMachineComment`) are
+ * skipped; a non-writer's comment never ends the search. The Dashboard's marked
+ * comment or a body that is only a number the record lists maps to that option;
+ * any other body is a decision
  * in the person's own words, never read as an option, carrying the record's options
  * as suggestions. `null` without an options record or such a comment (R4.52). The
  * upper bound keeps a comment written after `pending` was removed without a decision
@@ -242,7 +243,7 @@ export async function readLiveDecision(
   const writers = new Map<string, boolean>();
   for (const comment of comments) {
     const text = normalize(comment.body);
-    if (comment.login === null || text === "" || isNibfinComment(text)) {
+    if (comment.login === null || text === "" || isMachineComment(text)) {
       continue;
     }
     let writer = writers.get(comment.login);

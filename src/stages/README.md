@@ -533,10 +533,17 @@ every page) in the decision window:
   than that `updated_at`, created at or before that removal. Otherwise `pending` is
   still on and the window has no end.
 
-Comments without an author, empty ones (once trimmed) and Nibfin's own comments
-(`isNibfinComment`: the first line is a `<!-- nibfin:<key> -->` marker other than
-`decision`) are skipped: Nibfin writes as the person's own account, so only the
-marker tells them apart. A non-writer's comment is never the decision and does not
+Comments without an author, empty ones (once trimmed) and machine-written comments
+are skipped. A machine-written comment (`isMachineComment`) is one whose first
+line is a hidden marker `<!-- <name>:<text> -->` (the name made of ASCII letters,
+digits, `.`, `_` or `-`, starting with a letter or digit, and no space right after
+the colon), other than the Dashboard's `<!-- nibfin:decision … -->`. This covers
+Nibfin's own comments (`<!-- nibfin:<key> -->`, `<!-- nibfin:stop at=… -->`) and
+the reports other tools post, such as a release gate's failure report, without
+naming any tool: Nibfin and such tools write with the person's own account, so
+only the leading marker tells them apart from what the person wrote. A person's
+hidden note such as `<!-- TODO: x -->` (a space after the colon), a malformed
+`<!-- nibfin: -->` and a marker after other text stay the person's words. A non-writer's comment is never the decision and does not
 hide an older writer's comment. The decision takes one of two meanings:
 
 - the Dashboard's marked comment, or a body that is only a number, when

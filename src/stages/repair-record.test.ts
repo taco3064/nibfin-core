@@ -5,7 +5,7 @@ import {
   currentCause,
   formatOptions,
   formatRepairRecord,
-  isNibfinComment,
+  isMachineComment,
   parseDecision,
   parseOptions,
   parseRepairRecord,
@@ -260,23 +260,35 @@ describe("decision comment", () => {
   });
 });
 
-describe("isNibfinComment", () => {
-  it("is true for a comment that starts with Nibfin's marker", () => {
-    assert.equal(isNibfinComment("<!-- nibfin:choice -->\nstored"), true);
-    assert.equal(isNibfinComment(" <!-- nibfin:shape-blocked --> "), true);
+describe("isMachineComment", () => {
+  it("is true for a comment that starts with any tool's marker", () => {
+    for (const marker of [
+      "<!-- nibfin:choice -->",
+      " <!-- nibfin:shape-blocked --> ",
+      "<!-- nibfin:stop at=2026-12-01T00:00:00Z -->",
+      "<!-- nibfin-e2e:run 123 -->",
+      "<!-- tool:x -->",
+      "<!-- nibfin:Choice -->",
+    ]) {
+      assert.equal(isMachineComment(marker), true, marker);
+      assert.equal(isMachineComment(`${marker}\nReport body`), true, marker);
+    }
   });
 
   it("is false for the Dashboard's decision and a person's words", () => {
     for (const body of [
       "<!-- nibfin:decision option=2 -->",
+      "<!-- nibfin:decision option=2 -->\nKeep the limit",
       "<!-- nibfin:decision -->",
       "Text\n<!-- nibfin:choice -->",
-      "<!-- nibfin:Choice -->",
+      "<!-- TODO: x -->",
+      "<!-- TODO: x -->\nRaise the limit",
       "<!-- nibfin: -->",
       "2",
+      "Raise the limit instead",
       "",
     ]) {
-      assert.equal(isNibfinComment(body), false, body);
+      assert.equal(isMachineComment(body), false, body);
     }
   });
 });
