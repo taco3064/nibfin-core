@@ -123,6 +123,22 @@ verification or release obligation with its accountable owner so it does not dis
    operation that affects the split, including operations inherited through shared
    helpers. Ground each decision in code or provider behavior; leave the implementation
    route to Shape.
+7. Interfaces and credentials: for every Issue that calls an external service or uses a
+   credential, build a table. A row is each command or component that makes such a call,
+   including calls inherited through shared helpers. A column is each actor the authority
+   names, such as the owner, an organization member or admin, a collaborator, and
+   unattended automation or e2e. Each cell names the endpoint or operation, the credential
+   that actor holds there, and the official documentation, by URL, saying that credential
+   may make that call. A cell with no route, or with a route no official documentation
+   confirms, stops the Issue. Return `AUTHORITY_UPDATE_REQUIRED` when the authority itself
+   names the route, actor or credential that the documentation rules out. Otherwise return
+   `PLAN_BLOCKED`, naming the missing fact and the small check (a spike) a person must run
+   to settle it. Never publish the Issue around
+   the gap.
+8. Walking skeleton: when the work brings in a new architecture across an external
+   service, plan first one Issue for the thinnest end-to-end path through every external
+   boundary, using the credentials each actor really holds. The architecture's other
+   Issues depend on it, and it carries no feature beyond that path.
 
 Scope may use Shape's read-only Investigation for facts it needs to split or sequence
 work.
@@ -214,7 +230,8 @@ Each Issue body must be readable on its own:
    coverage, observed versus normative ownership and unavailable access.
 2. Issue register: planned identifiers, full proposed bodies, ownership, estimates and
    order.
-3. Producer and dependency trace, including the first broken handoff, if any.
+3. Producer and dependency trace, including the first broken handoff, if any, and the
+   interface and credential table of each Issue that needs one.
 4. Dependency manifest: justified edges, each marked as an output or a conflict edge, a
    Mermaid DAG, the bootstrap root for empty projects, independent parallel branches, and
    the overlaps you left without an edge (a rebase settles them, or the surface could not
