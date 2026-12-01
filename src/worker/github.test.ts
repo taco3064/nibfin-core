@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { describe, it, mock } from "node:test";
-import { fakeDeps, userConfig } from "./fake-worker.test.ts";
+import { fakeDeps, type Reply, userConfig } from "./fake-worker.test.ts";
 import {
   appIdentity,
   appJwt,
@@ -10,7 +10,9 @@ import {
   installationToken,
   isActiveAdmin,
   isActiveMember,
+  maxListPages,
   maxRetries,
+  maxTokenRepos,
   pkcs8Of,
   realDeps,
   updateHookConfig,
@@ -167,28 +169,156 @@ describe("GitHub user and membership", () => {
 describe("installation tokens", () => {
   const installation = "GET /repos/acme/app/installation";
   const mint = "POST /app/installations/42/access_tokens";
+  const listing = "GET /installation/repositories";
   const token = { token: "ghs_x", expires_at: "2026-11-30T10:00:00Z" };
+  const wide = { status: 201, body: { token: "ghs_wide", expires_at: "x" } };
+  const final = { status: 201, body: { ...token, permissions: {} } };
 
   const installed = { status: 200, body: { id: 42, app_slug: "nibfin-acme" } };
 
-  it("mints a token for the one repository with the App JWT", async () => {
-    const deps = fakeDeps({
-      [installation]: installed,
-      [mint]: { status: 201, body: { ...token, permissions: {} } },
-    });
-    assert.deepEqual(await installationToken(deps, config, "acme/app"), {
+  /** One listing page holding `names` (`owner/name`) out of `total`. */
+  const page = (names: string[], total = names.length) => ({
+    status: 200,
+    body: {
+      total_count: total,
+      repositories: names.map((fullName, index) => ({
+        id: index + 1,
+        name: fullName.split("/")[1],
+        full_name: fullName,
+      })),
+    },
+  });
+
+  /** `count` names `acme/r000`, `acme/r001`, ... from `from` on. */
+  const numbered = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => `acme/r${String(from + i).padStart(3, "0")}`);
+
+  const routes = (pages: Reply | Reply[]) => ({
+    [installation]: installed,
+    [mint]: [wide, final],
+    [listing]: pages,
+  });
+
+  const listingCalls = (deps: ReturnType<typeof fakeDeps>) =>
+    deps.calls.filter((c) => c.url === "/installation/repositories");
+
+  it("mints for the job's repository with the App JWT", async () => {
+    const deps = fakeDeps(routes(page(["acme/app"])));
+    assert.deepEqual(await installationToken(deps, config, "acme/app", ["acme/app"]), {
       ...token,
       slug: "nibfin-acme",
+      repos: 1,
     });
-    assert.deepEqual(deps.calls[1].body, { repositories: ["app"] });
-    const jwt = deps.calls[0].auth?.replace("Bearer ", "") ?? "";
-    checkJwt(jwt, deps.now());
+    assert.equal(deps.calls[1].body, undefined);
+    assert.equal(deps.calls[2].auth, "Bearer ghs_wide");
+    assert.equal(deps.calls[2].query, "?per_page=100&page=1");
+    assert.deepEqual(deps.calls[3].body, { repositories: ["app"] });
+    for (const index of [0, 1, 3]) {
+      checkJwt(deps.calls[index].auth?.replace("Bearer ", "") ?? "", deps.now());
+    }
+  });
+
+  it("adds the registered repositories of the same installation only", async () => {
+    const deps = fakeDeps(
+      routes(page(["acme/Beta", "acme/app", "acme/unregistered", "acme/b", "bob/x"])),
+    );
+    const registered = ["acme/app", "ACME/beta", "acme/b", "other/b", "acme/gone"];
+    const minted = await installationToken(deps, config, "acme/app", registered);
+    assert.equal(minted.repos, 3);
+    assert.equal(minted.limited, undefined);
+    assert.deepEqual(deps.calls.at(-1)?.body, { repositories: ["app", "b", "Beta"] });
+  });
+
+  it("keeps a job repository that is no longer registered", async () => {
+    const deps = fakeDeps(routes(page(["Acme/App", "acme/b"])));
+    const minted = await installationToken(deps, config, "acme/app", ["acme/b"]);
+    assert.equal(minted.repos, 2);
+    assert.deepEqual(deps.calls.at(-1)?.body, { repositories: ["app", "b"] });
+    const alone = fakeDeps(routes(page(["acme/app"])));
+    await installationToken(alone, config, "acme/app", []);
+    assert.deepEqual(alone.calls.at(-1)?.body, { repositories: ["app"] });
+  });
+
+  it("skips listed entries without a name or full name", async () => {
+    const deps = fakeDeps(
+      routes({
+        status: 200,
+        body: {
+          total_count: 3,
+          repositories: [{ name: "r2" }, null, page(["acme/r1"]).body.repositories[0]],
+        },
+      }),
+    );
+    const minted = await installationToken(deps, config, "acme/app", [
+      "acme/r1",
+      "acme/r2",
+    ]);
+    assert.equal(listingCalls(deps).length, 1);
+    assert.deepEqual(deps.calls.at(-1)?.body, { repositories: ["app", "r1"] });
+    assert.equal(minted.limited, undefined);
+  });
+
+  it("reads further pages until the total, and stops at an empty page", async () => {
+    const deps = fakeDeps(
+      routes([
+        page(numbered(0, 100), 250),
+        page(numbered(100, 100), 250),
+        page(numbered(200, 50), 250),
+      ]),
+    );
+    const minted = await installationToken(deps, config, "acme/app", [
+      "acme/r000",
+      "acme/r150",
+      "acme/r249",
+    ]);
+    assert.deepEqual(
+      listingCalls(deps).map((c) => c.query),
+      ["?per_page=100&page=1", "?per_page=100&page=2", "?per_page=100&page=3"],
+    );
+    assert.deepEqual(deps.calls.at(-1)?.body, {
+      repositories: ["app", "r000", "r150", "r249"],
+    });
+    assert.equal(minted.limited, undefined);
+    const shrunk = fakeDeps(routes([page(numbered(0, 100), 250), page([], 250)]));
+    const cut = await installationToken(shrunk, config, "acme/app", ["acme/r000"]);
+    assert.equal(listingCalls(shrunk).length, 2);
+    assert.deepEqual(cut.limited, { installed: 250, checked: 100, kept: 2 });
+  });
+
+  it("stops after the page bound and reports what it left unchecked", async () => {
+    const full = (n: number) =>
+      page(
+        Array.from({ length: 100 }, (_, i) => `acme/p${n}-${i}`),
+        700,
+      );
+    const deps = fakeDeps(routes([full(1), full(2), full(3), full(4), full(5), full(6)]));
+    const minted = await installationToken(deps, config, "acme/app", [
+      "acme/p1-0",
+      "acme/p6-0",
+    ]);
+    assert.equal(listingCalls(deps).length, maxListPages);
+    assert.deepEqual(deps.calls.at(-1)?.body, { repositories: ["app", "p1-0"] });
+    assert.deepEqual(minted.limited, { installed: 700, checked: 500, kept: 2 });
+  });
+
+  it("keeps the job's repository and the first 499 others by name", async () => {
+    const all = numbered(0, 500);
+    const pages = [0, 1, 2, 3, 4].map((n) => page(numbered(n * 100, 100), 500));
+    const deps = fakeDeps(routes(pages));
+    const minted = await installationToken(deps, config, "acme/app", [...all].reverse());
+    const { repositories } = deps.calls.at(-1)?.body as { repositories: string[] };
+    assert.equal(repositories.length, maxTokenRepos);
+    assert.equal(repositories[0], "app");
+    assert.equal(repositories[1], "r000");
+    assert.equal(repositories.at(-1), "r498");
+    assert.equal(minted.repos, 500);
+    assert.deepEqual(minted.limited, { installed: 500, checked: 500, kept: 500 });
   });
 
   it("answers 409 for a repository without the App", async () => {
     for (const reply of [{ status: 404 }, { status: 200, body: {} }]) {
       const deps = fakeDeps({ [installation]: reply });
-      await assert.rejects(installationToken(deps, config, "acme/app"), {
+      await assert.rejects(installationToken(deps, config, "acme/app", []), {
         status: 409,
         code: "APP_NOT_INSTALLED",
       });
@@ -202,22 +332,32 @@ describe("installation tokens", () => {
         fakeDeps({ [installation]: { status: 401 } }),
         config,
         "acme/app",
+        [],
       ),
       { status: 500, code: "APP_AUTH_REJECTED" },
     );
-    const outage = fakeDeps({
-      [installation]: installed,
-      [mint]: { status: 500 },
+    const refused = fakeDeps({ [installation]: installed, [mint]: { status: 401 } });
+    await assert.rejects(installationToken(refused, config, "acme/app", []), {
+      status: 500,
+      code: "APP_AUTH_REJECTED",
     });
-    await assert.rejects(installationToken(outage, config, "acme/app"), {
-      code: "GITHUB_UNAVAILABLE",
-      message: "Minting the token failed (500)",
-    });
+    const outages: Record<string, Reply | Reply[]>[] = [
+      { [mint]: { status: 500 } },
+      { [mint]: [wide, { status: 500 }], [listing]: page(["acme/app"]) },
+    ];
+    for (const outage of outages) {
+      const deps = fakeDeps({ [installation]: installed, ...outage });
+      await assert.rejects(installationToken(deps, config, "acme/app", []), {
+        status: 502,
+        code: "GITHUB_UNAVAILABLE",
+        message: "Minting the token failed (500)",
+      });
+    }
     const empty = fakeDeps({
       [installation]: installed,
       [mint]: { status: 201, body: { token: "x" } },
     });
-    await assert.rejects(installationToken(empty, config, "acme/app"), {
+    await assert.rejects(installationToken(empty, config, "acme/app", []), {
       code: "GITHUB_UNAVAILABLE",
       message: "GitHub returned no token",
     });
@@ -225,12 +365,53 @@ describe("installation tokens", () => {
       [installation]: { status: 200, body: { id: 42 } },
       [mint]: { status: 201, body: token },
     });
-    await assert.rejects(installationToken(slugless, config, "acme/app"), {
+    await assert.rejects(installationToken(slugless, config, "acme/app", []), {
       status: 502,
       code: "GITHUB_UNAVAILABLE",
       message: "GitHub returned no App slug",
     });
     assert.equal(slugless.calls.length, 1);
+  });
+
+  it("answers 502 with no token when the listing fails", async () => {
+    for (const status of [401, 403, 500]) {
+      const deps = fakeDeps(routes({ status }));
+      await assert.rejects(installationToken(deps, config, "acme/app", []), {
+        status: 502,
+        code: "GITHUB_UNAVAILABLE",
+        message: `Listing the installation's repositories failed (${status})`,
+      });
+      assert.equal(listingCalls(deps).length, maxRetries + 1);
+      assert.equal(deps.calls.filter((c) => c.url.endsWith("access_tokens")).length, 1);
+    }
+    const malformed = fakeDeps(routes({ status: 200, body: { total_count: 1 } }));
+    await assert.rejects(installationToken(malformed, config, "acme/app", []), {
+      status: 502,
+      message: "GitHub returned no repository list",
+    });
+  });
+
+  it("stays within the subrequest budget with every retry", async () => {
+    const retried = (reply: Reply): Reply[] => [
+      { status: 500 },
+      { status: 500 },
+      { status: 500 },
+      reply,
+    ];
+    const full = (n: number) =>
+      page(
+        Array.from({ length: 100 }, (_, i) => `acme/p${n}-${i}`),
+        900,
+      );
+    const deps = fakeDeps({
+      [installation]: retried(installed),
+      [mint]: [...retried(wide), ...retried(final)],
+      [listing]: [1, 2, 3, 4, 5].flatMap((n) => retried(full(n))),
+    });
+    await installationToken(deps, config, "acme/app", []);
+    // The bot read adds at most 4 more attempts: 36 of the 50 a request may make.
+    assert.equal(deps.calls.length, (3 + maxListPages) * (maxRetries + 1));
+    assert.ok(deps.calls.length + maxRetries + 1 <= 50);
   });
 });
 

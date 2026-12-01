@@ -1,7 +1,8 @@
 // The Worker's GitHub calls, with plain fetch: who a gh token belongs to, whether it is
-// an active organization member or admin, repository-scoped installation tokens signed
-// with the App key, the App's bot account and the App's own webhook settings. Error
-// text never carries a token, the JWT, the key or a secret.
+// an active organization member or admin, installation tokens signed with the App key
+// for the registered repositories of one installation, the App's bot account and the
+// App's own webhook settings. Error text never carries a token, the JWT, the key or a
+// secret.
 import type { Config } from "./config.ts";
 import { WorkerError } from "./http.ts";
 
@@ -282,17 +283,115 @@ export interface InstallationToken {
   token: string;
   expires_at: string;
   slug: string;
+  /** How many repositories the token was minted for, for logging. */
+  repos: number;
+  /** What was left unchecked or cut off, for logging; undefined when nothing was. */
+  limited?: { installed: number; checked: number; kept: number };
 }
 
 /**
- * An installation token of the App for `repo` (`owner/name`) alone (R4.33): a
- * repository the App is not installed on is `409 APP_NOT_INSTALLED`. The App's slug
- * comes from the same installation answer, since only a JWT may read `GET /app`.
+ * Listing pages of an installation's repositories read for one token, 100 a page.
+ * One token request makes at most 4 + `maxListPages` GitHub calls (installation
+ * read, listing token, pages, final token, bot), each with `maxRetries` retries:
+ * 9 × 4 = 36 subrequests, under the 50 a Workers Free request may make.
+ */
+export const maxListPages = 5;
+
+/** Repositories GitHub accepts in one installation token. */
+export const maxTokenRepos = 500;
+
+const perPage = 100;
+
+/**
+ * Mints a token of installation `id` with the App JWT; `repositories` limits it to
+ * those names, and without them it covers the whole installation.
+ */
+async function mint(
+  deps: GitHubDeps,
+  jwt: string,
+  id: number,
+  repositories?: string[],
+): Promise<{ token: string; expires_at: string }> {
+  let minted: Answer;
+  try {
+    minted = await call(deps, {
+      method: "POST",
+      path: `/app/installations/${id}/access_tokens`,
+      auth: jwt,
+      ...(repositories === undefined ? {} : { body: { repositories } }),
+    });
+  } catch (error) {
+    throw unavailable("Minting the token", error, "app");
+  }
+  const { token, expires_at: expiresAt } = record(minted.data);
+  if (typeof token !== "string" || typeof expiresAt !== "string") {
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no token");
+  }
+  return { token, expires_at: expiresAt };
+}
+
+/**
+ * The repositories an installation covers (`GET /installation/repositories`, read
+ * with a token of that installation), at most `maxListPages` pages of them, with the
+ * total GitHub reports and how many entries the pages read held.
+ */
+async function installedRepos(
+  deps: GitHubDeps,
+  token: string,
+): Promise<{ total: number; seen: number; repos: { name: string; fullName: string }[] }> {
+  const repos: { name: string; fullName: string }[] = [];
+  let total = 0;
+  let seen = 0;
+  for (let page = 1; page <= maxListPages; page += 1) {
+    let answer: Answer;
+    try {
+      answer = await call(deps, {
+        method: "GET",
+        path: `/installation/repositories?per_page=${perPage}&page=${page}`,
+        auth: token,
+      });
+    } catch (error) {
+      throw unavailable("Listing the installation's repositories", error, "installation");
+    }
+    const { total_count: count, repositories } = record(answer.data);
+    if (typeof count !== "number" || !Array.isArray(repositories)) {
+      const message = "GitHub returned no repository list";
+      throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
+    }
+    total = count;
+    seen += repositories.length;
+    for (const item of repositories) {
+      const { name, full_name: fullName } = record(item);
+      if (typeof name === "string" && typeof fullName === "string") {
+        repos.push({ name, fullName });
+      }
+    }
+    if (repositories.length === 0 || page * perPage >= total) {
+      break;
+    }
+  }
+  return { total, seen, repos };
+}
+
+/**
+ * An installation token of the App for `repo` (`owner/name`) and every repository in
+ * `registered` (the Worker's registered `owner/name` values) that the same
+ * installation covers, and for no other repository (R4.33). `repo` itself is always
+ * included, even when it is no longer registered. A repository the App is not
+ * installed on is `409 APP_NOT_INSTALLED`. The App's slug comes from the same
+ * installation answer, since only a JWT may read `GET /app`.
+ *
+ * The installation's repositories are learnt by listing them with a token of the
+ * whole installation, which never leaves this function. When the listing is longer
+ * than `maxListPages` pages, or more than `maxTokenRepos` repositories match, the
+ * rest is left out and `limited` says so. Any failure fails the whole token, so no
+ * token silently misses a registered repository.
  */
 export async function installationToken(
   deps: GitHubDeps,
   config: Config,
   repo: string,
+  registered: string[],
 ): Promise<InstallationToken> {
   const [owner, name] = repo.split("/");
   const jwt = await appJwt(config, deps.now());
@@ -315,22 +414,30 @@ export async function installationToken(
   if (typeof slug !== "string") {
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App slug");
   }
-  let minted: Answer;
-  try {
-    minted = await call(deps, {
-      method: "POST",
-      path: `/app/installations/${id}/access_tokens`,
-      auth: jwt,
-      body: { repositories: [name] },
+  const listing = await mint(deps, jwt, id);
+  const { total, seen, repos } = await installedRepos(deps, listing.token);
+  const wanted = new Set(registered.map((value) => value.toLowerCase()));
+  const own = repo.toLowerCase();
+  const others = repos
+    .filter(({ fullName }) => {
+      const key = fullName.toLowerCase();
+      return key !== own && wanted.has(key);
+    })
+    .map(({ name: listed }) => listed)
+    .sort((a, b) => {
+      const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+      return x < y ? -1 : Number(x > y);
     });
-  } catch (error) {
-    throw unavailable("Minting the token", error, "app");
-  }
-  const { token, expires_at: expiresAt } = record(minted.data);
-  if (typeof token !== "string" || typeof expiresAt !== "string") {
-    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no token");
-  }
-  return { token, expires_at: expiresAt, slug };
+  const kept = others.slice(0, maxTokenRepos - 1);
+  const names = [name, ...kept];
+  const minted = await mint(deps, jwt, id, names);
+  const cut = seen < total || kept.length < others.length;
+  return {
+    ...minted,
+    slug,
+    repos: names.length,
+    ...(cut ? { limited: { installed: total, checked: seen, kept: names.length } } : {}),
+  };
 }
 
 /** The GitHub account Nibfin writes as (R4.34). */
