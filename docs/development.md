@@ -59,6 +59,8 @@ Nibfin jobs run in one container image, built in the cloud by the `Image` workfl
   by Playwright's own `install-deps chromium` at its current release (see Browsers).
   Everything runs as the non-root user `node` (uid 1000) in `/workspace`. The image
   holds no credentials.
+  The podman client and the gh apt repository's keyring are downloaded with up to 3
+  retries and are still checked against the release's checksum and the signing key.
 - **Where:** `ghcr.io/taco3064/nibfin`, one multi-arch (amd64, arm64) image per run,
   tagged with the commit SHA and carrying a GitHub artifact attestation. Each
   architecture is smoke-tested before it is pushed. The run summary reports the digest.

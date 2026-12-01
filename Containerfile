@@ -42,27 +42,45 @@ RUN commit="$(cat /tmp/nibfin-commit)" \
   && rm -f /src/worker-dist/README.md \
   && npm prune --omit=dev
 
-# The static podman-remote client of containers/podman's release PODMAN_VERSION, checked
-# against that release's shasums; built apart so the archive stays out of the image.
-FROM node:24-bookworm-slim AS podman
+# The remote files the image needs, downloaded apart so curl and the podman archive stay
+# out of the image: the static podman-remote client of containers/podman's release
+# PODMAN_VERSION, checked against that release's shasums, and the signing keyring of the
+# GitHub CLI apt repository. BuildKit's ADD <url> tries once, so one failed fetch of a
+# public file would fail the whole image build; fetch retries each file 3 times (4
+# attempts, waiting about 1, 2 and 4 s) on any error, HTTP error statuses included, and
+# when every attempt fails it names the URL, the last HTTP status and curl's exit code.
+FROM node:24-bookworm-slim AS downloads
 ARG PODMAN_VERSION=v6.2.1
 ARG TARGETARCH
-ADD https://github.com/containers/podman/releases/download/${PODMAN_VERSION}/shasums \
-  /tmp/podman/
-ADD https://github.com/containers/podman/releases/download/${PODMAN_VERSION}/podman-remote-static-linux_${TARGETARCH}.tar.gz \
-  /tmp/podman/
-RUN cd /tmp/podman \
+RUN apt-get -o Acquire::Retries=3 update \
+  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates curl \
+  && rm -rf /var/lib/apt/lists/*
+RUN fetch() { \
+    status="$(curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+      --write-out "%{http_code}" --output "$2" "$1")" && return 0; \
+    code=$?; \
+    echo "download failed after 4 attempts: $1 (last HTTP status ${status:-none}," \
+      "curl exit $code)" >&2; \
+    return 1; \
+  } \
+  && release="https://github.com/containers/podman/releases/download/${PODMAN_VERSION}" \
   && archive="podman-remote-static-linux_${TARGETARCH}.tar.gz" \
+  && mkdir /tmp/podman && cd /tmp/podman \
+  && fetch "${release}/shasums" shasums \
+  && fetch "${release}/${archive}" "${archive}" \
   && grep " ${archive}$" shasums | sha256sum --check --strict - \
   && tar -xzf "${archive}" \
-  && install -m 0755 "bin/podman-remote-static-linux_${TARGETARCH}" /podman
+  && install -m 0755 "bin/podman-remote-static-linux_${TARGETARCH}" /podman \
+  && fetch https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    /githubcli-archive-keyring.gpg
 
 FROM node:24-bookworm-slim
 
 # GitHub CLI from its official apt repository (cli.github.com/packages). The slim base
 # has no CA bundle, so ca-certificates comes first; apt-cache policy then fails the build
-# if apt could not read that repository, instead of falling back to Debian's own gh.
-ADD --chmod=644 https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+# if apt could not read that repository, instead of falling back to Debian's own gh. The
+# repository's signing keyring comes from the downloads stage.
+COPY --from=downloads --chmod=644 /githubcli-archive-keyring.gpg \
   /etc/apt/keyrings/githubcli-archive-keyring.gpg
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates \
@@ -86,7 +104,7 @@ RUN npm exec --yes --package=playwright@latest -- playwright --version \
 # The static podman-remote client, installed as podman: nibfin-host drives the user's
 # rootless Podman service through it (CONTAINER_HOST). It is only a client; a job
 # container has no Podman socket to reach.
-COPY --from=podman /podman /usr/local/bin/podman
+COPY --from=downloads /podman /usr/local/bin/podman
 
 # uv from Astral's official image, outside HOME so a login volume cannot shadow it.
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /uvx /usr/local/bin/
