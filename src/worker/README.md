@@ -4,10 +4,11 @@ A Cloudflare Worker with one Durable Object (`NibfinQueue`) that each account de
 into its own Cloudflare account (`gh nibfin setup`). GitHub sends the account's Nibfin
 App webhooks to it; the Worker checks them, decides which Issue to wake, queues the
 work and hands it to the account's connected hosts over WebSocket (Proposal
-R4.54–R4.58). It also mints installation tokens for the hosts (R4.33), and lets its
-owner check the App key and point the App's webhook back at the Worker (R5.85, R5.88).
-Apart from that webhook setting it writes nothing to GitHub, and it keeps no delivery
-state: Core still decides each stage from GitHub (R1.18, R4.35).
+R4.54–R4.58). It also mints installation tokens for the hosts that cover a job's
+repository and the registered repositories of the same App installation (R4.33), and
+lets its owner check the App key and point the App's webhook back at the Worker
+(R5.85, R5.88). Apart from that webhook setting it writes nothing to GitHub, and it
+keeps no delivery state: Core still decides each stage from GitHub (R1.18, R4.35).
 
 The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
 (`index.js`, `wrangler.jsonc`) and `wrangler` at the version `package.json` pins.
@@ -60,7 +61,7 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
 | `GET /hosts/connect` | host key | WebSocket upgrade |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}` | host key | as `/webhook`; Core's wake after a stage (R4.32) |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done |
-| `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token is for the job's repository only |
+| `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
 | `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, records}` |
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}` |
@@ -101,6 +102,29 @@ suspended installation still counts as installed.
 secret to the Worker's (`PATCH /app/hook/config`, leaving the content type and TLS
 setting), then reads it back; `secret` is the read-back's comparison. Running it again
 writes the same values and changes nothing.
+
+`POST /jobs/{id}/token` mints a token for the job's repository plus every repository
+registered on this Worker that the same App installation covers, so Core can open
+Issues and read and write `Blocked by` across them (R3.4, R3.5, R4.29, R4.33). No
+other repository is in it: not one that is installed but unregistered, nor one of
+another installation or owner. The job's own repository is always in it, also after
+it was unregistered while the job waited. The permissions are the App's.
+
+The Worker reads the job repository's installation with the App JWT, mints a token of
+the whole installation that it uses only to list the installation's repositories
+(`GET /installation/repositories`, 100 a page) and never answers, stores or logs,
+matches the listed `full_name`s against the registrations without case, and mints
+the answered token with those names. A registered name the listing no longer shows
+(renamed, deleted or removed from the installation) is left out. At most 5 listing
+pages (500 repositories) are read, and a token holds at most 500 repositories (the
+job's and the first 499 others by name), so one request stays within the Workers Free
+limit of 50 subrequests even with every retry. When either bound cuts something off,
+the token is still minted and `TOKEN_REPOS_LIMITED {id, repo, installed, checked,
+kept}` is logged; every mint logs `TOKEN_MINTED {id, repo, repos, bot}` with counts
+only. Any failed call answers `502 GITHUB_UNAVAILABLE` (`500 APP_AUTH_REJECTED` for a
+refused JWT) and no token. Nothing is cached: each mint reads the current
+registrations, and a token already handed out keeps its repositories until it
+expires (an hour at most).
 
 `bot` is the App's bot account `<app_slug>[bot]` and its GitHub user id, which the
 hosts and Core write as and use to recognise Nibfin's own comments (R4.34, R4.60).

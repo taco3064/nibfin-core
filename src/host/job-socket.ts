@@ -3,8 +3,9 @@
 // It is a socket file, never a port (Proposal R6.33), and answers two requests:
 //
 // - `POST /token`: this job's installation token from the Worker, so Core can renew
-//   it during a long stage. It only ever yields the token of this job's repository
-//   (R4.33), which Core in the container already holds.
+//   it during a long stage. It only ever yields this job's token, which covers the
+//   job's repository and the registered repositories of the same App installation
+//   (R4.33) and which Core in the container already holds.
 // - `POST /jobs`: Core's wake after a stage, relayed to the Worker (R4.32). The host
 //   key stays out of the container, so the host limits the relay to what Core's
 //   continuation sends: any stage for the job's own repository, whose Issues the
