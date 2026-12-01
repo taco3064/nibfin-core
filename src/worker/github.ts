@@ -399,7 +399,14 @@ function hookOf(data: unknown): HookConfig {
 /** Whether the App is installed on an account, and on which repositories when it is. */
 export type AppInstallation =
   | { installed: false }
-  | { installed: true; repository_selection: string };
+  | {
+      installed: true;
+      repository_selection: string;
+      /** The accepted permissions, each name mapped to `read`, `write` or `admin`. */
+      permissions: Record<string, string>;
+      /** The events the installation is subscribed to. */
+      events: string[];
+    };
 
 /**
  * Reads the App's installation on a user account or organization with `jwt`
@@ -422,12 +429,34 @@ export async function appInstallation(
   if (answer.status === 404) {
     return { installed: false };
   }
-  const { id, repository_selection: selection } = record(answer.data);
-  if (typeof id !== "number" || typeof selection !== "string") {
+  const { id, repository_selection: selection, permissions, events } = record(
+    answer.data,
+  );
+  if (
+    typeof id !== "number" ||
+    typeof selection !== "string" ||
+    !isStringMap(permissions) ||
+    !isStringList(events)
+  ) {
     const message = "GitHub returned no App installation";
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
   }
-  return { installed: true, repository_selection: selection };
+  return { installed: true, repository_selection: selection, permissions, events };
+}
+
+/** A plain object whose every value is a string. */
+function isStringMap(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every((item) => typeof item === "string")
+  );
+}
+
+/** An array of strings. */
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 /** The App's webhook settings (`GET /app/hook/config`). */

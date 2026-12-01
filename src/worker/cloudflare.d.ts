@@ -1,6 +1,14 @@
 // The few Cloudflare Workers APIs the Nibfin Worker uses, declared here instead of
 // adding @cloudflare/workers-types, whose globals conflict with the Node types the
 // rest of the repository is checked with.
+
+/**
+ * The nibfin-core commit the Worker bundle was built from, which the image build
+ * inserts as a string literal with `wrangler deploy --define`. A bundle built without
+ * that define (tests, `wrangler dev`) has no such global at all.
+ */
+declare const NIBFIN_BUILD: string | undefined;
+
 declare module "cloudflare:workers" {
   /** A WebSocket accepted by a Durable Object with the hibernation API. */
   export interface HostSocket {

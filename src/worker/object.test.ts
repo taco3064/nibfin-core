@@ -37,6 +37,7 @@ describe("NibfinQueue", () => {
     const queue = new NibfinQueue(new FakeState(), env);
     const response = await queue.fetch(new Request("https://w.example/live"));
     assert.deepEqual(await response.json(), {
+      build: null,
       hosts: { online: 0, total: 0 },
       slots: {},
       queued: 0,
@@ -44,6 +45,19 @@ describe("NibfinQueue", () => {
     });
     const missing = await queue.fetch(new Request("https://w.example/nothing"));
     assert.equal(missing.status, 404);
+  });
+
+  it("reports the build commit the bundle was built with", async () => {
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    const scope = globalThis as { NIBFIN_BUILD?: string };
+    scope.NIBFIN_BUILD = commit;
+    try {
+      const queue = new NibfinQueue(new FakeState(), env);
+      const response = await queue.fetch(new Request("https://w.example/live"));
+      assert.equal(((await response.json()) as { build: unknown }).build, commit);
+    } finally {
+      delete scope.NIBFIN_BUILD;
+    }
   });
 
   it("answers a missing setting with its code", async () => {
