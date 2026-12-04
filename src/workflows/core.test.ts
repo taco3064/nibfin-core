@@ -12,20 +12,13 @@ const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const entry = fileURLToPath(new URL("./regenerate.ts", import.meta.url));
 
 describe("Core's committed workflow files", () => {
-  const rendered = renderWorkflows(coreWorkflowRequest);
-
-  it("are exactly the rendered set", async () => {
+  // Core runs on the App + Worker route (core #851): the rendered routing workflows are
+  // no longer committed. They are removed from the templates in a later cleanup.
+  it("include none of the rendered routing workflows", async () => {
     const names = await readdir(join(repoRoot, ".github/workflows"));
-    const committed = names.filter((name) => /^nibfin-.*\.yml$/.test(name)).sort();
-    const expected = Object.keys(rendered).map((path) => path.split("/").at(-1));
-    assert.deepEqual(committed, expected);
+    const rendered = Object.keys(renderWorkflows(coreWorkflowRequest)).map((path) => path.split("/").at(-1));
+    assert.deepEqual(names.filter((name) => rendered.includes(name)), []);
   });
-
-  for (const [path, content] of Object.entries(rendered)) {
-    it(`${path} equals its render (run npm run render:workflows)`, async () => {
-      assert.equal(await readFile(join(repoRoot, path), "utf8"), content);
-    });
-  }
 });
 
 describe("writeCoreWorkflows", () => {
