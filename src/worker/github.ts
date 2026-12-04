@@ -1,8 +1,13 @@
 // The Worker's GitHub calls, with plain fetch: who a gh token belongs to, whether it is
 // an active organization member or admin, installation tokens signed with the App key
-// for the registered repositories of one installation, the App's bot account and the
-// App's own webhook settings. Error text never carries a token, the JWT, the key or a
-// secret.
+// for the registered repositories of one installation, the offline limit a repository
+// sets in its `.nibfin.json`, the App's bot account and the App's own webhook settings.
+// Error text never carries a token, the JWT, the key or a secret.
+import {
+  defaultOfflineRequeueMinutes,
+  offlineRequeueOf,
+  type OfflineRequeueSetting,
+} from "../config/offline-requeue.ts";
 import type { Config } from "./config.ts";
 import { WorkerError } from "./http.ts";
 
@@ -46,11 +51,13 @@ interface Call {
   path: string;
   auth: string;
   body?: unknown;
+  /** Ends each attempt that takes longer; without it only GitHub ends one. */
+  timeoutMs?: number;
 }
 
 async function attempt(
   deps: GitHubDeps,
-  { method, path, auth, body }: Call,
+  { method, path, auth, body, timeoutMs }: Call,
 ): Promise<Answer> {
   let response: Response;
   try {
@@ -64,6 +71,7 @@ async function attempt(
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(timeoutMs) }),
     });
   } catch {
     return { status: 0, data: undefined };
@@ -302,23 +310,33 @@ export const maxTokenRepos = 500;
 
 const perPage = 100;
 
+/** What narrows a minted token, and how long each attempt to mint it may take. */
+interface MintOptions {
+  repositories?: string[];
+  permissions?: Record<string, "read">;
+  timeoutMs?: number;
+}
+
 /**
- * Mints a token of installation `id` with the App JWT; `repositories` limits it to
- * those names, and without them it covers the whole installation.
+ * Mints a token of installation `id` with the App JWT. `repositories` limits it to
+ * those names and `permissions` to those permissions; without them it covers the whole
+ * installation with all of the App's permissions.
  */
 async function mint(
   deps: GitHubDeps,
   jwt: string,
   id: number,
-  repositories?: string[],
+  { repositories, permissions, timeoutMs }: MintOptions = {},
 ): Promise<{ token: string; expires_at: string }> {
+  const narrowed = repositories !== undefined || permissions !== undefined;
   let minted: Answer;
   try {
     minted = await call(deps, {
       method: "POST",
       path: `/app/installations/${id}/access_tokens`,
       auth: jwt,
-      ...(repositories === undefined ? {} : { body: { repositories } }),
+      timeoutMs,
+      ...(narrowed ? { body: { repositories, permissions } } : {}),
     });
   } catch (error) {
     throw unavailable("Minting the token", error, "app");
@@ -430,13 +448,89 @@ export async function installationToken(
     });
   const kept = others.slice(0, maxTokenRepos - 1);
   const names = [name, ...kept];
-  const minted = await mint(deps, jwt, id, names);
+  const minted = await mint(deps, jwt, id, { repositories: names });
   const cut = seen < total || kept.length < others.length;
   return {
     ...minted,
     slug,
     repos: names.length,
     ...(cut ? { limited: { installed: total, checked: seen, kept: names.length } } : {}),
+  };
+}
+
+/** How long one attempt of a read of a repository's settings may take. */
+export const settingTimeoutMs = 10_000;
+
+/**
+ * What a repository's `.nibfin.json` answer means for the offline limit. A directory,
+ * a submodule or a symlink GitHub does not follow is no regular file. A file too large
+ * to be answered inline has the encoding `none`; an empty file does not.
+ */
+function settingOfContents(data: unknown): OfflineRequeueSetting {
+  if (Array.isArray(data)) {
+    return { problem: "CONFIG_NOT_FILE" };
+  }
+  const { type, encoding, content } = record(data);
+  if (typeof type === "string" && type !== "file") {
+    return { problem: "CONFIG_NOT_FILE" };
+  }
+  if (type === "file" && encoding === "none") {
+    return { problem: "CONFIG_TOO_LARGE" };
+  }
+  if (type === "file" && encoding === "base64" && typeof content === "string") {
+    const bytes = Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
+    // A byte order mark is kept, so the file is judged as Core reads it.
+    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+    return offlineRequeueOf(text);
+  }
+  throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no file");
+}
+
+/**
+ * A reader of the offline limit that repositories (`owner/name`) set in the
+ * `.nibfin.json` of their default branch (R7.14). Without the App's installation on a
+ * repository, or without the file, the default applies. Anything else GitHub does not
+ * answer throws, so a failed read is never taken for a setting.
+ *
+ * Each read uses a token that may only read Contents. The reader keeps it in memory and
+ * reuses it for the repositories of the same installation; it is never answered, stored
+ * or logged. One read makes at most 3 calls.
+ */
+export function settingReader(
+  deps: GitHubDeps,
+  config: Config,
+): (repo: string) => Promise<OfflineRequeueSetting> {
+  const tokens = new Map<number, string>();
+  const timeoutMs = settingTimeoutMs;
+  const absent = { minutes: defaultOfflineRequeueMinutes };
+  return async (repo) => {
+    const [owner, name] = repo.split("/");
+    const jwt = await appJwt(config, deps.now());
+    const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+    const read = async (what: string, auth: string, caller: Caller) => {
+      const request: Call = { method: "GET", path: `${path}/${what}`, auth, timeoutMs };
+      try {
+        return await call(deps, request, true);
+      } catch (error) {
+        throw unavailable("Reading the repository's settings", error, caller);
+      }
+    };
+    const installation = await read("installation", jwt, "app");
+    if (installation.status === 404) {
+      return absent;
+    }
+    const { id } = record(installation.data);
+    if (typeof id !== "number") {
+      throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no installation");
+    }
+    let token = tokens.get(id);
+    if (token === undefined) {
+      const options = { permissions: { contents: "read" as const }, timeoutMs };
+      token = (await mint(deps, jwt, id, options)).token;
+      tokens.set(id, token);
+    }
+    const file = await read("contents/.nibfin.json", token, "installation");
+    return file.status === 404 ? absent : settingOfContents(file.data);
   };
 }
 

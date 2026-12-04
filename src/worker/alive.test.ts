@@ -155,7 +155,9 @@ describe("worker signs of life", () => {
     const queued = await job(3);
     const again = await connectAlive(w, key, { claude: 2 });
     assert.deepEqual(jobIds(first), [started.body.id]);
-    assert.deepEqual(jobIds(again), [started.body.id, queued.body.id]);
+    // The replay waits for a read of the repository's offline limit, which fails here,
+    // so it comes after the newly started job.
+    assert.deepEqual(jobIds(again), [queued.body.id, started.body.id]);
     assert.equal(await online(w), 2);
   });
 

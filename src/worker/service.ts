@@ -1,26 +1,29 @@
 // The Nibfin Worker's state and operations inside its single Durable Object, which
 // serializes every change to the queue. It stores jobs, hosts, registrations and
-// records, and pushes jobs to connected hosts over hibernatable WebSockets. It also
-// answers the owner's App maintenance requests about the App's webhook settings.
+// records, pushes jobs to connected hosts over hibernatable WebSockets and takes back
+// the jobs of hosts that stay offline. It also answers the owner's App maintenance
+// requests (`app-maintenance.ts`).
 import type { DurableObjectState, HostSocket } from "cloudflare:workers";
 import { aliveLimitMs, aliveMessage } from "./alive.ts";
+import { appStatus, appSync } from "./app-maintenance.ts";
 import type { Config } from "./config.ts";
-import { decideDelivery, titleChange } from "./events.ts";
+import { decideDelivery, defaultBranchPush, titleChange } from "./events.ts";
 import {
-  type AppIdentity,
-  appIdentity,
-  appInstallation,
-  appJwt,
   type Bot,
   botOf,
   type GitHubDeps,
-  hookConfig,
   installationToken,
   isActiveAdmin,
   isActiveMember,
-  updateHookConfig,
   userOf,
 } from "./github.ts";
+import {
+  type Attachment,
+  attachmentOf,
+  closeQuietly,
+  jobMessage,
+  slotsOf,
+} from "./host-messages.ts";
 import {
   checkIn,
   type HostRecord,
@@ -32,6 +35,16 @@ import {
 } from "./hosts.ts";
 import { bearer, json, log, readBody, WorkerError } from "./http.ts";
 import { jobItems } from "./job-items.ts";
+import {
+  forgetLimit,
+  knownLimitMs,
+  limitDiagnostics,
+  markPushed,
+  readLimits,
+  type Round,
+  runRound,
+  smallestLimitMs,
+} from "./offline-limit.ts";
 import {
   isLight,
   isOfflinePastLimit,
@@ -51,20 +64,7 @@ import {
   type Wake,
 } from "./queue.ts";
 import { isRegistered, listRepos, register, repoName, unregister } from "./registry.ts";
-import { compareSecret } from "./signature.ts";
 import type { SocketPlatform } from "./socket.ts";
-
-/** What a socket keeps across hibernation: its host and what its `hello` said. */
-interface Attachment {
-  hostId: string;
-  userId: number;
-  /** Set by `hello`; a socket without it is not connected and gets no job. */
-  slots?: Array<[string, number]>;
-  /** When `hello` came. Worker code before the sign of life did not store it. */
-  helloAt?: number;
-  /** Whether the host said that it sends signs of life. */
-  alive?: boolean;
-}
 
 /** The close code for a silent socket; a host that is alive after all dials again. */
 const silentCode = 4002;
@@ -83,9 +83,6 @@ const botKey = "meta:bot";
 const recordKey = (record: JobRecord, id: string) =>
   `rec:${String(record.endedAt).padStart(15, "0")}:${id}`;
 
-const providerPattern = /^[a-z][a-z0-9-]{0,31}$/;
-const maxProviders = 16;
-const maxSlots = 64;
 /** Reasons and results: short codes in a safe character set. */
 const codePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
@@ -95,52 +92,6 @@ function isCode(value: unknown): value is string {
 
 function invalidJob(message: string): WorkerError {
   return new WorkerError(400, "JOB_INVALID", message);
-}
-
-function slotsOf(value: unknown): Array<[string, number]> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const entries = Object.entries(value);
-  const valid = entries.every(
-    ([provider, count]) =>
-      providerPattern.test(provider) &&
-      Number.isInteger(count) &&
-      (count as number) >= 0 &&
-      (count as number) <= maxSlots,
-  );
-  return valid && entries.length <= maxProviders
-    ? (entries as Array<[string, number]>)
-    : undefined;
-}
-
-function attachmentOf(socket: HostSocket): Attachment | undefined {
-  const value = socket.deserializeAttachment() as Attachment | null | undefined;
-  return value ?? undefined;
-}
-
-function closeQuietly(socket: HostSocket, code: number, reason: string): void {
-  try {
-    socket.close(code, reason);
-  } catch {
-    // Already closed: nothing is left to close.
-  }
-}
-
-/** The message that hands a job to a host. */
-function jobMessage(job: Job): string {
-  return JSON.stringify({
-    type: "job",
-    id: job.id,
-    repo: job.repo,
-    ...job.subject,
-    stage: job.stage,
-    reason: job.reason,
-    provider: job.provider,
-    assignee: job.assignee,
-    writers: job.writers,
-    unconditional: job.unconditional,
-  });
 }
 
 export class Service {
@@ -366,6 +317,24 @@ export class Service {
     }
   }
 
+  /** The ids of the connected hosts (see `connected`). */
+  private async onlineIds(): Promise<Set<string>> {
+    return new Set((await this.connected()).map((host) => host.id));
+  }
+
+  /** The host's sockets that said `hello` and still count. */
+  private counted(hostId: string): HostSocket[] {
+    return this.attached(hostId)
+      .filter(({ attachment }) => attachment.slots !== undefined)
+      .map(({ socket }) => socket);
+  }
+
+  private sendTo(hostId: string, job: Job): void {
+    for (const socket of this.counted(hostId)) {
+      this.send(socket, job);
+    }
+  }
+
   /** Starts what `plan` allows: each job is marked started in storage, then sent. */
   async pump(): Promise<void> {
     const starts = plan(await this.jobs(), await this.connected());
@@ -376,55 +345,128 @@ export class Service {
       }
       await this.storage.put(jobKey(job.id), job);
       log("JOB_STARTED", { id: job.id, stage: job.stage });
-      for (const { socket, attachment } of this.attached(start.host)) {
-        if (attachment.slots !== undefined) {
-          this.send(socket, job);
-        }
-      }
+      this.sendTo(start.host, job);
     }
   }
 
   /**
-   * Takes back every started job whose host has been offline past the limit (R4.23):
-   * it returns to its place under a new id, and a stop notice for the old id waits for
-   * the old host (R4.62). There is no timer: each handled event that can change the
-   * queue runs this first (R4.63). A job of an offline host that has no offline time
-   * gets one now.
+   * The one place that judges offline time, with the limit each job's repository sets
+   * (R4.23, R7.14). A job past a known limit is taken back, also from a host that has
+   * reconnected meanwhile, which is told to stop it at once. Within a known limit, a
+   * held back job is held no longer and is sent to its connected host. With an unknown
+   * limit nothing changes, except that a job found offline gets its offline time. There
+   * is no timer: each handled event that can change the queue runs this first, and so
+   * does each read of a repository's limit (R4.63). Only storage is awaited up to the
+   * last write, so no other event can settle the same job in between.
    */
   private async takeBack(): Promise<void> {
     // First, because it records the hosts of the silent sockets it drops.
-    const online = new Set((await this.connected()).map((host) => host.id));
+    const online = await this.onlineIds();
     const jobs = await this.jobs();
+    const limits = await readLimits(this.storage);
     const now = this.deps.now();
     let taken = false;
     for (const job of jobs.filter(isStarted)) {
       // A started job always names its host.
       const host = job.host!;
-      if (online.has(host)) {
+      const connected = online.has(host);
+      const limit = knownLimitMs(limits, job.repo, now);
+      const current: Job = { ...job };
+      if (connected) {
+        delete current.offlineSince;
+      }
+      if (limit !== undefined && isOfflinePastLimit(current, now, limit)) {
+        await this.takeFrom(host, job, jobs);
+        taken = true;
         continue;
       }
-      if (job.offlineSince === undefined) {
-        await this.storage.put(jobKey(job.id), { ...job, offlineSince: now });
-      } else if (isOfflinePastLimit(job, now)) {
-        const id = crypto.randomUUID();
-        const returned = takenBack(job, id, hostUser(host), jobs);
-        // Issued without an `await` between them, so storage applies all or none.
-        const writes: Array<Promise<unknown>> = [
-          this.storage.delete(jobKey(job.id)),
-          this.storage.put(jobKey(id), returned.job),
-          this.storage.put(stopKey(host, job.id), job.id),
-        ];
-        if (returned.absorbed !== undefined) {
-          writes.push(this.storage.delete(jobKey(returned.absorbed.id)));
-        }
-        await Promise.all(writes);
-        log("JOB_TAKEN_BACK", { id: job.id, as: id, stage: job.stage });
-        taken = true;
+      const next: Job = { ...job };
+      if (!connected) {
+        next.offlineSince ??= now;
+      }
+      if (limit !== undefined) {
+        delete next.away;
+      }
+      const released = job.away !== undefined && next.away === undefined;
+      if (released && connected) {
+        // No `await` between the send and the write: at worst the job is sent again,
+        // which the host ignores.
+        this.sendTo(host, next);
+      }
+      if (released || next.offlineSince !== job.offlineSince) {
+        await this.storage.put(jobKey(job.id), next);
       }
     }
     if (taken) {
       await this.pump();
     }
+  }
+
+  /**
+   * Takes `job` back from `host`: it returns to its place under a new id, and a stop
+   * notice for the old id waits for the old host and goes to it now if it is connected
+   * (R4.62). `jobs` are the jobs one of which it may merge with.
+   */
+  private async takeFrom(host: string, job: Job, jobs: readonly Job[]): Promise<void> {
+    const id = crypto.randomUUID();
+    const returned = takenBack(job, id, hostUser(host), jobs);
+    // Issued without an `await` between them, so storage applies all or none.
+    const writes: Array<Promise<unknown>> = [
+      this.storage.delete(jobKey(job.id)),
+      this.storage.put(jobKey(id), returned.job),
+      this.storage.put(stopKey(host, job.id), job.id),
+    ];
+    if (returned.absorbed !== undefined) {
+      writes.push(this.storage.delete(jobKey(returned.absorbed.id)));
+    }
+    await Promise.all(writes);
+    log("JOB_TAKEN_BACK", { id: job.id, as: id, stage: job.stage });
+    for (const socket of this.counted(host)) {
+      this.sendStop(socket, job.id);
+    }
+  }
+
+  /**
+   * Sends the held back jobs that are `wanted` to their connected hosts and holds them
+   * no longer, as when their limit could not be read. A job whose host is offline stays
+   * held back for a later event.
+   */
+  private async release(wanted: (job: Job) => boolean): Promise<void> {
+    const online = await this.onlineIds();
+    const limits = await readLimits(this.storage);
+    for (const job of await this.jobs()) {
+      const held = job.away !== undefined && online.has(job.host!) && wanted(job);
+      if (held && knownLimitMs(limits, job.repo, this.deps.now()) === undefined) {
+        const next = { ...job };
+        delete next.away;
+        this.sendTo(job.host!, next);
+        await this.storage.put(jobKey(job.id), next);
+      }
+    }
+  }
+
+  /**
+   * Starts a round of reads of repositories' offline limits in the background, after
+   * the event's own work (see `offline-limit.ts`). With `settle` false the round only
+   * stores what it reads.
+   */
+  private readLimitsLater(
+    event: Pick<Round, "hostId" | "repo">,
+    settle = true,
+  ): void {
+    const settling = {
+      pass: () => this.takeBack(),
+      release: (wanted: (job: Job) => boolean) => this.release(wanted),
+    };
+    this.ctx.waitUntil(runRound({
+      storage: this.storage,
+      config: this.config,
+      deps: this.deps,
+      connected: () => this.onlineIds(),
+      jobs: () => this.jobs(),
+      ...(settle ? { settling } : {}),
+      ...event,
+    }));
   }
 
   /**
@@ -452,13 +494,34 @@ export class Service {
   async webhook(request: Request): Promise<Response> {
     const eventName = request.headers.get("x-github-event") ?? "";
     const text = await request.text();
-    await this.takeBack();
     let payload: unknown;
+    let parsed = true;
     try {
       payload = JSON.parse(text);
     } catch {
-      throw new WorkerError(400, "WEBHOOK_PAYLOAD_INVALID", "The payload is not JSON");
+      parsed = false;
     }
+    // Before the take-back, so that a push which raises a limit is not followed by a
+    // take-back with the old one.
+    const pushed = defaultBranchPush(eventName, payload);
+    if (pushed !== undefined) {
+      await markPushed(this.storage, pushed);
+    }
+    await this.takeBack();
+    try {
+      if (!parsed) {
+        throw new WorkerError(400, "WEBHOOK_PAYLOAD_INVALID", "The payload is not JSON");
+      }
+      return await this.wake(eventName, payload);
+    } finally {
+      const registered = pushed !== undefined &&
+        (await isRegistered(this.storage, pushed));
+      this.readLimitsLater(registered ? { repo: pushed } : {});
+    }
+  }
+
+  /** What a delivery with a JSON payload does after the take-back. */
+  private async wake(eventName: string, payload: unknown): Promise<Response> {
     // Before the decision, so that deliveries which wake nothing count too.
     await this.keepTitle(eventName, payload);
     const decision = await decideDelivery(eventName, payload, {
@@ -511,6 +574,14 @@ export class Service {
   async addJob(request: Request): Promise<Response> {
     const body = await readBody(request);
     await this.takeBack();
+    try {
+      return await this.wakeIssue(body);
+    } finally {
+      this.readLimitsLater({});
+    }
+  }
+
+  private async wakeIssue(body: Record<string, unknown>): Promise<Response> {
     const parts = typeof body.repo === "string" ? body.repo.split("/") : [];
     if (parts.length !== 2) {
       throw invalidJob("repo is not <owner>/<name>");
@@ -576,6 +647,14 @@ export class Service {
   async done(request: Request, host: HostRecord, id: string): Promise<Response> {
     const { result } = await readBody(request);
     await this.takeBack();
+    try {
+      return await this.finish(host, id, result);
+    } finally {
+      this.readLimitsLater({});
+    }
+  }
+
+  private async finish(host: HostRecord, id: string, result: unknown): Promise<Response> {
     if (!isCode(result)) {
       throw invalidJob("result is not a short code");
     }
@@ -601,6 +680,7 @@ export class Service {
    * bot account (R4.60). The token is neither stored nor logged.
    */
   async token(host: HostRecord, id: string): Promise<Response> {
+    // With the known limits only: a read would add to this request's GitHub calls.
     await this.takeBack();
     const job = await this.ownJob(host, id);
     const registered = (await listRepos(this.storage)).map(({ repo }) => repo);
@@ -712,8 +792,9 @@ export class Service {
 
   /**
    * `GET /status`: hosts with slots and busy counts, the queue's counts, each of its
-   * jobs with its host and waiting reason, and 24 h of records. It starts and takes back
-   * nothing.
+   * jobs with its host and waiting reason, 24 h of records and the diagnostics of the
+   * repositories' offline limits. It starts and takes back no job. The reads it starts
+   * in the background show in a later answer.
    */
   async status(): Promise<Response> {
     const { online, slots, queued, running, jobs } = await this.counts();
@@ -729,7 +810,10 @@ export class Service {
     });
     const records = await this.records(this.deps.now());
     const items = jobItems(jobs, online);
-    return json(200, { hosts, slots, queued, running, jobs: items, records });
+    const diagnostics = await limitDiagnostics(this.storage);
+    this.readLimitsLater({}, false);
+    const answer = { hosts, slots, queued, running, jobs: items, records, diagnostics };
+    return json(200, answer);
   }
 
   /** `POST /hosts`: registers a host of the token's user and returns its new key once. */
@@ -779,14 +863,16 @@ export class Service {
 
   /**
    * A host message. `hello` declares the host's slots per provider. Jobs offline past
-   * the limit are taken back first, while this socket does not count yet, so that a
-   * late reconnect does not continue them; the host's remaining jobs are no longer
-   * offline. Then the host's other (half-open) sockets are closed, a host that can send
+   * their known limit are taken back first, while this socket does not count yet, so
+   * that a late reconnect does not continue them; the host's remaining jobs are no
+   * longer offline. One whose limit is not known after more than a minute offline is
+   * held back until its repository is read in the background, and is then taken back
+   * or sent. Then the host's other (half-open) sockets are closed, a host that can send
    * signs of life is told that this Worker takes them, it is told to stop every job
-   * taken back from it (R4.62), every job started on it and not done is sent again once
-   * (R4.56), and the queue moves on. A host revoked meanwhile or any other message
-   * closes the socket; the signs themselves are answered by Cloudflare and never get
-   * here.
+   * taken back from it (R4.62), every other job started on it and not done is sent
+   * again once (R4.56), and the queue moves on. A host revoked meanwhile or any other
+   * message closes the socket; the signs themselves are answered by Cloudflare and
+   * never get here.
    */
   async message(socket: HostSocket, data: string | ArrayBuffer): Promise<void> {
     const attachment = attachmentOf(socket);
@@ -815,10 +901,16 @@ export class Service {
       return;
     }
     await this.takeBack();
+    const limits = await readLimits(this.storage);
+    const now = this.deps.now();
     for (const job of await this.jobs()) {
       if (job.host === attachment.hostId && job.offlineSince !== undefined) {
         const online = { ...job };
         delete online.offlineSince;
+        const period = now - job.offlineSince;
+        if (period > smallestLimitMs && knownLimitMs(limits, job.repo, now) === undefined) {
+          online.away = Math.max(job.away ?? 0, period);
+        }
         await this.storage.put(jobKey(job.id), online);
       }
     }
@@ -839,11 +931,12 @@ export class Service {
       this.sendStop(socket, id);
     }
     for (const job of await this.jobs()) {
-      if (job.host === attachment.hostId) {
+      if (job.host === attachment.hostId && job.away === undefined) {
         this.send(socket, job);
       }
     }
     await this.pump();
+    this.readLimitsLater({ hostId: attachment.hostId });
   }
 
   /** `PUT /repos/{owner}/{repo}`: registers a repository (`init`, R5.87). */
@@ -852,17 +945,19 @@ export class Service {
     const user = await this.identify(request);
     await register(this.storage, repo, user.login, this.deps.now());
     log("REPO_REGISTERED", { repo });
+    this.readLimitsLater({ repo }, false);
     return json(200, { state: "registered", repo });
   }
 
   /**
    * `DELETE /repos/{owner}/{repo}`: stops new wakes and removes the repository's kept
-   * Issue titles; queued jobs stay.
+   * Issue titles and what was read of its offline limit; queued jobs stay.
    */
   async unregister(request: Request, owner: string, name: string): Promise<Response> {
     const repo = repoName(owner, name);
     await this.identify(request);
     await unregister(this.storage, repo);
+    await forgetLimit(this.storage, repo);
     const prefix = `${titlePrefix}${repo.toLowerCase()}#`;
     for (const key of (await this.storage.list<string>({ prefix })).keys()) {
       await this.storage.delete(key);
@@ -881,102 +976,15 @@ export class Service {
     return json(200, { repos });
   }
 
-  /**
-   * The App JWT, or the key's state when there is none: `missing` without the key
-   * secret, `invalid` when it is not a usable key.
-   */
-  private async jwtOrState(): Promise<string | { key: "missing" | "invalid" }> {
-    if (this.config.privateKey === "") {
-      return { key: "missing" };
-    }
-    try {
-      return await appJwt(this.config, this.deps.now());
-    } catch (error) {
-      if (error instanceof WorkerError && error.code === "APP_KEY_INVALID") {
-        return { key: "invalid" };
-      }
-      throw error;
-    }
-  }
-
-  /** The webhook URL GitHub should send this Worker's deliveries to. */
-  private static webhookUrl(request: Request): string {
-    return `${new URL(request.url).origin}/webhook`;
-  }
-
-  /**
-   * `GET /app/status` (R5.85, R5.88): whether the Worker holds a key GitHub accepts,
-   * and for a usable key the App's slug and id (from the same `GET /app` read that
-   * checks the key), its webhook URL, whether it is this Worker's, how its
-   * secret compares, and whether the App is installed on the Worker's account: the
-   * organization for an organization Worker, otherwise the owner the caller was just
-   * verified to be. Neither the key nor a secret is answered or logged.
-   */
+  /** `GET /app/status`, for the owner or an organization admin. */
   async appStatus(request: Request): Promise<Response> {
     const user = await this.identify(request, true);
-    const workerUrl = Service.webhookUrl(request);
-    const jwt = await this.jwtOrState();
-    let answer: Record<string, unknown>;
-    if (typeof jwt !== "string") {
-      answer = { key: jwt.key, worker_url: workerUrl };
-    } else {
-      let app: AppIdentity;
-      try {
-        app = await appIdentity(this.deps, jwt);
-      } catch (error) {
-        if (!(error instanceof WorkerError && error.code === "APP_AUTH_REJECTED")) {
-          throw error;
-        }
-        log("APP_STATUS_READ", { login: user.login, key: "rejected" });
-        return json(200, { key: "rejected", worker_url: workerUrl });
-      }
-      const hook = await hookConfig(this.deps, jwt);
-      const account = this.config.organization
-        ? { login: this.config.owner, organization: true }
-        : { login: user.login, organization: false };
-      const installation = await appInstallation(this.deps, jwt, account);
-      answer = {
-        key: "usable",
-        worker_url: workerUrl,
-        app: { slug: app.slug, id: app.id },
-        hook: {
-          url: hook.url,
-          url_matches: hook.url === workerUrl,
-          secret: await compareSecret(this.config.webhookSecret, hook.secret),
-        },
-        ...installation,
-      };
-    }
-    log("APP_STATUS_READ", { login: user.login, key: answer.key as string });
-    return json(200, answer);
+    return appStatus({ config: this.config, deps: this.deps }, request, user);
   }
 
-  /**
-   * `POST /app/sync` (R5.85, R5.88): points the App's webhook at this Worker with the
-   * Worker's secret, then reads it back. A read-back that differs is
-   * `502 APP_HOOK_NOT_SYNCED`.
-   */
+  /** `POST /app/sync`, for the owner or an organization admin. */
   async appSync(request: Request): Promise<Response> {
     const user = await this.identify(request, true);
-    const url = Service.webhookUrl(request);
-    const jwt = await this.jwtOrState();
-    if (typeof jwt !== "string" && jwt.key === "missing") {
-      const message = "NIBFIN_APP_PRIVATE_KEY is not set";
-      throw new WorkerError(500, "WORKER_CONFIG_MISSING", message);
-    }
-    if (typeof jwt !== "string") {
-      const message = "The App private key cannot be used";
-      throw new WorkerError(500, "APP_KEY_INVALID", message);
-    }
-    await updateHookConfig(this.deps, jwt, { url, secret: this.config.webhookSecret });
-    const hook = await hookConfig(this.deps, jwt);
-    const secret = await compareSecret(this.config.webhookSecret, hook.secret);
-    if (hook.url !== url || secret === "mismatch") {
-      log("APP_HOOK_NOT_SYNCED", { login: user.login, secret });
-      const message = "The App webhook read back differs from this Worker";
-      throw new WorkerError(502, "APP_HOOK_NOT_SYNCED", message);
-    }
-    log("APP_HOOK_SYNCED", { login: user.login, secret });
-    return json(200, { state: "synced", url, secret });
+    return appSync({ config: this.config, deps: this.deps }, request, user);
   }
 }

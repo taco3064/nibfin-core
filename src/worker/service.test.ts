@@ -323,6 +323,8 @@ describe("worker installation tokens", () => {
     const installation = "GET /repos/acme/app/installation";
     const w = worker({
       [installation]: [
+        // Registering reads the repository's offline limit, then two tokens.
+        tokenRoutes[installation],
         tokenRoutes[installation],
         tokenRoutes[installation],
         { status: 200, body: { id: 42, app_slug: "nibfin-renamed" } },
@@ -537,6 +539,7 @@ describe("worker records and summaries", () => {
           result: "STAGE_BLOCKED",
         },
       ],
+      diagnostics: [],
     });
     const live = await call(w, "/live");
     assert.deepEqual(live.body, {

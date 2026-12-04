@@ -1,13 +1,70 @@
 // Test support that drives a fake Worker through its routes and sockets, like a host,
 // GitHub or `gh nibfin` does. It holds no tests of its own.
 import assert from "node:assert/strict";
-import { type FakeSocket, type fakeWorker, request } from "./fake-worker.test.ts";
+import { generateKeyPairSync } from "node:crypto";
+import {
+  type FakeSocket,
+  type fakeWorker,
+  type Reply,
+  request,
+} from "./fake-worker.test.ts";
 import { failure } from "./http.ts";
 import { route } from "./routes.ts";
 
 export type Worker = ReturnType<typeof fakeWorker>;
 
 export const ghToken = "gho_OWNER_TOKEN";
+
+/** An App key the Worker can sign with. */
+export const appKey = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ type: "pkcs1", format: "pem" })
+  .toString();
+
+/** A `.nibfin.json` holding `text`, as GitHub's contents endpoint answers it. */
+export const fileReply = (text: string): Reply => ({
+  status: 200,
+  body: {
+    type: "file",
+    encoding: "base64",
+    content: Buffer.from(text, "utf8").toString("base64"),
+  },
+});
+
+/** Stores a limit of `repo` as read just now. */
+export function knownLimit(w: Worker, minutes = 60, repo = "acme/app"): void {
+  const now = w.deps.clock.now;
+  w.state.storage.data.set(`limit:${repo}`, {
+    attemptedAt: now,
+    readAt: now,
+    setting: { minutes },
+  });
+}
+
+/** What GitHub answers while the Worker reads the `.nibfin.json` of `repo`. */
+export function settingRoutes(
+  repo = "acme/app",
+  file: Reply | Reply[] = { status: 404 },
+  installation = 42,
+): Record<string, Reply | Reply[]> {
+  return {
+    [`GET /repos/${repo}/installation`]: {
+      status: 200,
+      body: { id: installation, app_slug: "nibfin-acme" },
+    },
+    [`POST /app/installations/${installation}/access_tokens`]: {
+      status: 201,
+      body: { token: "ghs_x", expires_at: "2026-11-30T10:00:00Z" },
+    },
+    [`GET /repos/${repo}/contents/.nibfin.json`]: file,
+  };
+}
+
+/** Waits for an event's background work, unless the test holds a read open. */
+async function settled(w: Worker): Promise<void> {
+  if (!w.state.holding) {
+    await w.state.idle();
+  }
+}
 
 export async function call(
   w: Worker,
@@ -20,6 +77,7 @@ export async function call(
   } catch (error) {
     response = failure(error);
   }
+  await settled(w);
   const text = await response.text();
   const body = (text === "" ? {} : JSON.parse(text)) as Record<string, unknown>;
   return { status: response.status, body, response };
@@ -52,6 +110,7 @@ export async function connect(
   assert.equal(answer.status, 200);
   const socket = w.state.accepted.at(-1)?.socket as FakeSocket;
   await w.service.message(socket, JSON.stringify({ type: "hello", slots, ...extra }));
+  await settled(w);
   return socket;
 }
 

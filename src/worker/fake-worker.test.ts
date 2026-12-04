@@ -74,6 +74,22 @@ export class FakeSocket implements HostSocket {
 export class FakeState implements DurableObjectState {
   readonly storage = new FakeStorage();
   readonly accepted: Array<{ socket: FakeSocket; tags: string[] }> = [];
+  /** The background work given to `waitUntil`. */
+  readonly background: Array<Promise<unknown>> = [];
+  /** When set, the drivers do not wait for the background work after an event. */
+  holding = false;
+
+  waitUntil(promise: Promise<unknown>): void {
+    this.background.push(promise);
+  }
+
+  /** Waits until all background work, also what it starts, is done. */
+  async idle(): Promise<void> {
+    for (let done = 0; done < this.background.length;) {
+      done = this.background.length;
+      await Promise.all(this.background);
+    }
+  }
 
   acceptWebSocket(socket: HostSocket, tags: string[] = []): void {
     this.accepted.push({ socket: socket as FakeSocket, tags });
