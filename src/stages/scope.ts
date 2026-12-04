@@ -9,6 +9,7 @@ import {
   type IssueSnapshot,
   nibfinLabels,
   type OriginIssue,
+  readInstallationRepositories,
   readIssueSnapshot,
   readRepositoryInventory,
   setLabels,
@@ -392,6 +393,10 @@ async function publish(acting: Acting, plan: RequestPlan): Promise<ScopeEnd> {
     assignees: acting.request.assignees,
     log: deps.log,
     recheck,
+    // Only a Worker job's installation token can list the registered repositories.
+    ...(job.context.route?.kind === "worker"
+      ? { registeredRepositories: () => readInstallationRepositories(client) }
+      : {}),
   };
   const outcome = await deps.publish(scope, plan);
   switch (outcome.kind) {

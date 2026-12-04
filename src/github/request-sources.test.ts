@@ -6,6 +6,7 @@ import {
   type FakeRequest,
   type FakeResponse,
   fakeGitHub,
+  paged,
   rejection,
   sequence,
 } from "./fake-github.test.ts";
@@ -13,6 +14,7 @@ import { operationOf } from "./fake-issue-record.test.ts";
 import {
   checkAssignable,
   hasOriginLine,
+  readInstallationRepositories,
   readOriginIssues,
   readRepositoryInventory,
 } from "./request-sources.ts";
@@ -291,5 +293,28 @@ describe("checkAssignable", () => {
     assert.ok(error instanceof GitHubError);
     assert.equal(error.code, "GITHUB_READ_FAILED");
     assert.equal(broken.calls.length, 4);
+  });
+});
+
+describe("readInstallationRepositories", () => {
+  const path = "GET /installation/repositories";
+
+  it("lists every page of the installation's repositories in lowercase", async () => {
+    const names = Array.from({ length: 101 }, (_, i) => ({ full_name: `Acme/R${i}` }));
+    const github = fakeGitHub({ [path]: paged(names, "repositories") });
+    const found = await readInstallationRepositories(github.client);
+    assert.equal(found.length, 101);
+    assert.deepEqual([found[0], found[100]], ["acme/r0", "acme/r100"]);
+    assert.deepEqual(
+      github.calls.map((call) => call.query.get("per_page")),
+      ["100", "100"],
+    );
+  });
+
+  it("fails the read when the listing is refused", async () => {
+    const github = fakeGitHub({ [path]: failure(403) });
+    const error = await rejection(readInstallationRepositories(github.client));
+    assert.ok(error instanceof GitHubError);
+    assert.equal(error.code, "GITHUB_READ_FAILED");
   });
 });

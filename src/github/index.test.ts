@@ -47,6 +47,7 @@ test("the github module exports its public API", () => {
     "readCommitsAhead",
     "readDefaultBranch",
     "readForcePushedHeads",
+    "readInstallationRepositories",
     "readIssueComment",
     "readIssueId",
     "readIssueRecord",

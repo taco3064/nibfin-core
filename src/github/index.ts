@@ -132,6 +132,7 @@ export {
   checkAssignable,
   hasOriginLine,
   type OriginIssue,
+  readInstallationRepositories,
   readOriginIssues,
   readRepositoryInventory,
   type RepositoryInventory,

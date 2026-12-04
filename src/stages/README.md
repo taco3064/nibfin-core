@@ -835,9 +835,25 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
       second net); any other exact-title match is `REPLAN_REQUIRED`. Then
       `PUBLICATION_BLOCKED`: a request without Assignees, an Assignee that cannot be
       assigned in the repository of an open new or reused Issue, or a URL blocker
-      outside the repositories of the request, the new and the reused Issues (the
-      Plan saw only those). Read failures here are thrown (generic `pending`, nothing
-      written).
+      that cannot be used (below). Read failures here are thrown (generic `pending`,
+      nothing written).
+      Each distinct URL blocker is resolved once, and the resolved edges are what the
+      checks above, the cycle walk and the writes use; the plan itself is not changed.
+      Its repository must be the request's or a new or reused Issue's, or, under the
+      Worker route, one registered with the Worker for this installation (R4.33;
+      `readInstallationRepositories`, read only for such another repository). The
+      Actions route cannot list those, so there other repositories stay refused.
+      Nothing is read from a refused repository. The plan's own request is refused. A
+      request (`request` without `scope`, not closed as `delivered`) never gets
+      `delivered`, so an edge to it would never clear: when closed as completed, the
+      edges go on the open Issues among those it published (`readOriginIssues`, with
+      `scope`) instead, each in an allowed repository, and the log names them; when
+      all of those are `delivered`, there is no edge. A request that is still open
+      (it has not published, or not finished), closed in another way, closed without
+      a published Issue, or whose published Issues are all closed but not all
+      `delivered`, is refused. Every refusal names the plan key and the planned URL.
+      A refused URL is compared as planned for the replan check and is not followed
+      by the cycle walk.
       The request's own blocking edges move at publication: the moved Issues are the
       open Issues the request blocks (`readBlocking`), except the plan's own Issues,
       and their targets are the open slots (new Issues and open reused or adopted
@@ -845,7 +861,7 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
       or when a moved Issue is already upstream of a target, the verdict is
       `PUBLICATION_BLOCKED` and the request keeps its edges. The cycle walk is
       read-only: it goes upstream from all targets at once along open Blocked by
-      edges, a slot's plan edges (keys and URL blockers) plus, for an Issue that
+      edges, a slot's resolved edges (keys and URL blockers) plus, for an Issue that
       exists, its Blocked by on GitHub (the reused and adopted Issues' known edges,
       `readIssueRecord` for any other Issue it reaches, URL blockers' chains
       included). It reads each Issue at most once and follows no closed Issue: a closed
@@ -855,7 +871,8 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
    2. Creates each remaining new Issue in plan order with title and body only (no
       labels or Assignees, so it is not eligible for Shape) and reads back its title,
       exact body and open state (`createIssue`, `src/github` "Writes").
-   3. Adds every native Blocked by edge (`addBlockedBy`); both directions read back.
+   3. Adds every resolved native Blocked by edge (`addBlockedBy`); both directions
+      read back.
    4. `recheck`: no longer at `scope` (`pause`, `pending`, closed, …) stops; an
       edited request starts the next round at step 3, without a limit.
    5. Only now, for each open new, reused or adopted Issue: the request's Assignees
