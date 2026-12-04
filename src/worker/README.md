@@ -64,10 +64,10 @@ sets it by hand, and without it nothing is missing or wrong:
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
 | `GET /live` | none | `{build, hosts: {online, total}, slots: {<provider>: {total, busy}}, queued, running, jobs?}`, see "Live details" |
 | `POST /hosts` `{name}` | gh token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
-| `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close and its unfinished jobs go back to their place |
+| `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place and its stop notices are removed |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}` | host key | as `/webhook`; Core's wake after a stage (R4.32) |
-| `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done |
+| `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
 | `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, records}` |
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
@@ -259,17 +259,67 @@ A wake without a sender (a commit or a check) is `unconditional`.
   no slot (R5.70). Other stages take a slot of the first provider, in the host's
   `hello` order, with more slots than running agent jobs (R5.79); the job carries
   that `provider`.
-- A job with a known `assignee` runs only on that user's hosts; others on any host of
-  this Worker.
+- A job with a known `assignee` runs only on that user's hosts. A job taken back
+  without one runs only on the hosts of the member whose host ran it. Any other job
+  runs on any host of this Worker.
 - A job is marked started before it is sent. It leaves the queue only on `done`. A
-  closed socket frees nothing (R4.23); the host's next `hello` sends each of its
-  started jobs again, once (R4.56). With no host online everything waits, in order.
+  closed socket frees nothing at once (R4.23); the host's next `hello` within the
+  offline limit sends each of its started jobs again, once (R4.56). With no host online
+  everything waits, in order.
 - A host is connected, for dispatch, `/live` and `/status` alike, while it has an open
   socket that said `hello` and is not silent (see "Sign of life"). A host that vanished
-  without closing its socket gets no new job after the limit; its started jobs,
-  registration and key stay.
+  without closing its socket gets no new job once it is silent; its registration and
+  key stay, and its started jobs stay with it until they are taken back.
 - `done` keeps a record (repository, Issue or commit, stage, host, start, end,
   result) for 24 hours (R4.58); older records are removed on the next write or read.
+
+## Offline hosts
+
+A started job whose host has been offline for more than **60 minutes** is taken back
+(R4.23, R4.56). The limit is fixed.
+
+**Since when.** A host is offline while it has no counted socket. The Worker records
+the time on each of its started jobs:
+
+- when a socket closes or fails (`webSocketClose`, `webSocketError`): now, or the last
+  sign of life when the socket was already silent;
+- when it drops a silent socket, also while answering `/live` or `/status`: the later
+  of that socket's `hello` and last sign of life;
+- otherwise, such as for a job that was already waiting when this version was
+  deployed: when it first handles one of the events below and finds the host offline.
+
+A recorded time does not move. The host's next `hello` within the limit clears it, so a
+later disconnection counts from its own start.
+
+**Where it is checked.** No timer, alarm or poll exists (R1.15, R4.63). The limit is
+checked first while the Worker handles a webhook (ignored ones included), `POST /jobs`,
+`done`, a token request or a host's `hello`. `/live`, `/status` and a revoke take
+nothing back. With no event at all, a job stays with its offline host until the next
+one. A host whose own reconnect is the first event after the limit loses the job too.
+
+**Taking back.** The job returns to its original place in the queue under a **new id**,
+so nothing of the old run can be mistaken for the next one, and counts as stopped for
+the one-Writer rule (R3.44). The normal rules then start it on a connected host of the
+same member, never of another one, unless a later wake names another first Assignee
+(R4.24). The old host is an ordinary host of that member again once it reconnects and
+may get the job under its new id. When the same subject and stage is already queued,
+the two merge into one job at the earlier place (R4.36). The Worker logs
+`JOB_TAKEN_BACK {id, as, stage}`.
+
+**The old run** (R4.62). A token request for the old id is `403 JOB_NOT_YOURS`, also
+when the job is taken back while the token is being minted. A `done` for it answers
+`done` and changes neither the queue nor the records. The Worker stores a stop notice
+for the old host and sends it with every `hello` of that host, before any job, until
+the host sends `done` for the old id or is revoked. A notice does not expire. A host
+that reaches GitHub but not the Worker can still use a token it already holds until
+that token expires, at most an hour.
+
+Other versions:
+
+- A host from before the stop notice ignores it and keeps its link. Its old run gets no
+  token and its `done` is discarded, which also removes the notice.
+- A Worker from before the offline limit sends no stop. A Worker rolled back to it
+  ignores the stored notices and offline times.
 
 ## Host messages
 
@@ -282,6 +332,10 @@ revoked or replaced key closes it with 4001, a silent socket with 4002.
 
 The Worker sends `{"type": "job", id, repo, issue | sha, stage, reason?, provider?,
 assignee?, writers, unconditional}`. The host answers with `POST /jobs/{id}/done`.
+
+The Worker sends `{"type": "stop", "id": "<job id>"}` for a job it took back from the
+host (see "Offline hosts"). The host stops that run and acknowledges with `POST
+/jobs/{id}/done`. Receiving it again is harmless.
 
 ### Sign of life
 

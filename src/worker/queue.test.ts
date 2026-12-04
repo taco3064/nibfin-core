@@ -7,10 +7,13 @@ import {
   type Job,
   merged,
   mergeTarget,
+  isOfflinePastLimit,
+  offlineLimitMs,
   plan,
   recordOf,
   requeued,
   subjectKey,
+  takenBack,
   type Wake,
 } from "./queue.ts";
 
@@ -147,6 +150,36 @@ describe("queue requeue and records", () => {
   it("puts a started job back with its place in line", () => {
     const base = job({ stage: "shape" });
     assert.deepEqual(requeued(started(base, "h", "claude")), base);
+  });
+
+  it("counts a host as offline past the limit only after it", () => {
+    const gone = job({ offlineSince: 5 });
+    assert.equal(isOfflinePastLimit(gone, 5 + offlineLimitMs), false);
+    assert.equal(isOfflinePastLimit(gone, 6 + offlineLimitMs), true);
+    assert.equal(isOfflinePastLimit(job(), 6 + offlineLimitMs), false);
+  });
+
+  it("takes a job back under a new id, for its member, at its place", () => {
+    const base = job({ stage: "shape" });
+    const gone = { ...started(base, "7:desk", "claude"), offlineSince: 2 };
+    const returned = { ...base, id: "new", member: 7 };
+    assert.deepEqual(takenBack(gone, "new", 7, [gone]), { job: returned });
+    assert.deepEqual(requeued(returned), { ...base, id: "new" });
+    const queued = job({ stage: "shape", assignee: 8, reason: "review", writers: ["a"] });
+    assert.deepEqual(takenBack(gone, "new", 7, [gone, queued]), {
+      job: { ...returned, assignee: 8, reason: "review", writers: ["a"] },
+      absorbed: queued,
+    });
+  });
+
+  it("keeps a taken-back job without an Assignee on its member's hosts", () => {
+    const hosts = [host("mine", 100), host("theirs", 7)];
+    for (const assignee of [undefined, null]) {
+      const back = job({ assignee, member: 7 });
+      assert.deepEqual(plan([back], hosts), [{ job: back, host: "theirs" }]);
+    }
+    const moved = job({ assignee: 100, member: 7 });
+    assert.deepEqual(plan([moved], hosts), [{ job: moved, host: "mine" }]);
   });
 
   it("records a finished job of an Issue or a commit", () => {

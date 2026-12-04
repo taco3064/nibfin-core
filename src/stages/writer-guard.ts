@@ -7,7 +7,7 @@ import {
 import type { JobContext } from "./context.ts";
 import { StageError } from "./errors.ts";
 
-/** The run name #674 gives every Deliver Job of an Issue. */
+/** The run name every Deliver Job of an Issue gets, which the check looks for (#674). */
 export function deliverRunName(repo: Repo, issue: number): string {
   return nibfinRunTitle(repo, issue, "deliver");
 }
@@ -25,12 +25,13 @@ function missing(field: string): StageError {
  *
  * Under the Worker route there are no Actions runs to list, and nothing is read. The
  * Worker starts one job per Issue at a time, and a started job stays started until
- * its host acks it after the container exited, also while that host is offline
- * (Proposal R4.23, R4.36); that is what keeps a second Writer out. It does not hold
- * after a host is revoked: the Worker then requeues that host's started jobs while
- * their containers may still run, until their installation token expires (at most
- * an hour). Core sees no difference between such a requeued Deliver and a first one,
- * so this check cannot confirm the previous Writer stopped in that case.
+ * its host acks it after the container exited, or until the host has been offline
+ * past the Worker's limit and the job is taken back, which counts as stopped
+ * (Proposal R3.44, R4.23, R4.36, R4.62); that is what keeps a second Writer out. It
+ * does not hold after a host is revoked: the Worker then requeues that host's started
+ * jobs while their containers may still run, until their installation token expires
+ * (at most an hour). Core sees no difference between such a requeued Deliver and a
+ * first one, so this check cannot confirm the previous Writer stopped in that case.
  */
 export async function requireNoOtherWriter(
   client: GitHubClient,

@@ -26,12 +26,14 @@ import {
   type HostRecord,
   hostName,
   hostOfKey,
+  hostUser,
   listHosts,
   removeHost,
 } from "./hosts.ts";
 import { bearer, json, log, readBody, WorkerError } from "./http.ts";
 import {
   isLight,
+  isOfflinePastLimit,
   isStage,
   isStarted,
   type Job,
@@ -43,6 +45,7 @@ import {
   recordOf,
   requeued,
   subjectKey,
+  takenBack,
   type HostView,
   type Wake,
 } from "./queue.ts";
@@ -71,6 +74,9 @@ const titlePrefix = "title:";
 const titleKey = (repo: string, issue: number) =>
   `${titlePrefix}${subjectKey({ repo, subject: { issue } })}`;
 const seqKey = "meta:seq";
+/** The prefix of a host's stop notices, one for each job taken back from it. */
+const stopPrefix = (hostId: string) => `stop:${hostId}:`;
+const stopKey = (hostId: string, id: string) => `${stopPrefix(hostId)}${id}`;
 /** The App's bot account, kept with the slug it was looked up for. */
 const botKey = "meta:bot";
 const recordKey = (record: JobRecord, id: string) =>
@@ -261,6 +267,27 @@ export class Service {
   }
 
   /**
+   * When a socket that said `hello` last showed that its host is alive: the later of
+   * the `hello` and the last sign, or now when the `hello` has no time.
+   */
+  private lastLife(socket: HostSocket, { helloAt }: Attachment): number {
+    if (helloAt === undefined) {
+      return this.deps.now();
+    }
+    const sign = this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() ?? 0;
+    return Math.max(helloAt, sign);
+  }
+
+  /** Records `since` on the host's started jobs that have no offline time yet. */
+  private async markOffline(hostId: string, since: number): Promise<void> {
+    for (const job of await this.jobs()) {
+      if (job.host === hostId && isStarted(job) && job.offlineSince === undefined) {
+        await this.storage.put(jobKey(job.id), { ...job, offlineSince: since });
+      }
+    }
+  }
+
+  /**
    * Stops counting a silent socket and closes it. The slots go first, because a closed
    * socket can stay listed and a late sign must not make it count again. The close makes
    * a host that is alive after all dial again, and its `hello` moves the queue on;
@@ -275,23 +302,32 @@ export class Service {
 
   /**
    * The hosts that said `hello` on an open socket, are still registered and are not
-   * silent; a silent socket found here is dropped. Dispatch, `/live` and `/status` all
-   * use this one check, so they cannot disagree. A socket the Worker has just closed
+   * silent; a silent socket found here is dropped, and a host left without a counted
+   * socket is recorded as offline since that socket's last sign of life, which the drop
+   * would otherwise lose. Dispatch, `/live` and `/status` all use this one check, so
+   * they cannot disagree. A socket the Worker has just closed
    * (for example on revoke) can stay in `getWebSockets()` until its close handshake
    * ends, so a host whose record is gone is left out.
    */
   private async connected(): Promise<HostView[]> {
     const registered = new Set((await listHosts(this.storage)).map((host) => host.id));
     const hosts = new Map<string, HostView>();
+    const lost = new Map<string, number>();
     for (const { socket, attachment } of this.attached()) {
       const { hostId: id, userId, slots } = attachment;
       if (slots === undefined || !registered.has(id)) {
         continue;
       }
       if (this.isSilent(socket, attachment)) {
+        lost.set(id, Math.max(lost.get(id) ?? 0, this.lastLife(socket, attachment)));
         this.dropSilent(socket, attachment);
       } else {
         hosts.set(id, { id, userId, slots });
+      }
+    }
+    for (const [id, since] of lost) {
+      if (!hosts.has(id)) {
+        await this.markOffline(id, since);
       }
     }
     return [...hosts.values()].sort((a, b) => a.id.localeCompare(b.id));
@@ -306,6 +342,18 @@ export class Service {
       socket.send(jobMessage(job));
     } catch {
       log("JOB_SEND_FAILED", { id: job.id });
+    }
+  }
+
+  /**
+   * Tells a host to stop the job it ran under `id`. The notice stays stored until the
+   * host acks that id, so a send that fails is left to its next `hello`.
+   */
+  private sendStop(socket: HostSocket, id: string): void {
+    try {
+      socket.send(JSON.stringify({ type: "stop", id }));
+    } catch {
+      log("STOP_SEND_FAILED", { id });
     }
   }
 
@@ -335,12 +383,78 @@ export class Service {
     }
   }
 
+  /**
+   * Takes back every started job whose host has been offline past the limit (R4.23):
+   * it returns to its place under a new id, and a stop notice for the old id waits for
+   * the old host (R4.62). There is no timer: each handled event that can change the
+   * queue runs this first (R4.63). A job of an offline host that has no offline time
+   * gets one now.
+   */
+  private async takeBack(): Promise<void> {
+    // First, because it records the hosts of the silent sockets it drops.
+    const online = new Set((await this.connected()).map((host) => host.id));
+    const jobs = await this.jobs();
+    const now = this.deps.now();
+    let taken = false;
+    for (const job of jobs.filter(isStarted)) {
+      // A started job always names its host.
+      const host = job.host!;
+      if (online.has(host)) {
+        continue;
+      }
+      if (job.offlineSince === undefined) {
+        await this.storage.put(jobKey(job.id), { ...job, offlineSince: now });
+      } else if (isOfflinePastLimit(job, now)) {
+        const id = crypto.randomUUID();
+        const returned = takenBack(job, id, hostUser(host), jobs);
+        // Issued without an `await` between them, so storage applies all or none.
+        const writes: Array<Promise<unknown>> = [
+          this.storage.delete(jobKey(job.id)),
+          this.storage.put(jobKey(id), returned.job),
+          this.storage.put(stopKey(host, job.id), job.id),
+        ];
+        if (returned.absorbed !== undefined) {
+          writes.push(this.storage.delete(jobKey(returned.absorbed.id)));
+        }
+        await Promise.all(writes);
+        log("JOB_TAKEN_BACK", { id: job.id, as: id, stage: job.stage });
+        taken = true;
+      }
+    }
+    if (taken) {
+      await this.pump();
+    }
+  }
+
+  /**
+   * A host socket closed or failed. It stops counting, and a host left without a
+   * counted socket is recorded as offline: since now, or since its last sign of life
+   * when the socket was already silent. Nothing is taken back here.
+   */
+  async closed(socket: HostSocket): Promise<void> {
+    const attachment = attachmentOf(socket);
+    if (attachment === undefined) {
+      return;
+    }
+    const { hostId, userId, slots } = attachment;
+    const since = slots !== undefined && this.isSilent(socket, attachment)
+      ? this.lastLife(socket, attachment)
+      : this.deps.now();
+    const uncounted: Attachment = { hostId, userId };
+    socket.serializeAttachment(uncounted);
+    if (!(await this.connected()).some((host) => host.id === hostId)) {
+      await this.markOffline(hostId, since);
+    }
+  }
+
   /** `POST /webhook`, after the Worker checked its signature. */
   async webhook(request: Request): Promise<Response> {
     const eventName = request.headers.get("x-github-event") ?? "";
+    const text = await request.text();
+    await this.takeBack();
     let payload: unknown;
     try {
-      payload = JSON.parse(await request.text());
+      payload = JSON.parse(text);
     } catch {
       throw new WorkerError(400, "WEBHOOK_PAYLOAD_INVALID", "The payload is not JSON");
     }
@@ -395,6 +509,7 @@ export class Service {
    */
   async addJob(request: Request): Promise<Response> {
     const body = await readBody(request);
+    await this.takeBack();
     const parts = typeof body.repo === "string" ? body.repo.split("/") : [];
     if (parts.length !== 2) {
       throw invalidJob("repo is not <owner>/<name>");
@@ -453,14 +568,18 @@ export class Service {
   /**
    * `POST /jobs/{id}/done`: the host's ack. The job leaves the queue, its record is
    * kept for 24 hours (R4.58) and the queue moves on. An id that is unknown or
-   * already done answers done again, so the host can simply resend.
+   * already done answers done again, so the host can simply resend. A job taken back
+   * from the host is unknown under its old id, so the report changes nothing (R4.62);
+   * it acknowledges the host's stop notice for that id.
    */
   async done(request: Request, host: HostRecord, id: string): Promise<Response> {
     const { result } = await readBody(request);
+    await this.takeBack();
     if (!isCode(result)) {
       throw invalidJob("result is not a short code");
     }
     if ((await this.storage.get<Job>(jobKey(id))) === undefined) {
+      await this.storage.delete(stopKey(host.id, id));
       return json(200, { state: "done" });
     }
     const job = await this.ownJob(host, id);
@@ -481,6 +600,7 @@ export class Service {
    * bot account (R4.60). The token is neither stored nor logged.
    */
   async token(host: HostRecord, id: string): Promise<Response> {
+    await this.takeBack();
     const job = await this.ownJob(host, id);
     const registered = (await listRepos(this.storage)).map(({ repo }) => repo);
     const { token, expires_at, slug, repos, limited } = await installationToken(
@@ -494,6 +614,8 @@ export class Service {
     if (limited !== undefined) {
       log("TOKEN_REPOS_LIMITED", { id, repo: job.repo, ...limited });
     }
+    // Another event may have taken the job back while GitHub was answering.
+    await this.ownJob(host, id);
     return json(200, { token, expires_at, bot });
   }
 
@@ -615,8 +737,9 @@ export class Service {
   }
 
   /**
-   * `DELETE /hosts/self`: revokes the host's key at once (R6.33), closes its sockets
-   * and puts its unfinished jobs back at their original place in the queue.
+   * `DELETE /hosts/self`: revokes the host's key at once (R6.33), closes its sockets,
+   * puts its unfinished jobs back at their original place in the queue and drops its
+   * stop notices.
    */
   async revoke(host: HostRecord): Promise<Response> {
     await removeHost(this.storage, host);
@@ -625,6 +748,10 @@ export class Service {
       if (job.host === host.id) {
         await this.storage.put(jobKey(job.id), requeued(job));
       }
+    }
+    const notices = await this.storage.list<string>({ prefix: stopPrefix(host.id) });
+    for (const key of notices.keys()) {
+      await this.storage.delete(key);
     }
     log("HOST_REVOKED", { host: host.name });
     await this.pump();
@@ -645,12 +772,15 @@ export class Service {
   }
 
   /**
-   * A host message. `hello` declares the host's slots per provider; the host's other
-   * (half-open) sockets are closed, a host that can send signs of life is told that
-   * this Worker takes them, every job started on it and not done is sent again once
+   * A host message. `hello` declares the host's slots per provider. Jobs offline past
+   * the limit are taken back first, while this socket does not count yet, so that a
+   * late reconnect does not continue them; the host's remaining jobs are no longer
+   * offline. Then the host's other (half-open) sockets are closed, a host that can send
+   * signs of life is told that this Worker takes them, it is told to stop every job
+   * taken back from it (R4.62), every job started on it and not done is sent again once
    * (R4.56), and the queue moves on. A host revoked meanwhile or any other message
-   * closes the socket; the signs themselves are answered by Cloudflare and never
-   * get here.
+   * closes the socket; the signs themselves are answered by Cloudflare and never get
+   * here.
    */
   async message(socket: HostSocket, data: string | ArrayBuffer): Promise<void> {
     const attachment = attachmentOf(socket);
@@ -678,6 +808,14 @@ export class Service {
       closeQuietly(socket, 1008, "HOST_MESSAGE_INVALID");
       return;
     }
+    await this.takeBack();
+    for (const job of await this.jobs()) {
+      if (job.host === attachment.hostId && job.offlineSince !== undefined) {
+        const online = { ...job };
+        delete online.offlineSince;
+        await this.storage.put(jobKey(job.id), online);
+      }
+    }
     const alive = message.alive === true;
     const said: Attachment = { ...attachment, slots, helloAt: this.deps.now(), alive };
     socket.serializeAttachment(said);
@@ -688,6 +826,11 @@ export class Service {
       } catch {
         // The host never gets the offer, so the socket goes silent and is dropped.
       }
+    }
+    // Stops go before jobs, so a host ends an old run before it gets its successor.
+    const prefix = stopPrefix(attachment.hostId);
+    for (const id of (await this.storage.list<string>({ prefix })).values()) {
+      this.sendStop(socket, id);
     }
     for (const job of await this.jobs()) {
       if (job.host === attachment.hostId) {
