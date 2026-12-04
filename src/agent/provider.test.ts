@@ -40,7 +40,10 @@ describe("providerSpecs", () => {
     const spec = providerSpecs.claude;
     assert.equal(spec.executable, "claude");
     assert.equal(spec.configHomeVariable, "CLAUDE_CONFIG_DIR");
-    assert.deepEqual(spec.runEnvironment, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+    assert.deepEqual(spec.runEnvironment, {
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      FORCE_PROMPT_CACHING_5M: "1",
+    });
     assert.equal(spec.rulesyncTarget, "claudecode");
     assert.equal(spec.defaultModel, "opus");
     assert.deepEqual(spec.loginStatusArgs, ["auth", "status"]);

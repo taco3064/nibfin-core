@@ -22,7 +22,8 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   `HTTPS_PROXY`, `NO_PROXY` and their lowercase forms) and the config-home variable.
   Stage credentials such as `GITHUB_TOKEN` and `GH_TOKEN` never reach them.
   Claude Code's run and login-status command also get
-  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, set by Core rather than inherited.
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `FORCE_PROMPT_CACHING_5M=1`, set by Core
+  rather than inherited.
   `childEnvironment(parent, extra)` builds this environment and is exported, so the
   tool installs in `src/config` (#669) use the same allowlist.
 - **Run environment.** The optional `environment` adds variables to the CLI's own run
@@ -53,8 +54,9 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
 - **Session and resume.** `session` is the session id the CLI reported: Claude Code's
   `session_id` of its `system/init` and `result` events, Codex's `thread_id` of
   `thread.started`. With `resume` the run continues that session with the same flags
-  (schema and auto-memory switch included): Claude Code adds `--resume <session>`,
-  Codex runs `codex exec <options> resume <session> -`. A resumed run skips rulesync,
+  (schema and auto-memory switch included) and, for Claude Code, the same prompt-cache
+  switch: Claude Code adds `--resume <session>`, Codex runs
+  `codex exec <options> resume <session> -`. A resumed run skips rulesync,
   `prepareHome` and `beforeStart`, so the agent config and the workspace a stage
   recorded stay as they were; the environment is built the same way.
 - **Agent config.** When the workspace has `.rulesync/`, `rulesync --json generate`
@@ -69,6 +71,16 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   Both apply to that run only and win over the config home; `settings.json` and
   `config.toml` are not changed for it, and existing memory files are left in place
   but not loaded (#694).
+- **Prompt cache.** Every Claude Code run, resumed runs included, gets
+  `FORCE_PROMPT_CACHING_5M=1`, so the main conversation and its sub agents use the
+  5-minute prompt cache instead of the 1-hour one a subscription login gets by default
+  on the main conversation (Proposal R6.34). Runs work without a person and rarely
+  pause longer; one that does writes its cache again. The switch ranks above the cache
+  times in `settings.json` (`promptCacheTtl`, `subagentPromptCacheTtl` and the
+  cache-time variables in its `env` block), and Core does not change that file for it.
+  Known limit: an `env` block in a settings file overwrites the variables the CLI
+  inherits, so one that sets `FORCE_PROMPT_CACHING_5M` itself to an off value cancels the
+  switch. Codex gets no such variable.
 - **Prompt and output.** The prompt goes on stdin. The CLI's stderr is forwarded to
   the Job log unchanged. Its stdout, the event stream, is not copied there: it holds
   tool results (file contents, command output, fetched pages, MCP responses), which
@@ -117,9 +129,9 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
 
 Headless commands:
 
-- `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 claude -p --output-format stream-json --verbose
---permission-mode bypassPermissions --json-schema <schema JSON> --model <model>
-[--resume <session>]` (default model `opus`)
+- `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 FORCE_PROMPT_CACHING_5M=1 claude -p
+--output-format stream-json --verbose --permission-mode bypassPermissions
+--json-schema <schema JSON> --model <model> [--resume <session>]` (default model `opus`)
 - `codex exec --json --trust --dangerously-bypass-approvals-and-sandbox
 -c features.memories=false -o <file> --output-schema <schema file> [-m <model>]
 [resume <session>] -`

@@ -203,6 +203,7 @@ describe("runAgent environment", () => {
           PLAYWRIGHT_BROWSERS_PATH: browsers,
           CLAUDE_CONFIG_DIR: "/elsewhere",
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0",
+          FORCE_PROMPT_CACHING_5M: "0",
         },
         executables: { claude: fake.command, rulesync: rulesync.command },
         output: { stdout: captureSink(), stderr: captureSink() },
@@ -214,6 +215,7 @@ describe("runAgent environment", () => {
     assert.equal(agentEnv?.PLAYWRIGHT_BROWSERS_PATH, browsers);
     assert.equal(agentEnv?.CLAUDE_CONFIG_DIR, home);
     assert.equal(agentEnv?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+    assert.equal(agentEnv?.FORCE_PROMPT_CACHING_5M, "1");
     assert.equal(agentEnv?.PATH, parentPath());
     assert.equal(statusEnv?.PLAYWRIGHT_BROWSERS_PATH, undefined);
     assert.ok(rulesyncEnv);

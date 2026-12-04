@@ -566,15 +566,17 @@ describe("runAgent child environment", () => {
     for (const env of environments) {
       assertAllowlisted(env, "CLAUDE_CONFIG_DIR");
       assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+      assert.equal(env.FORCE_PROMPT_CACHING_5M, "1");
     }
   });
 
-  it("keeps GitHub tokens and auto memory the same on a resumed run", async () => {
+  it("keeps the same environment on a resumed Claude run", async () => {
     const t = await setup("claude", { stdout: claudeSuccess });
     await t.run({ resume: "s-1" });
     const [env] = await t.fake.environments();
     assertAllowlisted(env, "CLAUDE_CONFIG_DIR");
     assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+    assert.equal(env.FORCE_PROMPT_CACHING_5M, "1");
   });
 
   it("keeps GitHub tokens from the Codex run and login status", async () => {
@@ -585,7 +587,17 @@ describe("runAgent child environment", () => {
     for (const env of environments) {
       assertAllowlisted(env, "CODEX_HOME");
       assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, undefined);
+      assert.equal(env.FORCE_PROMPT_CACHING_5M, undefined);
     }
+  });
+
+  it("gives a resumed Codex run no Claude Code variable", async () => {
+    const t = await setup("codex", {});
+    await t.run({ resume: "t-1" });
+    const [env] = await t.fake.environments();
+    assertAllowlisted(env, "CODEX_HOME");
+    assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, undefined);
+    assert.equal(env.FORCE_PROMPT_CACHING_5M, undefined);
   });
 });
 
