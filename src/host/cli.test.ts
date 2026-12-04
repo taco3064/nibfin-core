@@ -202,6 +202,44 @@ describe("nibfin host run", () => {
   });
 });
 
+describe("nibfin host run told to stop a job", () => {
+  it("removes the job's container and acks the stop", async () => {
+    const dir = await hostDirWith({
+      "settings.json": JSON.stringify(settingsJson),
+      "host-key": "key-1\n",
+    });
+    const fetch = fakeFetch(Response.json({ state: "done" }));
+    const podman = fakePodman(() => ({ exitCode: 0, stdout: "[]" }));
+    let events: ConnectionEvents | undefined;
+    let stop: (() => void) | undefined;
+    const running = runHost(["run"], io().io, deps(dir, {
+      fetch: fetch.fetch,
+      podman: podman.run,
+      after: manualTimers().after,
+      dial: (_url, _key, connectionEvents) => {
+        events = connectionEvents;
+        return { send: () => {}, ping: () => {}, terminate: () => {} };
+      },
+      onSignal: (resolve) => {
+        stop = resolve;
+      },
+      exit: () => undefined,
+    }));
+    for (let i = 0; i < 100 && events === undefined; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    events!.message(JSON.stringify({ type: "stop", id: jobId }));
+    for (let i = 0; i < 100 && fetch.requests.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    stop!();
+    assert.equal(await running, 0);
+    assert.deepEqual(podman.calls.at(-1)!.args,
+      ["rm", "--force", "--ignore", `nibfin-job-${jobId}`]);
+    assert.equal(fetch.requests[0].init.body, '{"result":"JOB_STOPPED"}');
+  });
+});
+
 describe("nibfin host run with nothing to sweep", () => {
   it("starts the link after the sweep", async () => {
     const dir = await hostDirWith({
@@ -249,8 +287,18 @@ describe("defaultHostCliDeps", () => {
       return Promise.resolve(Response.json({ id: 99, login: "nibfin-octo[bot]" }));
     };
     try {
-      const client = await defaultHostCliDeps.connect("t", "nibfin-octo[bot]", () => {});
+      const stop = new AbortController();
+      const client = await defaultHostCliDeps.connect(
+        "t", "nibfin-octo[bot]", () => {}, stop.signal,
+      );
       assert.deepEqual(client.actor, { id: 99, login: "nibfin-octo[bot]" });
+      // Once the job is stopped, the client's requests fail.
+      globalThis.fetch = (_input, init) => {
+        assert.equal(init?.signal?.aborted, true);
+        return Promise.reject(init.signal.reason as Error);
+      };
+      stop.abort();
+      await assert.rejects(client.request("POST /repos/o/r/issues/1/comments"));
     } finally {
       globalThis.fetch = original;
     }

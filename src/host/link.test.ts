@@ -31,6 +31,7 @@ function harness() {
   const states: LinkState[] = [];
   const jobs: HostJob[] = [];
   const invalid: InvalidJob[] = [];
+  const stops: string[] = [];
   let events = 0;
   const link = new WorkerLink({
     origin: "https://w.example",
@@ -61,13 +62,14 @@ function harness() {
     onState: (state) => states.push(state),
     onJob: (job) => jobs.push(job),
     onInvalidJob: (error) => invalid.push(error),
+    onStop: (id) => stops.push(id),
     onHostEvent: () => {
       events += 1;
     },
   });
   const last = () => connections[connections.length - 1];
   return {
-    link, timers, connections, lines, states, jobs, invalid, last,
+    link, timers, connections, lines, states, jobs, invalid, stops, last,
     events: () => events,
   };
 }
@@ -209,6 +211,19 @@ describe("WorkerLink", () => {
     assert.equal(h.invalid[0].id, jobId);
     assert.equal(h.events(), 3);
     assert.equal(h.lines.filter((l) => /not a job/.test(l)).length, 3);
+  });
+
+  it("hands over a stop only for a job id", () => {
+    const h = harness();
+    h.link.start();
+    h.last().events.open();
+    for (const id of [jobId, "../settings", undefined]) {
+      h.last().events.message(JSON.stringify({ type: "stop", id }));
+    }
+    assert.deepEqual(h.stops, [jobId]);
+    assert.deepEqual(h.jobs, []);
+    assert.equal(h.events(), 1);
+    assert.equal(h.lines.filter((l) => /stop without a valid job id/.test(l)).length, 2);
   });
 
   it("ignores a stopped link's late events and dials no more", () => {

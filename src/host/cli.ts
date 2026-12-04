@@ -33,7 +33,13 @@ export interface HostCliDeps {
   after: After;
   podman: RunPodman;
   git: GitRunner;
-  connect: (token: string, login: string, log: LogLine) => Promise<ActingClient>;
+  /** As `HostDeps.connect`. */
+  connect: (
+    token: string,
+    login: string,
+    log: LogLine,
+    signal: AbortSignal,
+  ) => Promise<ActingClient>;
   report: typeof reportJobFailed;
   openSocket: (path: string, deps: JobSocketDeps) => Promise<JobSocket>;
   wait: Wait;
@@ -53,7 +59,8 @@ export const defaultHostCliDeps: HostCliDeps = {
   after: realAfter,
   podman: realPodman,
   git: runGitProcess,
-  connect: (token, login, log) => connectAs(token, login, {}, log),
+  connect: (token, login, log, signal) =>
+    connectAs(token, login, { request: { signal } }, log),
   report: reportJobFailed,
   openSocket: openJobSocket,
   wait: realWait,
@@ -133,6 +140,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
     },
     onJob: (job) => host.handle(job),
     onInvalidJob: (error) => void host.rejectInvalid(error),
+    onStop: (id) => void host.stop(id),
     onHostEvent: () => host.continueHeld(),
   });
   write();

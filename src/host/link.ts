@@ -5,11 +5,12 @@
 // Cloudflare answers those pings without telling the Worker, so a sign of life goes
 // with each ping once the Worker has offered to take it; a Worker of an earlier
 // version makes no offer and would close the socket on the sign.
-// The Worker's `hello` replay of unacked jobs is what continues the work (R4.56).
+// The Worker's `hello` replay of unacked jobs is what continues the work (R4.56). A job
+// the Worker took back while the host was away comes as a `stop` instead (R4.62).
 import { WebSocket } from "ws";
 import type { LogLine } from "../github/retry.ts";
 import { aliveMessage } from "../worker/alive.ts";
-import { type HostJob, InvalidJob, parseJob } from "./job.ts";
+import { type HostJob, InvalidJob, isJobId, parseJob } from "./job.ts";
 import type { ProviderSettings } from "./settings.ts";
 
 /** What the link reacts to on one connection. */
@@ -51,6 +52,8 @@ export interface LinkDeps {
   onState(state: LinkState): void;
   onJob(job: HostJob): void;
   onInvalidJob(error: InvalidJob): void;
+  /** The Worker took the job `id` back from this host, which must stop it. */
+  onStop(id: string): void;
   /** After each `hello` and each job message: a moment to continue held jobs. */
   onHostEvent(): void;
 }
@@ -240,6 +243,10 @@ export class WorkerLink {
       this.#offered();
       return;
     }
+    if (record?.type === "stop") {
+      this.#stopJob(record.id);
+      return;
+    }
     if (typeof record !== "object" || record === null || record.type !== "job") {
       this.#deps.log("Ignored a Worker message that is not a job");
       return;
@@ -250,6 +257,15 @@ export class WorkerLink {
       this.#deps.onInvalidJob(error as InvalidJob);
     }
     this.#deps.onHostEvent();
+  }
+
+  /** The id names a path and a container, so only a UUID is acted on. */
+  #stopJob(id: unknown): void {
+    if (isJobId(id)) {
+      this.#deps.onStop(id);
+    } else {
+      this.#deps.log("Ignored a stop without a valid job id");
+    }
   }
 
   #closed(code: number, status: number | undefined, reason: string | undefined): void {
