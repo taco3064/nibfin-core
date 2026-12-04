@@ -31,6 +31,7 @@ import {
   removeHost,
 } from "./hosts.ts";
 import { bearer, json, log, readBody, WorkerError } from "./http.ts";
+import { jobItems } from "./job-items.ts";
 import {
   isLight,
   isOfflinePastLimit,
@@ -709,7 +710,11 @@ export class Service {
     });
   }
 
-  /** `GET /status`: hosts with slots and busy counts, the queue and 24 h of records. */
+  /**
+   * `GET /status`: hosts with slots and busy counts, the queue's counts, each of its
+   * jobs with its host and waiting reason, and 24 h of records. It starts and takes back
+   * nothing.
+   */
   async status(): Promise<Response> {
     const { online, slots, queued, running, jobs } = await this.counts();
     const hosts = (await listHosts(this.storage)).map((host) => {
@@ -723,7 +728,8 @@ export class Service {
       };
     });
     const records = await this.records(this.deps.now());
-    return json(200, { hosts, slots, queued, running, records });
+    const items = jobItems(jobs, online);
+    return json(200, { hosts, slots, queued, running, jobs: items, records });
   }
 
   /** `POST /hosts`: registers a host of the token's user and returns its new key once. */

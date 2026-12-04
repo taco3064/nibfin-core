@@ -118,8 +118,8 @@ describe("live details", () => {
     for (const secret of ["laptop", ...hostIds, ...jobIds(socket) as string[]]) {
       assert.ok(!text.includes(secret));
     }
-    const status = await call(w, "/status", { token: key });
-    assert.equal(status.body.jobs, undefined);
+    // The list of every job, with its host and reason, is only in `/status`.
+    assert.doesNotMatch(text, /"(host|state|waiting|sha)":/);
   });
 
   it("orders entries by arrival, not by how jobs are stored", async () => {

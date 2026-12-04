@@ -509,6 +509,23 @@ describe("worker records and summaries", () => {
       slots: { claude: { total: 2, busy: 1 }, codex: { total: 1, busy: 0 } },
       queued: 1,
       running: 1,
+      jobs: [
+        {
+          repo: "acme/app",
+          issue: 2,
+          stage: "shape",
+          state: "running",
+          host: "laptop",
+          online: true,
+        },
+        {
+          repo: "acme/app",
+          issue: 2,
+          stage: "route",
+          state: "queued",
+          waiting: "EARLIER_JOB",
+        },
+      ],
       records: [
         {
           repo: "acme/app",

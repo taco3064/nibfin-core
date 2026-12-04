@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  decide,
   type HostView,
   isLight,
   isStage,
@@ -143,6 +144,63 @@ describe("queue plan", () => {
     assert.deepEqual(plan([light, shape], hosts), [
       { job: shape, host: "h", provider: "claude" },
     ]);
+  });
+});
+
+describe("queue decisions", () => {
+  const reasons = (jobs: Job[], hosts: HostView[]) =>
+    decide(jobs, hosts).map(({ start, waiting }) => (start ? "start" : waiting));
+
+  it("decides every job once, in arrival order", () => {
+    const running = started(job({ stage: "shape" }), "h", "claude");
+    const behind = job();
+    const jobs = [behind, running];
+    assert.deepEqual(decide(jobs, [host("h", 100)]), [
+      { job: running },
+      { job: behind, waiting: "EARLIER_JOB" },
+    ]);
+  });
+
+  it("puts an earlier job of the subject before any other reason", () => {
+    const first = job({ stage: "shape" });
+    const later = job({ stage: "deliver" });
+    assert.deepEqual(reasons([first, later], []), ["NO_HOST", "EARLIER_JOB"]);
+  });
+
+  it("holds a queued job behind a running one that arrived after it", () => {
+    const ahead = job({ stage: "shape" });
+    const running = started(job(), "h");
+    assert.deepEqual(
+      reasons([ahead, running], [host("h", 100, [["claude", 1]])]),
+      ["EARLIER_JOB", undefined],
+    );
+  });
+
+  it("marks a started job whose host is not connected", () => {
+    const gone = started(job({ stage: "shape" }), "gone", "claude");
+    assert.deepEqual(reasons([gone], [host("h", 100)]), ["HOST_OFFLINE"]);
+  });
+
+  it("tells a missing eligible host from a full one", () => {
+    const full = started(job({ stage: "shape" }), "h", "claude");
+    const waiting = job({ stage: "shape", subject: { issue: 2 } });
+    const theirs = job({ stage: "shape", subject: { issue: 3 }, assignee: 7 });
+    const back = job({ stage: "shape", subject: { issue: 4 }, member: 7 });
+    const light = job({ stage: "finish", subject: { issue: 5 } });
+    const hosts = [host("h", 100, [["claude", 1]])];
+    assert.deepEqual(
+      reasons([full, waiting, theirs, back, light], hosts),
+      [undefined, "NO_FREE_SLOT", "NO_HOST", "NO_HOST", "start"],
+    );
+    assert.deepEqual(reasons([waiting], [host("h", 100)]), ["NO_FREE_SLOT"]);
+  });
+
+  it("gives a slot to the first job only, as the plan does", () => {
+    const a = job({ stage: "shape" });
+    const b = job({ stage: "shape", subject: { issue: 2 } });
+    const hosts = [host("h", 100, [["claude", 1]])];
+    assert.deepEqual(reasons([a, b], hosts), ["start", "NO_FREE_SLOT"]);
+    assert.deepEqual(plan([a, b], hosts), [{ job: a, host: "h", provider: "claude" }]);
   });
 });
 

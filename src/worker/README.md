@@ -69,7 +69,7 @@ sets it by hand, and without it nothing is missing or wrong:
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}` | host key | as `/webhook`; Core's wake after a stage (R4.32) |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
-| `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, records}` |
+| `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, jobs, records}`, see "Status jobs" |
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}`; the repository's kept titles are removed |
 | `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
@@ -222,6 +222,63 @@ own Worker storage; it never logs one.
 - GitHub may deliver out of order. A late delivery can show an older title, or leave
   one of a closed Issue behind, until that Issue's next delivery or the repository's
   unregistration. Only what is shown is affected.
+
+## Status jobs
+
+`jobs` in `GET /status` lists every job in the queue (R5.43), so a reader can tell which
+job waits, where a running job sits and why a queued job does not start beside an idle
+slot. Every holder of a host key of this Worker can read the list; in an organization,
+that is every member with a registered host. It is a different list from `jobs` in
+`/live`, which holds only busy slots (see "Live details"). `/live` never has a waiting
+reason.
+
+```json
+{
+  "jobs": [
+    { "repo": "acme/app", "issue": 5, "stage": "deliver", "state": "running",
+      "host": "laptop", "online": false, "waiting": "HOST_OFFLINE" },
+    { "repo": "acme/app", "issue": 5, "stage": "route", "state": "queued",
+      "waiting": "EARLIER_JOB" },
+    { "repo": "acme/app", "issue": 6, "stage": "shape", "state": "running",
+      "host": "desktop", "online": true },
+    { "repo": "acme/app", "sha": "<commit>", "stage": "route", "state": "queued",
+      "waiting": "NO_HOST" }
+  ]
+}
+```
+
+- `jobs` is always present, and `[]` when the queue is empty. When it is absent, the
+  Worker is older than this field.
+- It holds every job once, queued and running together, in arrival order. A job that was
+  taken back is at its original place. The items with `state: "queued"` number `queued`
+  and those with `state: "running"` number `running`.
+- Each item has `repo` (`owner/name`), either `issue` (its number) or `sha` (the commit),
+  `stage`, and `state` (`queued` or `running`).
+- `host` (the host's name) and `online` are present exactly when `state` is `running`.
+  `online` agrees with `hosts` of the same answer.
+- `waiting` is present for every queued job, and for a running job whose host is
+  offline. It is absent for a running job whose host is online. The Worker does not know
+  whether a connected host has begun a job, so such a job is listed as running.
+
+| `waiting` | Meaning |
+| --- | --- |
+| `EARLIER_JOB` | Another job of the same Issue or commit is running or is ahead in the queue. That job's own item says what it waits for. |
+| `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same member. |
+| `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts that declare no slots. `route` and `finish` take no slot and never have it. |
+| `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back at the first event after the offline limit. |
+| `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |
+
+A code never changes its meaning. A later version may add codes, so a reader shows an
+unknown one as it is.
+
+The codes are decided by the walk over the queue that starts jobs (see "Queue"), so they
+cannot disagree with it. A running job has `HOST_OFFLINE` or no reason. For a queued
+job, the first that holds, in this order, is its reason: `EARLIER_JOB` (also when no host
+is connected), `NO_HOST`, `NO_FREE_SLOT`, and otherwise `NEXT_EVENT`.
+
+Reading `/status` starts, takes back, merges, reorders and removes no job, and calls
+GitHub for none of the items. A job past the offline limit therefore stays `running` with
+`HOST_OFFLINE` until the next event (see "Offline hosts").
 
 ## Webhooks
 
