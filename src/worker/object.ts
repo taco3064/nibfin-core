@@ -51,8 +51,17 @@ export class NibfinQueue extends DurableObject<WorkerEnv> {
     }
   }
 
-  /** A closed socket frees nothing: its started jobs wait for the host (R4.23). */
-  webSocketClose(socket: HostSocket): void {
+  /**
+   * A closed socket frees nothing at once: its started jobs wait for the host until it
+   * has been offline past the limit (R4.23). Only the offline time is recorded here.
+   */
+  async webSocketClose(socket: HostSocket) {
+    try {
+      await this.service().closed(socket);
+    } catch (error) {
+      // The next handled event finds the host offline; the close must still complete.
+      failure(error);
+    }
     try {
       socket.close(1000, "closed");
     } catch {
@@ -60,7 +69,7 @@ export class NibfinQueue extends DurableObject<WorkerEnv> {
     }
   }
 
-  webSocketError(socket: HostSocket): void {
-    this.webSocketClose(socket);
+  async webSocketError(socket: HostSocket) {
+    await this.webSocketClose(socket);
   }
 }

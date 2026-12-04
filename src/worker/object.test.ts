@@ -99,14 +99,30 @@ describe("NibfinQueue", () => {
     assert.ok(logs.some((line) => line.includes("WORKER_CONFIG_INVALID")));
   });
 
-  it("completes a close and frees nothing", () => {
-    const queue = new NibfinQueue(new FakeState(), env);
+  it("records the offline time at a close or error and completes the close", async () => {
+    for (const handler of ["webSocketClose", "webSocketError"] as const) {
+      const state = new FakeState();
+      const queue = new NibfinQueue(state, env);
+      const job = { id: "a", host: "100:desk", startedAt: 1 };
+      await state.storage.put("job:a", job);
+      const socket = new FakeSocket();
+      socket.serializeAttachment({ hostId: "100:desk", userId: 100 });
+      await queue[handler](socket);
+      assert.deepEqual(socket.closed, { code: 1000, reason: "closed" });
+      const kept = await state.storage.get<{ offlineSince: number }>("job:a");
+      assert.equal(typeof kept?.offlineSince, "number");
+    }
+  });
+
+  it("completes a close it cannot record, also of a closed socket", async () => {
+    const broken = new NibfinQueue(new FakeState(), { ...env, NIBFIN_OWNER_ID: "x" });
     const socket = new FakeSocket();
-    queue.webSocketClose(socket);
+    await broken.webSocketClose(socket);
     assert.deepEqual(socket.closed, { code: 1000, reason: "closed" });
+    assert.ok(logs.some((line) => line.includes("WORKER_CONFIG_INVALID")));
     const gone = new FakeSocket();
     gone.failClose = true;
-    queue.webSocketError(gone);
+    await new NibfinQueue(new FakeState(), env).webSocketError(gone);
     assert.equal(gone.closed, undefined);
   });
 });

@@ -1,7 +1,9 @@
 // The queue rules of the Nibfin Worker, as pure functions over the stored jobs: one
 // job at a time per Issue or commit, in arrival order (R4.25, R4.57); duplicate wakes
 // merge (R4.36); light jobs never wait for agent slots (R5.70); slots count per
-// provider (R5.79). The Durable Object (`service.ts`) stores and sends what they plan.
+// provider (R5.79); a job whose host stays offline past the limit is taken back for
+// another host of the same member (R4.23, R4.62). The Durable Object (`service.ts`)
+// stores and sends what they plan.
 
 /** The stages a job runs; `route` and `finish` run no agent. */
 export const stages = [
@@ -56,6 +58,13 @@ export interface Job extends Wake {
   host?: string;
   provider?: string;
   startedAt?: number;
+  /** Since when the host of a started job is known to be offline. */
+  offlineSince?: number;
+  /**
+   * The user whose host ran a job that was taken back. A queued job without a known
+   * Assignee runs only on that user's hosts.
+   */
+  member?: number;
 }
 
 /** `repo#issue` or `repo@sha`, compared without case for the repository. */
@@ -117,11 +126,13 @@ export interface Start {
 
 /**
  * Whether `host` may run `job`: a job whose first Assignee is known runs only on that
- * user's hosts; any other job on any host of this Worker, all of which belong to its
- * owner (a user Worker) or to members (an organization Worker).
+ * user's hosts, and a job taken back without one only on the hosts of the member whose
+ * host ran it. Any other job runs on any host of this Worker, all of which belong to
+ * its owner (a user Worker) or to members (an organization Worker).
  */
 function eligible(job: Job, host: HostView): boolean {
-  return typeof job.assignee === "number" ? host.userId === job.assignee : true;
+  const user = typeof job.assignee === "number" ? job.assignee : job.member;
+  return user === undefined || host.userId === user;
 }
 
 const slotKey = (host: string, provider: string) => `${host}\n${provider}`;
@@ -178,7 +189,35 @@ export function requeued(job: Job): Job {
   delete queued.host;
   delete queued.provider;
   delete queued.startedAt;
+  delete queued.offlineSince;
+  delete queued.member;
   return queued;
+}
+
+/** How long a host with a started job may stay offline before the job is taken back. */
+export const offlineLimitMs = 60 * 60 * 1000;
+
+export function isOfflinePastLimit(job: Job, now: number): boolean {
+  return job.offlineSince !== undefined && now - job.offlineSince > offlineLimitMs;
+}
+
+/**
+ * The started `job` taken back from a host of user `member`: queued again at its
+ * original place under the new `id`, so that nothing of the old run can be mistaken for
+ * the next one. A queued job of the same subject and stage among `jobs` is merged into
+ * it as a later wake (R4.36) and returned as `absorbed`.
+ */
+export function takenBack(
+  job: Job,
+  id: string,
+  member: number,
+  jobs: readonly Job[],
+): { job: Job; absorbed?: Job } {
+  const returned: Job = { ...requeued(job), id, member };
+  const absorbed = mergeTarget(jobs, returned);
+  return absorbed === undefined
+    ? { job: returned }
+    : { job: merged(returned, absorbed), absorbed };
 }
 
 /** What `status` and the Dashboard read of a finished job (R4.58). */

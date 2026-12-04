@@ -1067,10 +1067,11 @@ decision that was not stored yet before it replaces its record (see What decides
    concurrency holder.
    Under the Worker route nothing is listed: the Worker starts one job per Issue
    at a time, and a started job stays started until its host acks it after the
-   container exited, offline hosts included (Proposal R4.23, R4.36). This does not
-   hold after a host is revoked: the Worker then requeues its started jobs while
-   their containers may still run until their token expires (at most an hour), and
-   Core cannot tell such a requeued Deliver from a first one.
+   container exited, or until the host has been offline past the Worker's limit and
+   the job is taken back, which counts as stopped (Proposal R3.44, R4.23, R4.36,
+   R4.62). This does not hold after a host is revoked: the Worker then requeues its
+   started jobs while their containers may still run until their token expires (at
+   most an hour), and Core cannot tell such a requeued Deliver from a first one.
 3. **Branch.** The base is the workspace's checked-out branch. Before anything else
    on it, Core builds the protected set from that base checkout (see
    [Protected paths](#protected-paths)). Core fetches the base and the

@@ -27,6 +27,11 @@ export function hostName(value: unknown): string {
   return value;
 }
 
+/** The GitHub user id a host id starts with. */
+export function hostUser(id: string): number {
+  return Number(id.slice(0, id.indexOf(":")));
+}
+
 const hostKey = (id: string) => `host:${id}`;
 const keyIndex = (hash: string) => `key:${hash}`;
 
