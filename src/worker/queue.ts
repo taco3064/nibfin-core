@@ -138,16 +138,40 @@ function eligible(job: Job, host: HostView): boolean {
 const slotKey = (host: string, provider: string) => `${host}\n${provider}`;
 
 /**
- * The jobs to start now on the connected `hosts`. Only the oldest queued job of each
- * subject may start, and only while none of its subject runs; later jobs of the same
- * subject never pass it. Across subjects jobs pass each other: a light job takes any
- * eligible host and no slot, and an agent job takes the first provider, in the host's
- * declared order, that has more slots than running agent jobs.
+ * Why a job is not progressing. The codes are part of the `GET /status` contract, so a
+ * code never changes its meaning. `NEXT_EVENT` is a queued job that nothing blocks: the
+ * walk answers a start for it, and it starts with the next event that moves the queue.
  */
-export function plan(jobs: readonly Job[], hosts: readonly HostView[]): Start[] {
+export type Waiting =
+  | "EARLIER_JOB"
+  | "NO_HOST"
+  | "NO_FREE_SLOT"
+  | "HOST_OFFLINE"
+  | "NEXT_EVENT";
+
+/**
+ * What the queue rules say about one job: a queued job either has a `start` or the
+ * reason it is `waiting`; a started job has neither while its host is connected.
+ */
+interface Decision {
+  job: Job;
+  start?: Start;
+  waiting?: Exclude<Waiting, "NEXT_EVENT">;
+}
+
+/**
+ * One decision for every job, in arrival order, given the connected `hosts`: what
+ * starts now and why anything else does not, from the same conditions. Only the oldest
+ * queued job of each subject may start, and only while none of its subject runs; later
+ * jobs of the same subject never pass it. Across subjects jobs pass each other: a light
+ * job takes any eligible host and no slot, and an agent job takes the first provider, in
+ * the host's declared order, that has more slots than running agent jobs.
+ */
+export function decide(jobs: readonly Job[], hosts: readonly HostView[]): Decision[] {
   const ordered = [...jobs].sort((a, b) => a.seq - b.seq);
   const used = new Map<string, number>();
   const seen = new Set<string>();
+  // Every started job counts first: it holds its subject and slot wherever it stands.
   for (const job of ordered.filter(isStarted)) {
     seen.add(subjectKey(job));
     if (job.provider !== undefined && job.host !== undefined) {
@@ -155,32 +179,41 @@ export function plan(jobs: readonly Job[], hosts: readonly HostView[]): Start[] 
       used.set(key, (used.get(key) ?? 0) + 1);
     }
   }
-  const starts: Start[] = [];
-  for (const job of ordered) {
+  return ordered.map((job): Decision => {
+    if (isStarted(job)) {
+      return hosts.some((host) => host.id === job.host)
+        ? { job }
+        : { job, waiting: "HOST_OFFLINE" };
+    }
     const subject = subjectKey(job);
     if (seen.has(subject)) {
-      continue;
+      return { job, waiting: "EARLIER_JOB" };
     }
     seen.add(subject);
     const candidates = hosts.filter((host) => eligible(job, host));
+    if (candidates.length === 0) {
+      return { job, waiting: "NO_HOST" };
+    }
     if (isLight(job.stage)) {
-      if (candidates.length > 0) {
-        starts.push({ job, host: candidates[0].id });
-      }
-      continue;
+      return { job, start: { job, host: candidates[0].id } };
     }
     const free = candidates
       .flatMap((host) =>
         host.slots.map(([provider, count]) => ({ host, provider, count })))
       .find(({ host, provider, count }) =>
         (used.get(slotKey(host.id, provider)) ?? 0) < count);
-    if (free !== undefined) {
-      const key = slotKey(free.host.id, free.provider);
-      used.set(key, (used.get(key) ?? 0) + 1);
-      starts.push({ job, host: free.host.id, provider: free.provider });
+    if (free === undefined) {
+      return { job, waiting: "NO_FREE_SLOT" };
     }
-  }
-  return starts;
+    const key = slotKey(free.host.id, free.provider);
+    used.set(key, (used.get(key) ?? 0) + 1);
+    return { job, start: { job, host: free.host.id, provider: free.provider } };
+  });
+}
+
+/** The jobs to start now on the connected `hosts`, in arrival order (see `decide`). */
+export function plan(jobs: readonly Job[], hosts: readonly HostView[]): Start[] {
+  return decide(jobs, hosts).flatMap(({ start }) => (start === undefined ? [] : [start]));
 }
 
 /** A job back in the queue at its original place, as when its host is revoked. */

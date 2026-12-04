@@ -32,6 +32,11 @@ export function hostUser(id: string): number {
   return Number(id.slice(0, id.indexOf(":")));
 }
 
+/** The host name a host id ends with; a name holds no `:`. */
+export function nameOfHost(id: string): string {
+  return id.slice(id.indexOf(":") + 1);
+}
+
 const hostKey = (id: string) => `host:${id}`;
 const keyIndex = (hash: string) => `key:${hash}`;
 
