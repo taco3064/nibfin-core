@@ -521,6 +521,11 @@ and then `GITHUB_READ_FAILED`.
 - `checkAssignable(client, repo, login)`: `GET …/assignees/{login}` sent with
   `absentProbe`. 204 is `true`; 404 is `false`, an answer that is not retried
   (R4.39); any other failure is retried and then `GITHUB_READ_FAILED`.
+- `readInstallationRepositories(client)`: the lowercase `owner/repo` of every
+  repository `GET /installation/repositories` lists, 100 per page. Publication uses it
+  under the Worker route, where the job's token is minted for the registered
+  repositories of the installation (R4.33); a user token cannot call it. A failure is
+  `GITHUB_READ_FAILED`.
 
 ## Permissions
 

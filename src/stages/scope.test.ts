@@ -9,6 +9,7 @@ import {
 } from "../github/fake-github.test.ts";
 import { operationOf } from "../github/fake-issue-record.test.ts";
 import { GitHubError } from "../github/index.ts";
+import type { JobContext } from "./context.ts";
 import { StageError } from "./errors.ts";
 import {
   agentResult,
@@ -22,6 +23,7 @@ import {
   makeCommittedWorkspace,
   seedComment,
 } from "./fake-job.test.ts";
+import { workerRoute } from "./fake-worker.test.ts";
 import { readCause } from "./pending.ts";
 import { publishRequestPlan } from "./scope-publish.ts";
 import {
@@ -208,13 +210,13 @@ function setup(
       return next === undefined ? Promise.resolve({ kind: "stopped" }) : next(scope);
     },
   };
-  const context = {
+  const context: JobContext = {
     ...jobContext(workspace),
     runRepo: { owner: "acme", repo: "runner" },
     runId: 900,
   };
   const run = () => runScopeStage(context, github.client, deps);
-  return { issues, main, world, fake, deps, published, outcomes, run };
+  return { issues, main, world, context, fake, deps, published, outcomes, run };
 }
 
 const roleOf = (prompt: string) => /Your role is ([^.]+)\./.exec(prompt)?.[1];
@@ -548,6 +550,22 @@ describe("runScopeStage publication", () => {
     assert.deepEqual(scope.assignees, ["taco"]);
     assert.deepEqual(checks, ["scope", "stopped"]);
     assert.deepEqual(t.issues.github.writes(), []);
+  });
+
+  it("lists registered repositories only under the Worker route", async () => {
+    const actions = setup([feasible, planReady()]);
+    assert.equal(await actions.run(), 0);
+    assert.equal(actions.published[0].scope.registeredRepositories, undefined);
+
+    const worker = setup([feasible, planReady()]);
+    worker.context.route = workerRoute({ stage: "scope" });
+    worker.issues.github.routes.set(
+      "GET /installation/repositories",
+      paged([{ full_name: "Acme/Core" }], "repositories"),
+    );
+    assert.equal(await worker.run(), 0);
+    const [{ scope }] = worker.published;
+    assert.deepEqual(await scope.registeredRepositories?.(), ["acme/core"]);
   });
 
   it("ends without further writes when published", async () => {

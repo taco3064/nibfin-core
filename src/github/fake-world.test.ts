@@ -1,8 +1,9 @@
 // Test support: a stateful fake of several repositories' Issues behind the fake GitHub
 // API, for the Scope stage's publication (#736): Issues with REST ids, creation,
 // native Blocked by edges in both directions (added and removed), Assignees, labels,
-// comments, the repository Issue listing, assignability and the request reads
-// (cross-references and inventories). It holds no tests of its own.
+// comments, the repository Issue listing, assignability, the installation's repository
+// listing and the request reads (cross-references and inventories). It holds no tests
+// of its own.
 import {
   type FakeGitHub,
   type FakeRequest,
@@ -55,6 +56,8 @@ export interface FakeWorld {
   unassignable: Set<string>;
   /** Logins GitHub silently ignores when they are assigned. */
   ignoredAssignees: Set<string>;
+  /** `owner/repo` names the installation token lists. */
+  installation: string[];
   hook: WorldHook;
   /** Adds an Issue (and its routes); the rest of its fields default. */
   add(fields: Partial<WorldIssue> & { repo: string; number: number }): WorldIssue;
@@ -86,6 +89,7 @@ export function fakeWorld(): FakeWorld {
     visibility: new Map(),
     unassignable: new Set(),
     ignoredAssignees: new Set(),
+    installation: [],
     hook: (_request, apply) => apply(),
     add,
     get: (key) => {
@@ -271,6 +275,12 @@ export function fakeWorld(): FakeWorld {
     return issue;
   }
   github.routes.set("POST /graphql", (request) => answerGraphql(world, request));
+  route("GET /installation/repositories", (request) =>
+    paged(
+      world.installation.map((name) => ({ full_name: name })),
+      "repositories",
+    )(request),
+  );
   return world;
 }
 

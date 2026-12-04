@@ -1,5 +1,5 @@
 import type { GitHubClient } from "./client.ts";
-import { absentProbe, incompleteRead, readOptional } from "./errors.ts";
+import { absentProbe, incompleteRead, read, readOptional } from "./errors.ts";
 import { queryGraphql } from "./issue-query.ts";
 import { formatIssue, type IssueRef, type Repo } from "./repo.ts";
 import { retryIncomplete } from "./retry.ts";
@@ -432,4 +432,20 @@ export async function checkAssignable(
       }),
   );
   return answer !== undefined;
+}
+
+/**
+ * The lowercase `owner/repo` of every repository the client's App installation token
+ * lists (`GET /installation/repositories`, every page). The Worker mints a job's token
+ * for the repositories registered with it for that installation (Proposal R4.33), so
+ * under that route this is the list of registered repositories. A user token cannot
+ * call the endpoint.
+ */
+export async function readInstallationRepositories(
+  client: GitHubClient,
+): Promise<string[]> {
+  const repositories = await read("list the repositories of the installation", () =>
+    client.paginate("GET /installation/repositories", { per_page: 100 }),
+  );
+  return repositories.map((repository) => repository.full_name.toLowerCase());
 }
