@@ -21,7 +21,8 @@ describe("Core's committed workflow files", () => {
     const rendered = Object.keys(renderWorkflows(coreWorkflowRequest))
       .map((path) => path.split("/").at(-1));
     const kept = ["nibfin-e2e-notify.yml"];
-    const routing = names.filter((name) => rendered.includes(name) && !kept.includes(name));
+    const routing = names
+      .filter((name) => rendered.includes(name) && !kept.includes(name));
     assert.deepEqual(routing, []);
   });
 });
