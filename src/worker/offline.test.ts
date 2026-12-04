@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { aliveLimitMs } from "./alive.ts";
 import {
   addJob,
+  appKey,
   call,
   checkIn,
   connect,
   done,
   issuePayload,
   jobIds,
+  knownLimit,
   registerRepo,
+  settingRoutes,
   webhook,
   type Worker,
 } from "./drive-worker.test.ts";
@@ -22,7 +24,7 @@ import {
   type Reply,
   userConfig,
 } from "./fake-worker.test.ts";
-import { type Job, offlineLimitMs } from "./queue.ts";
+import type { Job } from "./queue.ts";
 
 let logs: string[] = [];
 let logMock: ReturnType<typeof mock.method>;
@@ -38,19 +40,12 @@ afterEach(() => {
   logMock.mock.restore();
 });
 
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const pem = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+/** The limit of a repository that sets none. */
+const offlineLimitMs = 60 * 60 * 1000;
 
-const routes: Record<string, Reply> = {
+const routes: Record<string, Reply | Reply[]> = {
+  ...settingRoutes(),
   "GET /user": { status: 200, body: { id: ownerId, login: "ann" } },
-  "GET /repos/acme/app/installation": {
-    status: 200,
-    body: { id: 42, app_slug: "nibfin-acme" },
-  },
-  "POST /app/installations/42/access_tokens": {
-    status: 201,
-    body: { token: "ghs_x", expires_at: "2026-11-30T10:00:00Z" },
-  },
   "GET /installation/repositories": {
     status: 200,
     body: { total_count: 1, repositories: [{ id: 1, full_name: "acme/app" }] },
@@ -65,7 +60,7 @@ const routes: Record<string, Reply> = {
 const unknown = "0f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b";
 
 const worker = () =>
-  fakeWorker({ routes, config: { ...userConfig, privateKey: pem } });
+  fakeWorker({ routes, config: { ...userConfig, privateKey: appKey } });
 
 const shape = (issue: number, assignee: number | null = ownerId) =>
   ({ repo: "acme/app", issue, stage: "shape", assignee });
@@ -229,7 +224,7 @@ describe("worker offline hosts past the limit", () => {
     assert.deepEqual(jobs(w).map((job) => job.id), [next.id]);
   });
 
-  for (const event of ["webhook", "add", "done", "token", "hello"]) {
+  for (const event of ["webhook", "add", "done", "hello"]) {
     it(`checks the limit while handling a ${event}`, async () => {
       const { w, socket, id } = await running();
       const spare = await checkIn(w, "desktop");
@@ -242,8 +237,6 @@ describe("worker offline hosts past the limit", () => {
         await addJob(w, spare, shape(9));
       } else if (event === "done") {
         await done(w, spare, unknown);
-      } else if (event === "token") {
-        await token(w, spare, unknown);
       } else {
         await connect(w, spare, {});
       }
@@ -254,10 +247,25 @@ describe("worker offline hosts past the limit", () => {
     });
   }
 
+  it("checks a known limit while handling a token, and reads none", async () => {
+    const { w, socket, id } = await running();
+    const spare = await checkIn(w, "desktop");
+    await drop(w, socket);
+    pass(w);
+    const calls = w.deps.calls.length;
+    await token(w, spare, unknown);
+    assert.deepEqual(jobs(w).map((job) => job.id), [id]);
+    assert.equal(w.deps.calls.length, calls);
+    knownLimit(w);
+    await token(w, spare, unknown);
+    assert.ok(!jobs(w).some((job) => job.id === id));
+  });
+
   it("refuses the done of the old run that is itself the first event", async () => {
     const { w, key, socket, id } = await running();
     await drop(w, socket);
     pass(w);
+    knownLimit(w);
     assert.deepEqual((await done(w, key, id)).body, { state: "done" });
     assert.deepEqual(notices(w), []);
     assert.equal(jobs(w).length, 1);
@@ -296,8 +304,9 @@ describe("worker offline hosts past the limit", () => {
       body: { id, login },
     });
     const w = fakeWorker({
-      config: orgConfig,
+      config: { ...orgConfig, privateKey: appKey },
       routes: {
+        ...settingRoutes(),
         "GET /user": [user(1, "ann"), user(1, "ann"), user(2, "bob")],
         "GET /user/memberships/orgs/acme": {
           status: 200,
@@ -341,6 +350,7 @@ describe("worker offline hosts past the limit", () => {
     const broken = w.state.accepted.at(-1)!.socket;
     broken.failSend = true;
     await w.service.message(broken, JSON.stringify({ type: "hello", slots: {} }));
+    await w.state.idle();
     assert.ok(logs.some((line) => line.includes("STOP_SEND_FAILED")));
     assert.deepEqual(stops(await connect(w, key)), [id]);
   });

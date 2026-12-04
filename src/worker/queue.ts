@@ -2,7 +2,8 @@
 // job at a time per Issue or commit, in arrival order (R4.25, R4.57); duplicate wakes
 // merge (R4.36); light jobs never wait for agent slots (R5.70); slots count per
 // provider (R5.79); a job whose host stays offline past the limit is taken back for
-// another host of the same member (R4.23, R4.62). The Durable Object (`service.ts`)
+// another host of the same member (R4.23, R4.62), with the limit its repository sets
+// (R7.14). The Durable Object (`service.ts`)
 // stores and sends what they plan.
 
 /** The stages a job runs; `route` and `finish` run no agent. */
@@ -60,6 +61,12 @@ export interface Job extends Wake {
   startedAt?: number;
   /** Since when the host of a started job is known to be offline. */
   offlineSince?: number;
+  /**
+   * The longest offline period of a started job that ended before it could be judged,
+   * because its repository's offline limit was not known. While it is set the job is
+   * held back: it is not sent to its host again until it is judged or released.
+   */
+  away?: number;
   /**
    * The user whose host ran a job that was taken back. A queued job without a known
    * Assignee runs only on that user's hosts.
@@ -223,15 +230,23 @@ export function requeued(job: Job): Job {
   delete queued.provider;
   delete queued.startedAt;
   delete queued.offlineSince;
+  delete queued.away;
   delete queued.member;
   return queued;
 }
 
-/** How long a host with a started job may stay offline before the job is taken back. */
-export const offlineLimitMs = 60 * 60 * 1000;
+/**
+ * The longest single time the host of `job` has been offline: the current period, or an
+ * earlier one that is not yet judged. Periods are never added up.
+ */
+export function longestOfflineMs(job: Job, now: number): number {
+  const current = job.offlineSince === undefined ? 0 : now - job.offlineSince;
+  return Math.max(job.away ?? 0, current);
+}
 
-export function isOfflinePastLimit(job: Job, now: number): boolean {
-  return job.offlineSince !== undefined && now - job.offlineSince > offlineLimitMs;
+/** Whether the host of `job` has been offline longer than `limitMs`. */
+export function isOfflinePastLimit(job: Job, now: number, limitMs: number): boolean {
+  return longestOfflineMs(job, now) > limitMs;
 }
 
 /**

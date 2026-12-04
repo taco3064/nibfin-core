@@ -35,6 +35,8 @@ declare module "cloudflare:workers" {
 
   export interface DurableObjectState {
     readonly storage: DurableObjectStorage;
+    /** Lets `promise` go on after the answer, keeping the object until it settles. */
+    waitUntil(promise: Promise<unknown>): void;
     acceptWebSocket(socket: HostSocket, tags?: string[]): void;
     getWebSockets(tag?: string): HostSocket[];
     /** Answers a message that equals the pair's request, on every accepted socket. */

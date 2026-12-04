@@ -147,6 +147,24 @@ export function titleChange(eventName: string, value: unknown): TitleChange | un
 }
 
 /**
+ * The repository a `push` payload changed the default branch of. A payload that does
+ * not name the default branch counts as a push to it. No payload throws.
+ */
+export function defaultBranchPush(eventName: string, value: unknown): string | undefined {
+  if (eventName !== "push" || typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const { ref, repository } = value as {
+    ref?: unknown;
+    repository?: { full_name?: unknown; default_branch?: unknown } | null;
+  };
+  const repo = repository?.full_name;
+  const branch = repository?.default_branch;
+  const other = typeof branch === "string" && ref !== `refs/heads/${branch}`;
+  return isRepoName(repo) && !other ? repo : undefined;
+}
+
+/**
  * What a verified delivery wakes: an Issue route job (from `{ issue }`, or from the
  * Issue of a `nibfin/issue-*` branch), a commit route job (`{ sha }`), or nothing,
  * with the code saying why. An `issues` payload with a first Assignee this Worker

@@ -7,8 +7,10 @@ work and hands it to the account's connected hosts over WebSocket (Proposal
 R4.54–R4.58). It also mints installation tokens for the hosts that cover a job's
 repository and the registered repositories of the same App installation (R4.33), and
 lets its owner check the App key and point the App's webhook back at the Worker
-(R5.85, R5.88). Apart from that webhook setting it writes nothing to GitHub, and it
-keeps no delivery state: Core still decides each stage from GitHub (R1.18, R4.35).
+(R5.85, R5.88). It reads one setting from a repository's `.nibfin.json`: how long a host
+may be offline before its job is taken back (R7.14, "Offline limit"). Apart from that
+webhook setting it writes nothing to GitHub, and it keeps no delivery state: Core still
+decides each stage from GitHub (R1.18, R4.35).
 
 The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
 (`index.js`, `wrangler.jsonc`) and `wrangler` at the version `package.json` pins.
@@ -69,7 +71,7 @@ sets it by hand, and without it nothing is missing or wrong:
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}` | host key | as `/webhook`; Core's wake after a stage (R4.32) |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
-| `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, jobs, records}`, see "Status jobs" |
+| `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, jobs, records, diagnostics}`, see "Status jobs" and "Offline limit" |
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}`; the repository's kept titles are removed |
 | `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
@@ -192,7 +194,8 @@ With it on, `/live` also says what each busy slot works on (R9.57):
 - Each entry has `provider`, `repo` (`owner/name`), `issue` (its number) and `stage`.
   `title` is optional. It is text that whoever can name the Issue chose, so a reader
   must escape it.
-- Answering `/live` never calls GitHub.
+- Answering `/live` never calls GitHub. It shows neither a repository's offline limit nor
+  a diagnostic of it.
 
 ### Turning them on and off
 
@@ -265,7 +268,7 @@ reason.
 | `EARLIER_JOB` | Another job of the same Issue or commit is running or is ahead in the queue. That job's own item says what it waits for. |
 | `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same member. |
 | `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts that declare no slots. `route` and `finish` take no slot and never have it. |
-| `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back at the first event after the offline limit. |
+| `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
 | `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |
 
 A code never changes its meaning. A later version may add codes, so a reader shows an
@@ -278,7 +281,10 @@ is connected), `NO_HOST`, `NO_FREE_SLOT`, and otherwise `NEXT_EVENT`.
 
 Reading `/status` starts, takes back, merges, reorders and removes no job, and calls
 GitHub for none of the items. A job past the offline limit therefore stays `running` with
-`HOST_OFFLINE` until the next event (see "Offline hosts").
+`HOST_OFFLINE` until the next event (see "Offline hosts"). It does start reads of
+repositories' settings in the background, without waiting for them (see "Offline
+limit"). A held back job whose host is connected is listed as running, with no
+`waiting`.
 
 ## Webhooks
 
@@ -321,8 +327,9 @@ A wake without a sender (a commit or a check) is `unconditional`.
   runs on any host of this Worker.
 - A job is marked started before it is sent. It leaves the queue only on `done`. A
   closed socket frees nothing at once (R4.23); the host's next `hello` within the
-  offline limit sends each of its started jobs again, once (R4.56). With no host online
-  everything waits, in order.
+  offline limit sends each of its started jobs again, once (R4.56): at once, or after a
+  read of the job's repository when the limit is not known ("Offline limit"). With no
+  host online everything waits, in order.
 - A host is connected, for dispatch, `/live` and `/status` alike, while it has an open
   socket that said `hello` and is not silent (see "Sign of life"). A host that vanished
   without closing its socket gets no new job once it is silent; its registration and
@@ -332,8 +339,9 @@ A wake without a sender (a commit or a check) is `unconditional`.
 
 ## Offline hosts
 
-A started job whose host has been offline for more than **60 minutes** is taken back
-(R4.23, R4.56). The limit is fixed.
+A started job whose host has been offline longer than its repository's **offline limit**
+is taken back (R4.23, R4.56). The limit is 60 minutes unless the repository sets another
+(see "Offline limit").
 
 **Since when.** A host is offline while it has no counted socket. The Worker records
 the time on each of its started jobs:
@@ -345,14 +353,37 @@ the time on each of its started jobs:
 - otherwise, such as for a job that was already waiting when this version was
   deployed: when it first handles one of the events below and finds the host offline.
 
-A recorded time does not move. The host's next `hello` within the limit clears it, so a
-later disconnection counts from its own start.
+A recorded time does not move. The host's next `hello` ends the period, so a later
+disconnection counts from its own start. Only one uninterrupted period counts: periods
+are never added up.
 
 **Where it is checked.** No timer, alarm or poll exists (R1.15, R4.63). The limit is
 checked first while the Worker handles a webhook (ignored ones included), `POST /jobs`,
-`done`, a token request or a host's `hello`. `/live`, `/status` and a revoke take
-nothing back. With no event at all, a job stays with its offline host until the next
-one. A host whose own reconnect is the first event after the limit loses the job too.
+`done`, a token request or a host's `hello`, with the limits it knows at that moment.
+Where a limit is not known, the event is answered without waiting, the repository is read
+in the background, and the check runs again as soon as that read ends. A token request
+starts no read; the next other event does. `/live`, `/status` and a revoke take nothing
+back. With no event at all, a job stays with its offline host until the next one. A host
+whose own reconnect is the first event after the limit loses the job too.
+
+**Held back at a reconnect.** When a host's `hello` ends a period of more than a minute
+(the smallest limit) and the job's limit is not known, the job keeps that period and is
+**held back**: it is not sent yet. The repositories of this host's held back jobs are
+read before any other, and each job is settled as soon as its own repository's read ends:
+
+- past the limit, it is taken back, and the old host is told to stop it;
+- within the limit, it is sent once, on the host's socket that counts then;
+- when the read fails or no longer fits in the event's requests, the limit counts as
+  still not known: a connected host gets the job and continues it, even if it was away
+  longer. For a host that is offline again by then, the job keeps the period, and the
+  host's next `hello` or a later event judges the longest period.
+
+A second `hello` before the read ends starts its own read, which replaces the first. If
+the background work of a `hello` ends without settling a job (an interrupted event), the
+next webhook, `POST /jobs`, `done` or `hello` does: at once when the limit is known,
+otherwise after reading the repository. While another read is under way, which includes
+an interrupted one for 3 minutes, only a `hello` of the job's own host reads again.
+Until a held back job is taken back, its token requests and its `done` work as usual.
 
 **Taking back.** The job returns to its original place in the queue under a **new id**,
 so nothing of the old run can be mistaken for the next one, and counts as stopped for
@@ -363,10 +394,14 @@ may get the job under its new id. When the same subject and stage is already que
 the two merge into one job at the earlier place (R4.36). The Worker logs
 `JOB_TAKEN_BACK {id, as, stage}`.
 
+With a limit below 60 minutes, another host can get the job while the old host still holds
+a valid installation token.
+
 **The old run** (R4.62). A token request for the old id is `403 JOB_NOT_YOURS`, also
 when the job is taken back while the token is being minted. A `done` for it answers
 `done` and changes neither the queue nor the records. The Worker stores a stop notice
-for the old host and sends it with every `hello` of that host, before any job, until
+for the old host, sends it at once when that host is connected, and with every `hello` of
+that host, before any job, until
 the host sends `done` for the old id or is revoked. A notice does not expire. A host
 that reaches GitHub but not the Worker can still use a token it already holds until
 that token expires, at most an hour.
@@ -377,6 +412,105 @@ Other versions:
   token and its `done` is discarded, which also removes the notice.
 - A Worker from before the offline limit sends no stop. A Worker rolled back to it
   ignores the stored notices and offline times.
+- A Worker from before the offline limit setting ignores what is kept of the reads and a
+  held back job's period, and sends that job at the host's next `hello`.
+- A Nibfin image from before the setting rejects `offlineRequeueMinutes` as an unknown
+  key, so **upgrade the hosts before a repository uses it**.
+
+## Offline limit
+
+A repository sets its limit with `offlineRequeueMinutes` at the top level of its
+`.nibfin.json`: a whole number of minutes, 1 or more, with no upper bound (R7.14). The
+Worker reads the file on the repository's **default branch** and looks at this key only,
+so other mistakes in the file do not disable a valid value. A missing file, setting,
+repository or App installation means 60 minutes. An invalid value, or a file that
+cannot be used, means 60 minutes and a diagnostic.
+
+**Reading.** The Worker reads the repository's installation with the App JWT, mints a
+token that may only read Contents (`permissions: {contents: "read"}`) and reads
+`GET /repos/{owner}/{repo}/contents/.nibfin.json`. The token is kept in memory for one
+round of reads, reused for repositories of the same installation, and never answered,
+stored or logged. An expected 404 is an answer; every other failure is retried as usual
+(R4.37, R4.39), and each of these requests ends after 10 s. A failed read is logged as
+`OFFLINE_LIMIT_READ_FAILED {repo, error}`; `error` is a code from the table above.
+
+**What is kept.** One record per repository: when it was last attempted and last read
+successfully, and the minutes or problem code of that read. No file content.
+
+- The limit is **known** for 10 minutes from the start of a successful read, unless a
+  push to the default branch came since. A change the Worker got no push for therefore
+  applies to take-backs after at most 10 minutes.
+- A `push` to the default branch (also one whose payload does not name that branch)
+  outdates the record before anything is taken back, and a read of a registered
+  repository starts at once. A read that was under way stores nothing.
+- A failed read keeps the last result and takes nothing back.
+- Unregistering a repository removes its record.
+
+**When.** Only in the background of an event (`waitUntil`), so no webhook, host message
+or answer waits for a read. A read is due when none of the repository is under way and:
+
+- it has a held back job whose host is connected, and its limit is not known; or
+- no attempt was made in the last minute (a push lifts this once), and either it has a
+  job waiting for an offline host and its limit is not known, or it is registered and was
+  never read, was pushed since, or was last read more than 60 minutes ago (which notices a
+  missed push).
+
+A webhook, `POST /jobs` or `done` starts a round of reads when a held back job needs one,
+a job has waited more than a minute for its offline host and its repository is due, or the
+push it brought makes a registered repository due. Every `hello` starts a round. `PUT`
+and `GET /status` start a round that reads only the repository just registered and the
+registered ones, and settles no job.
+
+**Order and bounds.** One repository at a time: first those of the held back jobs of the
+host that said `hello`, then of other held back jobs of connected hosts (both in arrival
+order of the jobs), then the repository just pushed or registered, then the other due
+ones, in turn from the repositories of waiting jobs and the registered ones. Both lists
+go by the oldest attempt, successful or not. One event makes at most **24** requests for
+these reads, retries included, and starts a read only while 12 are left, so it stays
+within the Workers Free limit of 50 subrequests even if each were redirected once. The
+rest waits for a later event; held back jobs that no longer fit are sent as after a failed
+read. So repositories that cannot be read (for example of a suspended installation) delay
+others by a bounded number of events: with `W` such repositories among the waiting jobs,
+a healthy one is attempted after at most `W` webhooks, `POST /jobs` or `done` rounds,
+and with `R` registered repositories each due one after at most about `R / 2` reads of
+`/status`.
+
+**Diagnostics.** `GET /status` answers `diagnostics` from the kept records, for every
+registered repository whose last successful read found a mistake, with or without a job
+or an offline host. It does not wait for the reads it starts, so right after an upgrade
+of the Worker it can still be empty. An entry goes away after a read of the corrected
+file, which a push starts; no redeploy is needed. Every holder of a host key of this
+Worker can read it. This is the contract that `gh nibfin status` reads:
+
+```json
+{
+  "diagnostics": [
+    {
+      "repo": "acme/app",
+      "code": "OFFLINE_REQUEUE_INVALID",
+      "message": "offlineRequeueMinutes in .nibfin.json must be a whole number of minutes, 1 or more. The default of 60 minutes applies."
+    }
+  ]
+}
+```
+
+- `diagnostics` is always present, and `[]` when there is nothing to report. When it is
+  absent, the Worker is older than this field.
+- There is at most one entry per registered repository. `repo` is the registered name,
+  and entries are in the order of `GET /repos`.
+- `message` is one fixed English text per code, at most 200 characters. It says what to
+  correct and that 60 minutes apply. It contains nothing from the file.
+
+| `code` | Meaning |
+| --- | --- |
+| `OFFLINE_REQUEUE_INVALID` | The value is not a whole number of 1 or more. |
+| `CONFIG_NOT_JSON` | `.nibfin.json` is not valid JSON. |
+| `CONFIG_NOT_OBJECT` | The file is JSON, but its top level is not an object. |
+| `CONFIG_NOT_FILE` | `.nibfin.json` is not a regular file in the repository. |
+| `CONFIG_TOO_LARGE` | The file is larger than GitHub answers inline (1 MB). |
+
+A code never changes its meaning. A later version may add codes, so a reader shows the
+`message` of an unknown one.
 
 ## Host messages
 

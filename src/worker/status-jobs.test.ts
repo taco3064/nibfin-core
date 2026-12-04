@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import {
   addJob,
+  appKey,
   call,
   checkIn,
   connect,
@@ -12,6 +13,7 @@ import {
   issuePayload,
   jobIds,
   registerRepo,
+  settingRoutes,
   webhook,
   type Worker,
 } from "./drive-worker.test.ts";
@@ -21,8 +23,9 @@ import {
   orgConfig,
   ownerId,
   type Reply,
+  userConfig,
 } from "./fake-worker.test.ts";
-import { type Job, offlineLimitMs } from "./queue.ts";
+import type { Job } from "./queue.ts";
 
 let logMock: ReturnType<typeof mock.method>;
 
@@ -35,7 +38,14 @@ afterEach(() => {
 });
 
 const owner: Reply = { status: 200, body: { id: ownerId, login: "ann" } };
-const worker = () => fakeWorker({ routes: { "GET /user": owner } });
+const worker = () =>
+  fakeWorker({
+    routes: { "GET /user": owner, ...settingRoutes() },
+    config: { ...userConfig, privateKey: appKey },
+  });
+
+/** The limit of a repository that sets none. */
+const offlineLimitMs = 60 * 60 * 1000;
 
 const agent = (issue: number, stage = "shape") =>
   ({ repo: "acme/app", issue, stage, assignee: ownerId });
@@ -163,8 +173,12 @@ describe("status jobs", () => {
     const items = [item(1, "shape", lostLaptop), item(2, "shape", queued("NO_HOST"))];
     assert.deepEqual(await listed(w, spare), items);
     assert.deepEqual(stored(w), before);
-    // Reading called GitHub for nothing.
-    assert.equal(w.deps.calls.length, calls);
+    // Reading calls GitHub for no job, only for the registered repository's setting.
+    assert.deepEqual(w.deps.calls.slice(calls).map(({ url }) => url), [
+      "/repos/acme/app/installation",
+      "/app/installations/42/access_tokens",
+      "/repos/acme/app/contents/.nibfin.json",
+    ]);
 
     // The reconnect of another host is an event: the job moves to it.
     await connect(w, spare);
@@ -223,8 +237,9 @@ describe("status jobs", () => {
     const user = (id: number, login: string): Reply =>
       ({ status: 200, body: { id, login } });
     const w = fakeWorker({
-      config: orgConfig,
+      config: { ...orgConfig, privateKey: appKey },
       routes: {
+        ...settingRoutes(),
         "GET /user": [user(1, "ann"), user(1, "ann"), user(2, "bob")],
         "GET /user/memberships/orgs/acme": {
           status: 200,

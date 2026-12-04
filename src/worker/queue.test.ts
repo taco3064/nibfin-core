@@ -9,7 +9,6 @@ import {
   merged,
   mergeTarget,
   isOfflinePastLimit,
-  offlineLimitMs,
   plan,
   recordOf,
   requeued,
@@ -212,9 +211,17 @@ describe("queue requeue and records", () => {
 
   it("counts a host as offline past the limit only after it", () => {
     const gone = job({ offlineSince: 5 });
-    assert.equal(isOfflinePastLimit(gone, 5 + offlineLimitMs), false);
-    assert.equal(isOfflinePastLimit(gone, 6 + offlineLimitMs), true);
-    assert.equal(isOfflinePastLimit(job(), 6 + offlineLimitMs), false);
+    assert.equal(isOfflinePastLimit(gone, 105, 100), false);
+    assert.equal(isOfflinePastLimit(gone, 106, 100), true);
+    assert.equal(isOfflinePastLimit(job(), 106, 100), false);
+  });
+
+  it("counts the longest offline period, never their sum", () => {
+    const twice = job({ away: 70, offlineSince: 100 });
+    assert.equal(isOfflinePastLimit(twice, 140, 70), false);
+    assert.equal(isOfflinePastLimit(twice, 171, 70), true);
+    assert.equal(isOfflinePastLimit(job({ away: 71 }), 0, 70), true);
+    assert.equal(requeued(twice).away, undefined);
   });
 
   it("takes a job back under a new id, for its member, at its place", () => {
