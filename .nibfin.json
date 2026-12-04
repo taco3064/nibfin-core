@@ -3,6 +3,6 @@
     "shape": { "mode": "extend", "path": ".nibfin/proposal-rules-shape.md" }
   },
   "models": {
-    "claude": { "scope": "sonnet" }
+    "claude": { "deliver": "sonnet" }
   }
 }
