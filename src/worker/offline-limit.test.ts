@@ -575,6 +575,84 @@ describe("offline limit at a reconnect", () => {
     assert.deepEqual([taken(w, id), jobs(w)[0].away], [false, 70 * minute]);
   });
 
+  /**
+   * Jobs of two repositories whose host was away for `minutes`; a `GET /status` comes
+   * while the `hello`'s round reads the first and so reads the second itself.
+   */
+  async function statusDuringHello(minutes: number, second: Reply) {
+    const routes = settingRoutes("acme/b", second, 100);
+    const host = await running(
+      worker({ ...settingRoutes(), ...routes }),
+      ["acme/app", "acme/b"],
+    );
+    const { w, key, socket } = host;
+    await drop(w, socket);
+    pass(w, minutes);
+    const reads = hold(w, ".nibfin.json");
+    const back = await openSocket(w, key);
+    await hello(w, back, { claude: 2 });
+    const first = await reads.next();
+    await call(w, "/status", { token: key });
+    const status = await reads.next();
+    return { ...host, back, reads, first, status };
+  }
+
+  /** What the host must get for its jobs `ids`, which are now `after`. */
+  const both = (past: boolean, ids: string[], after: Job[]) =>
+    ids.flatMap((id, i) => expected(past, id, after[i].id)).sort();
+
+  for (const [minutes, status] of [[50, 404], [50, 502], [70, 404]]) {
+    const past = minutes > 60;
+    const title = `${minutes} minutes, ${status}`;
+
+    it(`takes over a status read under way (${title})`, async () => {
+      const run = await statusDuringHello(minutes, { status });
+      const { w, ids, back, reads } = run;
+      reads.stop();
+      run.first();
+      await w.state.background.at(-2);
+      run.status();
+      await w.state.idle();
+      const after = jobs(w);
+      assert.ok(after.every((job) => job.away === undefined));
+      assert.deepEqual(sent(back).sort(), both(past, ids, after));
+    });
+
+    it(`settles a job after a status read that ended (${title})`, async () => {
+      const run = await statusDuringHello(minutes, { status });
+      const { w, ids, back, reads } = run;
+      reads.stop();
+      run.status();
+      await w.state.background.at(-1);
+      assert.deepEqual(back.sent, []);
+      run.first();
+      await w.state.idle();
+      const after = jobs(w);
+      assert.ok(after.every((job) => job.away === undefined));
+      assert.deepEqual(sent(back).sort(), both(past, ids, after));
+    });
+  }
+
+  it("leaves a read to a later hello", async () => {
+    const run = await statusDuringHello(50, { status: 404 });
+    const { w, key, back, reads } = run;
+    const again = await openSocket(w, key);
+    await hello(w, again, { claude: 2 });
+    // The later hello replaces the read of the first repository, then of the second.
+    (await reads.next())();
+    const later = await reads.next();
+    const claimed = record(w, "acme/b")!.attempt;
+    run.first();
+    await w.state.background.at(-3);
+    assert.equal(record(w, "acme/b")!.attempt, claimed);
+    reads.stop();
+    later();
+    run.status();
+    await w.state.idle();
+    assert.deepEqual(back.sent, []);
+    assert.equal(jobIds(again).length, 2);
+  });
+
   it("settles a job left over by an interrupted hello", async () => {
     for (const next of ["ping", "hello"]) {
       const { w, key, id } = await away(50);

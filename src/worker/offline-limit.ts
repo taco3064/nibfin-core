@@ -42,6 +42,8 @@ export interface LimitRecord {
   attemptedAt?: number;
   /** The id of that attempt while it has not ended. */
   attempt?: string;
+  /** Set with `attempt` when its round only stores and so settles no job. */
+  storesOnly?: true;
   /** When the last successful read began; absent after a push since. */
   readAt?: number;
   /** What that read found. It outlives a push until the next successful read. */
@@ -94,6 +96,7 @@ export async function markPushed(
   }
   const outdated: LimitRecord = { ...record, pushed: true };
   delete outdated.attempt;
+  delete outdated.storesOnly;
   delete outdated.readAt;
   await storage.put(limitKey(repo), outdated);
 }
@@ -237,7 +240,9 @@ function heldFor(round: Round, view: View, { repo, kind }: Candidate): Job[] {
 
 /**
  * Whether the candidate must still be read. A `hello` also reads for its own held back
- * jobs when a read that began before it (`earlier`) is under way, and replaces it.
+ * jobs when a read is under way, and replaces it, if that read began before the
+ * `hello`'s round (`earlier`) or settles no job. A settling read that began during the
+ * round, as of a later `hello`, settles the jobs itself and is left to do so.
  */
 function isNeeded(
   round: Round,
@@ -254,7 +259,8 @@ function isNeeded(
   }
   const record = view.records.get(key);
   return !isUnderWay(record, view.now) ||
-    (candidate.kind === "own" && earlier.has(record!.attempt!));
+    (candidate.kind === "own" &&
+      (record!.storesOnly === true || earlier.has(record!.attempt!)));
 }
 
 /** The repositories of `jobs`, each once, in the order of the jobs. */
@@ -355,6 +361,10 @@ async function readRound(round: Round): Promise<void> {
       attemptedAt: began,
     };
     delete claimed.pushed;
+    delete claimed.storesOnly;
+    if (settling === undefined) {
+      claimed.storesOnly = true;
+    }
     await storage.put(limitKey(key), claimed);
 
     let setting: OfflineRequeueSetting | undefined;
@@ -370,6 +380,7 @@ async function readRound(round: Round): Promise<void> {
       return "read";
     }
     delete record.attempt;
+    delete record.storesOnly;
     if (setting === undefined) {
       log("OFFLINE_LIMIT_READ_FAILED", { repo: candidate.repo, error: failed });
     } else {

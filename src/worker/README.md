@@ -378,12 +378,14 @@ read before any other, and each job is settled as soon as its own repository's r
   longer. For a host that is offline again by then, the job keeps the period, and the
   host's next `hello` or a later event judges the longest period.
 
-A second `hello` before the read ends starts its own read, which replaces the first. If
-the background work of a `hello` ends without settling a job (an interrupted event), the
-next webhook, `POST /jobs`, `done` or `hello` does: at once when the limit is known,
-otherwise after reading the repository. While another read is under way, which includes
-an interrupted one for 3 minutes, only a `hello` of the job's own host reads again.
-Until a held back job is taken back, its token requests and its `done` work as usual.
+A second `hello` before the read ends starts its own read, which replaces the first. A
+`hello` also replaces a read that `PUT` or `GET /status` has under way, since such a
+read settles no job. If the background work of a `hello` ends without settling a job (an
+interrupted event), the next webhook, `POST /jobs`, `done` or `hello` does: at once
+when the limit is known, otherwise after reading the repository. While another read is
+under way, which includes an interrupted one for 3 minutes, only a `hello` of the job's
+own host reads again. Until a held back job is taken back, its token requests and its
+`done` work as usual.
 
 **Taking back.** The job returns to its original place in the queue under a **new id**,
 so nothing of the old run can be mistaken for the next one, and counts as stopped for
@@ -435,7 +437,8 @@ stored or logged. An expected 404 is an answer; every other failure is retried a
 `OFFLINE_LIMIT_READ_FAILED {repo, error}`; `error` is a code from the table above.
 
 **What is kept.** One record per repository: when it was last attempted and last read
-successfully, and the minutes or problem code of that read. No file content.
+successfully, and the minutes or problem code of that read; while an attempt runs, also
+its id and whether its round only stores. No file content.
 
 - The limit is **known** for 10 minutes from the start of a successful read, unless a
   push to the default branch came since. A change the Worker got no push for therefore
