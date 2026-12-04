@@ -2,6 +2,7 @@ import { readFile, realpath } from "node:fs/promises";
 import { isRecord } from "../agent/json.ts";
 import { type CliProvider, modelPattern, providers } from "../agent/provider.ts";
 import { ConfigError, messageOf } from "./errors.ts";
+import { offlineRequeueKey } from "./offline-requeue.ts";
 import { resolveWorkspaceFile } from "./paths.ts";
 import { readBuiltInSkillNames } from "./skills.ts";
 
@@ -187,9 +188,15 @@ function readModels(value: unknown, problems: Problems): NibfinConfig["models"] 
   return models;
 }
 
+/** The keys the top level may have. */
+const topKeys = ["tools", "skills", "models", offlineRequeueKey];
+
 /**
  * Validates `.nibfin.json` text; every problem is listed with its JSON path. The
  * `skills` keys must be among `skillNames`, the built-in skills.
+ * `offlineRequeueMinutes` is allowed but neither checked nor returned: only the
+ * Nibfin Worker uses it, and an invalid value means its default there (Proposal
+ * R7.14), so it rejects no Job.
  */
 export function parseNibfinConfig(
   text: string,
@@ -206,7 +213,7 @@ export function parseNibfinConfig(
   const config: NibfinConfig = { tools: {}, skills: {}, models: {} };
   const root = objectAt(value, "$", problems);
   if (root !== undefined) {
-    checkKeys(root, "$", ["tools", "skills", "models"], problems);
+    checkKeys(root, "$", topKeys, problems);
     if (Object.hasOwn(root, "tools")) {
       config.tools = readTools(root.tools, problems);
     }
