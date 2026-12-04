@@ -59,7 +59,7 @@ export interface Job extends Wake {
 }
 
 /** `repo#issue` or `repo@sha`, compared without case for the repository. */
-export function subjectKey(job: Wake): string {
+export function subjectKey(job: Pick<Wake, "repo" | "subject">): string {
   const repo = job.repo.toLowerCase();
   return "issue" in job.subject
     ? `${repo}#${job.subject.issue}`

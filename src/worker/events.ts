@@ -53,6 +53,14 @@ const ignored = (code: string, repo?: string): DeliveryDecision => ({
   ...(repo === undefined ? {} : { repo }),
 });
 
+function isRepoName(value: unknown): value is string {
+  return typeof value === "string" && /^[^/\s]+\/[^/\s]+$/.test(value);
+}
+
+function isIssueNumber(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
 function isSubscribed(eventName: string, action: unknown): boolean {
   const actions = Object.hasOwn(subscribedEvents, eventName)
     ? subscribedEvents[eventName]
@@ -103,6 +111,41 @@ function subjectOf(target: RouteTarget): Subject | undefined {
   return target;
 }
 
+/** What a delivery says about the title of one Issue. */
+export interface TitleChange {
+  repo: string;
+  issue: number;
+  /** The title to keep; absent when a kept one must go. */
+  title?: string;
+}
+
+/**
+ * The Issue title an `issues` payload carries, whatever its action, since a rename wakes
+ * nothing. The title goes when the Issue is not open, was deleted or transferred, or has
+ * no usable title. Another event, or a payload that does not name a repository and an
+ * Issue number, says nothing; no payload throws, so a title never fails a delivery.
+ */
+export function titleChange(eventName: string, value: unknown): TitleChange | undefined {
+  if (eventName !== "issues" || typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const payload = value as {
+    action?: unknown;
+    repository?: { full_name?: unknown } | null;
+    issue?: { number?: unknown; state?: unknown; title?: unknown } | null;
+  };
+  const repo = payload.repository?.full_name;
+  const { number, state, title } = payload.issue ?? {};
+  if (!isRepoName(repo) || !isIssueNumber(number)) {
+    return undefined;
+  }
+  const gone =
+    state !== "open" || payload.action === "deleted" || payload.action === "transferred";
+  return gone || typeof title !== "string" || title === ""
+    ? { repo, issue: number }
+    : { repo, issue: number, title };
+}
+
 /**
  * What a verified delivery wakes: an Issue route job (from `{ issue }`, or from the
  * Issue of a `nibfin/issue-*` branch), a commit route job (`{ sha }`), or nothing,
@@ -124,7 +167,7 @@ export async function decideDelivery(
     return ignored("EVENT_IGNORED");
   }
   const repo = payload.repository?.full_name;
-  if (typeof repo !== "string" || !/^[^/\s]+\/[^/\s]+$/.test(repo)) {
+  if (!isRepoName(repo)) {
     return ignored("REPO_UNKNOWN");
   }
   if (!(await context.isRegistered(repo))) {
