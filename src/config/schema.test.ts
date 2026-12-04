@@ -88,6 +88,22 @@ describe("parseNibfinConfig", () => {
     assert.deepEqual(problemsOf("x"), ["$: expected an object, got a string"]);
   });
 
+  it("accepts offlineRequeueMinutes and rejects no Job for its value", () => {
+    for (const value of [5, 0, "soon", null, { minutes: 1 }]) {
+      const text = JSON.stringify({ offlineRequeueMinutes: value });
+      assert.deepEqual(parseNibfinConfig(text, skillNames), noSettings);
+    }
+  });
+
+  it("rejects every other mistake beside offlineRequeueMinutes", () => {
+    assert.deepEqual(problemsOf({ offlineRequeueMinutes: 0, extra: 1 }), [
+      "$.extra: unknown key",
+    ]);
+    assert.deepEqual(problemsOf({ tools: { offlineRequeueMinutes: 5 } }), [
+      "$.tools.offlineRequeueMinutes: unknown key",
+    ]);
+  });
+
   it("rejects unknown and removed top-level keys", () => {
     assert.deepEqual(
       problemsOf({ allowedDomains: [], writerBackend: "codex", extra: 1, "a-b": 2 }),

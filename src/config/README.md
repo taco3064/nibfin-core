@@ -25,6 +25,7 @@ one is invalid, not missing.
 
 ```json
 {
+  "offlineRequeueMinutes": 90,
   "tools": { "node": "22.15.0", "python": "3.13.7", "go": "1.24.2" },
   "skills": { "deliver": { "mode": "extend", "path": "docs/deliver.md" } },
   "models": {
@@ -34,7 +35,17 @@ one is invalid, not missing.
 }
 ```
 
-- Top level: only `tools`, `skills` and `models`, all optional objects.
+- Top level: only `tools`, `skills` and `models`, all optional objects, and the
+  optional `offlineRequeueMinutes`.
+- `offlineRequeueMinutes` (Proposal R7.14): a whole number of minutes, 1 or more, 60 by
+  default. It is how long a host may stay offline before the Nibfin Worker takes back a
+  job of this repository. The Worker reads it from the default branch (see "Offline limit"
+  in `src/worker/README.md`); no Job uses it. So an invalid value alone rejects no Job:
+  the Worker applies the default and shows a diagnostic in its `GET /status`. Every other
+  mistake in the file rejects the Job as usual, and does not stop the Worker from using a
+  valid value. `offline-requeue.ts` is the one definition of the setting that both use.
+  A Nibfin image from before this setting rejects the key as unknown, so upgrade the hosts
+  before a repository uses it.
 - `tools`: only `node`, `python` and `go`, each an exact `x.y.z` string. Go also takes
   `x.y`, which must name a release called exactly `go<x.y>`: first releases up to Go
   1.20 have names like `go1.20`, without `.0`.
