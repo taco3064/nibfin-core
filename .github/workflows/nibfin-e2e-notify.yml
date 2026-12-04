@@ -1,0 +1,30 @@
+# Rendered by `nibfin render-workflows` from taco3064/nibfin-core
+# templates/workflows/nibfin-e2e-notify.yml.eta. Edit the template, not this file.
+name: Nibfin · e2e notify
+
+# Asks the e2e gate to retest the Proposal rules a delivered Issue touched
+# (taco3064/nibfin-e2e, repository_dispatch type issue-delivered).
+run-name: ${{ format('Nibfin · {0}#{1} · e2e notify', github.repository, github.event.issue.number) }}
+
+on:
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: contains(github.event.issue.labels.*.name, 'delivered')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch to nibfin-e2e
+        uses: taco3064/nibfin-core/action@main
+        with:
+          command: repository-dispatch
+          token: ${{ secrets.NIBFIN_GITHUB_TOKEN }}
+          repository: taco3064/nibfin-e2e
+          event-type: issue-delivered
+          payload: >-
+            {"repository": ${{ toJSON(github.repository) }},
+            "issue": ${{ github.event.issue.number }}}
