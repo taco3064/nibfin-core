@@ -24,7 +24,8 @@ the field, never its value.
 | `--provider`             | `codex` or `claude`, from the Pool or runner configuration; |
 |                          | the Runner's `.env` may also give `scripted`, the e2e test  |
 |                          | provider (see Scripted provider)                            |
-| `--model`                | Optional agent model                                        |
+| `--model`                | Optional: the Runner's own model, for every role of the Job |
+|                          | (see Models in Harness)                                     |
 | `--reason`               | Deliver only: `ci-failure`, `review`, `cd-failure` or       |
 |                          | `conflict`                                                  |
 | `NIBFIN_GITHUB_TOKEN`    | Issues and Pull requests write, the reads in `src/github`;  |
@@ -578,6 +579,25 @@ decision and the route does not send the Issue to Shape for it.
   scripted provider (see Scripted provider); a CLI run ignores it. Each call is a
   separate agent session, with the CLI's auto memory off, so roles share nothing
   except what the prompt and GitHub carry.
+- **Models.** Each agent run uses the first of these that exists: the Runner's
+  `NIBFIN_MODEL` (`--model`); the `models` entry of `.nibfin.json` for the Runner's
+  provider and the role's kind of work (`StageRole.work`); Core's default for the
+  provider (Proposal R6.26, R6.27, R7.11, R7.12). The kinds of work are:
+
+  | Key       | Roles                                                             |
+  | --------- | ----------------------------------------------------------------- |
+  | `scope`   | Investigation and Plan                                            |
+  | `shape`   | Shape Author, its run after a chosen option, and Shape Validator  |
+  | `deliver` | Writer, including CI, review, CD and conflict fixes               |
+  | `accept`  | Accept sub agent                                                  |
+  | `review`  | Pull request review                                               |
+  | `repair`  | The repair stage's agent                                          |
+
+  The key is separate from the skill: Investigation and the pull request review both
+  follow the `shape` skill. The entries come from the base checkout `prepareStageJob`
+  read, so a delivery branch or PR head cannot change the models of its own Job, and a
+  resumed session gets the model of the role's first run. A name the CLI rejects fails
+  the run like any other agent failure; Core tries no other model.
 - **Read-only roles.** Right before the CLI starts (after rulesync has generated its
   files, through `runAgent`'s `beforeStart`), the stage records `HEAD` and
   `git status --porcelain --ignored --untracked-files=all`. That listing may hold only
@@ -653,8 +673,9 @@ decision and the route does not send the Issue to Shape for it.
 agent role without an AI CLI, so an e2e run checks Nibfin's flow without spending a
 model quota or depending on model output. Only the Runner's own setting selects it:
 `NIBFIN_PROVIDER=scripted` in the Runner's `.env`, passed as `--provider` (R4.17,
-R4.18). `.nibfin.json` has no provider key, and no Issue text, repository variable or
-workflow input selects a provider. Under `claude` or `codex` a script block is
+R4.18). Nothing in `.nibfin.json` selects a provider (its `models` only name models for
+`claude` and `codex`, and `scripted` is an unknown key there), and no Issue text,
+repository variable or workflow input does. Under `claude` or `codex` a script block is
 ordinary Issue text. The `--provider` error and `nibfin --help` name only `codex`
 and `claude`; the root README and the public docs do not mention `scripted`.
 
@@ -668,7 +689,8 @@ stage's retry asks the run to continue: it returns the same result again without
 `delay`, `fail` or file writes, so an invalid scripted result ends in
 `STAGE_RESULT_INVALID` through the same path as a CLI's. The scripted run needs no login and runs no rulesync, login-status command
 or `prepareHome`: it never writes the `agent-login` comment and resolves an existing
-one like a successful CLI run. `--model` is accepted and ignored.
+one like a successful CLI run. `--model` is accepted and ignored, and so are the `models`
+of `.nibfin.json`.
 
 ### Script
 

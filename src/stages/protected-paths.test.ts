@@ -36,7 +36,7 @@ const fixed = [
 ];
 
 function skills(paths: Record<string, string>) {
-  const config: NibfinConfig = { tools: {}, skills: {} };
+  const config: NibfinConfig = { tools: {}, skills: {}, models: {} };
   for (const [role, path] of Object.entries(paths)) {
     config.skills[role] = { path, mode: "extend" };
   }

@@ -167,14 +167,21 @@ interface RunTurn {
   beforeStart: (() => Promise<void>) | undefined;
 }
 
-/** The CLI run of a role; a missing login is reported on the Issue before it rethrows. */
+/**
+ * The CLI run of a role; a missing login is reported on the Issue before it rethrows.
+ * The model is the Runner's own, else the one `.nibfin.json` names for this provider
+ * and the role's kind of work; with neither, `runAgent` applies the provider's default.
+ * A resumed session gets the same model, because both sources are fixed for the Job.
+ */
 async function runCli(
   job: StageJob,
   provider: CliProvider,
+  role: StageRole,
   turn: RunTurn,
 ): Promise<RunOutput> {
   const { context } = job;
   const { beforeStart, resume } = turn;
+  const model = context.model ?? job.config.models[provider]?.[role.work];
   try {
     const { finalMessage, structured, session } = await job.deps.runAgent({
       provider,
@@ -182,7 +189,7 @@ async function runCli(
       prompt: turn.prompt,
       schema: turn.schema,
       home: context.agentHome,
-      ...(context.model === undefined ? {} : { model: context.model }),
+      ...(model === undefined ? {} : { model }),
       pathEntries: job.pathEntries,
       environment: job.environment,
       ...(beforeStart === undefined ? {} : { beforeStart }),
@@ -298,7 +305,7 @@ export async function runStageAgent<T>(
         const resumed = turn.resume !== undefined;
         output = await deps.runScripted({ job, role, defaults, resumed });
       } else {
-        output = await runCli(job, context.provider, turn);
+        output = await runCli(job, context.provider, role, turn);
       }
     } catch (error) {
       freshReads(job.client);

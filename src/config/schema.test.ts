@@ -8,6 +8,7 @@ import { parseNibfinConfig, readNibfinConfig } from "./schema.ts";
 
 /** The built-in skills of Core's own `skills/` today. */
 const skillNames = ["accept", "deliver", "scope", "shape"];
+const noSettings = { tools: {}, skills: {}, models: {} };
 
 let root: string;
 before(async () => {
@@ -37,6 +38,10 @@ describe("parseNibfinConfig", () => {
         deliver: { mode: "override", path: "deliver.md" },
         accept: { mode: "extend", path: "accept.md" },
       },
+      models: {
+        claude: { scope: "sonnet", deliver: "claude-opus-5-5[1m]" },
+        codex: { scope: "gpt-6.2-sol" },
+      },
     });
     assert.deepEqual(parseNibfinConfig(text, skillNames), {
       tools: { node: "22.15.0", python: "3.13.7", go: "1.24.2" },
@@ -45,13 +50,17 @@ describe("parseNibfinConfig", () => {
         deliver: { mode: "override", path: "deliver.md" },
         accept: { mode: "extend", path: "accept.md" },
       },
+      models: {
+        claude: { scope: "sonnet", deliver: "claude-opus-5-5[1m]" },
+        codex: { scope: "gpt-6.2-sol" },
+      },
     });
   });
 
   it("gives the defaults for an empty object and empty sections", () => {
-    assert.deepEqual(parseNibfinConfig("{}", skillNames), { tools: {}, skills: {} });
-    const empty = JSON.stringify({ tools: {}, skills: {} });
-    assert.deepEqual(parseNibfinConfig(empty, skillNames), { tools: {}, skills: {} });
+    assert.deepEqual(parseNibfinConfig("{}", skillNames), noSettings);
+    const empty = JSON.stringify(noSettings);
+    assert.deepEqual(parseNibfinConfig(empty, skillNames), noSettings);
   });
 
   it("accepts a Go minor version and versions with zeros", () => {
@@ -172,11 +181,65 @@ describe("parseNibfinConfig", () => {
     );
   });
 
+  it("accepts a model for every kind of work and empty provider entries", () => {
+    const codex = {
+      scope: "a",
+      shape: "b",
+      deliver: "c",
+      accept: "d",
+      review: "e",
+      repair: "f",
+    };
+    const models = { claude: {}, codex };
+    const text = JSON.stringify({ models });
+    assert.deepEqual(parseNibfinConfig(text, skillNames).models, models);
+  });
+
+  it("rejects models that are not objects, and unknown providers and work", () => {
+    assert.deepEqual(problemsOf({ models: "opus" }), [
+      "$.models: expected an object, got a string",
+    ]);
+    assert.deepEqual(
+      problemsOf({
+        models: { scripted: {}, claude: "opus", codex: { plan: "x", "a-b": "y" } },
+      }),
+      [
+        "$.models.scripted: unknown key",
+        "$.models.codex.plan: unknown key",
+        '$.models.codex["a-b"]: unknown key',
+        "$.models.claude: expected an object, got a string",
+      ],
+    );
+  });
+
+  it("rejects values that are not usable model names, for either provider", () => {
+    const long = "a".repeat(101);
+    assert.deepEqual(
+      problemsOf({
+        models: {
+          claude: { scope: "", shape: " opus", deliver: "--resume", accept: null },
+          codex: { review: "gpt\n", repair: long, scope: 5 },
+        },
+      }),
+      [
+        "$.models.codex.scope: expected a model name, got 5",
+        '$.models.codex.review: expected a model name, got "gpt\\n"',
+        `$.models.codex.repair: expected a model name, got "${long}"`,
+        '$.models.claude.scope: expected a model name, got ""',
+        '$.models.claude.shape: expected a model name, got " opus"',
+        '$.models.claude.deliver: expected a model name, got "--resume"',
+        "$.models.claude.accept: expected a model name, got null",
+      ],
+    );
+  });
+
   it("lists problems from every section together", () => {
-    assert.deepEqual(problemsOf({ tools: { node: "x" }, skills: [], other: 1 }), [
+    const value = { tools: { node: "x" }, skills: [], models: [], other: 1 };
+    assert.deepEqual(problemsOf(value), [
       "$.other: unknown key",
       '$.tools.node: expected a version "x.y.z", got "x"',
       "$.skills: expected an object, got an array",
+      "$.models: expected an object, got an array",
     ]);
   });
 });
@@ -200,6 +263,7 @@ describe("readNibfinConfig", () => {
     assert.deepEqual(await readNibfinConfig(await workspace()), {
       tools: {},
       skills: {},
+      models: {},
     });
   });
 
@@ -209,6 +273,7 @@ describe("readNibfinConfig", () => {
     assert.deepEqual(await readNibfinConfig(dir), {
       tools: { node: "22.15.0" },
       skills: {},
+      models: {},
     });
     await writeFile(join(dir, ".nibfin.json"), '{"writerBackend":"codex"}');
     assert.equal((await rejection(dir)).code, "CONFIG_INVALID");
@@ -261,7 +326,7 @@ describe("readNibfinConfig", () => {
     await writeFile(join(dir, ".nibfin.json"), "{}");
     const alias = join(root, `alias-${Date.now()}`);
     await symlink(dir, alias, "dir");
-    assert.deepEqual(await readNibfinConfig(alias), { tools: {}, skills: {} });
+    assert.deepEqual(await readNibfinConfig(alias), noSettings);
   });
 
   it("rejects a symlink that escapes the workspace", async () => {

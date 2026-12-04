@@ -31,6 +31,7 @@ export const reviewerRole: StageRole = {
   name: "pr-review",
   title: "PR review",
   skill: "shape",
+  work: "review",
   readOnly: true,
   result: reviewerResult,
 };

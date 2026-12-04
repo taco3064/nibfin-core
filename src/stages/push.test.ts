@@ -51,7 +51,7 @@ async function setup(
   }
   const recorder = recordingGit(options.override);
   const subject = fixtureGit(fixture, recorder.run);
-  const config = options.config ?? { tools: {}, skills: {} };
+  const config = options.config ?? { tools: {}, skills: {}, models: {} };
   const protectedSet = await protectedPaths(config, fixture.workspace);
   const prepared = await prepareBranch(subject, {
     base: "main",
@@ -326,6 +326,7 @@ function change(fixture: GitFixture, apply: (cwd: string) => void): string {
 const skill: NibfinConfig = {
   tools: {},
   skills: { deliver: { path: "docs/deliver.md", mode: "extend" } },
+  models: {},
 };
 
 const protectedBase = (other: string) => {

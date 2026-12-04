@@ -99,10 +99,12 @@ Nothing below is done by Nibfin; the Owner does it once.
 ### nibfin-core only
 
 - Variables: neither the provider nor the model is a variable. Each runner's `.env`
-  sets `NIBFIN_PROVIDER` (`codex` or `claude`) and may set `NIBFIN_MODEL` for that
-  runner only (without it, Core's default for the provider applies), so neither is
-  ever taken from an Issue, repository text, a variable or a dispatch input; restart
-  the runner after changing its `.env`. An old `NIBFIN_MODEL` repository variable is
+  sets `NIBFIN_PROVIDER` (`codex` or `claude`), so the provider is never taken from an
+  Issue, repository text, a variable or a dispatch input. It may also set
+  `NIBFIN_MODEL`, for that runner only and for every stage. Without it, the `models`
+  of the repository's `.nibfin.json` apply, then Core's default for the provider; the
+  model is never taken from an Issue, a variable or a dispatch input. Restart the
+  runner after changing its `.env`. An old `NIBFIN_MODEL` repository variable is
   unused. Optional limits:
   `NIBFIN_MEMORY` (default `3g`, also the memory check before the first agent run),
   `NIBFIN_MEMORY_HIGH` (default `2560m`, an integer with optional K/M/G; above it

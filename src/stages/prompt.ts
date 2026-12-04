@@ -1,4 +1,4 @@
-import type { RoleName } from "../config/index.ts";
+import type { ModelWork, RoleName } from "../config/index.ts";
 import { type ResultDefinition, resultInstructions } from "./result.ts";
 
 /** A role a stage assigns to one agent run. */
@@ -9,6 +9,11 @@ export interface StageRole {
   title: string;
   /** The skill whose text the role follows. */
   skill: RoleName;
+  /**
+   * The kind of work whose `.nibfin.json` model the role uses. The skill cannot tell:
+   * Investigation and the pull request review both follow `shape`.
+   */
+  work: ModelWork;
   /** The role may not change the workspace: `HEAD` and the worktree stay as they were. */
   readOnly: boolean;
   /** The role's result: its schema, its Result format text and Core's check. */

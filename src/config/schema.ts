@@ -1,5 +1,6 @@
 import { readFile, realpath } from "node:fs/promises";
 import { isRecord } from "../agent/json.ts";
+import { type CliProvider, modelPattern, providers } from "../agent/provider.ts";
 import { ConfigError, messageOf } from "./errors.ts";
 import { resolveWorkspaceFile } from "./paths.ts";
 import { readBuiltInSkillNames } from "./skills.ts";
@@ -7,6 +8,11 @@ import { readBuiltInSkillNames } from "./skills.ts";
 export const configFileName = ".nibfin.json";
 export const toolNames = ["node", "python", "go"] as const;
 export const skillModes = ["extend", "override"] as const;
+/**
+ * The kinds of work a repository can choose a model for (Proposal R7.11). They are not
+ * the skill names: `review` has no skill of its own, and a new skill adds no kind.
+ */
+const modelWorks = ["scope", "shape", "deliver", "accept", "review", "repair"] as const;
 
 export type ToolName = (typeof toolNames)[number];
 /**
@@ -15,6 +21,8 @@ export type ToolName = (typeof toolNames)[number];
  */
 export type RoleName = string;
 export type SkillMode = (typeof skillModes)[number];
+export type ModelWork = (typeof modelWorks)[number];
+type ModelNames = Partial<Record<ModelWork, string>>;
 export type ToolVersions = Partial<Record<ToolName, string>>;
 
 export interface SkillSetting {
@@ -27,6 +35,8 @@ export interface NibfinConfig {
   tools: ToolVersions;
   /** Only built-in skill names, as validated against `readBuiltInSkillNames`. */
   skills: Partial<Record<RoleName, SkillSetting>>;
+  /** Only the entries of the Runner's provider are used; none selects a provider. */
+  models: Partial<Record<CliProvider, ModelNames>>;
 }
 
 /** Settings that were removed from the product and now make the file invalid. */
@@ -144,6 +154,39 @@ function readSkills(
   return skills;
 }
 
+function readModelNames(value: unknown, path: string, problems: Problems): ModelNames {
+  const names: ModelNames = {};
+  const object = objectAt(value, path, problems);
+  if (object === undefined) {
+    return names;
+  }
+  checkKeys(object, path, modelWorks, problems);
+  for (const work of modelWorks.filter((name) => Object.hasOwn(object, name))) {
+    const model = object[work];
+    if (typeof model === "string" && modelPattern.test(model)) {
+      names[work] = model;
+    } else {
+      const got = JSON.stringify(model);
+      problems.push(`${path}.${work}: expected a model name, got ${got}`);
+    }
+  }
+  return names;
+}
+
+function readModels(value: unknown, problems: Problems): NibfinConfig["models"] {
+  const models: NibfinConfig["models"] = {};
+  const object = objectAt(value, "$.models", problems);
+  if (object === undefined) {
+    return models;
+  }
+  checkKeys(object, "$.models", providers, problems);
+  for (const provider of providers.filter((name) => Object.hasOwn(object, name))) {
+    const path = `$.models.${provider}`;
+    models[provider] = readModelNames(object[provider], path, problems);
+  }
+  return models;
+}
+
 /**
  * Validates `.nibfin.json` text; every problem is listed with its JSON path. The
  * `skills` keys must be among `skillNames`, the built-in skills.
@@ -160,15 +203,18 @@ export function parseNibfinConfig(
     throw new ConfigError("CONFIG_INVALID", message, error);
   }
   const problems: Problems = [];
-  const config: NibfinConfig = { tools: {}, skills: {} };
+  const config: NibfinConfig = { tools: {}, skills: {}, models: {} };
   const root = objectAt(value, "$", problems);
   if (root !== undefined) {
-    checkKeys(root, "$", ["tools", "skills"], problems);
+    checkKeys(root, "$", ["tools", "skills", "models"], problems);
     if (Object.hasOwn(root, "tools")) {
       config.tools = readTools(root.tools, problems);
     }
     if (Object.hasOwn(root, "skills")) {
       config.skills = readSkills(root.skills, skillNames, problems);
+    }
+    if (Object.hasOwn(root, "models")) {
+      config.models = readModels(root.models, problems);
     }
   }
   if (problems.length > 0) {
@@ -179,9 +225,9 @@ export function parseNibfinConfig(
 }
 
 /**
- * Reads the workspace's `.nibfin.json`. A missing file gives the defaults: no tools
- * and the built-in skills. The file must resolve to a regular file inside the
- * workspace. The skill names it accepts are discovered from `options.builtInDir`
+ * Reads the workspace's `.nibfin.json`. A missing file gives the defaults: no tools,
+ * the built-in skills and no models. The file must resolve to a regular file inside
+ * the workspace. The skill names it accepts are discovered from `options.builtInDir`
  * (Core's own `skills/` by default).
  */
 export async function readNibfinConfig(
@@ -191,7 +237,7 @@ export async function readNibfinConfig(
   const root = await realpath(workspace);
   const found = await resolveWorkspaceFile(root, configFileName);
   if (found === undefined) {
-    return { tools: {}, skills: {} };
+    return { tools: {}, skills: {}, models: {} };
   }
   if (!("path" in found)) {
     const message = `${configFileName} ${found.reason}`;

@@ -146,6 +146,7 @@ export const repairRole: StageRole = {
   name: "repair",
   title: "Repair",
   skill: "repair",
+  work: "repair",
   readOnly: true,
   result: repairResult,
 };

@@ -4,6 +4,7 @@
 // container at the same path, so the paths it hands to Podman are valid on the host.
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { modelPattern } from "../agent/provider.ts";
 import { HostError } from "./errors.ts";
 
 /** The providers a slot may run (R8.26); only these settings choose one (R4.17). */
@@ -52,7 +53,6 @@ export const defaultLimits: Limits = {
 const maxSlots = 64;
 const namePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const imagePattern = /^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$/;
-const modelPattern = /^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$/;
 const sizePattern = /^[0-9]+[bkmg]?$/;
 const cpusPattern = /^[0-9]+(\.[0-9]+)?$/;
 

@@ -1,5 +1,6 @@
 export { type ConfigErrorCode } from "./errors.ts";
 export {
+  type ModelWork,
   type NibfinConfig,
   readNibfinConfig,
   type RoleName,

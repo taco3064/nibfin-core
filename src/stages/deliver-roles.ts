@@ -31,6 +31,7 @@ export const writerRole: StageRole = {
   name: "deliver-writer",
   title: "Writer",
   skill: "deliver",
+  work: "deliver",
   readOnly: false,
   result: writerResult,
 };
@@ -52,6 +53,7 @@ export const acceptorRole: StageRole = {
   name: "deliver-acceptor",
   title: "Accept sub agent",
   skill: "accept",
+  work: "accept",
   readOnly: true,
   result: acceptorResult,
 };
