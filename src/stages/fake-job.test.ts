@@ -355,7 +355,8 @@ export function fakeDeps(steps: AgentStep[], config?: NibfinConfig): FakeDeps {
     },
     readNibfinConfig: (workspace) => {
       fake.configReads.push(workspace);
-      return Promise.resolve(config ?? { tools: { node: "22.15.0" }, skills: {} });
+      const usual = { tools: { node: "22.15.0" }, skills: {}, models: {} };
+      return Promise.resolve(config ?? usual);
     },
     resolveRoleSkill: (role) => {
       fake.skillReads.push(role);

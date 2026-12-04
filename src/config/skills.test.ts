@@ -37,7 +37,7 @@ before(async () => {
 after(() => rm(root, { recursive: true, force: true }));
 
 function configFor(role: RoleName, mode: SkillMode, path: string): NibfinConfig {
-  return { tools: {}, skills: { [role]: { mode, path } } };
+  return { tools: {}, skills: { [role]: { mode, path } }, models: {} };
 }
 
 function resolveDeliver(mode: SkillMode, path: string): Promise<string> {
@@ -90,7 +90,7 @@ describe("readBuiltInSkillNames", () => {
 
 describe("resolveRoleSkill", () => {
   it("rejects a role that is not a built-in skill, naming the skills", async () => {
-    const config: NibfinConfig = { tools: {}, skills: {} };
+    const config: NibfinConfig = { tools: {}, skills: {}, models: {} };
     await assert.rejects(
       resolveRoleSkill("plan", config, { workspace, builtInDir }),
       (error: unknown) =>
@@ -101,19 +101,19 @@ describe("resolveRoleSkill", () => {
   });
 
   it("resolves the built-in scope skill (#734)", async () => {
-    const config: NibfinConfig = { tools: {}, skills: {} };
+    const config: NibfinConfig = { tools: {}, skills: {}, models: {} };
     const expected = await readFile(join(defaultBuiltInDir, "scope", "SKILL.md"), "utf8");
     assert.equal(await resolveRoleSkill("scope", config, { workspace }), expected);
   });
 
   it("uses the built-in skill when the role has no setting", async () => {
-    const config: NibfinConfig = { tools: {}, skills: {} };
+    const config: NibfinConfig = { tools: {}, skills: {}, models: {} };
     const text = await resolveRoleSkill("accept", config, { workspace, builtInDir });
     assert.equal(text, "# Accept\n");
   });
 
   it("reads Core's own skills directory by default", async () => {
-    const config: NibfinConfig = { tools: {}, skills: {} };
+    const config: NibfinConfig = { tools: {}, skills: {}, models: {} };
     const expected = await readFile(join(defaultBuiltInDir, "shape", "SKILL.md"), "utf8");
     assert.equal(await resolveRoleSkill("shape", config, { workspace }), expected);
     assert.ok(expected.length > 0);

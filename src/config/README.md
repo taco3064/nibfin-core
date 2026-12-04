@@ -19,17 +19,22 @@ declared tools. Owned by #669.
 `readNibfinConfig(workspace, { builtInDir? })` reads `<workspace>/.nibfin.json`;
 `parseNibfinConfig(text, skillNames)` validates text against the given skill names,
 which `readNibfinConfig` discovers from `builtInDir` (see Role skills). A missing
-file gives `{ tools: {}, skills: {} }`: no tools and the built-in skills. A symlink is followed only when it stays inside the real workspace; a
-dangling one is invalid, not missing.
+file gives `{ tools: {}, skills: {}, models: {} }`: no tools, the built-in skills and no
+models. A symlink is followed only when it stays inside the real workspace; a dangling
+one is invalid, not missing.
 
 ```json
 {
   "tools": { "node": "22.15.0", "python": "3.13.7", "go": "1.24.2" },
-  "skills": { "deliver": { "mode": "extend", "path": "docs/deliver.md" } }
+  "skills": { "deliver": { "mode": "extend", "path": "docs/deliver.md" } },
+  "models": {
+    "claude": { "scope": "sonnet", "deliver": "sonnet" },
+    "codex": { "scope": "gpt-6.2-sol" }
+  }
 }
 ```
 
-- Top level: only `tools` and `skills`, both optional objects.
+- Top level: only `tools`, `skills` and `models`, all optional objects.
 - `tools`: only `node`, `python` and `go`, each an exact `x.y.z` string. Go also takes
   `x.y`, which must name a release called exactly `go<x.y>`: first releases up to Go
   1.20 have names like `go1.20`, without `.0`.
@@ -37,6 +42,14 @@ dangling one is invalid, not missing.
   `shape`; Proposal R7.5), each exactly `{ mode, path }` with `mode` `extend` or
   `override` and `path` a string. Any other name is rejected as an unknown skill, with
   the list of the built-in skills.
+- `models` (Proposal R7.11–R7.13): only the providers `claude` and `codex`, each an
+  object with the optional keys `scope`, `shape`, `deliver`, `accept`, `review` and
+  `repair`. These kinds of work are a fixed list, separate from the skill names. A value
+  is a model name that matches `modelPattern` in `src/agent/provider.ts`, the pattern
+  nibfin-host uses for the Runner's model: 1 to 100 letters, digits and `._:/[]-`,
+  starting with a letter or digit. It goes to the CLI unchanged; Core keeps no list of
+  models. Both providers' entries are validated, and only those of the Runner's provider
+  are used (see Harness in `src/stages/README.md`). `models` never selects a provider.
 - Any other key at any level is invalid, including the removed `allowedDomains` and
   `writerBackend`.
 

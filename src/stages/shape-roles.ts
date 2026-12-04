@@ -32,6 +32,7 @@ export const shapeAuthorRole: StageRole = {
   name: "shape-author",
   title: "Shape Author",
   skill: "shape",
+  work: "shape",
   readOnly: true,
   result: authorResult,
 };
@@ -55,6 +56,7 @@ export const shapeValidatorRole: StageRole = {
   name: "shape-validator",
   title: "Shape Validator",
   skill: "shape",
+  work: "shape",
   readOnly: true,
   result: validatorResult,
 };
@@ -129,6 +131,7 @@ export const shapeChoiceRole: StageRole = {
   name: "shape-choice",
   title: "Shape Author (chosen option)",
   skill: "shape",
+  work: "shape",
   readOnly: true,
   result: choiceResult,
 };

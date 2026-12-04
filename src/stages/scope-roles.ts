@@ -55,6 +55,7 @@ export const investigationRole: StageRole = {
   name: "scope-investigation",
   title: "Investigation",
   skill: "shape",
+  work: "scope",
   readOnly: true,
   result: investigationResult,
 };
@@ -107,6 +108,7 @@ export const planRole: StageRole = {
   name: "scope-plan",
   title: "Plan",
   skill: "scope",
+  work: "scope",
   readOnly: true,
   result: planResult,
 };

@@ -14,6 +14,7 @@ import {
   runStageAgent,
   type StageJob,
 } from "./agent.ts";
+import { acceptorRole, writerRole } from "./deliver-roles.ts";
 import { StageError } from "./errors.ts";
 import {
   agentResult,
@@ -26,7 +27,12 @@ import {
   seedComment,
 } from "./fake-job.test.ts";
 import type { StageRole } from "./prompt.ts";
+import { repairRole } from "./repair-roles.ts";
 import { checkResult, type ResultDefinition, resultSchema, text } from "./result.ts";
+import { reviewerRole } from "./review-roles.ts";
+import { investigationRole, planRole } from "./scope-roles.ts";
+import { scriptedRoles } from "./scripted.ts";
+import { shapeAuthorRole, shapeChoiceRole, shapeValidatorRole } from "./shape-roles.ts";
 import { readWorkspaceState } from "./workspace.ts";
 
 const result: ResultDefinition<"done"> = {
@@ -38,6 +44,7 @@ const reader: StageRole = {
   name: "reader",
   title: "Reader",
   skill: "accept",
+  work: "accept",
   readOnly: true,
   result,
 };
@@ -83,7 +90,7 @@ async function ignoringWorkspace(prefix: string): Promise<string> {
 
 async function job(steps: Parameters<typeof fakeDeps>[0], dir = workspace) {
   const issues = fakeIssues(fakeIssue());
-  const fake = fakeDeps(steps, { tools: {}, skills: {} });
+  const fake = fakeDeps(steps, { tools: {}, skills: {}, models: {} });
   const prepared = await prepareStageJob(
     jobContext(dir),
     issues.github.client,
@@ -480,6 +487,7 @@ describe("prepareStageJob", () => {
       Promise.resolve({
         tools: {},
         skills: { accept: { mode: "extend", path: "docs/accept.md" } },
+        models: {},
       });
     const context = jobContext(dir);
     const prepared = await prepareStageJob(context, issues.github.client, fake.deps, [
@@ -490,6 +498,125 @@ describe("prepareStageJob", () => {
     const value = await runStageAgent(prepared, writer, sections, defaults, check);
     assert.deepEqual(value, finished);
     assert.match(fake.runs[0]?.prompt ?? "", /\n\nBASE EXTENSION/);
+  });
+});
+
+describe("the model of a role's run", () => {
+  const models = {
+    claude: { accept: "sonnet", review: "haiku" },
+    codex: { accept: "gpt-6.2-sol" },
+  };
+
+  /** The `model` each run got, with `"model" in run` false shown as `undefined`. */
+  async function modelsOf(
+    context: ReturnType<typeof jobContext>,
+    configured: typeof models | Record<string, never>,
+    roles: readonly StageRole[],
+  ) {
+    const fake = fakeDeps(roles.map(() => done), {
+      tools: {},
+      skills: {},
+      models: configured,
+    });
+    const { client } = fakeIssues(fakeIssue()).github;
+    const prepared = await prepareStageJob(context, client, fake.deps, ["accept"]);
+    for (const role of roles) {
+      await runStageAgent(prepared, role, sections, defaults, check);
+    }
+    return fake.runs.map((run) => {
+      assert.equal("model" in run, run.model !== undefined);
+      return run.model;
+    });
+  }
+
+  const reviewer: StageRole = { ...reader, work: "review" };
+  const repairer: StageRole = { ...reader, work: "repair" };
+
+  it("follows the role's kind of work, not its skill", async () => {
+    const roles = [reader, reviewer, repairer];
+    assert.deepEqual(await modelsOf(jobContext(workspace), models, roles), [
+      "sonnet",
+      "haiku",
+      undefined,
+    ]);
+  });
+
+  it("uses only the entries of the Runner's provider", async () => {
+    const context = jobContext(workspace, undefined, "codex");
+    assert.deepEqual(await modelsOf(context, models, [reader, reviewer]), [
+      "gpt-6.2-sol",
+      undefined,
+    ]);
+  });
+
+  it("prefers the Runner's own model for every role", async () => {
+    const context = jobContext(workspace, "opus");
+    const roles = [reader, reviewer, repairer];
+    assert.deepEqual(await modelsOf(context, models, roles), ["opus", "opus", "opus"]);
+  });
+
+  it("passes no model when neither the Runner nor the file names one", async () => {
+    assert.deepEqual(await modelsOf(jobContext(workspace), {}, [reader]), [undefined]);
+  });
+
+  it("keeps the base checkout's model for a resume after the file changes", async () => {
+    const dir = await makeCommittedWorkspace("stage-model-base-");
+    const file = join(dir, ".nibfin.json");
+    const configured = (model: string) =>
+      writeFile(file, JSON.stringify({ models: { claude: { accept: model } } }));
+    await configured("sonnet");
+    const fake = fakeDeps([
+      async () => {
+        await configured("haiku");
+        return "Prose only.";
+      },
+      done,
+    ]);
+    fake.deps.readNibfinConfig = defaultStageDeps.readNibfinConfig;
+    const { client } = fakeIssues(fakeIssue()).github;
+    const prepared = await prepareStageJob(jobContext(dir), client, fake.deps, [
+      "accept",
+    ]);
+    assert.deepEqual(await runWriter(prepared), finished);
+    assert.deepEqual(
+      fake.runs.map((run) => [run.resume, run.model]),
+      [
+        [undefined, "sonnet"],
+        [fakeSession, "sonnet"],
+      ],
+    );
+  });
+
+  it("gives every role its kind of work", () => {
+    const roles = [
+      investigationRole,
+      planRole,
+      shapeAuthorRole,
+      shapeValidatorRole,
+      shapeChoiceRole,
+      writerRole,
+      acceptorRole,
+      reviewerRole,
+      repairRole,
+    ];
+    assert.deepEqual(
+      roles.map((role) => role.name),
+      scriptedRoles,
+    );
+    assert.deepEqual(
+      roles.map((role) => role.work),
+      [
+        "scope",
+        "scope",
+        "shape",
+        "shape",
+        "shape",
+        "deliver",
+        "accept",
+        "review",
+        "repair",
+      ],
+    );
   });
 });
 

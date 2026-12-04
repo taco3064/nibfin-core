@@ -27,6 +27,7 @@ const roleOf = (prompt: string) => /Your role is ([^.]+)\./.exec(prompt)?.[1];
 const config: NibfinConfig = {
   tools: {},
   skills: { deliver: { path: "docs/deliver.md", mode: "extend" } },
+  models: {},
 };
 
 function pushes(world: DeliveryWorld) {

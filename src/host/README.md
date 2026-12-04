@@ -49,9 +49,11 @@ Podman are valid on the host.
 - `worker` is the Worker's `https:` origin; `user` is the GitHub user id this
   instance runs for (R5.75).
 - `providers` are `claude`, `codex` or `scripted` (R8.26) with 0 to 64 slots each; only
-  these settings choose a provider and its model (R4.17, R6.26, R6.27). Their order is
-  the order `hello` sends, which is the order in which the Worker fills free slots
-  (R4.19).
+  these settings choose a provider (R4.17). An optional `model` applies to every stage
+  of that provider's slots, before any model the repository's `.nibfin.json` names;
+  without it that file or Core's default decides (R6.26, R6.27, R7.11). The providers'
+  order is the order `hello` sends, which is the order in which the Worker fills free
+  slots (R4.19).
 - `limits` and each field in it are optional, with the defaults shown. `enabled:
   false` leaves the container limits out; Core's memory check still runs (R6.3).
 - A malformed file stops the service with `HOST_SETTINGS_INVALID`, naming the field but
