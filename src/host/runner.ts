@@ -4,13 +4,17 @@
 // Light jobs (`route`, `finish`) and agent jobs start at once: the Worker sends an
 // agent job only when a slot of its provider is free (R5.70, R5.79).
 //
-// A job leaves the host only after `done` (R4.56). A failed report on an Issue that
-// GitHub confirms as deleted can never succeed, so that job is acked without it. When
-// the host cannot finish a job for a passing reason (no token, GitHub or the Worker
-// unavailable), the job is held:
-// it stays unacked, so the Worker keeps it as its subject's running job, and it shows
-// as held in the status feed. It continues on the next host event (a `hello`, a job
-// message, a job ending), its replay or a restart; no timer retries it.
+// A job leaves the host after `done` (R4.56), or when the Worker no longer runs it
+// here. A failed report on an Issue that GitHub confirms as deleted can never succeed,
+// so that job is acked without it. When the host cannot finish a job for a passing
+// reason (no token, GitHub or the Worker unavailable), the job is held: it stays
+// unacked, so the Worker keeps it as its subject's running job, and it shows as held
+// in the status feed. It continues on the next host event (a `hello`, a job message,
+// a job ending), its replay or a restart; no timer retries it.
+//
+// The Worker takes a job back from a host that was offline too long and tells it to
+// stop that job (R4.62). The job's container and directory are removed, nothing of the
+// job is written to GitHub any more, and the stop is acked.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { childEnvironment } from "../agent/environment.ts";
@@ -37,12 +41,25 @@ export interface HostDeps {
   worker: {
     token(id: string): Promise<JobToken>;
     done(id: string, result: string): Promise<void>;
-    call(method: string, path: string, body?: unknown): Promise<WorkerAnswer>;
+    call(
+      method: string,
+      path: string,
+      body?: unknown,
+      signal?: AbortSignal,
+    ): Promise<WorkerAnswer>;
   };
   podman: Podman;
   git: GitRunner;
-  /** A client for `token` that writes as the App bot `login` (R4.34). */
-  connect: (token: string, login: string, log: LogLine) => Promise<ActingClient>;
+  /**
+   * A client for `token` that writes as the App bot `login` (R4.34); once `signal`
+   * aborts, it sends no further request.
+   */
+  connect: (
+    token: string,
+    login: string,
+    log: LogLine,
+    signal: AbortSignal,
+  ) => Promise<ActingClient>;
   report: typeof reportJobFailed;
   openSocket: (path: string, deps: JobSocketDeps) => Promise<JobSocket>;
   wait: Wait;
@@ -71,6 +88,13 @@ interface Entry {
   outcome?: Outcome;
   /** The failure report is written; a resumed job does not write it again. */
   reported?: boolean;
+  /**
+   * Aborted once the Worker told the host to stop the job. The job then does no more
+   * work: no GitHub request, no relayed wake, no report and no result of its own.
+   */
+  stop: AbortController;
+  /** A stopped job's container is removed: it takes no slot and is not listed. */
+  freed?: boolean;
 }
 
 /** A job token used for a report must be good for at least this long. */
@@ -88,13 +112,29 @@ function exitOutcome(code: number): Outcome {
   return code === 0 ? success : { result: "JOB_FAILED", failed: true };
 }
 
-/** Thrown inside a run when the job is held or handed back; the entry says which. */
+/** Thrown inside a run that ends early: the job is held, handed back or stopped. */
 class Stop extends Error {}
+
+/** The result that acks a stop notice. */
+const stoppedResult = "JOB_STOPPED";
+
+function isStopped(entry: Entry): boolean {
+  return entry.stop.signal.aborted;
+}
+
+/** Ends the run of a job the host was told to stop, before it does anything more. */
+function unlessStopped(entry: Entry): void {
+  if (isStopped(entry)) {
+    throw new Stop();
+  }
+}
 
 export class Host {
   readonly #deps: HostDeps;
   readonly #jobs = new Map<string, Entry>();
   readonly #running = new Set<Promise<void>>();
+  /** The container removals of stops under way, by job id; each gives a failure. */
+  readonly #removals = new Map<string, Promise<string | undefined>>();
 
   constructor(deps: HostDeps) {
     this.#deps = deps;
@@ -103,7 +143,8 @@ export class Host {
   /** The running and held jobs, for the status feed. */
   jobs(): StatusJob[] {
     const { dir } = this.#deps.settings;
-    return [...this.#jobs.values()].map(({ job, state, code, startedAt }) => ({
+    const listed = [...this.#jobs.values()].filter(({ freed }) => freed !== true);
+    return listed.map(({ job, state, code, startedAt }) => ({
       id: job.id,
       repo: job.repo,
       ...(job.issue === undefined ? { sha: job.sha } : { issue: job.issue }),
@@ -124,27 +165,136 @@ export class Host {
   }
 
   /**
-   * A job from the Worker. A job still running is a replay and is ignored; a held job
-   * continues; any other starts now.
+   * A job from the Worker. A job still running is a replay and is ignored, as is one
+   * being stopped; a held job continues; any other starts now.
    */
   handle(job: HostJob): void {
     const entry = this.#jobs.get(job.id);
-    if (entry?.state === "running") {
+    if (entry !== undefined && (entry.state === "running" || isStopped(entry))) {
       return;
     }
     if (entry === undefined) {
-      this.#jobs.set(job.id, { job, state: "running", startedAt: this.#deps.now() });
+      const startedAt = this.#deps.now();
+      const stop = new AbortController();
+      this.#jobs.set(job.id, { job, state: "running", startedAt, stop });
     }
     this.#start(job.id);
   }
 
-  /** A host event: every held job continues. */
+  /** A host event: every held job continues, except one being stopped. */
   continueHeld(): void {
     for (const [id, entry] of this.#jobs) {
-      if (entry.state === "held") {
+      if (entry.state === "held" && !isStopped(entry)) {
         this.#start(id);
       }
     }
+  }
+
+  /**
+   * The Worker took the job `id` back (R4.62): marks it stopped, removes its container
+   * and directory, frees its slot and acks the stop with `done`. It never waits for the
+   * job's run, because a clone, pull or Podman call may not return: a run still under
+   * way cleans up again and acks whenever it ends. A held job, and an id this host does
+   * not know (such as a container left from before a restart), have no such run. When
+   * the container cannot be removed, the stop stays unacked, so the Worker sends it
+   * again with the next `hello`.
+   */
+  async stop(id: string): Promise<void> {
+    const entry = this.#jobs.get(id);
+    const running = entry?.state === "running";
+    // Both happen before the first `await`: the job takes no step unmarked after this
+    // call, and a job that arrives next sees the removal under way.
+    entry?.stop.abort();
+    const removal = this.#removals.get(id) ?? this.#startRemoval(id);
+    this.#deps.log(`job ${id}: stopped, as the Worker took it back`);
+    const failed = await removal;
+    if (running && entry.state !== "running") {
+      // The run ended meanwhile and settled the job with a removal of its own, which
+      // came after anything the run created.
+      return;
+    }
+    if (failed !== undefined) {
+      // A run under way tries again when it ends.
+      if (entry !== undefined && !running) {
+        this.#keep(entry, failed);
+      }
+      return;
+    }
+    await this.#release(id, entry);
+    // A run under way acks the stop when it ends.
+    if (!running) {
+      await this.#acknowledge(id);
+    }
+    this.continueHeld();
+  }
+
+  #startRemoval(id: string): Promise<string | undefined> {
+    const removal = this.#removeStopped(id).finally(() => this.#removals.delete(id));
+    this.#removals.set(id, removal);
+    return removal;
+  }
+
+  /** Removes a stopped job's container; returns the failure's code if it cannot. */
+  async #removeStopped(id: string): Promise<string | undefined> {
+    try {
+      await this.#deps.podman.remove(containerName(id));
+      return undefined;
+    } catch (error) {
+      this.#deps.log(`job ${id}: kept the container: ${describeFailure(error)}`);
+      return codeOf(error) ?? "HOST_PODMAN_FAILED";
+    }
+  }
+
+  /**
+   * A stopped job without a run whose container could not be removed: it stays listed
+   * with the cause, because the container may still run.
+   */
+  #keep(entry: Entry, code: string): void {
+    entry.state = "held";
+    entry.code = code;
+    delete entry.freed;
+    this.#deps.onChange();
+  }
+
+  /** A stopped job's container is gone: its slot is free and its directory goes. */
+  async #release(id: string, entry: Entry | undefined): Promise<void> {
+    if (entry !== undefined) {
+      entry.freed = true;
+      this.#deps.onChange();
+    }
+    await removeTree(this.#jobDir(id)).catch((error: unknown) => {
+      this.#deps.log(`job ${id}: kept the job directory: ${describeFailure(error)}`);
+    });
+  }
+
+  /** Forgets a stopped job and acks its stop; after a lost ack the stop comes again. */
+  async #acknowledge(id: string): Promise<void> {
+    this.#jobs.delete(id);
+    this.#deps.onChange();
+    try {
+      await this.#deps.worker.done(id, stoppedResult);
+    } catch (error) {
+      this.#deps.log(`job ${id}: ${describeFailure(error)}`);
+    }
+  }
+
+  /**
+   * The run of a stopped job ended. It may have created the container or directory
+   * after the stop removed them, so they are removed once more before the stop is
+   * acked.
+   */
+  async #finishStopped(entry: Entry): Promise<void> {
+    const { id } = entry.job;
+    // The run is over, whatever it left in the state.
+    entry.state = "held";
+    const failed = await this.#removeStopped(id);
+    if (failed !== undefined) {
+      this.#keep(entry, failed);
+      return;
+    }
+    await this.#release(id, entry);
+    await this.#acknowledge(id);
+    this.continueHeld();
   }
 
   /** A job message that is no valid job: acked with `JOB_INVALID` when it has an id. */
@@ -196,6 +346,9 @@ export class Host {
       // Without its log the job cannot run; it is held and the service log says why.
       // These are file-system errors, which always carry their code (such as EACCES).
       this.#hold(entry, codeOf(error)!, undefined, error);
+      if (isStopped(entry)) {
+        await this.#finishStopped(entry);
+      }
       return;
     }
     try {
@@ -207,19 +360,23 @@ export class Host {
     } finally {
       log.close();
     }
-    if (!this.#jobs.has(id)) {
+    if (isStopped(entry)) {
+      await this.#finishStopped(entry);
+    } else if (!this.#jobs.has(id)) {
       // The job left the host: a host event for the jobs that are held.
       this.continueHeld();
     }
   }
 
-  /** Steps 1 to 8 of a job; a held or handed-back job ends with `Stop`. */
+  /** Steps 1 to 8 of a job; a run that ends early throws `Stop`. */
   async #run(entry: Entry, log: JobLog): Promise<void> {
     const { job } = entry;
     entry.outcome ??= await this.#outcome(entry, log);
+    unlessStopped(entry);
     const { outcome } = entry;
     if (outcome.failed && job.issue !== undefined && entry.reported !== true) {
       await this.#report(entry, outcome, log);
+      unlessStopped(entry);
     }
     await this.#ack(entry, outcome.result, log);
   }
@@ -228,6 +385,10 @@ export class Host {
   async #outcome(entry: Entry, log: JobLog): Promise<Outcome> {
     const { job } = entry;
     const name = containerName(job.id);
+    // A stopped job's container must not keep working beside this one. Only removals
+    // under way are waited for, never a stopped job's run.
+    await Promise.all(this.#removals.values());
+    unlessStopped(entry);
     let found;
     try {
       found = await this.#deps.podman.state(name);
@@ -235,6 +396,7 @@ export class Host {
       log.line(describeFailure(error));
       return failure(error);
     }
+    unlessStopped(entry);
     if (found !== undefined && !found.running) {
       log.line(`Found the exited container ${name} (exit code ${found.exitCode})`);
       return exitOutcome(found.exitCode);
@@ -248,6 +410,7 @@ export class Host {
     try {
       socket = await this.#prepare(entry, token, log);
     } catch (error) {
+      unlessStopped(entry);
       log.line(describeFailure(error));
       return failure(error);
     }
@@ -257,21 +420,26 @@ export class Host {
   /**
    * Serves the job socket while the container runs, streams its output into the log
    * and returns its exit. When Podman cannot tell, the job is held. `opened` is the
-   * socket of a container this run started; a re-attach opens it again.
+   * socket of a container this run started; a re-attach opens it again. Whatever
+   * Podman answers about a stopped job's container is ignored.
    */
   async #follow(entry: Entry, log: JobLog, opened?: JobSocket): Promise<Outcome> {
     const name = containerName(entry.job.id);
     const socket = opened ?? (await this.#openSocket(entry, log));
     let code: number;
     try {
+      unlessStopped(entry);
       await this.#deps.podman.follow(name, log.sink);
+      unlessStopped(entry);
       code = await this.#deps.podman.wait(name);
     } catch (error) {
       await socket.close();
+      unlessStopped(entry);
       this.#hold(entry, codeOf(error) ?? "HOST_PODMAN_FAILED", log, error);
       throw new Stop();
     }
     await socket.close();
+    unlessStopped(entry);
     log.line(`The container exited with code ${code}`);
     return exitOutcome(code);
   }
@@ -280,7 +448,13 @@ export class Host {
     const path = join(this.#jobDir(entry.job.id), "out", socketName);
     return this.#deps.openSocket(path, {
       job: entry.job,
-      call: (method, route, body) => this.#deps.worker.call(method, route, body),
+      call: async (method, route, body) => {
+        const { signal } = entry.stop;
+        if (signal.aborted) {
+          throw new HostError("HOST_JOB_STOPPED", "The Worker took this job back");
+        }
+        return this.#deps.worker.call(method, route, body, signal);
+      },
       log: (line) => log.line(line),
     });
   }
@@ -288,7 +462,8 @@ export class Host {
   /**
    * The job's token (step 2), kept on the entry. `JOB_NOT_YOURS` drops the job,
    * `HOST_KEY_INVALID` stops the link, `APP_NOT_INSTALLED` acks it with `noApp`, and
-   * any other failure holds it; each ends the run with `Stop`.
+   * any other failure holds it; each ends the run with `Stop`. So does any answer for
+   * a job stopped meanwhile, of which only a refused host key still counts.
    */
   async #token(entry: Entry, log: JobLog, noApp: string): Promise<JobToken> {
     const { id } = entry.job;
@@ -298,6 +473,9 @@ export class Host {
     } catch (error) {
       const code = codeOf(error);
       log.line(`No job token: ${describeFailure(error)}`);
+      if (code !== "HOST_KEY_INVALID") {
+        unlessStopped(entry);
+      }
       if (code === "JOB_NOT_YOURS") {
         log.line("The Worker no longer runs this job on this host; nothing is reported");
         await this.#cleanUp(entry, log);
@@ -312,6 +490,7 @@ export class Host {
       }
       throw new Stop();
     }
+    unlessStopped(entry);
     entry.token = token;
     log.mask(token.token);
     log.line(`Got a job token for ${entry.job.repo} as ${token.bot.login}`);
@@ -337,31 +516,41 @@ export class Host {
     const jobDir = this.#jobDir(job.id);
     await removeTree(jobDir);
     await mkdir(join(jobDir, "out"), { recursive: true });
+    unlessStopped(entry);
     if (provider !== undefined) {
       await this.#clone(job, token.token, jobDir, log);
+      unlessStopped(entry);
     }
     const podman = this.#deps.podman;
     await pullImage(settings.image, {
       podman: podman.runner,
       env: podman.env,
-      wait: this.#deps.wait,
+      wait: async (seconds) => {
+        await this.#deps.wait(seconds);
+        unlessStopped(entry);
+      },
       log: (line) => log.line(line),
       stdout: log.sink,
       stderr: log.sink,
     });
+    unlessStopped(entry);
     const ref = await podman.resolveImage(settings.image);
+    unlessStopped(entry);
     log.line(`Nibfin image: ${ref}`);
     if (provider !== undefined) {
       await podman.pruneOthers(ref, (line) => log.line(line));
+      unlessStopped(entry);
     }
     const socket = await this.#openSocket(entry, log);
     try {
+      unlessStopped(entry);
       const args = runArgs(job, settings, jobDir, ref, provider?.model);
       await podman.start(args, {
         NIBFIN_GITHUB_TOKEN: token.token,
         NIBFIN_GITHUB_BOT: token.bot.login,
         NIBFIN_JOB: JSON.stringify(job),
       }, log.sink);
+      unlessStopped(entry);
     } catch (error) {
       await socket.close();
       throw error;
@@ -399,7 +588,8 @@ export class Host {
    * Step 7: `pending` on the Issue with the failure's cause and the job id as the
    * run (R5.7, R4.59), written as the App bot. A failed report holds the job, unless
    * GitHub confirms that the Issue is deleted: then nothing can be written there and
-   * the job goes on to its `done`.
+   * the job goes on to its `done`. A stop aborts the client, which cuts off a report
+   * under way, and the job is neither held nor checked.
    */
   async #report(entry: Entry, outcome: Outcome, log: JobLog): Promise<void> {
     const { job } = entry;
@@ -412,12 +602,15 @@ export class Host {
     const line = (text: string) => log.line(text);
     let client: ActingClient | undefined;
     try {
-      client = await this.#deps.connect(token.token, token.bot.login, line);
+      const { signal } = entry.stop;
+      client = await this.#deps.connect(token.token, token.bot.login, line, signal);
+      unlessStopped(entry);
       const wrote = await this.#deps.report(
         client, issue, job.stage, outcome.cause, jobReference(job.id), line,
       );
       log.line(wrote ? "Added pending to the Issue" : "Nibfin's stop stands as it is");
     } catch (error) {
+      unlessStopped(entry);
       log.line(describeFailure(error));
       if (client === undefined || !(await this.#issueDeleted(client, issue, log))) {
         this.#hold(entry, codeOf(error) ?? "GITHUB_UNAVAILABLE", log);
@@ -444,14 +637,26 @@ export class Host {
     }
   }
 
-  /** Step 8: `done`, then the container and the job directory are removed. */
+  /**
+   * Step 8: `done`, then the container and the job directory are removed. A `done`
+   * refused with `JOB_NOT_YOURS` drops the job, as a refused token does.
+   */
   async #ack(entry: Entry, result: string, log: JobLog): Promise<void> {
     try {
       await this.#deps.worker.done(entry.job.id, result);
     } catch (error) {
-      this.#hold(entry, codeOf(error) ?? "HOST_WORKER_UNREACHABLE", log, error);
-      throw new Stop();
+      unlessStopped(entry);
+      const code = codeOf(error);
+      if (code !== "JOB_NOT_YOURS") {
+        this.#hold(entry, code ?? "HOST_WORKER_UNREACHABLE", log, error);
+        throw new Stop();
+      }
+      log.line(describeFailure(error));
+      log.line("The Worker no longer runs this job on this host; the job is dropped");
+      await this.#cleanUp(entry, log);
+      return;
     }
+    unlessStopped(entry);
     log.line(`Reported ${result} to the Worker`);
     await this.#cleanUp(entry, log);
   }
@@ -467,8 +672,16 @@ export class Host {
     this.#jobs.delete(id);
   }
 
-  /** Holds the job; `log` is absent when the job log could not be opened. */
+  /**
+   * Holds the job; `log` is absent when the job log could not be opened. A stopped job
+   * is never held. The kept token is forgotten, so that a continued job asks the Worker
+   * again before it writes a report, and learns if the job was taken back meanwhile.
+   */
   #hold(entry: Entry, code: string, log: JobLog | undefined, error?: unknown): void {
+    if (isStopped(entry)) {
+      return;
+    }
+    delete entry.token;
     const line = (text: string) =>
       log === undefined ? this.#deps.log(`job ${entry.job.id}: ${text}`) : log.line(text);
     if (error !== undefined) {

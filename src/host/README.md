@@ -84,6 +84,8 @@ a job container or a log.
   repository, a positive Issue or a 40-hex commit (route only), a known stage, and the
   Worker's patterns for `reason` and `provider`. An invalid job is acked with
   `JOB_INVALID`.
+- A `{"type": "stop", "id"}` message stops a job (see "Stopped jobs"). An id that is no
+  UUID is logged and ignored.
 - Worker calls (`token`, `done`, `POST /jobs`) retry any failure up to 3 times with
   k² s waits (the R4.37 model).
 
@@ -121,12 +123,17 @@ the Worker sends an agent job only when its provider has a free slot, and `route
    keeps the failure and says that no `pending` could be added, and step 8 follows
    with the same result.
 8. `POST /jobs/{id}/done {result}`; only after it succeeds are the container and
-   `jobs/<id>` removed.
+   `jobs/<id>` removed. A `done` refused with `JOB_NOT_YOURS` also removes them and
+   drops the job.
+
+Before its first Podman call a new job waits for the container removals of stops that
+are under way, and for nothing else of a stopped job.
 
 **Held jobs.** A job that cannot go on for a passing reason (no token, a failed report,
 a failed `done`, Podman unable to follow the container) is held: it is not acked, so
 the Worker keeps it as its subject's running job and no later job of the Issue
-overtakes it (R4.25, R4.57). A failed report holds the job, with the report's code,
+overtakes it (R4.25, R4.57), unless the Worker takes it back (see "Stopped jobs"). A
+failed report holds the job, with the report's code,
 unless GitHub confirms that the Issue is deleted (step 7). No response, a rate limit, a
 5xx, a 403, a 404 (also GitHub's answer to a reader without access), a 301 (a
 transferred Issue or a moved repository, not followed), a 410 that does not say the
@@ -134,7 +141,39 @@ Issue was deleted (such as disabled Issues) and an Issue that exists, open or cl
 confirm nothing. It shows as `held` with its code in `status.json`. It
 continues on the next host event (a `hello`, a job message, another job leaving the
 host), on its own replay, or after a restart. A held job keeps the result it already
-has, so it is reported and acked without running again. No timer retries it.
+has, so it is reported and acked without running again. It asks the Worker for a new
+token before it writes a report, so a job taken back meanwhile is dropped
+(`JOB_NOT_YOURS`) even before its stop arrives. No timer retries it.
+
+## Stopped jobs
+
+The Worker takes a job back from a host that was offline for more than 60 minutes and
+runs it again under a new id (R4.62, `src/worker/README.md`, "Offline hosts"). It tells
+the old host to stop the old id after the host's next `hello`. nibfin-host then, without
+waiting for the old run:
+
+1. marks the job stopped. From then on nibfin-host sends no GitHub request and relays
+   no wake for it: a failure report or a relayed call under way is cut off, including
+   its retries, and only a single request already sent may still take effect. The job
+   is not held, reported or acked with its own result;
+2. removes the container `nibfin-job-<id>`, running or not;
+3. takes the job out of `status.json`, which frees its slot;
+4. removes `jobs/<id>`; a failure is logged. The job log stays.
+
+The stop is acked with `POST /jobs/{id}/done {"result": "JOB_STOPPED"}`. A held job, and
+an id the host does not know (such as a container left from before a restart), are
+acked at once. While the job's run is still under way, such as in a `git clone`, a
+`podman pull`, `podman logs` or `podman wait` that has not returned, the ack waits for
+its end: the run then starts nothing more, removes the container and directory once
+more, and acks. A run that never ends keeps no slot and delays no other job; the stop
+comes again with each `hello`, and a restart of nibfin-host ends the run.
+
+When the container cannot be removed, the cause is logged, the job stays listed (as
+`held` with that code once no run is under way), and the stop is not acked: the removal
+is tried again when the run ends and with the next `hello`. A failed ack is logged and
+the job forgotten; the Worker sends the stop again.
+
+A Worker of an earlier version sends no stop.
 
 **Restart.** On start, nibfin-host finishes every exited container labelled with its
 `user` from step 7 (the start-up sweep). Running containers come back through the

@@ -72,6 +72,37 @@ describe("WorkerApi", () => {
       /after 4 tries: d$/.test(error.message));
   });
 
+  it("makes no further try once its signal is aborted", async () => {
+    for (const when of ["during a try", "during a wait"]) {
+      const stop = new AbortController();
+      const fake = fakeFetch(new Error("a"), new Error("never"));
+      const waits: number[] = [];
+      const worker = new WorkerApi({
+        origin: "https://w.example",
+        key: "k",
+        fetch: (input, init) => {
+          if (when === "during a try") {
+            stop.abort();
+            assert.equal(init?.signal?.aborted, true);
+          }
+          return fake.fetch(input, init);
+        },
+        wait: (seconds) => {
+          waits.push(seconds);
+          stop.abort();
+          return Promise.resolve();
+        },
+        log: () => {},
+      });
+      await assert.rejects(
+        worker.call("POST", "/jobs", {}, stop.signal),
+        /after 1 tries: a$/,
+      );
+      assert.equal(fake.requests.length, 1);
+      assert.deepEqual(waits, when === "during a try" ? [] : [1]);
+    }
+  });
+
   it("refuses an answer without a code or without a usable token", async () => {
     const plain = () => new Response("bad", { status: 500 });
     const h = api(plain(), plain(), plain(), plain());

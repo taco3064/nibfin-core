@@ -71,7 +71,13 @@ export class WorkerApi {
     this.#deps = deps;
   }
 
-  async #try(method: string, path: string, body: unknown): Promise<WorkerAnswer> {
+  async #try(
+    method: string,
+    path: string,
+    body: unknown,
+    signal: AbortSignal | undefined,
+  ): Promise<WorkerAnswer> {
+    const timeout = AbortSignal.timeout(callTimeoutMs);
     const response = await this.#deps.fetch(`${this.#deps.origin}${path}`, {
       method,
       headers: {
@@ -80,7 +86,7 @@ export class WorkerApi {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error",
-      signal: AbortSignal.timeout(callTimeoutMs),
+      signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
     });
     return { status: response.status, body: await bodyOf(response) };
   }
@@ -89,18 +95,26 @@ export class WorkerApi {
    * One call. Any failure (no answer, or a status other than 2xx) is retried up to
    * `maxRetries` times with k² s waits, the R4.37 model; the waits belong to this
    * call. Returns the last answer, or throws `HOST_WORKER_UNREACHABLE` when the last
-   * try got none.
+   * try got none. Aborting `signal` ends the try under way and makes no further one.
    */
-  async call(method: string, path: string, body?: unknown): Promise<WorkerAnswer> {
+  async call(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<WorkerAnswer> {
     let last: WorkerAnswer | Error;
+    let tries = 0;
+    const aborted = () => signal?.aborted === true;
     for (let k = 0; ; k += 1) {
+      tries += 1;
       try {
-        last = await this.#try(method, path, body);
+        last = await this.#try(method, path, body, signal);
       } catch (error) {
         last = error instanceof Error ? error : new Error(String(error));
       }
       const ok = !(last instanceof Error) && last.status < 300;
-      if (ok || k === maxRetries) {
+      if (ok || k === maxRetries || aborted()) {
         break;
       }
       const what = last instanceof Error
@@ -112,11 +126,14 @@ export class WorkerApi {
           `waiting ${seconds} s`,
       );
       await this.#deps.wait(seconds);
+      if (aborted()) {
+        break;
+      }
     }
     if (last instanceof Error) {
       throw new WorkerCallError(
         "HOST_WORKER_UNREACHABLE",
-        `Worker ${method} ${path} got no answer after ${maxRetries + 1} tries: ` +
+        `Worker ${method} ${path} got no answer after ${tries} tries: ` +
           last.message,
         undefined,
         last,

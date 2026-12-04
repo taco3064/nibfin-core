@@ -1,245 +1,25 @@
 import assert from "node:assert/strict";
-import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { makeTempDir } from "../agent/fake-cli.test.ts";
-import type { ActingClient } from "../github/client.ts";
-import type { GitCall } from "../stages/git.ts";
-import { HostError } from "./errors.ts";
 import {
-  digestImage,
-  fakePodman,
-  jobId,
-  otherJobId,
-  type PodmanReply,
-  settingsJson,
-} from "./fixtures.test.ts";
+  agentJob,
+  allArgs,
+  answered,
+  deleted,
+  exists,
+  harness,
+  now,
+  routeJob,
+  sha,
+  token,
+  unread,
+} from "./drive-host.test.ts";
+import { HostError } from "./errors.ts";
+import { digestImage, jobId, otherJobId } from "./fixtures.test.ts";
 import { type HostJob, InvalidJob } from "./job.ts";
-import type { JobSocketDeps } from "./job-socket.ts";
-import { Podman } from "./podman.ts";
-import { Host } from "./runner.ts";
-import { parseSettings } from "./settings.ts";
 import { buildStatus } from "./status.ts";
-import { type JobToken, WorkerCallError } from "./worker-api.ts";
-
-const sha = "c".repeat(40);
-const now = Date.parse("2026-11-30T12:00:00Z");
-const token = (value = "ghs_one", expiresAt = now + 3600_000): JobToken => ({
-  token: value,
-  expiresAt,
-  bot: { login: "nibfin-octo[bot]", id: 99 },
-});
-
-const agentJob: HostJob = {
-  id: jobId, repo: "octo/app", issue: 7, stage: "deliver", reason: "review",
-  provider: "claude", writers: ["octo"], unconditional: false,
-};
-const routeJob: HostJob = {
-  id: otherJobId, repo: "octo/app", sha, stage: "route", writers: [],
-  unconditional: true,
-};
-
-type TokenReply = JobToken | Error;
-
-/** The Podman service, the Worker and GitHub as one fake world. */
-async function harness(options: { settings?: object } = {}) {
-  const dir = await makeTempDir("host-runner-");
-  const json = JSON.stringify({ ...settingsJson, ...options.settings });
-  const settings = parseSettings(dir, json);
-  const world = {
-    containers: new Map<string, { running: boolean; exitCode: number }>(),
-    pullFailures: 0,
-    startFails: false,
-    exitCode: 0,
-    stateFails: false,
-    waitFails: false,
-    waitRejects: false,
-    staleImage: false,
-    reportWrote: true,
-    removeFails: false,
-    exited: [] as unknown[],
-  };
-  const answer = (args: readonly string[]): PodmanReply => {
-    const name = args.at(-1)!;
-    switch (args[0]) {
-      case "container":
-        if (world.stateFails) {
-          return { exitCode: 125, stderr: "cannot connect to Podman\n" };
-        }
-        if (args[1] === "exists") {
-          return { exitCode: world.containers.has(name) ? 0 : 1 };
-        }
-        {
-          const c = world.containers.get(name)!;
-          return { exitCode: 0, stdout: `${c.running} ${c.exitCode}\n` };
-        }
-      case "pull":
-        if (world.pullFailures > 0) {
-          world.pullFailures -= 1;
-          return { exitCode: 125, stderr: "Error: unexpected EOF\n" };
-        }
-        return { exitCode: 0 };
-      case "image":
-        if (args[1] === "rm") {
-          return { exitCode: 1 };
-        }
-        return { exitCode: 0, stdout: args[1] === "inspect" ? "sha256:ddd\n" : "" };
-      case "images":
-        return {
-          exitCode: 0,
-          stdout: world.staleImage ? "eee5 ghcr.io/taco3064/nibfin" : "",
-        };
-      case "run": {
-        if (world.startFails) {
-          return { exitCode: 125, stderr: "Error: crun: cgroup ghs_one\n" };
-        }
-        const container = args[args.indexOf("--name") + 1];
-        world.containers.set(container, { running: false, exitCode: world.exitCode });
-        return { exitCode: 0, stdout: "abc\n" };
-      }
-      case "logs":
-        return { exitCode: 0, stdout: "container says hi\n" };
-      case "wait":
-        return world.waitFails
-          ? { exitCode: 125, stderr: "lost\n" }
-          : { exitCode: 0, stdout: `${world.containers.get(name)!.exitCode}\n` };
-      case "rm":
-        if (world.removeFails) {
-          return { exitCode: 125, stderr: "busy\n" };
-        }
-        world.containers.delete(name);
-        return { exitCode: 0 };
-      default:
-        return { exitCode: 0, stdout: JSON.stringify(world.exited) };
-    }
-  };
-  const fake = fakePodman(answer);
-  const podman = {
-    calls: fake.calls,
-    run: (request: Parameters<typeof fake.run>[0]) =>
-      world.waitRejects && request.args[0] === "wait"
-        ? Promise.reject(new Error("podman wait: connection lost"))
-        : fake.run(request),
-  };
-  const tokens: TokenReply[] = [];
-  const done: Array<[string, string]> = [];
-  const doneFailures: Error[] = [];
-  const tokenCalls: string[] = [];
-  const gitCalls: GitCall[] = [];
-  let gitFails = false;
-  const reports: unknown[][] = [];
-  const reportFailures: Error[] = [];
-  // What GitHub answers the REST read of an Issue: it exists unless a test says not.
-  let issueAnswer: Error | { status: number; data: unknown } =
-    { status: 200, data: { state: "open" } };
-  const issueReads: unknown[] = [];
-  let connectFails = false;
-  const sockets: Array<{ path: string; deps: JobSocketDeps; closed: boolean }> = [];
-  const workerCalls: unknown[][] = [];
-  let socketFails = false;
-  const lines: string[] = [];
-  let keyRefused = 0;
-  let changes = 0;
-  const host = new Host({
-    settings,
-    worker: {
-      token: async (id) => {
-        tokenCalls.push(id);
-        await Promise.resolve();
-        const next = tokens.shift() ?? token();
-        if (next instanceof Error) {
-          throw next;
-        }
-        return next;
-      },
-      done: async (id, result) => {
-        await Promise.resolve();
-        const failure = doneFailures.shift();
-        if (failure !== undefined) {
-          throw failure;
-        }
-        done.push([id, result]);
-      },
-      call: (...args) => {
-        workerCalls.push(args);
-        return Promise.resolve({ status: 200, body: {} });
-      },
-    },
-    podman: new Podman(podman.run, { PATH: "/bin", CONTAINER_HOST: "unix:///p.sock" }),
-    git: (call) => {
-      gitCalls.push(call);
-      return Promise.resolve(gitFails
-        ? { exitCode: 128, stdout: "", stderr: "fatal: auth ghs_one failed\n" }
-        : { exitCode: 0, stdout: "", stderr: "" });
-    },
-    connect: (value, login) => {
-      if (connectFails) {
-        return Promise.reject(new Error("connect refused"));
-      }
-      const request = (route: string, parameters: unknown) => {
-        issueReads.push([route, parameters]);
-        return issueAnswer instanceof Error
-          ? Promise.reject(issueAnswer)
-          : Promise.resolve(issueAnswer);
-      };
-      return Promise.resolve(
-        { token: value, actor: { login, id: 99 }, request } as unknown as ActingClient,
-      );
-    },
-    report: async (...args) => {
-      reports.push(args);
-      args[5]("report step");
-      await Promise.resolve();
-      const failure = reportFailures.shift();
-      if (failure !== undefined) {
-        throw failure;
-      }
-      return world.reportWrote;
-    },
-    openSocket: (path, deps) => {
-      if (socketFails) {
-        return Promise.reject(new Error("EADDRINUSE"));
-      }
-      const socket = { path, deps, closed: false };
-      sockets.push(socket);
-      return Promise.resolve({
-        close: () => {
-          socket.closed = true;
-          return Promise.resolve();
-        },
-      });
-    },
-    wait: () => Promise.resolve(),
-    now: () => now,
-    log: (line) => lines.push(line),
-    onKeyRefused: () => {
-      keyRefused += 1;
-    },
-    onChange: () => {
-      changes += 1;
-    },
-  });
-  const runs = () => podman.calls.filter((c) => c.args[0] === "run");
-  const log = (id: string) => readFile(join(dir, "logs", `${id}.log`), "utf8");
-  return {
-    dir, settings, world, host, podman, runs, tokens, tokenCalls, done, doneFailures,
-    gitCalls, reports, reportFailures, sockets, workerCalls, lines, log,
-    setGitFails: (value: boolean) => (gitFails = value),
-    setSocketFails: (value: boolean) => (socketFails = value),
-    issueReads,
-    setIssueAnswer: (value: typeof issueAnswer) => (issueAnswer = value),
-    setConnectFails: (value: boolean) => (connectFails = value),
-    keyRefused: () => keyRefused,
-    changes: () => changes,
-  };
-}
-
-const allArgs = (h: Awaited<ReturnType<typeof harness>>) =>
-  h.podman.calls.flatMap((c) => c.args).join(" ");
-
-async function exists(path: string): Promise<boolean> {
-  return access(path).then(() => true, () => false);
-}
+import { WorkerCallError } from "./worker-api.ts";
 
 describe("Host: running a job", () => {
   it("runs an agent job like the stage template and acks success", async () => {
@@ -324,7 +104,10 @@ describe("Host: running a job", () => {
     await deps.call("POST", "/jobs", { a: 1 });
     // A request served after the job ended logs nothing.
     deps.log("socket line");
-    assert.deepEqual(h.workerCalls, [["POST", "/jobs", { a: 1 }]]);
+    const [[method, path, body, signal]] = h.workerCalls;
+    assert.deepEqual([method, path, body], ["POST", "/jobs", { a: 1 }]);
+    assert.equal((signal as AbortSignal).aborted, false);
+    assert.equal(h.workerCalls.length, 1);
     assert.doesNotMatch(await h.log(jobId), /socket line/);
   });
 
@@ -490,18 +273,6 @@ describe("Host: failures", () => {
       assert.equal((h.reports[0][0] as { token: string }).token, "ghs_new");
     });
 });
-
-/** The error Octokit throws for GitHub's answer `status` with `message`. */
-function answered(status: number, message: string, headers = {}): Error {
-  return Object.assign(new Error(message), {
-    status,
-    response: { status, headers, data: { message } },
-  });
-}
-
-const deleted = () => answered(410, "This issue was deleted");
-const unread = () =>
-  new HostError("GITHUB_READ_FAILED", "read octo/app#7: read failed (GraphQL)");
 
 describe("Host: a failed job of a deleted Issue", () => {
   const finishJob: HostJob = {
