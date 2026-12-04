@@ -1,6 +1,6 @@
-// The two Cloudflare-only pieces of a WebSocket upgrade: the socket pair and the 101
-// answer that hands the client end back to the host.
-import type { HostSocket } from "cloudflare:workers";
+// The Cloudflare-only pieces of the host WebSockets: the socket pair and the 101 answer
+// of an upgrade, and the pair of texts Cloudflare answers without waking the object.
+import type { AutoResponsePair, HostSocket } from "cloudflare:workers";
 
 export interface SocketPlatform {
   /** A connected pair: `[client, server]`. */
@@ -9,6 +9,14 @@ export interface SocketPlatform {
 }
 
 type Pair = new () => Record<0 | 1, HostSocket>;
+type ResponsePair = new (request: string, response: string) => AutoResponsePair;
+
+export function autoResponsePair(request: string, response: string): AutoResponsePair {
+  const { WebSocketRequestResponsePair } = globalThis as unknown as {
+    WebSocketRequestResponsePair: ResponsePair;
+  };
+  return new WebSocketRequestResponsePair(request, response);
+}
 
 export const cloudflareSockets: SocketPlatform = {
   pair: () => {

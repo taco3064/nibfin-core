@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
-import { FakeSocket, FakeState } from "./fake-worker.test.ts";
+import { FakeResponsePair, FakeSocket, FakeState } from "./fake-worker.test.ts";
 
 const { NibfinQueue } = await import("./object.ts");
 
@@ -18,10 +18,12 @@ const env = {
   NIBFIN_WEBHOOK_SECRET: "SECRET",
 };
 
+const globals = globalThis as Record<string, unknown>;
 let logs: string[] = [];
 let logMock: ReturnType<typeof mock.method>;
 
 beforeEach(() => {
+  globals.WebSocketRequestResponsePair = FakeResponsePair;
   logs = [];
   logMock = mock.method(console, "log", (line: string) => {
     logs.push(line);
@@ -30,9 +32,17 @@ beforeEach(() => {
 
 afterEach(() => {
   logMock.mock.restore();
+  delete globals.WebSocketRequestResponsePair;
 });
 
 describe("NibfinQueue", () => {
+  it("has Cloudflare answer signs of life from its construction on", () => {
+    const state = new FakeState();
+    new NibfinQueue(state, env);
+    const sign = '{"type":"alive"}';
+    assert.deepEqual({ ...state.autoResponse }, { request: sign, response: sign });
+  });
+
   it("answers requests through the routes", async () => {
     const queue = new NibfinQueue(new FakeState(), env);
     const response = await queue.fetch(new Request("https://w.example/live"));

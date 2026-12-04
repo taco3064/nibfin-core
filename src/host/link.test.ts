@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import { WebSocketServer } from "ws";
+import { aliveMessage } from "../worker/alive.ts";
 import { jobId, manualTimers } from "./fixtures.test.ts";
 import {
   type Connection,
@@ -84,7 +85,9 @@ describe("WorkerLink", () => {
     assert.equal(h.last().key, "k1");
     assert.equal(h.link.state, "connecting");
     h.last().events.open();
-    assert.deepEqual(h.last().sent, ['{"type":"hello","slots":{"codex":1,"claude":2}}']);
+    assert.deepEqual(h.last().sent, [
+      '{"type":"hello","slots":{"codex":1,"claude":2},"alive":true}',
+    ]);
     assert.equal(h.link.state, "connected");
     assert.deepEqual(h.states, ["connecting", "connected"]);
     assert.equal(h.events(), 1);
@@ -104,6 +107,56 @@ describe("WorkerLink", () => {
     assert.equal(h.last().terminated, true);
     assert.match(h.lines.join("\n"), /No answer from the Worker for 75 s/);
   });
+
+  it("sends no sign of life to a Worker that does not offer to take it", () => {
+    const h = harness();
+    h.link.start();
+    h.last().events.open();
+    for (let i = 0; i < 4; i += 1) {
+      h.timers.advance(25_000);
+      h.last().events.pong();
+    }
+    assert.equal(h.last().pings, 4);
+    assert.equal(h.last().sent.length, 1);
+  });
+
+  it("sends a sign of life at the offer and with every ping, never for an answer", () => {
+    const h = harness();
+    const signs = () => h.last().sent.slice(1);
+    h.link.start();
+    h.last().events.open();
+    h.last().events.message(aliveMessage);
+    assert.deepEqual(signs(), [aliveMessage]);
+    h.last().events.message(aliveMessage);
+    assert.deepEqual(signs(), [aliveMessage]);
+    for (let i = 2; i < 6; i += 1) {
+      h.timers.advance(25_000);
+      h.last().events.message(aliveMessage);
+      assert.deepEqual(signs(), Array(i).fill(aliveMessage));
+    }
+    // The answers alone kept the link past its 75 s silence limit.
+    assert.equal(h.last().terminated, false);
+    assert.equal(h.events(), 1);
+    assert.ok(!h.lines.some((line) => /not a job/.test(line)));
+  });
+
+  it("dials again after the Worker dropped it as silent, and waits for a new offer",
+    () => {
+      const h = harness();
+      h.link.start();
+      h.last().events.open();
+      h.last().events.message(aliveMessage);
+      h.last().events.close(4002, undefined, undefined);
+      assert.equal(h.link.state, "connecting");
+      h.timers.advance(1000);
+      assert.equal(h.connections.length, 2);
+      h.last().events.open();
+      h.timers.advance(25_000);
+      assert.equal(h.last().pings, 1);
+      assert.equal(h.last().sent.length, 1);
+      h.last().events.message(aliveMessage);
+      assert.deepEqual(h.last().sent.slice(1), [aliveMessage]);
+    });
 
   it("reconnects with a doubling backoff up to 60 s, reset after an open", () => {
     const h = harness();
@@ -181,7 +234,7 @@ describe("WorkerLink", () => {
 describe("helloMessage", () => {
   it("sends empty slots when no provider has any", () => {
     assert.equal(helloMessage([{ name: "claude", slots: 0 }]),
-      '{"type":"hello","slots":{}}');
+      '{"type":"hello","slots":{},"alive":true}');
   });
 });
 

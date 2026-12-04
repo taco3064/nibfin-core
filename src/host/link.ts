@@ -2,9 +2,13 @@
 // `hello` with the host's slots, then the jobs the Worker pushes. A protocol ping
 // every 25 s and a 75 s silence check only notice a dead socket, which is then
 // dropped and dialled again with backoff; they never start, re-run or retry a job.
+// Cloudflare answers those pings without telling the Worker, so a sign of life goes
+// with each ping once the Worker has offered to take it; a Worker of an earlier
+// version makes no offer and would close the socket on the sign.
 // The Worker's `hello` replay of unacked jobs is what continues the work (R4.56).
 import { WebSocket } from "ws";
 import type { LogLine } from "../github/retry.ts";
+import { aliveMessage } from "../worker/alive.ts";
 import { type HostJob, InvalidJob, parseJob } from "./job.ts";
 import type { ProviderSettings } from "./settings.ts";
 
@@ -91,12 +95,15 @@ export const dialWebSocket: Dial = (url, key, events) => {
   };
 };
 
-/** The `hello` message: every provider with slots, in the settings' order (R4.19). */
+/**
+ * The `hello` message: every provider with slots, in the settings' order (R4.19), and
+ * that this host can send signs of life.
+ */
 export function helloMessage(providers: readonly ProviderSettings[]): string {
   const slots = Object.fromEntries(
     providers.filter((p) => p.slots > 0).map((p) => [p.name, p.slots]),
   );
-  return JSON.stringify({ type: "hello", slots });
+  return JSON.stringify({ type: "hello", slots, alive: true });
 }
 
 export class WorkerLink {
@@ -106,6 +113,8 @@ export class WorkerLink {
   /** Counts dials, so a late event of an old connection is ignored. */
   #generation = 0;
   #backoff = firstBackoffMs;
+  /** Whether the Worker offered, on this connection, to take signs of life. */
+  #aliveOffered = false;
   #cancelPing: () => void = () => undefined;
   #cancelSilence: () => void = () => undefined;
   #cancelRedial: () => void = () => undefined;
@@ -177,6 +186,7 @@ export class WorkerLink {
 
   #opened(): void {
     this.#backoff = firstBackoffMs;
+    this.#aliveOffered = false;
     this.#setState("connected");
     this.#alive();
     this.#schedulePing();
@@ -188,6 +198,9 @@ export class WorkerLink {
   #schedulePing(): void {
     this.#cancelPing = this.#deps.after(pingIntervalMs, () => {
       this.#connection!.ping();
+      if (this.#aliveOffered) {
+        this.#connection!.send(aliveMessage);
+      }
       this.#schedulePing();
     });
   }
@@ -202,6 +215,18 @@ export class WorkerLink {
     });
   }
 
+  /**
+   * The first `alive` of a connection is the Worker's offer and is answered with a sign
+   * at once. Later ones are Cloudflare's answers to the signs; answering them would
+   * loop.
+   */
+  #offered(): void {
+    if (!this.#aliveOffered) {
+      this.#aliveOffered = true;
+      this.#connection!.send(aliveMessage);
+    }
+  }
+
   #message(text: string): void {
     this.#alive();
     let message: unknown;
@@ -211,6 +236,10 @@ export class WorkerLink {
       message = undefined;
     }
     const record = message as Record<string, unknown> | null | undefined;
+    if (record?.type === "alive") {
+      this.#offered();
+      return;
+    }
     if (typeof record !== "object" || record === null || record.type !== "job") {
       this.#deps.log("Ignored a Worker message that is not a job");
       return;

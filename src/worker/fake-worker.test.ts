@@ -1,6 +1,7 @@
 // Fakes of the Cloudflare platform and of GitHub for the Worker's tests: storage,
 // hibernatable sockets, the Durable Object state and a scripted fetch.
 import type {
+  AutoResponsePair,
   DurableObjectState,
   DurableObjectStorage,
   HostSocket,
@@ -76,6 +77,19 @@ export class FakeState implements DurableObjectState {
 
   acceptWebSocket(socket: HostSocket, tags: string[] = []): void {
     this.accepted.push({ socket: socket as FakeSocket, tags });
+  }
+
+  autoResponse: AutoResponsePair | undefined;
+  /** When each socket last got an automatic answer; a test sets it for a sign. */
+  readonly signs = new Map<HostSocket, number>();
+
+  setWebSocketAutoResponse(pair: AutoResponsePair): void {
+    this.autoResponse = pair;
+  }
+
+  getWebSocketAutoResponseTimestamp(socket: HostSocket): Date | null {
+    const at = this.signs.get(socket);
+    return at === undefined ? null : new Date(at);
   }
 
   /**
@@ -190,6 +204,17 @@ export function fakeSockets(): Omit<SocketPlatform, "pair"> & {
     },
     upgrade: () => new Response(null, { status: 200 }),
   };
+}
+
+/** Cloudflare's global of the same name, which Node does not have. */
+export class FakeResponsePair implements AutoResponsePair {
+  readonly request: string;
+  readonly response: string;
+
+  constructor(request: string, response: string) {
+    this.request = request;
+    this.response = response;
+  }
 }
 
 /** A Worker service over fakes, with helpers to drive it like a host or GitHub. */
