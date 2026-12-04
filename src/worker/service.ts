@@ -908,7 +908,8 @@ export class Service {
         const online = { ...job };
         delete online.offlineSince;
         const period = now - job.offlineSince;
-        if (period > smallestLimitMs && knownLimitMs(limits, job.repo, now) === undefined) {
+        const unknown = knownLimitMs(limits, job.repo, now) === undefined;
+        if (unknown && period > smallestLimitMs) {
           online.away = Math.max(job.away ?? 0, period);
         }
         await this.storage.put(jobKey(job.id), online);
