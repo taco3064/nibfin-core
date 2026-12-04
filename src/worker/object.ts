@@ -1,12 +1,17 @@
 // The Nibfin Worker's single Durable Object, `NibfinQueue`: every request and host
 // message goes through it, so changes to the queue never interleave.
-import { DurableObject, type HostSocket } from "cloudflare:workers";
+import {
+  DurableObject,
+  type DurableObjectState,
+  type HostSocket,
+} from "cloudflare:workers";
+import { aliveMessage } from "./alive.ts";
 import { keyOptional, readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure } from "./http.ts";
 import { route } from "./routes.ts";
 import { Service } from "./service.ts";
-import { cloudflareSockets } from "./socket.ts";
+import { autoResponsePair, cloudflareSockets } from "./socket.ts";
 
 /**
  * The commit this bundle was built from, or null for a bundle built without one; the
@@ -17,6 +22,12 @@ function bundleBuild(): string | null {
 }
 
 export class NibfinQueue extends DurableObject<WorkerEnv> {
+  /** Lets Cloudflare answer the hosts' signs of life, so they never wake the object. */
+  constructor(ctx: DurableObjectState, env: WorkerEnv) {
+    super(ctx, env);
+    ctx.setWebSocketAutoResponse(autoResponsePair(aliveMessage, aliveMessage));
+  }
+
   /** The service for a request to `path`; host messages read the strict settings. */
   private service(path = ""): Service {
     const config = readConfig(this.env, keyOptional(path));

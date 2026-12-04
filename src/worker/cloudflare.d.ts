@@ -19,6 +19,12 @@ declare module "cloudflare:workers" {
     deserializeAttachment(): unknown;
   }
 
+  /** A text and the answer Cloudflare gives to it without waking the object. */
+  export interface AutoResponsePair {
+    readonly request: string;
+    readonly response: string;
+  }
+
   /** The key-value API of Durable Object storage (also on SQLite-backed objects). */
   export interface DurableObjectStorage {
     get<T>(key: string): Promise<T | undefined>;
@@ -31,6 +37,10 @@ declare module "cloudflare:workers" {
     readonly storage: DurableObjectStorage;
     acceptWebSocket(socket: HostSocket, tags?: string[]): void;
     getWebSockets(tag?: string): HostSocket[];
+    /** Answers a message that equals the pair's request, on every accepted socket. */
+    setWebSocketAutoResponse(pair: AutoResponsePair): void;
+    /** When the socket last got an automatic answer, null if it never did. */
+    getWebSocketAutoResponseTimestamp(socket: HostSocket): Date | null;
   }
 
   export interface DurableObjectStub {

@@ -193,16 +193,45 @@ A wake without a sender (a commit or a check) is `unconditional`.
 - A job is marked started before it is sent. It leaves the queue only on `done`. A
   closed socket frees nothing (R4.23); the host's next `hello` sends each of its
   started jobs again, once (R4.56). With no host online everything waits, in order.
+- A host is connected, for dispatch, `/live` and `/status` alike, while it has an open
+  socket that said `hello` and is not silent (see "Sign of life"). A host that vanished
+  without closing its socket gets no new job after the limit; its started jobs,
+  registration and key stay.
 - `done` keeps a record (repository, Issue or commit, stage, host, start, end,
   result) for 24 hours (R4.58); older records are removed on the next write or read.
 
 ## Host messages
 
-The host sends `{"type": "hello", "slots": {"<provider>": <n>}}` after connecting and
-after every reconnect. Provider names match `^[a-z][a-z0-9-]{0,31}$`, counts are
-integers from 0 to 64, at most 16 providers. `hello` closes the host's other sockets
-(code 4000). Any other message closes the socket (1008); a revoked or replaced key
-closes it with 4001.
+The host sends `{"type": "hello", "slots": {"<provider>": <n>}, "alive": true}` after
+connecting and after every reconnect. Provider names match `^[a-z][a-z0-9-]{0,31}$`,
+counts are integers from 0 to 64, at most 16 providers. `alive` is optional and says
+that the host can send signs of life. `hello` closes the host's other sockets (code
+4000). Any message other than `hello` and the sign of life closes the socket (1008); a
+revoked or replaced key closes it with 4001, a silent socket with 4002.
 
 The Worker sends `{"type": "job", id, repo, issue | sha, stage, reason?, provider?,
 assignee?, writers, unconditional}`. The host answers with `POST /jobs/{id}/done`.
+
+### Sign of life
+
+Cloudflare answers protocol pings without telling the Worker, so a host proves that it
+is alive with a text message, exactly `{"type":"alive"}` (`alive.ts`):
+
+1. The Worker answers a `hello` that has `"alive": true` with that text once. This is
+   its offer to take the signs.
+2. The host sends the text at once and then every 25 s. Cloudflare answers each with the
+   same text (`setWebSocketAutoResponse`) and keeps the time, without waking the object.
+
+The Worker counts such a host as connected until **100 s** after its last sign, or after
+its `hello` while no sign has come. It checks this only when it handles a request or an
+event that needs the connected hosts; no timer or alarm does. A socket found silent
+stops counting for good and is closed with 4002 (`HOST_SILENT`, also logged with the host
+id), so a host that is alive after all dials again and its `hello` moves the queue on.
+
+Other versions:
+
+- A socket whose `hello` was taken by Worker code from before the sign of life has no
+  known age. It is closed once with 4002, and a live host dials again.
+- A host from before the sign of life sends no `alive`, gets no offer and counts as
+  connected until its socket closes. The limit holds only once the host is updated too.
+- A Worker from before the sign of life makes no offer, so a newer host sends it no sign.

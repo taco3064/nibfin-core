@@ -66,9 +66,14 @@ a job container or a log.
 ## Worker link
 
 - Connects to `wss://<worker>/hosts/connect` and sends `hello` with every provider
-  that has slots.
+  that has slots, and `"alive": true`.
 - Sends a protocol ping every 25 s; any pong or message counts as life. After 75 s of
   silence it drops the socket.
+- Sends the sign of life `{"type":"alive"}` when the Worker offers to take it (the same
+  text, after `hello`) and then beside every ping. Without an offer on the connection,
+  as from a Worker of an earlier version, it sends none. The Worker stops counting the
+  host as connected 100 s after the last sign and closes the socket with 4002 when it
+  notices; the link then reconnects as after any other close.
 - Reconnects after 1 s, doubling up to 60 s; the wait resets after an open. These
   timers only notice a dead socket. Jobs continue through the Worker's push and its
   `hello` replay of unacked jobs (R4.56), never through a timer.

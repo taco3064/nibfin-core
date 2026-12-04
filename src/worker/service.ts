@@ -3,6 +3,7 @@
 // records, and pushes jobs to connected hosts over hibernatable WebSockets. It also
 // answers the owner's App maintenance requests about the App's webhook settings.
 import type { DurableObjectState, HostSocket } from "cloudflare:workers";
+import { aliveLimitMs, aliveMessage } from "./alive.ts";
 import type { Config } from "./config.ts";
 import { decideDelivery } from "./events.ts";
 import {
@@ -48,12 +49,20 @@ import { isRegistered, listRepos, register, repoName, unregister } from "./regis
 import { compareSecret } from "./signature.ts";
 import type { SocketPlatform } from "./socket.ts";
 
-/** What a socket keeps across hibernation: its host and, after `hello`, its slots. */
+/** What a socket keeps across hibernation: its host and what its `hello` said. */
 interface Attachment {
   hostId: string;
   userId: number;
+  /** Set by `hello`; a socket without it is not connected and gets no job. */
   slots?: Array<[string, number]>;
+  /** When `hello` came. Worker code before the sign of life did not store it. */
+  helloAt?: number;
+  /** Whether the host said that it sends signs of life. */
+  alive?: boolean;
 }
+
+/** The close code for a silent socket; a host that is alive after all dials again. */
+const silentCode = 4002;
 
 const jobKey = (id: string) => `job:${id}`;
 const seqKey = "meta:seq";
@@ -229,16 +238,54 @@ export class Service {
   }
 
   /**
-   * The hosts that said `hello` on an open socket and are still registered. A socket
-   * the Worker has just closed (for example on revoke) can stay in `getWebSockets()`
-   * until its close handshake ends, so a host whose record is gone is left out.
+   * Whether a socket that said `hello` gives no evidence that its host is alive. A host
+   * that sends signs of life is silent once the last one, or its `hello`, is older than
+   * the limit. A `hello` without a time was taken by earlier Worker code, so nothing
+   * tells how old it is: the socket counts as silent, and a live host dials again. A
+   * host of an earlier version, which sends no signs, counts until its socket closes.
+   */
+  private isSilent(socket: HostSocket, { helloAt, alive }: Attachment): boolean {
+    if (helloAt === undefined) {
+      return true;
+    }
+    if (alive !== true) {
+      return false;
+    }
+    const sign = this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() ?? 0;
+    return this.deps.now() - Math.max(helloAt, sign) > aliveLimitMs;
+  }
+
+  /**
+   * Stops counting a silent socket and closes it. The slots go first, because a closed
+   * socket can stay listed and a late sign must not make it count again. The close makes
+   * a host that is alive after all dial again, and its `hello` moves the queue on;
+   * signs of life alone would never reach the Worker's code.
+   */
+  private dropSilent(socket: HostSocket, { hostId, userId }: Attachment): void {
+    const attachment: Attachment = { hostId, userId };
+    socket.serializeAttachment(attachment);
+    closeQuietly(socket, silentCode, "HOST_SILENT");
+    log("HOST_SILENT", { host: hostId });
+  }
+
+  /**
+   * The hosts that said `hello` on an open socket, are still registered and are not
+   * silent; a silent socket found here is dropped. Dispatch, `/live` and `/status` all
+   * use this one check, so they cannot disagree. A socket the Worker has just closed
+   * (for example on revoke) can stay in `getWebSockets()` until its close handshake
+   * ends, so a host whose record is gone is left out.
    */
   private async connected(): Promise<HostView[]> {
     const registered = new Set((await listHosts(this.storage)).map((host) => host.id));
     const hosts = new Map<string, HostView>();
-    for (const { attachment } of this.attached()) {
-      if (attachment.slots !== undefined && registered.has(attachment.hostId)) {
-        const { hostId: id, userId, slots } = attachment;
+    for (const { socket, attachment } of this.attached()) {
+      const { hostId: id, userId, slots } = attachment;
+      if (slots === undefined || !registered.has(id)) {
+        continue;
+      }
+      if (this.isSilent(socket, attachment)) {
+        this.dropSilent(socket, attachment);
+      } else {
         hosts.set(id, { id, userId, slots });
       }
     }
@@ -548,9 +595,11 @@ export class Service {
 
   /**
    * A host message. `hello` declares the host's slots per provider; the host's other
-   * (half-open) sockets are closed, every job started on it and not done is sent
-   * again once (R4.56), and the queue moves on. A host revoked meanwhile or any
-   * other message closes the socket.
+   * (half-open) sockets are closed, a host that can send signs of life is told that
+   * this Worker takes them, every job started on it and not done is sent again once
+   * (R4.56), and the queue moves on. A host revoked meanwhile or any other message
+   * closes the socket; the signs themselves are answered by Cloudflare and never
+   * get here.
    */
   async message(socket: HostSocket, data: string | ArrayBuffer): Promise<void> {
     const attachment = attachmentOf(socket);
@@ -567,15 +616,28 @@ export class Service {
     } catch {
       value = undefined;
     }
-    const message = (value ?? {}) as { type?: unknown; slots?: unknown };
+    const message = (value ?? {}) as {
+      type?: unknown;
+      slots?: unknown;
+      alive?: unknown;
+    };
     const slots = message.type === "hello" ? slotsOf(message.slots) : undefined;
     if (slots === undefined) {
       log("HOST_MESSAGE_INVALID", { host: attachment.hostId });
       closeQuietly(socket, 1008, "HOST_MESSAGE_INVALID");
       return;
     }
-    socket.serializeAttachment({ ...attachment, slots });
+    const alive = message.alive === true;
+    const said: Attachment = { ...attachment, slots, helloAt: this.deps.now(), alive };
+    socket.serializeAttachment(said);
     this.closeHost(attachment.hostId, 4000, "HOST_RECONNECTED", socket);
+    if (alive) {
+      try {
+        socket.send(aliveMessage);
+      } catch {
+        // The host never gets the offer, so the socket goes silent and is dropped.
+      }
+    }
     for (const job of await this.jobs()) {
       if (job.host === attachment.hostId) {
         this.send(socket, job);
