@@ -120,6 +120,7 @@ export const userConfig: Config = {
   clientId: "Iv1.client",
   privateKey: "PRIVATE-KEY-VALUE",
   webhookSecret: "WEBHOOK-SECRET-VALUE",
+  liveDetails: false,
 };
 
 export const orgConfig: Config = { ...userConfig, owner: "acme", organization: true };

@@ -37,6 +37,13 @@ every other endpoint fails.
 The binding `QUEUE` (class `NibfinQueue`, SQLite-backed) comes from `wrangler.jsonc`.
 The key and the secret exist only as Worker secrets (R1.17, R5.84).
 
+One more setting is optional. `gh nibfin setup` does not write it; the Worker's owner
+sets it by hand, and without it nothing is missing or wrong:
+
+| Name | Kind | Value |
+| --- | --- | --- |
+| `NIBFIN_LIVE_DETAILS` | secret | `on` adds `jobs` to `/live`; missing or any other value is off (see "Live details") |
+
 ## Credentials
 
 - **gh token** (`Authorization: Bearer`): `POST /hosts` and `/repos`. A user Worker
@@ -55,7 +62,7 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
 | Method and path | Credential | Answer |
 | --- | --- | --- |
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
-| `GET /live` | none | `{build, hosts: {online, total}, slots: {<provider>: {total, busy}}, queued, running}` |
+| `GET /live` | none | `{build, hosts: {online, total}, slots: {<provider>: {total, busy}}, queued, running, jobs?}`, see "Live details" |
 | `POST /hosts` `{name}` | gh token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close and its unfinished jobs go back to their place |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
@@ -64,12 +71,13 @@ The key and the secret exist only as Worker secrets (R1.17, R5.84).
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
 | `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, records}` |
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
-| `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}` |
+| `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}`; the repository's kept titles are removed |
 | `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
 | `GET /app/status` | owner's gh token | `{key, worker_url, app?, hook?, installed?, repository_selection?, permissions?, events?}`, see below |
 | `POST /app/sync` | owner's gh token | `{state: "synced", url, secret}`, see below |
 
-`/live` names no host, Runner, repository or Issue (R9.57). Its `build` is the
+`/live` never holds a host or Runner name, a host id or a job id (R9.11), and without
+the owner's opt-in it names no repository or Issue either. Its `build` is the
 nibfin-core commit the bundle was built from (R5.93), inserted at build time; a bundle
 built without one (tests, `wrangler dev`) answers `build: null`.
 
@@ -153,11 +161,74 @@ Every failure answers `{code, message}` with its status, and every log line is
 Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
 `REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`.
 
+## Live details
+
+**Warning:** the opt-in covers **every** repository registered on this Worker, private
+ones included, and **anyone** can then read those details from `/live` without a
+credential. It is off until the Worker's owner turns it on.
+
+With it on, `/live` also says what each busy slot works on (R9.57):
+
+```json
+{
+  "build": "<commit or null>",
+  "hosts": { "online": 1, "total": 1 },
+  "slots": { "claude": { "total": 2, "busy": 1 } },
+  "queued": 0,
+  "running": 1,
+  "jobs": [
+    { "provider": "claude", "repo": "acme/app", "issue": 5, "title": "Fix it", "stage": "shape" }
+  ]
+}
+```
+
+- `jobs` is absent when the details are off, or when the Worker is older than them.
+  `jobs: []` means that they are on and no slot is busy.
+- It holds one entry for each job that takes a slot on a connected host, in arrival
+  order, so the entries of a provider number `slots.<provider>.busy`. A provider's idle
+  slots are `total - busy`, not below 0 (a host may stop declaring a provider while a job
+  of it still runs). Queued jobs, `route` and `finish` jobs (they take no slot) and the
+  jobs of a disconnected, silent or revoked host are not listed.
+- Each entry has `provider`, `repo` (`owner/name`), `issue` (its number) and `stage`.
+  `title` is optional. It is text that whoever can name the Issue chose, so a reader
+  must escape it.
+- Answering `/live` never calls GitHub.
+
+### Turning them on and off
+
+Run these with the owner's own Cloudflare login; `<owner id>` is `NIBFIN_OWNER_ID`, as in
+the Worker's URL.
+
+- On: `npx wrangler secret put NIBFIN_LIVE_DETAILS --name nibfin-<owner id>`, with the
+  value `on`.
+- Off: `npx wrangler secret delete NIBFIN_LIVE_DETAILS --name nibfin-<owner id>`.
+
+Cloudflare keeps the secret across deployments, so it survives `gh nibfin setup` and
+`upgrade`. A change can take a moment to apply; check `/live` afterwards.
+
+### Titles
+
+A job carries no title. The Worker takes titles from the signed `issues` deliveries of
+registered repositories, whatever their action, including those that wake nothing such
+as a rename. While the details are on, it keeps one title per open Issue in the owner's
+own Worker storage; it never logs one.
+
+- An Issue with no `issues` delivery since the details were turned on is listed without
+  a title until its next one.
+- A delivery of an Issue that is closed, deleted, transferred or without a usable title
+  removes its title; a job still running on it stays listed without one. While the
+  details are off, any `issues` delivery of an Issue removes its title.
+- Unregistering a repository removes all of its titles.
+- GitHub may deliver out of order. A late delivery can show an older title, or leave
+  one of a closed Issue behind, until that Issue's next delivery or the repository's
+  unregistration. Only what is shown is affected.
+
 ## Webhooks
 
 Only the events and actions `templates/workflows/nibfin-issue.yml.eta` subscribes to
 are handled (a test keeps them equal); `issues.status_changed`, `ping` and the
-`installation` events are ignored. The repository must be registered. The payload
+`installation` events are ignored: they wake nothing, though any `issues` delivery can
+update the Issue's title for the live details. The repository must be registered. The payload
 rules are the Action's (`wakeTargetOf`, `src/route/wake-target.ts`): an Issue, the
 Issue of a `nibfin/issue-<n>[-cd-<k>]` branch, or a commit. Each wake becomes a
 `route` job.

@@ -1,5 +1,6 @@
-// The Nibfin Worker as `gh nibfin setup` deploys it. Setup adds the vars and secrets
-// listed in README.md; the image ships this file with the bundled entry.
+// The Nibfin Worker as `gh nibfin setup` deploys it. Setup adds the required vars and
+// secrets listed in README.md, not the optional secret the owner sets there; the image
+// ships this file with the bundled entry.
 {
   "name": "nibfin-worker",
   "main": "index.ts",

@@ -5,7 +5,7 @@
 import type { DurableObjectState, HostSocket } from "cloudflare:workers";
 import { aliveLimitMs, aliveMessage } from "./alive.ts";
 import type { Config } from "./config.ts";
-import { decideDelivery } from "./events.ts";
+import { decideDelivery, titleChange } from "./events.ts";
 import {
   type AppIdentity,
   appIdentity,
@@ -42,6 +42,7 @@ import {
   recordAge,
   recordOf,
   requeued,
+  subjectKey,
   type HostView,
   type Wake,
 } from "./queue.ts";
@@ -65,6 +66,10 @@ interface Attachment {
 const silentCode = 4002;
 
 const jobKey = (id: string) => `job:${id}`;
+/** The prefix of the kept Issue titles; the Issue's subject key follows it. */
+const titlePrefix = "title:";
+const titleKey = (repo: string, issue: number) =>
+  `${titlePrefix}${subjectKey({ repo, subject: { issue } })}`;
 const seqKey = "meta:seq";
 /** The App's bot account, kept with the slug it was looked up for. */
 const botKey = "meta:bot";
@@ -339,6 +344,8 @@ export class Service {
     } catch {
       throw new WorkerError(400, "WEBHOOK_PAYLOAD_INVALID", "The payload is not JSON");
     }
+    // Before the decision, so that deliveries which wake nothing count too.
+    await this.keepTitle(eventName, payload);
     const decision = await decideDelivery(eventName, payload, {
       isRegistered: (repo) => isRegistered(this.storage, repo),
       isAccepted: (userId) => this.isAccepted(userId),
@@ -349,6 +356,25 @@ export class Service {
       return json(200, { state: "ignored", code });
     }
     return this.queue(decision.wake);
+  }
+
+  /**
+   * Keeps the title an `issues` delivery carries for a registered repository, for the
+   * live details; a job carries no title. With the details off, a kept title is deleted
+   * instead, so that turning them on again cannot show a title from before a rename.
+   * A title is never logged.
+   */
+  private async keepTitle(eventName: string, payload: unknown): Promise<void> {
+    const change = titleChange(eventName, payload);
+    if (change === undefined || !(await isRegistered(this.storage, change.repo))) {
+      return;
+    }
+    const key = titleKey(change.repo, change.issue);
+    if (this.config.liveDetails && change.title !== undefined) {
+      await this.storage.put(key, change.title);
+    } else {
+      await this.storage.delete(key);
+    }
   }
 
   private async queue(wake: Wake): Promise<Response> {
@@ -510,29 +536,54 @@ export class Service {
         slots[provider].total += count;
       }
     }
-    for (const job of jobs) {
-      if (job.provider !== undefined && online.some((host) => host.id === job.host)) {
-        slots[job.provider] ??= { total: 0, busy: 0 };
-        slots[job.provider].busy += 1;
-      }
+    // The jobs that take a slot on a connected host: `busy` counts them and the live
+    // details list them, so the two cannot disagree.
+    const busy = jobs.filter(
+      (job): job is Job & { provider: string } =>
+        job.provider !== undefined && online.some((host) => host.id === job.host),
+    );
+    for (const job of busy) {
+      slots[job.provider] ??= { total: 0, busy: 0 };
+      slots[job.provider].busy += 1;
     }
     const running = jobs.filter(isStarted).length;
-    return { online, slots, queued: jobs.length - running, running, jobs };
+    return { online, slots, queued: jobs.length - running, running, jobs, busy };
   }
 
   /**
-   * `GET /live`: the bundle's build commit and counts only, without any host, Runner,
-   * repository or Issue name.
+   * What each busy slot works on, in arrival order. Each entry is built field by field,
+   * so nothing else a job holds, such as its id or host, can reach the public answer.
+   * The title is the kept one, if any; GitHub is never asked.
+   */
+  private async details(busy: ReadonlyArray<Job & { provider: string }>) {
+    return Promise.all(
+      [...busy]
+        .sort((a, b) => a.seq - b.seq)
+        .map(async ({ provider, repo, subject, stage }) => {
+          // Only Core's wake of an Issue (`POST /jobs`) queues a job that takes a slot.
+          const { issue } = subject as { issue: number };
+          const title = await this.storage.get<string>(titleKey(repo, issue));
+          const named = title === undefined ? {} : { title };
+          return { provider, repo, issue, ...named, stage };
+        }),
+    );
+  }
+
+  /**
+   * `GET /live`, which needs no credential: the bundle's build commit and counts. Only
+   * when the owner opted in, `jobs` also names the repository, Issue and stage of each
+   * busy slot. A host or Runner name, host id or job id is never answered.
    */
   async live(): Promise<Response> {
     const hosts = await listHosts(this.storage);
-    const { online, slots, queued, running } = await this.counts();
+    const { online, slots, queued, running, busy } = await this.counts();
     return json(200, {
       build: this.build,
       hosts: { online: online.length, total: hosts.length },
       slots,
       queued,
       running,
+      ...(this.config.liveDetails ? { jobs: await this.details(busy) } : {}),
     });
   }
 
@@ -655,11 +706,18 @@ export class Service {
     return json(200, { state: "registered", repo });
   }
 
-  /** `DELETE /repos/{owner}/{repo}`: stops new wakes; queued jobs stay. */
+  /**
+   * `DELETE /repos/{owner}/{repo}`: stops new wakes and removes the repository's kept
+   * Issue titles; queued jobs stay.
+   */
   async unregister(request: Request, owner: string, name: string): Promise<Response> {
     const repo = repoName(owner, name);
     await this.identify(request);
     await unregister(this.storage, repo);
+    const prefix = `${titlePrefix}${repo.toLowerCase()}#`;
+    for (const key of (await this.storage.list<string>({ prefix })).keys()) {
+      await this.storage.delete(key);
+    }
     log("REPO_UNREGISTERED", { repo });
     return json(200, { state: "unregistered", repo });
   }

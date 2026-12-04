@@ -42,9 +42,19 @@ describe("worker config", () => {
       clientId: "Iv1.client",
       privateKey: "KEY",
       webhookSecret: "SECRET",
+      liveDetails: false,
     });
     const org = readConfig(env({ NIBFIN_OWNER_TYPE: "Organization" }));
     assert.equal(org.organization, true);
+  });
+
+  it("turns the live details on only for exactly on, and never fails over them", () => {
+    for (const set of ["on", " on\n"]) {
+      assert.equal(readConfig(env({ NIBFIN_LIVE_DETAILS: set })).liveDetails, true);
+    }
+    for (const set of [undefined, "", " ", "ON", "true", "1", "off", "on please"]) {
+      assert.equal(readConfig(env({ NIBFIN_LIVE_DETAILS: set })).liveDetails, false);
+    }
   });
 
   it("names a missing or invalid variable but never its value", () => {

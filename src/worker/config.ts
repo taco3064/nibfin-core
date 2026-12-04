@@ -1,5 +1,6 @@
-// The Worker's settings. `gh nibfin setup` writes them as Worker vars and secrets; the
-// names are the contract with it (README.md).
+// The Worker's settings. `gh nibfin setup` writes the required ones as Worker vars and
+// secrets, and their names are the contract with it; the owner sets the optional ones by
+// hand (README.md).
 import type { DurableObjectNamespace } from "cloudflare:workers";
 import { WorkerError } from "./http.ts";
 
@@ -12,6 +13,8 @@ export interface WorkerEnv {
   NIBFIN_APP_CLIENT_ID?: string;
   NIBFIN_APP_PRIVATE_KEY?: string;
   NIBFIN_WEBHOOK_SECRET?: string;
+  /** Optional: `on` publishes what each busy slot works on in `/live`. */
+  NIBFIN_LIVE_DETAILS?: string;
 }
 
 export interface Config {
@@ -28,6 +31,11 @@ export interface Config {
    */
   privateKey: string;
   webhookSecret: string;
+  /**
+   * Whether the owner opted in to `/live`, which needs no credential, naming the
+   * repository, Issue and stage of each busy slot.
+   */
+  liveDetails: boolean;
 }
 
 type Name = Exclude<keyof WorkerEnv, "QUEUE">;
@@ -55,7 +63,9 @@ export function keyOptional(path: string): boolean {
 /**
  * The Worker's settings; a missing one is `500 WORKER_CONFIG_MISSING` and a malformed
  * one `500 WORKER_CONFIG_INVALID`, each naming the variable and never its value. With
- * `optionalKey`, a missing App key is an empty `privateKey` instead of an error.
+ * `optionalKey`, a missing App key is an empty `privateKey` instead of an error. The
+ * live details are on only when their setting is exactly `on`; anything else, a missing
+ * value included, is off and never an error, so a typo publishes nothing.
  */
 export function readConfig(env: WorkerEnv, optionalKey = false): Config {
   const owner = value(env, "NIBFIN_OWNER");
@@ -77,5 +87,6 @@ export function readConfig(env: WorkerEnv, optionalKey = false): Config {
         ? ""
         : value(env, "NIBFIN_APP_PRIVATE_KEY"),
     webhookSecret: value(env, "NIBFIN_WEBHOOK_SECRET"),
+    liveDetails: env.NIBFIN_LIVE_DETAILS?.trim() === "on",
   };
 }
