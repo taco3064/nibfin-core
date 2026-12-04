@@ -19,6 +19,7 @@ import type { JobSocketDeps } from "./job-socket.ts";
 import { Podman } from "./podman.ts";
 import { Host } from "./runner.ts";
 import { parseSettings } from "./settings.ts";
+import { buildStatus } from "./status.ts";
 import { type JobToken, WorkerCallError } from "./worker-api.ts";
 
 const sha = "c".repeat(40);
@@ -128,6 +129,11 @@ async function harness(options: { settings?: object } = {}) {
   let gitFails = false;
   const reports: unknown[][] = [];
   const reportFailures: Error[] = [];
+  // What GitHub answers the REST read of an Issue: it exists unless a test says not.
+  let issueAnswer: Error | { status: number; data: unknown } =
+    { status: 200, data: { state: "open" } };
+  const issueReads: unknown[] = [];
+  let connectFails = false;
   const sockets: Array<{ path: string; deps: JobSocketDeps; closed: boolean }> = [];
   const workerCalls: unknown[][] = [];
   let socketFails = false;
@@ -166,9 +172,20 @@ async function harness(options: { settings?: object } = {}) {
         ? { exitCode: 128, stdout: "", stderr: "fatal: auth ghs_one failed\n" }
         : { exitCode: 0, stdout: "", stderr: "" });
     },
-    connect: (value, login) =>
-      Promise.resolve({ token: value, actor: { login, id: 99 } } as unknown as
-        ActingClient),
+    connect: (value, login) => {
+      if (connectFails) {
+        return Promise.reject(new Error("connect refused"));
+      }
+      const request = (route: string, parameters: unknown) => {
+        issueReads.push([route, parameters]);
+        return issueAnswer instanceof Error
+          ? Promise.reject(issueAnswer)
+          : Promise.resolve(issueAnswer);
+      };
+      return Promise.resolve(
+        { token: value, actor: { login, id: 99 }, request } as unknown as ActingClient,
+      );
+    },
     report: async (...args) => {
       reports.push(args);
       args[5]("report step");
@@ -209,6 +226,9 @@ async function harness(options: { settings?: object } = {}) {
     gitCalls, reports, reportFailures, sockets, workerCalls, lines, log,
     setGitFails: (value: boolean) => (gitFails = value),
     setSocketFails: (value: boolean) => (socketFails = value),
+    issueReads,
+    setIssueAnswer: (value: typeof issueAnswer) => (issueAnswer = value),
+    setConnectFails: (value: boolean) => (connectFails = value),
     keyRefused: () => keyRefused,
     changes: () => changes,
   };
@@ -469,6 +489,167 @@ describe("Host: failures", () => {
       assert.equal(h.tokenCalls.length, 2);
       assert.equal((h.reports[0][0] as { token: string }).token, "ghs_new");
     });
+});
+
+/** The error Octokit throws for GitHub's answer `status` with `message`. */
+function answered(status: number, message: string, headers = {}): Error {
+  return Object.assign(new Error(message), {
+    status,
+    response: { status, headers, data: { message } },
+  });
+}
+
+const deleted = () => answered(410, "This issue was deleted");
+const unread = () =>
+  new HostError("GITHUB_READ_FAILED", "read octo/app#7: read failed (GraphQL)");
+
+describe("Host: a failed job of a deleted Issue", () => {
+  const finishJob: HostJob = {
+    ...agentJob, stage: "finish", provider: undefined, reason: undefined,
+  };
+  const issueRoute: HostJob = { ...finishJob, stage: "route" };
+
+  for (const job of [agentJob, finishJob, issueRoute]) {
+    it(`acks a failed ${job.stage} job with its own result and cleans up`, async () => {
+      const h = await harness();
+      h.world.exitCode = 1;
+      h.reportFailures.push(unread());
+      h.setIssueAnswer(deleted());
+      h.host.handle(job);
+      await h.host.idle();
+      assert.deepEqual(h.done, [[jobId, "JOB_FAILED"]]);
+      assert.deepEqual(h.host.jobs(), []);
+      assert.equal(h.world.containers.size, 0);
+      assert.equal(await exists(join(h.dir, "jobs", jobId)), false);
+      assert.deepEqual(h.issueReads, [[
+        "GET /repos/{owner}/{repo}/issues/{issue_number}",
+        { owner: "octo", repo: "app", issue_number: 7,
+          request: { redirect: "manual" } },
+      ]]);
+      const log = await h.log(jobId);
+      assert.match(log, /The container exited with code 1/);
+      assert.equal(log.match(/GITHUB_READ_FAILED: read octo\/app#7/g)?.length, 1);
+      assert.match(log,
+        /The Issue is deleted, so no pending could be added for JOB_FAILED/);
+      assert.match(log, /Reported JOB_FAILED to the Worker/);
+      assert.doesNotMatch(log, /Held with/);
+    });
+  }
+
+  it("keeps the original cause and its code, and frees the slot", async () => {
+    const h = await harness();
+    h.world.pullFailures = 4;
+    h.reportFailures.push(unread());
+    h.setIssueAnswer(deleted());
+    const busy = () => buildStatus(
+      h.settings, { state: "connected", since: "" }, h.host.jobs(), now,
+    ).slots.claude.busy;
+    h.host.handle(agentJob);
+    assert.equal(busy(), 1);
+    await h.host.idle();
+    assert.equal(busy(), 0);
+    assert.deepEqual(h.done, [[jobId, "STAGE_IMAGE_PULL_FAILED"]]);
+    const log = await h.log(jobId);
+    assert.match(log, /STAGE_IMAGE_PULL_FAILED/);
+    assert.match(log, /no pending could be added for STAGE_IMAGE_PULL_FAILED/);
+  });
+
+  it("ends a held job once its Issue is deleted, without running it again", async () => {
+    const h = await harness();
+    h.world.exitCode = 1;
+    h.reportFailures.push(unread(), unread());
+    h.host.handle(agentJob);
+    await h.host.idle();
+    assert.equal(h.host.jobs()[0].code, "GITHUB_READ_FAILED");
+    h.setIssueAnswer(deleted());
+    h.host.continueHeld();
+    await h.host.idle();
+    assert.equal(h.runs().length, 1);
+    assert.deepEqual(h.done, [[jobId, "JOB_FAILED"]]);
+    assert.deepEqual(h.host.jobs(), []);
+  });
+
+  it("ends a job sent again to a host that finds its exited container", async () => {
+    const h = await harness();
+    h.world.containers.set(`nibfin-job-${jobId}`, { running: false, exitCode: 2 });
+    h.reportFailures.push(unread());
+    h.setIssueAnswer(deleted());
+    h.host.handle(agentJob);
+    await h.host.idle();
+    assert.equal(h.runs().length, 0);
+    assert.deepEqual(h.done, [[jobId, "JOB_FAILED"]]);
+    assert.equal(h.world.containers.size, 0);
+  });
+
+  it("holds a failed done and sends it again without a second report", async () => {
+    const h = await harness();
+    h.world.exitCode = 1;
+    h.reportFailures.push(unread());
+    h.setIssueAnswer(deleted());
+    h.doneFailures.push(new HostError("HOST_WORKER_UNREACHABLE", "down"));
+    h.host.handle(agentJob);
+    await h.host.idle();
+    assert.equal(h.host.jobs()[0].code, "HOST_WORKER_UNREACHABLE");
+    h.host.continueHeld();
+    await h.host.idle();
+    assert.deepEqual(h.done, [[jobId, "JOB_FAILED"]]);
+    assert.equal(h.reports.length, 1);
+    assert.equal(h.issueReads.length, 1);
+  });
+
+  const kept: Array<[string, Error | { status: number; data: unknown }]> = [
+    ["no response", new Error("socket hang up")],
+    ["a rate limit", answered(403, "API rate limit exceeded",
+      { "x-ratelimit-remaining": "0" })],
+    ["a 5xx", answered(502, "Server Error")],
+    ["a 403", answered(403, "Resource not accessible by integration")],
+    ["a 404", answered(404, "Not Found")],
+    ["a 410 for disabled Issues", answered(410, "Issues are disabled for this repo")],
+    ["a transferred Issue", { status: 301, data: { message: "Moved Permanently" } }],
+    ["an open Issue", { status: 200, data: { state: "open" } }],
+    ["a closed Issue", { status: 200, data: { state: "closed" } }],
+  ];
+  for (const [name, answer] of kept) {
+    it(`holds the job with the report's code after ${name}`, async () => {
+      const h = await harness();
+      h.world.exitCode = 1;
+      h.reportFailures.push(new HostError("GITHUB_WRITE_UNCONFIRMED", "no report"));
+      h.setIssueAnswer(answer);
+      h.host.handle(agentJob);
+      await h.host.idle();
+      assert.deepEqual(h.done, []);
+      assert.equal(h.host.jobs()[0].code, "GITHUB_WRITE_UNCONFIRMED");
+      assert.equal(h.world.containers.size, 1);
+      assert.equal(h.issueReads.length, 1);
+      const log = await h.log(jobId);
+      assert.equal(log.match(/no report/g)?.length, 1);
+      assert.doesNotMatch(log, /The Issue is deleted/);
+    });
+  }
+
+  it("checks nothing without a client", async () => {
+    const h = await harness();
+    h.world.exitCode = 1;
+    h.setConnectFails(true);
+    h.setIssueAnswer(deleted());
+    h.host.handle(agentJob);
+    await h.host.idle();
+    assert.equal(h.host.jobs()[0].code, "GITHUB_UNAVAILABLE");
+    assert.deepEqual(h.issueReads, []);
+    assert.match(await h.log(jobId), /connect refused/);
+  });
+
+  it("checks no Issue for a commit job or after a report", async () => {
+    const h = await harness();
+    h.world.exitCode = 1;
+    h.setIssueAnswer(deleted());
+    h.host.handle(agentJob);
+    h.host.handle(routeJob);
+    await h.host.idle();
+    assert.equal(h.done.length, 2);
+    assert.equal(h.reports.length, 1);
+    assert.deepEqual(h.issueReads, []);
+  });
 });
 
 describe("Host: job tokens", () => {
