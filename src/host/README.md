@@ -115,14 +115,23 @@ the Worker sends an agent job only when its provider has a free slot, and `route
    3 to 6 keeps its own code (R1.14). For an Issue job, a failure is reported with
    `reportJobFailed` as the App bot: `pending` and one comment whose run is `job <id>`
    (R5.7, R4.59). A commit job has no Issue to write to. An expiring token is renewed
-   first.
+   first. When that report fails, nibfin-host reads the Issue once more over REST with
+   the same token (`isIssueDeleted`). If GitHub answers 410 and says the Issue was
+   deleted, nothing can be reported there: nothing is written to GitHub, the job log
+   keeps the failure and says that no `pending` could be added, and step 8 follows
+   with the same result.
 8. `POST /jobs/{id}/done {result}`; only after it succeeds are the container and
    `jobs/<id>` removed.
 
 **Held jobs.** A job that cannot go on for a passing reason (no token, a failed report,
 a failed `done`, Podman unable to follow the container) is held: it is not acked, so
 the Worker keeps it as its subject's running job and no later job of the Issue
-overtakes it (R4.25, R4.57). It shows as `held` with its code in `status.json`. It
+overtakes it (R4.25, R4.57). A failed report holds the job, with the report's code,
+unless GitHub confirms that the Issue is deleted (step 7). No response, a rate limit, a
+5xx, a 403, a 404 (also GitHub's answer to a reader without access), a 301 (a
+transferred Issue or a moved repository, not followed), a 410 that does not say the
+Issue was deleted (such as disabled Issues) and an Issue that exists, open or closed,
+confirm nothing. It shows as `held` with its code in `status.json`. It
 continues on the next host event (a `hello`, a job message, another job leaving the
 host), on its own replay, or after a restart. A held job keeps the result it already
 has, so it is reported and acked without running again. No timer retries it.

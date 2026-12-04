@@ -4,8 +4,10 @@
 // Light jobs (`route`, `finish`) and agent jobs start at once: the Worker sends an
 // agent job only when a slot of its provider is free (R5.70, R5.79).
 //
-// A job leaves the host only after `done` (R4.56). When the host cannot finish a job
-// for a passing reason (no token, GitHub or the Worker unavailable), the job is held:
+// A job leaves the host only after `done` (R4.56). A failed report on an Issue that
+// GitHub confirms as deleted can never succeed, so that job is acked without it. When
+// the host cannot finish a job for a passing reason (no token, GitHub or the Worker
+// unavailable), the job is held:
 // it stays unacked, so the Worker keeps it as its subject's running job, and it shows
 // as held in the status feed. It continues on the next host event (a `hello`, a job
 // message, a job ending), its replay or a restart; no timer retries it.
@@ -14,6 +16,8 @@ import { join } from "node:path";
 import { childEnvironment } from "../agent/environment.ts";
 import { pullImage } from "../action/pull-image.ts";
 import type { ActingClient } from "../github/client.ts";
+import { isIssueDeleted } from "../github/issue-state.ts";
+import type { IssueRef } from "../github/repo.ts";
 import type { LogLine, Wait } from "../github/retry.ts";
 import { gitAuthEnvironment, type GitRunner, redactToken } from "../stages/git.ts";
 import { codeOf, describeFailure, reportJobFailed } from "../stages/pending.ts";
@@ -393,7 +397,9 @@ export class Host {
 
   /**
    * Step 7: `pending` on the Issue with the failure's cause and the job id as the
-   * run (R5.7, R4.59), written as the App bot. A failed report holds the job.
+   * run (R5.7, R4.59), written as the App bot. A failed report holds the job, unless
+   * GitHub confirms that the Issue is deleted: then nothing can be written there and
+   * the job goes on to its `done`.
    */
   async #report(entry: Entry, outcome: Outcome, log: JobLog): Promise<void> {
     const { job } = entry;
@@ -404,16 +410,37 @@ export class Host {
     const [owner, repo] = job.repo.split("/");
     const issue = { owner, repo, number: job.issue! };
     const line = (text: string) => log.line(text);
+    let client: ActingClient | undefined;
     try {
-      const client = await this.#deps.connect(token.token, token.bot.login, line);
+      client = await this.#deps.connect(token.token, token.bot.login, line);
       const wrote = await this.#deps.report(
         client, issue, job.stage, outcome.cause, jobReference(job.id), line,
       );
       log.line(wrote ? "Added pending to the Issue" : "Nibfin's stop stands as it is");
-      entry.reported = true;
     } catch (error) {
-      this.#hold(entry, codeOf(error) ?? "GITHUB_UNAVAILABLE", log, error);
-      throw new Stop();
+      log.line(describeFailure(error));
+      if (client === undefined || !(await this.#issueDeleted(client, issue, log))) {
+        this.#hold(entry, codeOf(error) ?? "GITHUB_UNAVAILABLE", log);
+        throw new Stop();
+      }
+      log.line(
+        `The Issue is deleted, so no pending could be added for ${outcome.result}`,
+      );
+    }
+    entry.reported = true;
+  }
+
+  /** Whether the Issue is confirmed deleted; a check that fails confirms nothing. */
+  async #issueDeleted(
+    client: ActingClient,
+    issue: IssueRef,
+    log: JobLog,
+  ): Promise<boolean> {
+    try {
+      return await isIssueDeleted(client, issue);
+    } catch (error) {
+      log.line(describeFailure(error));
+      return false;
     }
   }
 

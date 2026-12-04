@@ -354,6 +354,11 @@ attempt with the same `confirm`/`recover` handling and no retry.
   `…/issues/{n}`), for a token with only the Issues permission (the runner request's
   job token). The close goes through `write()`; its confirm drops the kept reads
   (`freshReads`) and reads the state again. A closed Issue is not written again.
+- `isIssueDeleted(client, issue)` (`issue-state.ts`, imported from that module):
+  the same REST `GET` without following redirects. True only for a 410 whose message
+  says the Issue was deleted; false for an answer that did not fail (an open or closed
+  Issue, a 301). Any other failure, a 404 or the 410 of disabled Issues included, is
+  `GITHUB_READ_FAILED`.
 - `mergePullRequest(client, repo, { number, sha, method })` (#673):
   `PUT …/pulls/{n}/merge` with `sha` and `merge_method`, so GitHub merges only at that
   head and enforces the repository's own rules. Results: `merged` (with the merge
