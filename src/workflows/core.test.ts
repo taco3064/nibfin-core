@@ -14,11 +14,15 @@ const entry = fileURLToPath(new URL("./regenerate.ts", import.meta.url));
 describe("Core's committed workflow files", () => {
   // Core runs on the App + Worker route (core #851): the rendered routing workflows are
   // no longer committed. They are removed from the templates in a later cleanup.
+  // nibfin-e2e-notify.yml stays: it runs on a GitHub-hosted runner and keeps the
+  // retest after delivery until Nibfin Plus takes it over.
   it("include none of the rendered routing workflows", async () => {
     const names = await readdir(join(repoRoot, ".github/workflows"));
     const rendered = Object.keys(renderWorkflows(coreWorkflowRequest))
       .map((path) => path.split("/").at(-1));
-    assert.deepEqual(names.filter((name) => rendered.includes(name)), []);
+    const kept = ["nibfin-e2e-notify.yml"];
+    const routing = names.filter((name) => rendered.includes(name) && !kept.includes(name));
+    assert.deepEqual(routing, []);
   });
 });
 
