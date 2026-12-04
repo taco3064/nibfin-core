@@ -108,8 +108,13 @@ const claude: ProviderSpec = {
   displayName: "Claude Code",
   executable: "claude",
   configHomeVariable: "CLAUDE_CONFIG_DIR",
-  // Roles share one config home, so nothing a run learns may carry into a later run.
-  runEnvironment: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+  runEnvironment: {
+    // Roles share one config home, so nothing a run learns may carry into a later run.
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    // Runs work without a person and rarely pause for more than 5 minutes, so the
+    // dearer 1-hour prompt cache does not pay off (Proposal R6.34).
+    FORCE_PROMPT_CACHING_5M: "1",
+  },
   rulesyncTarget: "claudecode",
   defaultModel: "opus",
   loginStatusArgs: ["auth", "status"],
