@@ -59,6 +59,30 @@ describe("parseSettings", () => {
     });
   });
 
+  it("takes an optional instance name", () => {
+    for (const instance of ["e2e", "A", "9.b_c-d", "x".repeat(64)]) {
+      const json = JSON.stringify({ ...settingsJson, instance });
+      assert.equal(parseSettings("/h", json).instance, instance);
+    }
+  });
+
+  it("refuses a malformed instance name without repeating it", () => {
+    const malformed = [
+      "", null, 7, ".secret", "_secret", "-secret", "sec ret", "sec=ret", "sec,ret",
+      "sec*ret", "secret\n", "sec\nret", "s".repeat(65),
+    ];
+    for (const instance of malformed) {
+      assert.throws(
+        () => parseSettings("/h", JSON.stringify({ ...settingsJson, instance })),
+        (error: unknown) =>
+          error instanceof HostError && error.code === "HOST_SETTINGS_INVALID" &&
+          error.message === "settings.json: instance is missing or malformed; " +
+            "fix it with gh nibfin and restart nibfin-host",
+        JSON.stringify(instance),
+      );
+    }
+  });
+
   it("names the malformed field, never its value", () => {
     refused("{", "is not JSON");
     refused([], "not a JSON object");

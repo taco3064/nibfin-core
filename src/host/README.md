@@ -39,6 +39,7 @@ Podman are valid on the host.
 {
   "worker": "https://<worker host>",
   "user": 123,
+  "instance": "optional",
   "name": "<host name>",
   "image": "ghcr.io/taco3064/nibfin@sha256:… or a tag",
   "providers": { "claude": { "slots": 2, "model": "optional" } },
@@ -48,6 +49,12 @@ Podman are valid on the host.
 
 - `worker` is the Worker's `https:` origin; `user` is the GitHub user id this
   instance runs for (R5.75).
+- `instance` is optional and names this instance, so that hosts of one user on one
+  machine keep their job containers apart (R8.30). It is 1 to 64 characters matching
+  `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and is case-sensitive; any other value, `null`
+  and the empty text included, is `HOST_SETTINGS_INVALID`. Leave the key out for a
+  host without a name. It is fixed for the life of an instance: containers already
+  started keep their label. It grants nothing and is not sent to the Worker.
 - `providers` are `claude`, `codex` or `scripted` (R8.26) with 0 to 64 slots each; only
   these settings choose a provider (R4.17). An optional `model` applies to every stage
   of that provider's slots, before any model the repository's `.nibfin.json` names;
@@ -175,9 +182,9 @@ the job forgotten; the Worker sends the stop again.
 
 A Worker of an earlier version sends no stop.
 
-**Restart.** On start, nibfin-host finishes every exited container labelled with its
-`user` from step 7 (the start-up sweep). Running containers come back through the
-Worker's `hello` replay and are re-attached.
+**Restart.** On start, nibfin-host finishes, from step 7, every exited container that
+carries this host's own label (see Job containers), and no other (the start-up sweep).
+Running containers come back through the Worker's `hello` replay and are re-attached.
 
 ## Job containers
 
@@ -186,7 +193,16 @@ list. It never gets the Podman socket, the host key, the host settings,
 `--privileged` or `CONTAINER_HOST`.
 
 - `--name nibfin-job-<id> --userns=keep-id:uid=1000,gid=1000`.
-- Labels `io.github.taco3064.nibfin.{repo,issue,sha,job,stage,provider,user}`.
+- Labels `io.github.taco3064.nibfin.{repo,issue,sha,job,stage,provider}`, as far as
+  the job has the value, and one label that marks the host:
+
+  | Host | Label | The one filter that selects its containers |
+  | --- | --- | --- |
+  | Without `instance` | `io.github.taco3064.nibfin.user=<user>` | `label=io.github.taco3064.nibfin.user=<user>` |
+  | With `instance` | `io.github.taco3064.nibfin.instance=<user>.<instance>` | `label=io.github.taco3064.nibfin.instance=<user>.<instance>` |
+
+  A named instance's containers have no `user` label, so a filter by `user` alone,
+  as readers that know no instance use, never selects them.
 - Volumes: `jobs/<id>/out:/nibfin/out:Z` for every job; agent stages add
   `jobs/<id>/workspace:/workspace:Z`, `nibfin-home-<provider>:/nibfin/home` (the CLI's
   login, R6.12) and `nibfin-tools:/nibfin/tools`.
@@ -265,4 +281,5 @@ token (R3.49). Logs older than 7 days are removed when a job starts.
   pointing at it.
 - `NIBFIN_HOST_DIR` mounted at the same absolute path, and set.
 - `Exec=nibfin host run`.
-- One instance per GitHub user id, each with its own `NIBFIN_HOST_DIR` (R5.75).
+- One instance per GitHub user id and `instance`, each with its own `NIBFIN_HOST_DIR`
+  (R5.75, R8.30). A host without `instance` counts as one instance.
