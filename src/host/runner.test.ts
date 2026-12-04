@@ -619,6 +619,32 @@ describe("Host: ack and recovery", () => {
   });
 });
 
+describe("Host: a named instance", () => {
+  const instanceLabel = "io.github.taco3064.nibfin.instance=42.e2e";
+
+  it("labels every stage's container with its instance and no user", async () => {
+    const h = await harness({ settings: { instance: "e2e" } });
+    const finishId = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+    h.host.handle(agentJob);
+    h.host.handle(routeJob);
+    h.host.handle({ ...agentJob, id: finishId, stage: "finish", provider: undefined });
+    await h.host.idle();
+    assert.equal(h.runs().length, 3);
+    for (const { args } of h.runs()) {
+      assert.equal(args.filter((arg) => arg === instanceLabel).length, 1);
+      assert.equal(args[args.indexOf(instanceLabel) - 1], "--label");
+      assert.doesNotMatch(args.join(" "), /nibfin\.user=/);
+    }
+  });
+
+  it("sweeps by its instance label", async () => {
+    const h = await harness({ settings: { instance: "e2e" } });
+    await h.host.sweep();
+    const list = h.podman.calls.find((c) => c.args[0] === "ps")!;
+    assert.equal(list.args[list.args.indexOf("--filter") + 1], `label=${instanceLabel}`);
+  });
+});
+
 describe("Host: invalid jobs and status", () => {
   it("acks an invalid job with an id and logs one without", async () => {
     const h = await harness();

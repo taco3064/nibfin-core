@@ -34,6 +34,11 @@ export interface HostSettings {
   worker: string;
   /** The GitHub user id this instance runs for (R5.75). */
   user: number;
+  /**
+   * Divides the hosts of one user on one machine: a named host's job containers are
+   * its own (R8.30). It grants nothing and is never sent to the Worker.
+   */
+  instance?: string;
   name: string;
   /** The Nibfin image, by digest or by tag. */
   image: string;
@@ -155,7 +160,7 @@ export function parseSettings(dir: string, json: string): HostSettings {
   if (!Number.isSafeInteger(user) || (user as number) < 1) {
     throw invalid("user", "is not a GitHub user id");
   }
-  return {
+  const settings: HostSettings = {
     dir,
     worker: workerOrigin(value.worker),
     user: user as number,
@@ -164,6 +169,10 @@ export function parseSettings(dir: string, json: string): HostSettings {
     providers: providerList(value.providers),
     limits: limitsOf(value.limits),
   };
+  if (value.instance !== undefined) {
+    settings.instance = text(value.instance, "instance", namePattern);
+  }
+  return settings;
 }
 
 /** `NIBFIN_HOST_DIR`, which must be an absolute path. */

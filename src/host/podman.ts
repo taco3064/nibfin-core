@@ -8,9 +8,24 @@ import { PodmanExit, type RunPodman } from "../action/pull-image.ts";
 import { redactToken } from "../stages/git.ts";
 import { HostError } from "./errors.ts";
 import { type HostJob, parseJob } from "./job.ts";
+import type { HostSettings } from "./settings.ts";
 
 /** The label prefix the Actions route's job containers carry too. */
 export const labelPrefix = "io.github.taco3064.nibfin";
+
+/** The settings that tell one host's job containers from another's. */
+type HostIdentity = Pick<HostSettings, "user" | "instance">;
+
+/**
+ * The one label that marks a host's job containers, as `key=value`. A named instance's
+ * containers carry `instance` instead of `user`, so a reader that filters by `user`
+ * alone never selects them. The user id is all digits, so the first `.` ends it.
+ */
+export function hostLabel({ user, instance }: HostIdentity): string {
+  return instance === undefined
+    ? `${labelPrefix}.user=${user}`
+    : `${labelPrefix}.instance=${user}.${instance}`;
+}
 
 export function containerName(id: string): string {
   return `nibfin-job-${id}`;
@@ -205,15 +220,15 @@ export class Podman {
   }
 
   /**
-   * The jobs of this host's exited containers (label `user`), rebuilt from their
-   * labels; a container whose labels are not a valid job is left alone.
+   * The jobs of this host's exited containers (selected by `hostLabel`), rebuilt from
+   * their labels; a container whose labels are not a valid job is left alone.
    */
-  async exitedJobs(user: number): Promise<HostJob[]> {
+  async exitedJobs(host: HostIdentity): Promise<HostJob[]> {
     const out = await this.required([
       "ps",
       "--all",
       "--filter",
-      `label=${labelPrefix}.user=${user}`,
+      `label=${hostLabel(host)}`,
       "--filter",
       "status=exited",
       "--format",

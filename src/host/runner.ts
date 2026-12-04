@@ -31,7 +31,7 @@ import { type HostJob, type InvalidJob, isLight, jobReference } from "./job.ts";
 import { JobLog, logPath, pruneLogs } from "./job-log.ts";
 import { containerSocketPath, type JobSocket, type JobSocketDeps, socketName }
   from "./job-socket.ts";
-import { containerName, labelPrefix, type Podman } from "./podman.ts";
+import { containerName, hostLabel, labelPrefix, type Podman } from "./podman.ts";
 import type { HostSettings } from "./settings.ts";
 import type { StatusJob } from "./status.ts";
 import type { JobToken, WorkerAnswer } from "./worker-api.ts";
@@ -312,7 +312,7 @@ export class Host {
 
   /** On start: every exited job container of this host is reported and acked. */
   async sweep(): Promise<void> {
-    const jobs = await this.#deps.podman.exitedJobs(this.#deps.settings.user);
+    const jobs = await this.#deps.podman.exitedJobs(this.#deps.settings);
     for (const job of jobs) {
       this.handle(job);
     }
@@ -709,9 +709,9 @@ export function runArgs(
     ["job", job.id],
     ["stage", job.stage],
     ["provider", job.provider],
-    ["user", String(settings.user)],
   ].flatMap(([name, value]) =>
     value === undefined ? [] : ["--label", `${labelPrefix}.${name}=${value}`]);
+  labels.push("--label", hostLabel(settings));
   const args = [
     "--name", containerName(job.id),
     "--userns=keep-id:uid=1000,gid=1000",
