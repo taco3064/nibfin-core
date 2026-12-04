@@ -16,7 +16,8 @@ describe("Core's committed workflow files", () => {
   // no longer committed. They are removed from the templates in a later cleanup.
   it("include none of the rendered routing workflows", async () => {
     const names = await readdir(join(repoRoot, ".github/workflows"));
-    const rendered = Object.keys(renderWorkflows(coreWorkflowRequest)).map((path) => path.split("/").at(-1));
+    const rendered = Object.keys(renderWorkflows(coreWorkflowRequest))
+      .map((path) => path.split("/").at(-1));
     assert.deepEqual(names.filter((name) => rendered.includes(name)), []);
   });
 });
