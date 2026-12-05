@@ -6626,8 +6626,8 @@ async function write(client, operation, run, recovery) {
 
 /**
  * Sends the `repository_dispatch` event `eventType` to `repo` with `payload` as its
- * `client_payload`. Like `dispatchWorkflow`, it cannot be confirmed by a re-read and
- * a repeated event is harmless (a repeated retest), so any failure is re-sent
+ * `client_payload`. It cannot be confirmed by a re-read, and a repeated event is
+ * harmless (a repeated retest), so any failure is re-sent
  * without a pre-read up to `maxRetries` times. Then no response or a 5xx is
  * `GITHUB_WRITE_UNCONFIRMED`, any other failure `GITHUB_WRITE_REJECTED`.
  */
