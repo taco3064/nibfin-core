@@ -1,8 +1,7 @@
-// The GitHub token Core's client and Git remote calls use. Under the Actions route it
-// is the fixed `NIBFIN_GITHUB_TOKEN`. Under the Worker route it is the job's
-// installation token, which expires within an hour (Proposal R4.33): Core renews it
-// through the job socket when less than ten minutes remain, on demand before a GitHub
-// request or a Git remote command, never on a timer (R1.15).
+// The GitHub token Core's client and Git remote calls use: the job's installation
+// token, which expires within an hour (Proposal R4.33). Core renews it through the job
+// socket when less than ten minutes remain, on demand before a GitHub request or a Git
+// remote command, never on a timer (R1.15).
 import type { Actor } from "../github/index.ts";
 import { redactToken } from "./git.ts";
 import { HostSocketError, type HostPost, postHost, refusalOf } from "./host-socket.ts";
@@ -11,14 +10,6 @@ import { HostSocketError, type HostPost, postHost, refusalOf } from "./host-sock
 export interface TokenSource {
   current(): Promise<string>;
   redact(text: string): string;
-}
-
-/** The fixed token of the Actions route. */
-export function fixedToken(token: string): TokenSource {
-  return {
-    current: () => Promise.resolve(token),
-    redact: (text) => redactToken(text, token),
-  };
 }
 
 /** How long before its expiry an installation token is renewed. */
@@ -66,7 +57,7 @@ export interface JobTokenDeps {
 
 const defaultDeps: JobTokenDeps = { post: postHost, now: Date.now };
 
-/** The Worker-route token source and the App bot the token answer named (R4.60). */
+/** The job's token source and the App bot the token answer named (R4.60). */
 export interface JobToken {
   tokens: TokenSource;
   bot: Actor;
@@ -108,11 +99,4 @@ export async function openJobToken(
   const redact = (text: string) =>
     [...held].reduce((masked, token) => redactToken(masked, token), text);
   return { tokens: { current, redact }, bot: latest.bot };
-}
-
-/** The context's token source: its renewing one, or its fixed `token`. */
-export function tokenSourceOf(
-  context: { token: string; tokens?: TokenSource },
-): TokenSource {
-  return context.tokens ?? fixedToken(context.token);
 }

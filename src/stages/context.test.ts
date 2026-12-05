@@ -73,19 +73,15 @@ describe("readJobContext", () => {
   const deliverArgs = [...deliver, "--provider", "claude"];
   const runEnv = {
     ...env,
-    NIBFIN_RUN_REPO: "acme/runner",
-    NIBFIN_RUN_ID: "77",
     NIBFIN_NEXT_FILE: resolve("/jobs/next.json"),
   };
 
-  it("reads the Deliver reason, the execution run and the next-action file", () => {
+  it("reads the Deliver reason and the next-action file", () => {
     const context = readJobContext([...deliverArgs, "--reason", "review"], runEnv);
     assert.equal(context.reason, "review");
-    assert.deepEqual(context.runRepo, { owner: "acme", repo: "runner" });
-    assert.equal(context.runId, 77);
     assert.equal(context.nextFile, runEnv.NIBFIN_NEXT_FILE);
     const plain = readJobContext(deliverArgs, env);
-    for (const field of ["reason", "runRepo", "runId", "nextFile"]) {
+    for (const field of ["reason", "nextFile"]) {
       assert.ok(!Object.hasOwn(plain, field), field);
     }
   });
@@ -102,18 +98,6 @@ describe("readJobContext", () => {
       [...deliverArgs, "--reason", "flaky"],
       {},
       "--reason must be one of ci-failure, review, cd-failure, conflict",
-    ],
-    [
-      "a bad run repo",
-      deliverArgs,
-      { NIBFIN_RUN_REPO: "x" },
-      "NIBFIN_RUN_REPO must be " + "<owner>/<repo>",
-    ],
-    [
-      "a bad run id",
-      deliverArgs,
-      { NIBFIN_RUN_ID: "1.5" },
-      "NIBFIN_RUN_ID must be a positive integer",
     ],
     [
       "a relative next file",
@@ -207,7 +191,7 @@ describe("readJobContext", () => {
 describe("readFinishContext", () => {
   const finish = ["--stage", "finish", "--repo", "acme/app", "--issue", "7"];
 
-  it("reads only the repository, Issue, token and run fields", () => {
+  it("reads only the repository, Issue, token and next-action file", () => {
     const context = readFinishContext(finish, env);
     assert.deepEqual(context, {
       repo: { owner: "acme", repo: "app" },
@@ -219,16 +203,12 @@ describe("readFinishContext", () => {
     const next = resolve("/out/next.json");
     const runEnv = {
       NIBFIN_GITHUB_TOKEN: fakeToken,
-      NIBFIN_RUN_REPO: "acme/runner",
-      NIBFIN_RUN_ID: "900",
       NIBFIN_NEXT_FILE: next,
     };
     assert.deepEqual(readFinishContext(finish, runEnv), {
       repo: { owner: "acme", repo: "app" },
       issue: 7,
       token: fakeToken,
-      runRepo: { owner: "acme", repo: "runner" },
-      runId: 900,
       nextFile: next,
     });
   });

@@ -3,9 +3,13 @@ import { describe, it } from "node:test";
 import { capture } from "../cli/fake-io.test.ts";
 import type { RunDeps } from "../cli/run.ts";
 import { freshReads } from "../github/index.ts";
-import { fakeHost, jobId, workerEnv } from "../stages/fake-worker.test.ts";
+import {
+  fakeHost,
+  fakeTokens,
+  jobId,
+  workerEnv,
+} from "../stages/fake-worker.test.ts";
 import type { HostAnswer } from "../stages/host-socket.ts";
-import { fixedToken } from "../stages/job-token.ts";
 import { type RedMain, redMain } from "./fake-red-main.test.ts";
 
 const merge2 = "b".repeat(40);
@@ -42,15 +46,12 @@ async function workerRoute(
   freshReads(client);
   const deps: RunDeps = {
     env: workerEnv(job),
-    connect: () => Promise.reject(new Error("the Actions connect is not used")),
     connectJob: (route) => {
       const seen = /^commit:(.+)$/.exec(route.job.reason ?? "")?.[1];
       Object.assign(client, {
-        cd: seen === undefined
-          ? { kind: "worker" }
-          : { kind: "worker", seenCommit: seen },
+        cd: seen === undefined ? {} : { seenCommit: seen },
       });
-      return Promise.resolve({ client, tokens: fixedToken("ghs_job") });
+      return Promise.resolve({ client, tokens: fakeTokens("ghs_job") });
     },
     post: host.post,
     stages: {
@@ -80,7 +81,6 @@ describe("nibfin route under the Worker route", () => {
     assert.deepEqual(result.wakes, [
       { repo: "acme/app", issue: 2, stage: "route", reason: `commit:${merge2}` },
     ]);
-    assert.deepEqual(red.runner.dispatched, []);
     assert.match(result.out, /Sent acme\/app#2 · route to the Worker: queued as job j-1/);
   });
 

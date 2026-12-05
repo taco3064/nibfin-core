@@ -4,8 +4,6 @@ import { fakeGitHub, rejection } from "../github/fake-github.test.ts";
 import { fakeIssue, fakeIssues } from "../stages/fake-job.test.ts";
 import { fakeHost, mergeSha, workerRoute } from "../stages/fake-worker.test.ts";
 import type { HostAnswer } from "../stages/host-socket.ts";
-import { jobContext } from "../stages/fake-job.test.ts";
-import { requireNoOtherWriter } from "../stages/writer-guard.ts";
 import {
   dispatchRoute,
   dispatchStage,
@@ -56,7 +54,7 @@ describe("dispatchStage under the Worker route", () => {
   it("dispatches nothing without an Assignee", async () => {
     const t = scopeOf();
     const route = { stage: "shape" as const, reason: null, assignees: [] };
-    assert.deepEqual(await planDispatch(t.scope, repo, 1, route), { kind: "none" });
+    assert.deepEqual(planDispatch(t.scope, repo, 1, route), { kind: "none" });
     assert.equal(await dispatchStage(t.scope, repo, 1, route), false);
     assert.deepEqual(t.host.wakes, []);
     assert.deepEqual(t.logs, [
@@ -139,21 +137,14 @@ describe("dispatchRoute under the Worker route", () => {
       "other/lib#4 · route: other/lib is not handled by this Worker; skipped",
     ]);
   });
-
-  it("wakes only Issues", async () => {
-    const t = scopeOf();
-    await assert.rejects(dispatchRoute(t.scope, repo, { sha: mergeSha }), TypeError);
-    await assert.rejects(dispatchRoute(t.scope, repo, { branch: "main" }), TypeError);
-  });
 });
 
 describe("repairDispatcher under the Worker route", () => {
-  it("plans and dispatches through the Worker, with no waiting run to find", async () => {
+  it("plans and dispatches through the Worker, reading nothing", async () => {
     const t = scopeOf();
     const dispatcher = repairDispatcher(t.scope, repo, 1, [ann, bob]);
-    assert.deepEqual(await dispatcher.plan(), { kind: "ready", assignee: 7 });
+    assert.deepEqual(dispatcher.plan(), { kind: "ready", assignee: 7 });
     await dispatcher.dispatch(7);
-    assert.equal(await dispatcher.waitingRun(), undefined);
     assert.deepEqual(t.host.wakes, [
       { repo: "acme/app", issue: 1, stage: "repair", assignee: 7 },
     ]);
@@ -227,14 +218,5 @@ describe("stopUndelivered under the Worker route", () => {
     assert.deepEqual(issues.github.writes(), []);
     assert.match(t.logs[0], /no Assignee, so nothing is written/);
     assert.deepEqual(t.host.wakes, []);
-  });
-});
-
-describe("requireNoOtherWriter under the Worker route", () => {
-  it("lists no Actions runs", async () => {
-    const github = fakeGitHub();
-    const context = { ...jobContext("/w"), route: workerRoute({ stage: "deliver" }) };
-    await requireNoOtherWriter(github.client, context);
-    assert.deepEqual(github.calls, []);
   });
 });

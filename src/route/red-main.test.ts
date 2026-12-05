@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readEligibility } from "../stages/deliver-eligibility.ts";
-import { redMain, routeRun, sha } from "./fake-red-main.test.ts";
+import { redMain, routeRun, sha, signalled } from "./fake-red-main.test.ts";
 
 const aBranch = "nibfin/issue-2";
 const aFix = "nibfin/issue-2-cd-1";
@@ -50,7 +50,7 @@ describe("two merges in a row on a red main (#772)", () => {
     // A's fix F merges; its CD runs, then completes green.
     red.merge(6, aFix, sha.f, { CI: null });
     const early = await red.cli("--sha", sha.f);
-    assert.deepEqual(early.dispatched, [routeRun(2)]);
+    assert.deepEqual(early.dispatched, [signalled(2, sha.f)]);
     assert.match(early.out, /CD is not complete on main; no waiting Issue is woken/);
     assert.deepEqual(stageOf(await red.stage(1)), [
       "awaiting-cd",
@@ -60,7 +60,7 @@ describe("two merges in a row on a red main (#772)", () => {
     red.complete(sha.f, { CI: "success" });
     const woken = await red.cli("--sha", sha.f);
     assert.equal(woken.code, 0);
-    assert.deepEqual(woken.dispatched, [routeRun(2), routeRun(1)]);
+    assert.deepEqual(woken.dispatched, [signalled(2, sha.f), routeRun(1)]);
     const done = await red.route(1);
     assert.equal(done.stage.stage, "done");
     assert.deepEqual(done.route && [done.route.stage, done.route.reason], [
@@ -75,12 +75,12 @@ describe("two merges in a row on a red main (#772)", () => {
     const [comment] = red.world.issues.marked("delivered");
     assert.match(
       comment.body,
-      /- #7 merge `aaaa002`: CI \(`.github\/workflows\/ci.yml`\): failure/,
+      /- #7 merge `0*aaaa002`: CI \(`.github\/workflows\/ci.yml`\): failure/,
     );
     assert.match(
       comment.body,
       new RegExp(
-        "- CD passed on newer `main` `ffff001`:\n" +
+        "- CD passed on newer `main` `0*ffff001`:\n" +
           "  - CI \\(`.github/workflows/ci.yml`\\): success \\(https://github.com/",
       ),
     );
@@ -91,7 +91,7 @@ describe("two merges in a row on a red main (#772)", () => {
     red.merge(6, aFix, sha.f, { CI: "failure" });
     assert.deepEqual(stageOf(await red.stage(2)), ["awaiting-cd", "previous-cd-red", 1]);
     const woken = await red.cli("--sha", sha.f);
-    assert.deepEqual(woken.dispatched, [routeRun(2), routeRun(1)]);
+    assert.deepEqual(woken.dispatched, [signalled(2, sha.f), routeRun(1)]);
     const b = await red.route(1);
     assert.equal(b.stage.stage, "cd-failed");
     assert.deepEqual(b.route && [b.route.stage, b.route.reason], [
@@ -123,7 +123,7 @@ describe("two merges in a row on a red main (#772)", () => {
     red.merge(8, bFix, sha.g, { CI: "success" });
     assert.equal((await red.stage(1)).stage, "done");
     const after = await red.cli("--sha", sha.g);
-    assert.deepEqual(after.dispatched, [routeRun(1), routeRun(2)]);
+    assert.deepEqual(after.dispatched, [signalled(1, sha.g), routeRun(2)]);
     const a = await red.route(2);
     assert.equal(a.stage.stage, "done");
     assert.ok(a.stage.stage === "done");
@@ -221,7 +221,7 @@ describe("a closed fixer without a fix (#772)", () => {
     assert.deepEqual(closed.dispatched, []);
     red.complete(sha.m1, { CI: "failure" });
     const completed = await red.cli("--sha", sha.m1);
-    assert.deepEqual(completed.dispatched, [routeRun(2), routeRun(1)]);
+    assert.deepEqual(completed.dispatched, [signalled(2, sha.m1), routeRun(1)]);
     assert.equal((await red.stage(1)).stage, "cd-failed");
   });
 });

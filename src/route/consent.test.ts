@@ -1,21 +1,22 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { failure, rejection } from "../github/fake-github.test.ts";
+import { rejection } from "../github/fake-github.test.ts";
 import { type Actor, GitHubError } from "../github/index.ts";
 import { fakeIssue, fakeIssues, seedComment } from "../stages/fake-job.test.ts";
+import { fakeWorker } from "../stages/fake-worker.test.ts";
 import { askForConsent, consentBody, consentCommentKey } from "./consent.ts";
-import { fakeRunner } from "./fake-runner.test.ts";
 
 const issue = { owner: "acme", repo: "app", number: 1 };
 const owner = { id: 5, login: "taco" };
 const ann = { id: 7, login: "ann" };
 const bob = { id: 8, login: "bob" };
 
-/** An Issue with `assignees` and `labels` on a fake GitHub, its runner owned by 5. */
+/** An Issue with `assignees` and `labels`, in a repository owned by user 5. */
 function world(assignees: Actor[], labels = ["scope", "shaped"]) {
   const issues = fakeIssues(fakeIssue({ assignees, labels }));
-  const runner = fakeRunner(issues.github);
-  return { issues, runner, ask: () => askForConsent(runner.scope, issue, assignees) };
+  const runner = fakeWorker(issues.github.client);
+  const ask = () => askForConsent(runner.scope, issue, assignees, owner.id);
+  return { issues, runner, ask };
 }
 
 function markAsked(issues: ReturnType<typeof world>["issues"], user: Actor) {
@@ -114,14 +115,5 @@ describe("askForConsent", () => {
     assert.equal(error.code, "GITHUB_WRITE_UNCONFIRMED");
     assert.match(error.message, /add pause/);
     assert.deepEqual(issues.main.comments, []);
-  });
-
-  it("fails as a read when the owner cannot be read", async () => {
-    const { issues, ask } = world([ann]);
-    issues.github.routes.set("GET /repos/acme/runner", failure(404));
-    const error = await rejection(ask());
-    assert.ok(error instanceof GitHubError);
-    assert.equal(error.code, "GITHUB_READ_FAILED");
-    assert.deepEqual(issues.github.writes(), []);
   });
 });

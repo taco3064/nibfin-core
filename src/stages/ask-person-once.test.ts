@@ -24,8 +24,8 @@ import {
 } from "./repair-record.ts";
 
 const issue = { owner: "acme", repo: "app", number: 1 };
-const url = "https://github.com/acme/runner/actions/runs/900";
-const other = "https://github.com/acme/runner/actions/runs/901";
+const url = "https://example.test/runs/900";
+const other = "https://example.test/runs/901";
 const gitFailed = new StageError("STAGE_GIT_FAILED", "git failed");
 const recordText = { category: "x", reason: "x", evidence: "x", done: "x", advice: "x" };
 

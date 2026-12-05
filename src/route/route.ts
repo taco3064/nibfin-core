@@ -26,15 +26,15 @@ import {
 export { routeEvent, type RouteTarget } from "./event-issues.ts";
 
 /**
- * The stage to run for an Issue; `dispatchStage` runs it on a runner of one of its
- * Assignees (#739).
+ * The stage to run for an Issue; `dispatchStage` sends it to the Worker for the
+ * Issue's first Assignee.
  */
 export interface IssueRoute {
   stage: "scope" | "shape" | "deliver" | "review" | "finish";
   reason: FixReason | null;
   /**
-   * All the Issue's Assignees in GitHub's order, never empty: the candidates
-   * `dispatchStage` chooses from (#739) and the ones asked for consent (#721).
+   * All the Issue's Assignees in GitHub's order, never empty: `dispatchStage` takes
+   * the first.
    */
   assignees: readonly Actor[];
 }
@@ -113,10 +113,10 @@ async function nextFor(
 /**
  * Reads the Issue and derives what runs next for it: the one authority for that
  * (#674). `route` is the stage, its reason and the Issue's Assignees in GitHub's order
- * (`dispatchStage` chooses one, #739), or `null` when nothing should run (paused,
- * `pending`, no scope, blocked, no Assignee, waiting for CI or CD, …). A route has at
- * least one Assignee; with several, all are candidates. An Issue that derives
- * `ineligible (pending)` also gets its repair need (`readRepairNeed`).
+ * (`dispatchStage` dispatches to the first, #739), or `null` when nothing should run
+ * (paused, `pending`, no scope, blocked, no Assignee, waiting for CI or CD, …). A
+ * route has at least one Assignee; only the first is dispatched to. An Issue that
+ * derives `ineligible (pending)` also gets its repair need (`readRepairNeed`).
  */
 export async function readRoute(
   client: ActingClient,

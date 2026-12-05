@@ -17,6 +17,7 @@ import {
 import { issue as issueJson } from "../github/fixtures.test.ts";
 import type { StageDeps } from "./agent.ts";
 import type { JobContext } from "./context.ts";
+import { fakeTokens, workerRoute } from "./fake-worker.test.ts";
 import { runScripted } from "./scripted.ts";
 
 export interface FakeComment {
@@ -221,6 +222,7 @@ export function fakeIssues(main: FakeIssue, blockers: FakeIssue[] = []): FakeIss
     "GET /repos/acme/app/pulls": paged([]),
     "GET /repos/acme/app": { data: { default_branch: "main", owner: { id: 5 } } },
     "GET /repos/acme/app/actions/runs": paged([], "workflow_runs"),
+    "GET /installation/repositories": paged([], "repositories"),
   });
   routeIssue(github, main, blockers);
   for (const blocker of blockers) {
@@ -412,5 +414,7 @@ export function jobContext(
     agentHome: "/login/claude",
     workspace,
     toolCache: "/cache",
+    route: workerRoute(),
+    tokens: fakeTokens(fakeToken),
   };
 }

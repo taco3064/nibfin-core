@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { rejection } from "../github/fake-github.test.ts";
-import { recordingGit } from "./fake-git.test.ts";
-import { Git } from "./git.ts";
 import type { HostAnswer } from "./host-socket.ts";
 import {
-  fixedToken,
   openJobToken,
   renewMargin,
-  tokenSourceOf,
 } from "./job-token.ts";
 
 const bot = { login: "nibfin-app[bot]", id: 900 };
@@ -118,50 +113,5 @@ describe("openJobToken", () => {
   it("uses the real socket and clock by default", async () => {
     const error = await rejection(openJobToken("/nonexistent/host.sock", "ghs_env"));
     assert.equal((error as { code: string }).code, "HOST_SOCKET_UNREACHABLE");
-  });
-});
-
-describe("fixedToken and tokenSourceOf", () => {
-  it("is the fixed token, masked", async () => {
-    const source = fixedToken("ghs_fixed");
-    assert.equal(await source.current(), "ghs_fixed");
-    assert.equal(source.redact("a ghs_fixed b"), "a *** b");
-  });
-
-  it("prefers the context's source", async () => {
-    const tokens = fixedToken("ghs_renewed");
-    assert.equal(tokenSourceOf({ token: "ghs_env", tokens }), tokens);
-    assert.equal(await tokenSourceOf({ token: "ghs_env" }).current(), "ghs_env");
-  });
-});
-
-describe("Git with a token source", () => {
-  it("reads the current token for each remote command, masking each", async () => {
-    let current = "ghs_one";
-    const source = {
-      current: () => Promise.resolve(current),
-      redact: (text: string) =>
-        text.replaceAll("ghs_one", "***").replaceAll("ghs_two", "***"),
-    };
-    const recorder = recordingGit(() => ({
-      exitCode: 0,
-      stdout: "ghs_one ghs_two",
-      stderr: "",
-    }));
-    const git = new Git({
-      workspace: resolve("/w"),
-      coreRepo: resolve("/core"),
-      remoteUrl: "https://github.com/acme/app.git",
-      token: source,
-      run: recorder.run,
-    });
-    const header = (index: number) => recorder.calls[index].env.GIT_CONFIG_VALUE_0;
-    assert.equal((await git.remote(["fetch"])).stdout, "*** ***");
-    current = "ghs_two";
-    await git.remote(["fetch"]);
-    const basic = (token: string) =>
-      `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
-    assert.equal(header(0), basic("ghs_one"));
-    assert.equal(header(1), basic("ghs_two"));
   });
 });

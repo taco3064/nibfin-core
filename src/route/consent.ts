@@ -4,34 +4,21 @@ import {
   GitHubError,
   type IssueRef,
   nibfinLabels,
-  readRepoOwnerId,
   setLabels,
   upsertMarkedComment,
 } from "../github/index.ts";
-import type { ActionsScope, DispatchScope } from "./dispatch.ts";
-
-/** Where the Issue's stages run, as the consent comment says it. */
-const where = {
-  actions: "on a runner of one of its Assignees",
-  worker: "on the hosts of its first Assignee",
-} as const;
+import type { WorkerScope } from "./dispatch.ts";
 
 /** The key of Nibfin's comment that asked Assignee `id` for consent (#721). */
 export function consentCommentKey(id: number): string {
   return `consent-${id}`;
 }
 
-/**
- * The comment that asks Assignee `login` to read the Issue and remove `pause`; `route`
- * says where the stages run.
- */
-export function consentBody(
-  login: string,
-  route: keyof typeof where = "actions",
-): string {
+/** The comment that asks Assignee `login` to read the Issue and remove `pause`. */
+export function consentBody(login: string): string {
   return [
     `@${login}, you are an Assignee of this Issue, and Nibfin runs this Issue's ` +
-      `stages ${where[route]}.`,
+      "stages on the hosts of its first Assignee.",
     "Nibfin has added `pause` and is waiting: read the Issue, then remove the " +
       "`pause` label to start.",
     "This is a consent step, not a security control: anyone who can edit labels " +
@@ -41,22 +28,19 @@ export function consentBody(
 }
 
 /**
- * Asks the Assignees other than `owner`, a user id (by default the owner of the
- * Actions scope's execution repository; the Worker route gives the owner of the
- * Issue's repository), whom Nibfin has not asked on this Issue yet: adds `pause`,
- * confirmed by the read-back labels, then writes one marked comment
- * `consent-<user id>` per such Assignee in GitHub's order. Only Nibfin's own comments
- * count as asked, so each Assignee is asked once; removing `pause` is the go-ahead.
- * Returns whether it asked, in which case nothing may be dispatched.
+ * Asks the Assignees other than `owner`, the user id of the owner of the Issue's
+ * repository, whom Nibfin has not asked on this Issue yet: adds `pause`, confirmed by
+ * the read-back labels, then writes one marked comment `consent-<user id>` per such
+ * Assignee in GitHub's order. Only Nibfin's own comments count as asked, so each
+ * Assignee is asked once; removing `pause` is the go-ahead. Returns whether it asked,
+ * in which case the job stops.
  */
 export async function askForConsent(
-  scope: DispatchScope,
+  scope: WorkerScope,
   issue: IssueRef,
   assignees: readonly Actor[],
-  owner?: number,
+  owner: number,
 ): Promise<boolean> {
-  const { runRepo } = scope as ActionsScope;
-  owner ??= await readRepoOwnerId(scope.client, runRepo);
   const unasked: Actor[] = [];
   for (const assignee of assignees) {
     if (assignee.id === owner) {
@@ -80,7 +64,7 @@ export async function askForConsent(
   }
   for (const assignee of unasked) {
     const key = consentCommentKey(assignee.id);
-    const body = consentBody(assignee.login, scope.kind ?? "actions");
+    const body = consentBody(assignee.login);
     await upsertMarkedComment(scope.client, issue, key, body);
   }
   const ids = unasked.map((assignee) => assignee.id).join(", ");

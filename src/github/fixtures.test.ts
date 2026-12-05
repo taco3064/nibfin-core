@@ -100,8 +100,6 @@ export interface WorkflowRunOptions {
   suiteId?: number;
   event?: string;
   sha?: string;
-  /** The run's `workflow_id`; left out when unset. */
-  workflowId?: number;
   /** `head_branch`; `main` when unset. */
   branch?: string;
 }
@@ -118,7 +116,6 @@ export function workflowRun(id: number, options: WorkflowRunOptions = {}) {
     head_sha: options.sha ?? "merge-1",
     head_branch: options.branch ?? "main",
     html_url: `https://github.com/acme/app/actions/runs/${id}`,
-    ...(options.workflowId === undefined ? {} : { workflow_id: options.workflowId }),
   };
 }
 
@@ -131,16 +128,12 @@ export function comment(id: number, userId: number | null, body: string | null) 
   };
 }
 
-/** The workflow id fixtures give Nibfin's push workflow `nibfin-issue.yml`. */
-export const nibfinPushWorkflowId = 77;
-
-/** A run of Nibfin's push workflow on push head `sha`. */
-export function nibfinPushRun(id: number, sha: string) {
+/** A run, on push head `sha`, of a Nibfin workflow file a repository still has. */
+export function leftoverNibfinRun(id: number, sha: string) {
   return workflowRun(id, {
     name: "Nibfin · Issue events",
     path: ".github/workflows/nibfin-issue.yml",
     sha,
-    workflowId: nibfinPushWorkflowId,
   });
 }
 
@@ -157,6 +150,6 @@ export function cdRun(
     sha,
     status: conclusion === null ? "in_progress" : "completed",
     conclusion,
-    workflowId: 100 + [...workflow].reduce((sum, c) => sum + c.charCodeAt(0), 0),
+
   });
 }

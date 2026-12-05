@@ -1,27 +1,29 @@
 // Shared test support for a red `main` (#772): the review world of acme/app#1 plus
-// more Issues, their merges as push heads of `main` with Nibfin's push run and CD
+// more Issues, their merges as push heads of `main` with a leftover Nibfin run and CD
 // runs, and the route CLI on the same fake GitHub. It holds no tests of its own.
 import { capture } from "../cli/fake-io.test.ts";
 import type { RunDeps } from "../cli/run.ts";
 import { fakeToken } from "../github/fake-github.test.ts";
-import { cdRun, nibfinPushRun, pull } from "../github/fixtures.test.ts";
+import { cdRun, leftoverNibfinRun, pull } from "../github/fixtures.test.ts";
 import { freshReads, type Stage } from "../github/index.ts";
 import type { FakePull } from "../stages/fake-delivery.test.ts";
 import { type ReviewWorld, reviewWorld } from "../stages/fake-review.test.ts";
 import { fakeIssue, type FakeIssue, routeIssue } from "../stages/fake-job.test.ts";
-import { type FakeRunner, fakeRunner } from "./fake-runner.test.ts";
+import { fakeHost, fakeTokens, workerEnv } from "../stages/fake-worker.test.ts";
 import { readRoute, type RouteState } from "./route.ts";
 
 export const repo = { owner: "acme", repo: "app" };
 
-/** Push heads are hex, as `nibfin route --sha` requires. */
+/** A full commit SHA, as a job names one, ending in `tail`. */
+export const commit = (tail: string) => tail.padStart(40, "0");
+
 export const sha = {
-  m0: "aaaa000",
-  m1: "aaaa001",
-  m2: "aaaa002",
-  m3: "aaaa003",
-  f: "ffff001",
-  g: "ffff002",
+  m0: commit("aaaa000"),
+  m1: commit("aaaa001"),
+  m2: commit("aaaa002"),
+  m3: commit("aaaa003"),
+  f: commit("ffff001"),
+  g: commit("ffff002"),
 };
 
 /** A workflow's conclusion on a push; `null` while it runs. */
@@ -29,12 +31,11 @@ export type Conclusions = Record<string, string | null>;
 
 export interface RedMain {
   world: ReviewWorld;
-  runner: FakeRunner;
   /** Issues besides acme/app#1, by number. */
   issues: Map<number, FakeIssue>;
   /** Adds an open shaped Issue with an Assignee. */
   addIssue(number: number): FakeIssue;
-  /** Pushes a head to `main`: Nibfin's push run and a run per workflow. */
+  /** Pushes a head to `main`: a leftover Nibfin run and a run per workflow. */
   push(head: string, conclusions: Conclusions): void;
   /** Sets the conclusions of a head's CD runs (a run completes). */
   complete(head: string, conclusions: Conclusions): void;
@@ -42,7 +43,7 @@ export interface RedMain {
   merge(number: number, branch: string, head: string, conclusions: Conclusions): FakePull;
   route(issue: number): Promise<RouteState>;
   stage(issue: number): Promise<Stage>;
-  /** Runs `nibfin route` with `args`; returns the dispatched inputs of this run. */
+  /** Runs `nibfin route` as the job `args` names; returns the wakes it sent. */
   cli(...args: string[]): Promise<{ code: number; dispatched: unknown[]; out: string }>;
   logs: string[];
 }
@@ -62,14 +63,13 @@ export async function redMain(): Promise<RedMain> {
   routes.set("GET /repos/acme/app", () => ({
     data: { ...world.settings, default_branch: "main", owner: { id: 5 } },
   }));
-  const runner = fakeRunner(github);
+  const host = fakeHost();
   const issues = new Map<number, FakeIssue>();
   const logs: string[] = [];
   const workflowsOf = (head: string) =>
     world.pushRuns.filter((run) => (run as { head_sha: string }).head_sha === head);
   const red: RedMain = {
     world,
-    runner,
     issues,
     logs,
     addIssue(number) {
@@ -79,7 +79,7 @@ export async function redMain(): Promise<RedMain> {
       return issue;
     },
     push(head, conclusions) {
-      world.pushRuns.push(nibfinPushRun(nextRunId++, head));
+      world.pushRuns.push(leftoverNibfinRun(nextRunId++, head));
       for (const [workflow, conclusion] of Object.entries(conclusions)) {
         world.pushRuns.push(cdRun(nextRunId++, head, workflow, conclusion));
       }
@@ -125,14 +125,15 @@ export async function redMain(): Promise<RedMain> {
     },
     async cli(...args) {
       freshReads(github.client);
-      const before = runner.dispatched.length;
+      const before = host.wakes.length;
+      const [flag, value] = args;
+      const job =
+        flag === "--sha" ? { issue: undefined, sha: value } : { issue: Number(value) };
       const deps: RunDeps = {
-        env: {
-          NIBFIN_GITHUB_TOKEN: fakeToken,
-          NIBFIN_RUN_REPO: "acme/runner",
-          NIBFIN_RUN_ID: "900",
-        },
-        connect: () => Promise.resolve(github.client),
+        env: workerEnv(job),
+        connectJob: () =>
+          Promise.resolve({ client: github.client, tokens: fakeTokens(fakeToken) }),
+        post: host.post,
         stages: {
           scope: noStage,
           shape: noStage,
@@ -144,16 +145,22 @@ export async function redMain(): Promise<RedMain> {
       };
       const result = await capture(["route", "--repo", "acme/app", ...args], deps);
       const out = result.stdout + result.stderr;
-      return { code: result.code, dispatched: runner.dispatched.slice(before), out };
+      return { code: result.code, dispatched: host.wakes.slice(before), out };
     },
   };
   red.push(sha.m0, { CI: "success" });
   return red;
 }
 
-/** The route-run dispatch inputs of Issue `issue`. */
+/** The route wake of Issue `issue`. */
 export const routeRun = (issue: number) => ({
-  stage: "route",
   repo: "acme/app",
-  issue: String(issue),
+  issue,
+  stage: "route",
+});
+
+/** The route wake of the Issue whose newest merge is the woken commit `head`. */
+export const signalled = (issue: number, head: string) => ({
+  ...routeRun(issue),
+  reason: `commit:${head}`,
 });

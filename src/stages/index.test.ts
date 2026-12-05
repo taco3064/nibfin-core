@@ -9,7 +9,6 @@ import { deliveredCommentKey, reviewBlockedCommentKey } from "./review-scope.ts"
 import { shapeBlockedCommentKey } from "./shape-publish.ts";
 import { shapeCommentKey } from "./shape-sources.ts";
 import { shapeWrongCommentKey } from "./shape-wrong.ts";
-import { deliverRunName } from "./writer-guard.ts";
 
 test("the stages module exports its public API", () => {
   assert.deepEqual(Object.keys(stages).toSorted(), [
@@ -21,7 +20,6 @@ test("the stages module exports its public API", () => {
     "describeFailure",
     "describeStage",
     "isDeliveryStage",
-    "isWait",
     "pendingChoice",
     "positiveInteger",
     "readApprovalWait",
@@ -67,9 +65,5 @@ test("the stages module exports its public API", () => {
       "shape-wrong",
       "pending",
     ],
-  );
-  assert.equal(
-    deliverRunName({ owner: "acme", repo: "app" }, 7),
-    "Nibfin · acme/app#7 · deliver",
   );
 });

@@ -8,23 +8,22 @@ import {
   readIssueRecord,
   type Repo,
 } from "../github/index.ts";
-import { type DispatchScope, dispatchRoute } from "./dispatch.ts";
+import { dispatchRoute, type WorkerScope } from "./dispatch.ts";
 
 const hasFailure = (cd: CdState) => cd.runs.some((run) => run.state === "failed");
 
 /**
  * Wakes the Issues that may wait on push head `sha` of the default branch (#772):
- * once `sha`'s CD is complete (Nibfin's push run present and no run pending; under
- * the Worker route, which has no Nibfin push workflow, no run pending: it is called
- * only from the push wake of `sha` itself or for a closed Issue's merge, when GitHub
- * is taken to have created that push's runs), and `sha` is on the page of push heads,
+ * once `sha`'s CD is complete (no run pending: it is called only from the push wake of
+ * `sha` itself or for a closed Issue's merge, when GitHub is taken to have created
+ * that push's runs), and `sha` is on the page of push heads,
  * the candidates are the head just newer than `sha` when its CD has a failure, and the
  * heads older than `sha` walking back while their CD has a failure. Each Issue of a
  * candidate (every Issue merged to it, #771), when open and not in `exclude`, gets one
  * route run (a repeated wake is harmless, R4.35). Returns the woken Issues.
  */
 export async function cdWaiters(
-  scope: DispatchScope,
+  scope: WorkerScope,
   repo: Repo,
   sha: string,
   exclude: readonly number[],
@@ -33,14 +32,11 @@ export async function cdWaiters(
   const name = `${repo.owner}/${repo.repo}`;
   const base = await readDefaultBranch(client, repo);
   const cd = await readCdRuns(client, repo, base, sha);
-  const worker = cd.route === "worker";
-  const known = worker || cd.nibfinRunPresent;
-  const complete = known && cd.runs.every((run) => run.state !== "pending");
-  if (!complete || (!worker && cd.nibfinWorkflowId === undefined)) {
+  if (cd.runs.some((run) => run.state === "pending")) {
     log(`${name}@${sha}: CD is not complete on ${base}; no waiting Issue is woken`);
     return [];
   }
-  const heads = await readBaseHeads(client, repo, base, cd.nibfinWorkflowId);
+  const heads = await readBaseHeads(client, repo, base);
   const at = heads.indexOf(sha);
   if (at === -1) {
     log(`${name}@${sha}: not among the latest push heads of ${base}; nothing to wake`);

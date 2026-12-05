@@ -16,7 +16,6 @@ import { type FinishContext, isAgentContext, type JobContext } from "./context.t
 import { currentReview, describeStage } from "./deliver-eligibility.ts";
 import { readDeliverSources } from "./deliver-prompts.ts";
 import { checkoutReviewedHead, Git } from "./git.ts";
-import { tokenSourceOf } from "./job-token.ts";
 import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
 import { mergeReviewed } from "./review-merge.ts";
 import {
@@ -103,7 +102,7 @@ async function review(
       workspace: context.workspace,
       coreRepo,
       remoteUrl: deps.remoteUrl(context.repo),
-      token: tokenSourceOf(context),
+      token: context.tokens,
       run: deps.runGit,
     });
     const diff = await checkoutReviewedHead(git, { base: pull.baseRef, head });

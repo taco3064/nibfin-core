@@ -356,8 +356,8 @@ export async function reviewWorld(options: WorldOptions = {}): Promise<ReviewWor
   world.review = () =>
     runReviewStage(world.context, world.issues.github.client, world.reviewDeps);
   world.finish = () => {
-    const { repo, issue, token, runRepo, runId, nextFile } = world.context;
-    const context = { repo, issue, token, runRepo, runId, nextFile };
+    const { repo, issue, token, route, tokens, nextFile } = world.context;
+    const context = { repo, issue, token, route, tokens, nextFile };
     return runFinishStage(context, world.issues.github.client, world.reviewDeps);
   };
   world.next = () => JSON.parse(readFileSync(world.nextFile, "utf8")) as unknown;

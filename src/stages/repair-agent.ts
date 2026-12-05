@@ -17,8 +17,6 @@ import {
   readIssueSnapshot,
   readPullRequestFiles,
   readRepositoryInventory,
-  readRunJobs,
-  type Repo,
   type RepositoryInventory,
   type RequiredCheckResult,
   rerunJob,
@@ -35,7 +33,6 @@ import {
 } from "./agent.ts";
 import type { JobContext } from "./context.ts";
 import { jobLogTail } from "./fix-context.ts";
-import { tokenSourceOf } from "./job-token.ts";
 import { readCause } from "./pending.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
 import { pendingEvidence, readRepairNeed, release, type RepairNeed } from "./repair.ts";
@@ -146,7 +143,7 @@ async function writeRecord(
     { ...record.text, evidence: `${pendingEvidence(need.pending)}${items}` },
   );
   const issue = issueOf(job.context);
-  const redacted = tokenSourceOf(job.context).redact(body);
+  const redacted = job.context.tokens.redact(body);
   await upsertMarkedComment(job.client, issue, repairCommentKey, redacted);
 }
 
@@ -214,47 +211,13 @@ interface RepairSources {
   pendingBody: string;
   code: string;
   run: string | undefined;
-  runDetails: string | undefined;
   pullRequest: string | undefined;
   record: string;
   inventory: RepositoryInventory;
 }
 
-const runPattern =
-  /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)(?:\/.*)?$/;
-
-/** The run of the `- Run:` URL, only when it is a run of the execution repository. */
-function runOf(url: string | undefined, runRepo: Repo | undefined) {
-  const match = url === undefined ? null : runPattern.exec(url);
-  if (match === null || runRepo === undefined) {
-    return undefined;
-  }
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  if (!same(match[1], runRepo.owner) || !same(match[2], runRepo.repo)) {
-    return undefined;
-  }
-  return Number(match[3]);
-}
-
 const redactor = (job: StageJob) => (text: string) =>
-  tokenSourceOf(job.context).redact(text);
-
-async function describeFailedRun(job: StageJob, runId: number): Promise<string> {
-  const runRepo = job.context.runRepo!;
-  const jobs = await readRunJobs(job.client, runRepo, runId);
-  const parts = [
-    "Jobs of the latest attempt:",
-    "",
-    ...(jobs.length === 0
-      ? ["None."]
-      : jobs.map((item) => `- ${item.name}: ${item.state} (${item.url ?? "no URL"})`)),
-  ];
-  for (const failed of jobs.filter((item) => item.state === "failed")) {
-    const tail = await jobLogTail(job.client, runRepo, redactor(job), failed.id);
-    parts.push("", `### Job ${failed.name}`, "", tail);
-  }
-  return parts.join("\n");
-}
+  job.context.tokens.redact(text);
 
 /**
  * The CI results of an open pull request (the snapshot reads them): its required
@@ -317,9 +280,6 @@ async function readRepairSources(
   const pendingBody = need.pending!.body;
   const cause = readCause(need.pending!);
   const key = cause.code ?? noCodeKey;
-  const runId = runOf(cause.run, context.runRepo);
-  const runDetails =
-    runId === undefined ? undefined : await describeFailedRun(job, runId);
   const pull = openPullRequest(snapshot);
   const pullRequest =
     pull === undefined ? undefined : await describePullRequest(job, pull);
@@ -334,7 +294,6 @@ async function readRepairSources(
     pendingBody,
     code: cause.code ?? "none",
     run: cause.run,
-    runDetails,
     pullRequest,
     record,
     inventory,
@@ -406,12 +365,6 @@ function repairSections(job: StageJob, sources: RepairSources): PromptSection[] 
         "",
         fenced(sources.pendingBody),
       ].join("\n"),
-    },
-    {
-      title: "Failed run",
-      body:
-        sources.runDetails ??
-        "Not available: the `pending` comment names no run of the execution repository.",
     },
     {
       title: "Pull request",

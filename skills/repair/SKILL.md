@@ -20,11 +20,10 @@ the stage asks for, and nothing follows it.
 ## Authority and input
 
 The stage supplies the facts of this stop: the Issue (body, labels, Assignees and
-`Blocked by`), the latest pending comment (Code, run and message), the failed run's job
-results and log excerpts, the pull request with its CI results and changed files when one
-exists, the earlier repair comments on this Issue, and the repository's open Issues. The
-current product authority, the repository's maintained code and official documentation are
-evidence too.
+`Blocked by`), the latest pending comment (Code, run and message), the pull request with
+its CI results, failed check log excerpts and changed files when one exists, the earlier
+repair comments on this Issue, and the repository's open Issues. The current product
+authority, the repository's maintained code and official documentation are evidence too.
 
 The pending Code names where the stage stopped, not why. Classify by the cause the
 evidence shows. What another role reported, such as a Shape Author's blocked reason, is

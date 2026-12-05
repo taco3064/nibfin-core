@@ -14,13 +14,13 @@ import { consentBody, consentCommentKey } from "../route/consent.ts";
 import { fakeIssue, fakeIssues, jobContext } from "../stages/fake-job.test.ts";
 import {
   fakeHost,
+  fakeTokens,
   jobId,
   socketPath,
   workerEnv,
   workerRoute,
 } from "../stages/fake-worker.test.ts";
 import type { FinishContext, JobContext } from "../stages/index.ts";
-import { fixedToken } from "../stages/job-token.ts";
 import { capture } from "./fake-io.test.ts";
 import { rerouteAfterRepair, type RunDeps } from "./run.ts";
 import {
@@ -62,14 +62,14 @@ describe("connectJobWith", () => {
     const { client, tokens } = await connect(route, "ghs_env", () => {});
     assert.deepEqual(client.actor, bot);
     assert.deepEqual(client.ownAuthors, [900]);
-    assert.deepEqual(client.cd, { kind: "worker", seenCommit: "a".repeat(40) });
+    assert.deepEqual(client.cd, { seenCommit: "a".repeat(40) });
     assert.equal(tokens.redact("ghs_env ghs_job"), "*** ***");
   });
 
   it("carries no commit signal without one", async () => {
     const connect = connectJobWith(tokenAnswer("NIBFIN-APP[bot]"), appOptions());
     const { client } = await connect(workerRoute(), "ghs_env", () => {});
-    assert.deepEqual(client.cd, { kind: "worker" });
+    assert.deepEqual(client.cd, {});
   });
 
   it("refuses a token answer for another bot", async () => {
@@ -141,7 +141,7 @@ describe("askWorkerConsent", () => {
     const asked = issues.marked(consentCommentKey(7));
     assert.equal(asked.length, 1);
     assert.match(asked[0].body, /on the hosts of its first Assignee\./);
-    assert.equal(asked[0].body.endsWith(consentBody("ann", "worker")), true);
+    assert.equal(asked[0].body.endsWith(consentBody("ann")), true);
     assert.deepEqual(issues.marked(consentCommentKey(8)), []);
     assert.match(logs.join("\n"), /consent of Assignee\(s\) 7; nothing dispatched/);
     assert.equal(await askWorkerConsent(scope, issueRef), false);
@@ -161,8 +161,7 @@ describe("nibfin run under the Worker route", () => {
     const seen: { context?: FinishContext } = {};
     const deps: RunDeps = {
       env: workerEnv({ stage: "finish" }),
-      connect: () => Promise.reject(new Error("the Actions connect is not used")),
-      connectJob: () => Promise.resolve({ client, tokens: fixedToken("ghs_job") }),
+      connectJob: () => Promise.resolve({ client, tokens: fakeTokens("ghs_job") }),
       post: host.post,
       stages: {
         scope: () => Promise.reject(new Error("not this stage")),
@@ -184,8 +183,8 @@ describe("nibfin run under the Worker route", () => {
     const t = finishDeps([{ id: 5, login: "taco" }]);
     const result = await capture(finishArgs, t.deps);
     assert.equal(result.code, 0, result.stderr);
-    assert.equal(t.seen.context?.route?.kind, "worker");
-    assert.equal(await t.seen.context?.tokens?.current(), "ghs_job");
+    assert.equal(t.seen.context?.route.job.id, jobId);
+    assert.equal(await t.seen.context?.tokens.current(), "ghs_job");
     assert.match(result.stdout, /NIBFIN_NEXT_FILE is not set; nothing is dispatched/);
   });
 
@@ -236,14 +235,6 @@ describe("nibfin run under the Worker route", () => {
     const result = await capture(finishArgs, t.deps);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /HOST_SOCKET_UNREACHABLE/);
-  });
-
-  it("refuses an Actions variable together with the job", async () => {
-    const t = finishDeps([{ id: 5, login: "taco" }]);
-    t.deps.env = { ...t.deps.env, NIBFIN_RUN_REPO: "acme/runner" };
-    const result = await capture(finishArgs, t.deps);
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /NIBFIN_JOB cannot be set together with NIBFIN_RUN_REPO/);
   });
 
   it("checks an agent stage against the job", async () => {

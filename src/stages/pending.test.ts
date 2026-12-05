@@ -21,7 +21,6 @@ import {
   readPendingCause,
   readPendingMessage,
   requestPerson,
-  runUrl,
   stopLine,
   temporaryCodes,
   temporarySentence,
@@ -30,7 +29,7 @@ import {
 import { scopeRequestCommentKey } from "./repair-record.ts";
 
 const issue = { owner: "acme", repo: "app", number: 1 };
-const url = "https://github.com/acme/runner/actions/runs/900";
+const url = "https://example.test/runs/900";
 const temporaryNote = /This looks temporary \(network, GitHub or a single agent run\)/;
 
 const stageCodes: StageErrorCode[] = [
@@ -65,7 +64,7 @@ describe("requestPerson", () => {
     const code = codeOf(error)!;
     it(`adds pending with a comment for ${code}`, async () => {
       const issues = fakeIssues(fakeIssue({ labels: ["scope", "shaped"] }));
-      assert.equal(await requestPerson(issues.github.client, issue, error, url), true);
+      await requestPerson(issues.github.client, issue, error, url);
       assert.ok(issues.main.labels.includes("pending"));
       const [comment] = issues.marked(pendingCommentKey);
       assert.ok(comment.body.includes(`- Code: \`${code}\``));
@@ -89,13 +88,6 @@ describe("requestPerson", () => {
         "GITHUB_RATE_LIMITED",
       ],
     );
-  });
-
-  it("writes nothing for STAGE_WRITER_ACTIVE, which is a wait", async () => {
-    const issues = fakeIssues(fakeIssue());
-    const error = new StageError("STAGE_WRITER_ACTIVE", "another Writer runs");
-    assert.equal(await requestPerson(issues.github.client, issue, error, url), false);
-    assert.deepEqual(issues.github.writes(), []);
   });
 
   it("marks a write rejected by a rate limit temporary", () => {
@@ -165,7 +157,7 @@ describe("requestPerson", () => {
       ),
     );
     const error = new StageError("STAGE_GIT_FAILED", "a very long message");
-    assert.equal(await requestPerson(issues.github.client, issue, error, url), true);
+    await requestPerson(issues.github.client, issue, error, url);
     const fence = "```text\na very long message\n```";
     const full = pendingBody(error, url);
     assert.ok(full.includes(fence));
@@ -238,14 +230,6 @@ describe("pendingBody for a usage limit", () => {
   it("leaves other failures without the note", () => {
     const body = pendingBody(new AgentError("AGENT_RUN_FAILED", "x", {}), url);
     assert.doesNotMatch(body, /usage limit/);
-  });
-});
-
-describe("runUrl", () => {
-  it("links the run when both parts are known", () => {
-    assert.equal(runUrl({ owner: "acme", repo: "runner" }, 900), url);
-    assert.equal(runUrl(undefined, 900), undefined);
-    assert.equal(runUrl({ owner: "acme", repo: "runner" }, undefined), undefined);
   });
 });
 

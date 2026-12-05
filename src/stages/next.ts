@@ -14,9 +14,8 @@ export interface WakeTarget {
  * `stage: "deliver"` with a `reason` asks for that Deliver fix run. `stage: "shape"`
  * asks for the Shape stage (#686), `stage: "scope"` the Scope stage of a `request`
  * Issue (#734). `stage: "finish"` asks for the review stage's steps
- * that run no agent (merge after a recorded review, closing, waking), which run on a
- * GitHub-hosted runner for a public execution repository. `wake` names other Issues
- * that became eligible.
+ * that run no agent (merge after a recorded review, closing, waking). `wake` names
+ * other Issues that became eligible.
  */
 export interface NextAction {
   stage: "scope" | "shape" | "deliver" | "review" | "finish" | null;

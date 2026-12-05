@@ -1,15 +1,15 @@
 import type { Repo } from "../github/index.ts";
 import { describeStage } from "../stages/index.ts";
-import { type DispatchScope, dispatchStage } from "./dispatch.ts";
+import { dispatchStage, type WorkerScope } from "./dispatch.ts";
 import { readRoute } from "./route.ts";
 
 /**
- * After the repair stage removed `pending` (the route Job, #777, or the repair Job,
+ * After the repair stage removed `pending` (the route job, #777, or the repair job,
  * #778): reads the Issue's route again and dispatches it once (Proposal R4.42), or
  * logs that nothing runs.
  */
 export async function rerouteIssue(
-  scope: DispatchScope,
+  scope: WorkerScope,
   repo: Repo,
   issue: number,
 ): Promise<void> {

@@ -23,7 +23,7 @@ import {
   makeCommittedWorkspace,
   seedComment,
 } from "./fake-job.test.ts";
-import { workerRoute } from "./fake-worker.test.ts";
+import { jobId } from "./fake-worker.test.ts";
 import { readCause } from "./pending.ts";
 import { publishRequestPlan } from "./scope-publish.ts";
 import {
@@ -210,11 +210,7 @@ function setup(
       return next === undefined ? Promise.resolve({ kind: "stopped" }) : next(scope);
     },
   };
-  const context: JobContext = {
-    ...jobContext(workspace),
-    runRepo: { owner: "acme", repo: "runner" },
-    runId: 900,
-  };
+  const context: JobContext = jobContext(workspace);
   const run = () => runScopeStage(context, github.client, deps);
   return { issues, main, world, context, fake, deps, published, outcomes, run };
 }
@@ -526,7 +522,7 @@ describe("runScopeStage Plan", () => {
 });
 
 describe("runScopeStage publication", () => {
-  const runUrl = "https://github.com/acme/runner/actions/runs/900";
+  const runUrl = `job ${jobId}`;
   const createdUrl = "https://github.com/acme/lib/issues/60";
   const published = [{ key: "parser", url: createdUrl }];
   const unconfirmed = new GitHubError(
@@ -552,20 +548,15 @@ describe("runScopeStage publication", () => {
     assert.deepEqual(t.issues.github.writes(), []);
   });
 
-  it("lists registered repositories only under the Worker route", async () => {
-    const actions = setup([feasible, planReady()]);
-    assert.equal(await actions.run(), 0);
-    assert.equal(actions.published[0].scope.registeredRepositories, undefined);
-
+  it("gives publication the registered repositories", async () => {
     const worker = setup([feasible, planReady()]);
-    worker.context.route = workerRoute({ stage: "scope" });
     worker.issues.github.routes.set(
       "GET /installation/repositories",
       paged([{ full_name: "Acme/Core" }], "repositories"),
     );
     assert.equal(await worker.run(), 0);
     const [{ scope }] = worker.published;
-    assert.deepEqual(await scope.registeredRepositories?.(), ["acme/core"]);
+    assert.deepEqual(await scope.registeredRepositories(), ["acme/core"]);
   });
 
   it("ends without further writes when published", async () => {
@@ -874,11 +865,7 @@ describe("runScopeStage failed runs the request names", () => {
 describe("runScopeStage with the scripted provider", () => {
   const scripted = (t: ReturnType<typeof setup>) =>
     runScopeStage(
-      {
-        ...jobContext(workspace, undefined, "scripted"),
-        runRepo: { owner: "acme", repo: "runner" },
-        runId: 900,
-      },
+      jobContext(workspace, undefined, "scripted"),
       t.issues.github.client,
       t.deps,
     );

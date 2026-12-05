@@ -102,24 +102,6 @@ describe("runDeliverStage eligibility", () => {
     });
   }
 
-  it("stays Pending while another Writer of the Issue runs", async () => {
-    const world = await deliveryWorld();
-    world.runnerRuns.push({
-      id: 5,
-      status: "in_progress",
-      name: "Nibfin",
-      display_title: "Nibfin · acme/app#1 · deliver",
-      html_url: "https://github.com/acme/runner/actions/runs/5",
-    });
-    const error = await rejection(world.run());
-    assert.equal((error as StageError).code, "STAGE_WRITER_ACTIVE");
-    assert.deepEqual(next(world), { stage: null, reason: null, progressed: false });
-    assert.deepEqual(world.agent.runs, []);
-    assert.deepEqual(world.agent.configReads, []);
-    assert.deepEqual(world.git.calls, []);
-    assert.deepEqual(world.issues.github.writes(), []);
-  });
-
   it("rejects a workspace that has no base branch checked out", async () => {
     const world = await deliveryWorld();
     git(world.fixture.workspace, "checkout", "--quiet", "-b", branch);

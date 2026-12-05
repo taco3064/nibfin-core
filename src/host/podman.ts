@@ -10,7 +10,7 @@ import { HostError } from "./errors.ts";
 import { type HostJob, parseJob } from "./job.ts";
 import type { HostSettings } from "./settings.ts";
 
-/** The label prefix the Actions route's job containers carry too. */
+/** The prefix of every label nibfin-host puts on its job containers. */
 export const labelPrefix = "io.github.taco3064.nibfin";
 
 /** The settings that tell one host's job containers from another's. */

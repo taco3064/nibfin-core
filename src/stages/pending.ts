@@ -13,7 +13,6 @@ import {
   readIssueRecord,
   readLastUnlabeled,
   type ExhaustedLimit,
-  type Repo,
   setLabels,
   upsertMarkedComment,
 } from "../github/index.ts";
@@ -52,9 +51,6 @@ export const temporaryCodes: ReadonlySet<string> = new Set([
  */
 export const configInvalidCode: ConfigErrorCode = "CONFIG_INVALID";
 
-/** Another Writer is running; its own post-stage route continues the Issue. */
-const waitCode = "STAGE_WRITER_ACTIVE";
-
 /** GitHub answered and refused a write, e.g. a body it will not take. */
 const rejectedCode = "GITHUB_WRITE_REJECTED";
 
@@ -76,18 +72,6 @@ export function describeFailure(error: unknown): string {
   }
   const { code } = error as { code?: unknown };
   return typeof code === "string" ? `${code}: ${error.message}` : error.message;
-}
-
-/** Whether `error` is the wait for another Writer, which writes nothing. */
-export function isWait(error: unknown): boolean {
-  return codeOf(error) === waitCode;
-}
-
-/** The URL of a workflow run, from the execution repository and run id. */
-export function runUrl(repo: Repo | undefined, id: number | undefined) {
-  return repo === undefined || id === undefined
-    ? undefined
-    : `https://github.com/${repo.owner}/${repo.repo}/actions/runs/${id}`;
 }
 
 /**
@@ -393,13 +377,11 @@ export async function upsertCauseComment(
 /**
  * Asks a person to act on `issue` after `error`: upserts the marked `pending`
  * comment and adds `pending`, confirmed by the read-back labels. Nothing runs for
- * the Issue while `pending` is present; removing it is the go-ahead. A
- * `STAGE_WRITER_ACTIVE` error is a wait, not a failure, and writes nothing. When
+ * the Issue while `pending` is present; removing it is the go-ahead. When
  * GitHub rejects the comment (`GITHUB_WRITE_REJECTED`, e.g. a very long message), it
  * writes it once more without the message, then adds the label as usual. With
  * `stage` the comment names the stage that failed (`- Stage:`); the repair stage
  * passes `repair`, so it does not start again for that stop (Proposal R4.50).
- * Returns whether it wrote.
  */
 export async function requestPerson(
   client: ActingClient,
@@ -407,15 +389,11 @@ export async function requestPerson(
   error: unknown,
   url: string | undefined,
   stage?: PendingStage,
-): Promise<boolean> {
-  if (isWait(error)) {
-    return false;
-  }
+): Promise<void> {
   await upsertCauseComment(client, issue, pendingCommentKey, (withMessage) =>
     pendingBody(error, url, withMessage, stage),
   );
   await addPendingLabel(client, issue);
-  return true;
 }
 
 /** Adds `pending`, confirmed by the read-back labels. */
@@ -564,7 +542,8 @@ export async function askPersonOnce(
     await addPendingLabel(client, issue);
     return true;
   }
-  return requestPerson(client, issue, error, url, repair ? "repair" : undefined);
+  await requestPerson(client, issue, error, url, repair ? "repair" : undefined);
+  return true;
 }
 
 /**

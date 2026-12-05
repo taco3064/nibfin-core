@@ -67,6 +67,7 @@ function setup(assignees: string[] = ["taco"]): Setup {
     assignees,
     log: (line) => logs.push(line),
     recheck: () => Promise.resolve(rechecks.shift() ?? "scope"),
+    registeredRepositories: () => Promise.resolve([]),
   };
   return {
     world,
@@ -436,7 +437,8 @@ describe("publishRequestPlan", () => {
         ]),
       );
       assert.equal(outcome.verdict, "PUBLICATION_BLOCKED");
-      assert.match(outcome.reason, /parser is Blocked by .*secret\/issues\/2, outside/);
+      const blocker = /parser is Blocked by .*secret\/issues\/2, in acme\/secret, which/;
+      assert.match(outcome.reason, blocker);
       assert.ok(!t.world.github.calls.some((call) => call.path.includes("/secret/")));
     });
   });

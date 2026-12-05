@@ -1,5 +1,5 @@
 // The repair stage, deterministic part (#777, Proposal R4.40–R4.52): it runs inside
-// the `nibfin route --issue` Job for an Issue with `pending`, reads the code of the
+// the `nibfin route --issue` job for an Issue with `pending`, reads the code of the
 // comment that explains the stop and clears the causes that need no person.
 import { setTimeout as sleepFor } from "node:timers/promises";
 import {
@@ -89,10 +89,8 @@ export async function readRepairNeed(
 }
 
 /**
- * How long a usage-limit wait may last, counted from the Job's start: GitHub ends a
- * job after 360 minutes (the `timeout-minutes` default and the GitHub-hosted limit,
- * https://docs.github.com/en/actions/reference/limits), less a margin for the
- * dispatch after the wait.
+ * How long a usage-limit wait may last, counted from the Job's start; a reset further
+ * away becomes advice to a person instead of a job held open.
  */
 export const jobLimitMinutes = 330;
 
@@ -117,25 +115,18 @@ export const systemClock: RepairClock = {
  * What `runRepair` ended with: `released` (`pending` removed, the route dispatches
  * once more), `advised` (the record holds advice, `pending` stays), `agent` (the
  * repair agent has its record and runs in a repair Job) or `stopped` (nothing more
- * to write now: the state changed during the wait, consent was asked, a repair run
- * is waiting, or a CI rerun is still running).
+ * to write now: the state changed during the wait, or a CI rerun is still running).
  */
 export type RepairOutcome = "released" | "advised" | "agent" | "stopped";
 
 /** A dispatch plan of the repair stage, as the route's `planDispatch` gives it. */
-export type RepairDispatchPlan =
-  | { kind: "none" }
-  | { kind: "waiting"; runId: number }
-  | { kind: "consent" }
-  | { kind: "ready"; assignee: number };
+export type RepairDispatchPlan = { kind: "none" } | { kind: "ready"; assignee: number };
 
 /** How the route dispatches the repair agent for the Issue (#778). */
 export interface RepairDispatcher {
-  /** Plans the `repair` dispatch; `consent` has already written `pause`. */
-  plan: () => Promise<RepairDispatchPlan>;
+  /** Plans the `repair` dispatch. */
+  plan: () => RepairDispatchPlan;
   dispatch: (assignee: number) => Promise<void>;
-  /** The id of a repair run of the Issue that has not started, if any. */
-  waitingRun: () => Promise<number | undefined>;
 }
 
 const temporaryCategory = "external temporary problem";
@@ -408,10 +399,8 @@ const noRunner = (handled: readonly string[]) =>
 
 /**
  * A stop for the repair agent: the dispatch is planned before any record is written,
- * so a record `repairing agent` exists only when a repair Job will run. `none` →
- * advice; `consent` → nothing more (the Issue has `pause` and the consent comments;
- * removing `pause` plans again); `waiting` → W1 only (the queued repair run picks it
- * up); `ready` → W1, then the dispatch.
+ * so a record `repairing agent` exists only when a repair job will be sent. `none` →
+ * advice; `ready` → W1, then the dispatch.
  */
 async function handToAgent(
   client: ActingClient,
@@ -422,20 +411,14 @@ async function handToAgent(
 ): Promise<RepairOutcome> {
   const name = `${issue.owner}/${issue.repo}#${issue.number}`;
   const handled = need.record?.handled ?? [];
-  const plan = await dispatcher.plan();
-  if (plan.kind === "consent") {
-    log(`${name}: repair: waiting for the Assignees' consent before the repair agent`);
-    return "stopped";
-  }
+  const plan = dispatcher.plan();
   const decision = plan.kind === "none" ? noRunner(handled) : agentDecision(handled);
   await writeRecord(client, issue, need, decision);
   log(`${name}: repair: ${decision.text.category}, ${decision.action}`);
   if (plan.kind === "none") {
     return "advised";
   }
-  if (plan.kind === "ready") {
-    await dispatcher.dispatch(plan.assignee);
-  }
+  await dispatcher.dispatch(plan.assignee);
   return "agent";
 }
 
@@ -471,22 +454,12 @@ async function writeRecord(
 }
 
 /**
- * Resumes a record `repairing agent`: a repair run of the Issue that has
- * not started will do the work, so nothing is written. Without one, the repair Job
- * for this stop ended without a result (or was never dispatched): it is not
- * dispatched again, and `STAGE_REPAIR_ENDED` makes the route end the stop as R4.50
- * says.
+ * Resumes a record `repairing agent`: the repair job for this stop ended without a
+ * result (or was never queued), since the Worker runs one job per Issue at a time. It
+ * is not dispatched again, and `STAGE_REPAIR_ENDED` makes the route end the stop as
+ * R4.50 says.
  */
-async function resumeAgent(
-  dispatcher: RepairDispatcher,
-  name: string,
-  log: (line: string) => void,
-): Promise<RepairOutcome> {
-  const waiting = await dispatcher.waitingRun();
-  if (waiting !== undefined) {
-    log(`${name}: repair: repair run ${waiting} is waiting to start`);
-    return "stopped";
-  }
+function resumeAgent(): never {
   throw new StageError(
     "STAGE_REPAIR_ENDED",
     "The repair Job for this stop ended without a result, so the repair agent's " +
@@ -528,7 +501,7 @@ async function resumeRerun(
  * removes `pending` (W2) and for `wait` sleeps, re-reads and removes it. `resume`
  * skips W1: `retry` and `amend` (the Issue change is already applied and read back)
  * release, `wait` waits for the time left, `rerun` releases once CI completed, and
- * `agent` checks for a waiting repair run.
+ * `agent` fails with `STAGE_REPAIR_ENDED`.
  */
 export async function runRepair(
   client: ActingClient,
@@ -547,7 +520,7 @@ export async function runRepair(
       case "wait":
         return waitAndRelease(client, issue, record.reset!, digest, clock, log);
       case "agent":
-        return resumeAgent(dispatcher, name, log);
+        return resumeAgent();
       case "rerun":
         return resumeRerun(client, issue, name, log);
       default:

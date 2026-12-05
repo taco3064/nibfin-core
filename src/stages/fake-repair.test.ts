@@ -1,9 +1,7 @@
-// Shared test support for the repair agent (#778): the delivery world with the
-// execution repository, an Issue repository inventory, an open pull request and a
-// stop. It holds no tests of its own.
+// Shared test support for the repair agent (#778): the delivery world with an Issue
+// repository inventory, an open pull request and a stop. It holds no tests of its own.
 import { type FakeRequest, paged } from "../github/fake-github.test.ts";
 import { operationOf } from "../github/fake-issue-record.test.ts";
-import { type FakeRunner, fakeRunner } from "../route/fake-runner.test.ts";
 import { type DeliveryWorld, deliveryWorld } from "./fake-delivery.test.ts";
 import { git } from "./fake-git.test.ts";
 import { type AgentStep, answerCommentQuery } from "./fake-job.test.ts";
@@ -17,7 +15,6 @@ const page = <T>(nodes: T[]) => ({
 const list = <T>(nodes: T[]) => ({ totalCount: nodes.length, nodes });
 
 export interface RepairWorld extends DeliveryWorld {
-  runner: FakeRunner;
   /** `PUBLIC` unless a test changes it. */
   visibility: string;
   /** The open Issues of acme/app the inventory lists, besides #1. */
@@ -66,9 +63,7 @@ export async function repairWorld(steps: AgentStep[] = []): Promise<RepairWorld>
     steps,
     issue: { labels: ["scope"] },
   });
-  const runner = fakeRunner(delivery.issues.github);
   const world = delivery as RepairWorld;
-  world.runner = runner;
   world.visibility = "PUBLIC";
   world.openIssues = [inventoryIssue(1, "Add the widget")];
   world.reroutes = 0;
@@ -108,9 +103,8 @@ export function openPull(world: DeliveryWorld, checks: unknown[]): string {
   return sha;
 }
 
-/** Stops acme/app#1 on `error` in run 800 of the execution repository. */
-export async function stopIssue(world: DeliveryWorld, error: unknown, runId = 800) {
-  const url = `https://github.com/acme/runner/actions/runs/${runId}`;
+/** Stops acme/app#1 on `error` in job `jobId`. */
+export async function stopIssue(world: DeliveryWorld, error: unknown, jobId = 800) {
   const issue = { owner: "acme", repo: "app", number: 1 };
-  await requestPerson(world.issues.github.client, issue, error, url);
+  await requestPerson(world.issues.github.client, issue, error, `job ${jobId}`);
 }

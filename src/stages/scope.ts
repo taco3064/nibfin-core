@@ -26,7 +26,6 @@ import {
 } from "./agent.ts";
 import type { JobContext } from "./context.ts";
 import { runReference } from "./job-route.ts";
-import { tokenSourceOf } from "./job-token.ts";
 import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
 import {
   describeFailure,
@@ -166,7 +165,7 @@ async function scopeRound(
 ): Promise<ScopeEnd> {
   const { client } = job;
   const sources = await readScopeSources(client, snapshot, (text) =>
-    tokenSourceOf(job.context).redact(text),
+    job.context.tokens.redact(text),
   );
   deps.log(`Round ${round}: ${investigationRole.title}`);
   const judgment = await investigate(job, sources);
@@ -393,10 +392,7 @@ async function publish(acting: Acting, plan: RequestPlan): Promise<ScopeEnd> {
     assignees: acting.request.assignees,
     log: deps.log,
     recheck,
-    // Only a Worker job's installation token can list the registered repositories.
-    ...(job.context.route?.kind === "worker"
-      ? { registeredRepositories: () => readInstallationRepositories(client) }
-      : {}),
+    registeredRepositories: () => readInstallationRepositories(client),
   };
   const outcome = await deps.publish(scope, plan);
   switch (outcome.kind) {

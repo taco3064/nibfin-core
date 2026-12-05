@@ -70,7 +70,7 @@ function pr(number: number, options: PrOptions = {}): PullRequestState {
       merged && options.cd !== null
         ? {
             mergeCommitSha: `m${number}`,
-            nibfinRunPresent: options.nibfinRun ?? true,
+            pushRunsKnown: options.nibfinRun ?? true,
             runs: options.runs ?? [],
           }
         : null,
@@ -357,7 +357,7 @@ describe("deliveryOutcome: CD", () => {
     ]) {
       assert.deepEqual(stageOf(merged(options)), [
         "awaiting-cd",
-        "nibfin-push-run-missing",
+        "push-pending",
       ]);
     }
   });
@@ -441,7 +441,7 @@ describe("deliveryOutcome: a red merge on the base branch (#772)", () => {
   });
   const cd = (sha: string, runs: WorkflowRunSummary[], nibfin = true): CdState => ({
     mergeCommitSha: sha,
-    nibfinRunPresent: nibfin,
+    pushRunsKnown: nibfin,
     runs,
   });
   const ownRuns = [cdRun(1, "ci", "failed"), cdRun(2, "lint", "success")];
@@ -592,7 +592,6 @@ describe("deliveryOutcome: a red merge on the base branch (#772)", () => {
 describe("deliveryOutcome: CD under the Worker route", () => {
   function workerMerge(known: boolean, runs: WorkflowRunSummary[] = []) {
     const merged = pr(2, { merged: true, nibfinRun: known, runs });
-    merged.cd!.route = "worker";
     return deliveryOutcome(snapshot({ delivery: [merged] }));
   }
 

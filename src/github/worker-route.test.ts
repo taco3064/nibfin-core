@@ -22,9 +22,7 @@ const activityPath = "GET /repos/acme/app/activity";
 
 /** The fake's client under the Worker route, with `seenCommit` when given. */
 function worker(github: FakeGitHub, seenCommit?: string): FakeGitHub {
-  const cd = seenCommit === undefined
-    ? { kind: "worker" }
-    : { kind: "worker", seenCommit };
+  const cd = seenCommit === undefined ? {} : { seenCommit };
   Object.assign(github.client, { cd });
   return github;
 }
@@ -63,7 +61,7 @@ describe("connectBot", () => {
     const client = await connectBot(tokens, { bot, seenCommit: "a".repeat(40) }, options);
     assert.deepEqual(client.actor, bot);
     assert.deepEqual(client.ownAuthors, [900, 5]);
-    assert.deepEqual(cdSourceOf(client), { kind: "worker", seenCommit: "a".repeat(40) });
+    assert.deepEqual(cdSourceOf(client), { seenCommit: "a".repeat(40) });
     token = "ghs_two";
     await client.request("GET /rate_limit");
     assert.deepEqual(sent, [
@@ -79,7 +77,7 @@ describe("connectBot", () => {
       const { options } = appFetch({ data: { slug: "nibfin-app", owner } });
       const client = await connectBot(tokens, { bot }, options);
       assert.deepEqual(client.ownAuthors, [900]);
-      assert.deepEqual(client.cd, { kind: "worker" });
+      assert.deepEqual(client.cd, {});
     }
   });
 
@@ -115,8 +113,7 @@ describe("readCdRuns under the Worker route", () => {
     const cd = await readCdRuns(github.client, repo, "main", "merge-1");
     assert.deepEqual(cd, {
       mergeCommitSha: "merge-1",
-      nibfinRunPresent: true,
-      route: "worker",
+      pushRunsKnown: true,
       runs: [],
     });
   });
@@ -124,12 +121,12 @@ describe("readCdRuns under the Worker route", () => {
   it("counts an empty set as known only for the commit whose push woke it", async () => {
     const empty = () => fakeGitHub({ [runsPath]: paged([], "workflow_runs") });
     const unseen = await readCdRuns(worker(empty()).client, repo, "main", "merge-1");
-    assert.equal(unseen.nibfinRunPresent, false);
+    assert.equal(unseen.pushRunsKnown, false);
     const other = await readCdRuns(worker(empty(), "x").client, repo, "main", "merge-1");
-    assert.equal(other.nibfinRunPresent, false);
+    assert.equal(other.pushRunsKnown, false);
     const seenClient = worker(empty(), "merge-1").client;
     const seen = await readCdRuns(seenClient, repo, "main", "merge-1");
-    assert.equal(seen.nibfinRunPresent, true);
+    assert.equal(seen.pushRunsKnown, true);
   });
 });
 
@@ -176,15 +173,14 @@ describe("readBaseHeads under the Worker route", () => {
     );
     const own = {
       mergeCommitSha: "m1",
-      nibfinRunPresent: true,
-      route: "worker" as const,
+      pushRunsKnown: true,
       runs: [],
     };
     const compare = "GET /repos/acme/app/compare/m1...m2";
     github.routes.set(compare, { data: { status: "ahead" } });
     const base = await readBaseCd(github.client, repo, "main", own, 1);
     assert.deepEqual(base?.heads, ["m2", "m1", "m0"]);
-    assert.equal(base?.newest?.nibfinRunPresent, false);
+    assert.equal(base?.newest?.pushRunsKnown, false);
     assert.equal(base?.previous?.mergeCommitSha, "m0");
   });
 });
