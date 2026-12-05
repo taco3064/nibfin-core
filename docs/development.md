@@ -14,11 +14,11 @@ release yet; the previous implementation is kept at the tag `legacy-2026-11-23`.
 | `src/config/`    | `.nibfin.json`, role skill text and tools (#669) |
 | `src/stages/`    | Delivery stages (#671–#673) |
 | `src/route/`     | What runs next for an Issue, and its dispatch (#674) |
-| `src/workflows/` | Renders the Nibfin workflow files from the templates (#775) |
+| `src/workflows/` | Renders the e2e notify workflow from its template |
 | `src/worker/`    | The Nibfin Worker: webhooks, job queue and host connections (#848) |
 | `skills/`        | Role Skills, rewritten by #670 |
-| `templates/`     | Workflow templates, shipped in the image (#775) |
-| `docs/`          | Workflow callers and hand setup (#674) |
+| `templates/`     | The workflow template, shipped in the image |
+| `docs/`          | Development and the e2e notify setup |
 
 Tests sit next to the code as `src/**/*.test.ts`.
 
@@ -32,7 +32,7 @@ npm run check   # typecheck, lint, format check and dead-code check
 npm test        # node:test with 100% line, branch and function coverage
 npm run build   # compile src/ to dist/
 node dist/cli/main.js --version
-npm run render:workflows   # rewrite .github/workflows/nibfin-*.yml from templates/
+npm run render:workflows   # rewrite .github/workflows/nibfin-e2e-notify.yml
 ```
 
 CI runs the same commands as the `verify` job on pull requests and pushes to `main`. On
@@ -54,7 +54,7 @@ Nibfin jobs run in one container image, built in the cloud by the `Image` workfl
   `templates/` or the workflow itself), and on manual dispatch.
 - **What:** `node:24-bookworm-slim` with `git`, `gh`, `uv`, the Codex and Claude CLIs and
   `rulesync`, installed unmodified at their current release, plus the built `nibfin` CLI
-  with its role skills and workflow templates.
+  with its role skills and workflow template.
   It also carries the system libraries and fonts Playwright's Chromium needs, installed
   by Playwright's own `install-deps chromium` at its current release (see Browsers).
   Everything runs as the non-root user `node` (uid 1000) in `/workspace`. The image
@@ -68,12 +68,10 @@ Nibfin jobs run in one container image, built in the cloud by the `Image` workfl
   image only forward: when `:main` is absent, or its
   `org.opencontainers.image.revision` label names an ancestor of the commit (or the
   commit itself). Image runs of one ref queue instead of cancelling each other.
-- **Workflows:** `nibfin-*.yml` run the delivery stages for Nibfin's own repositories;
-  see `docs/nibfin-callers.md`. They are rendered from `templates/workflows/` by
-  `nibfin render-workflows`, which also renders the files `gh nibfin` writes into user
-  repositories (see `src/workflows/README.md`); `npm test` fails when a committed file
-  differs from its render. CI lints every workflow with actionlint
-  (`.github/actionlint.yaml`).
+- **Workflows:** `nibfin-e2e-notify.yml` is rendered from `templates/workflows/` by
+  `npm run render:workflows` (see `src/workflows/README.md` and
+  `docs/nibfin-callers.md`); `npm test` fails when the committed file differs from its
+  render. CI lints every workflow with actionlint (`.github/actionlint.yaml`).
 
 Always pull by digest:
 

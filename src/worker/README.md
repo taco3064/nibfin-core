@@ -288,11 +288,13 @@ limit"). A held back job whose host is connected is listed as running, with no
 
 ## Webhooks
 
-Only the events and actions `templates/workflows/nibfin-issue.yml.eta` subscribes to
-are handled (a test keeps them equal); `issues.status_changed`, `ping` and the
+Only the events and actions of `subscribedEvents` (`events.ts`) are handled:
+`issues` (`opened`, `reopened`, `closed`, `assigned`, `unassigned`, `labeled`,
+`unlabeled`), `pull_request_review` (`submitted`), `workflow_run` and `check_suite`
+(`completed`), `status` and `push`. `issues.status_changed`, `ping` and the
 `installation` events are ignored: they wake nothing, though any `issues` delivery can
-update the Issue's title for the live details. The repository must be registered. The payload
-rules are the Action's (`wakeTargetOf`, `src/route/wake-target.ts`): an Issue, the
+update the Issue's title for the live details. The repository must be registered. The
+payload rules are `wakeTargetOf`'s (`src/route/wake-target.ts`): an Issue, the
 Issue of a `nibfin/issue-<n>[-cd-<k>]` branch, or a commit. Each wake becomes a
 `route` job.
 

@@ -69,9 +69,6 @@ function rateLimitedText(limit: RateLimit): string {
   return `rate limited (${limit})`;
 }
 
-/** The text a failure's message carries when GitHub's primary rate limit refused it. */
-export const primaryLimitText = rateLimitedText("primary");
-
 export type RateLimit = "primary" | "secondary";
 
 /**

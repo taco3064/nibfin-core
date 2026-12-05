@@ -30,7 +30,7 @@ end to end against the Proposal. All state lives in Git and GitHub.
 
 Core is the engine behind Nibfin. It holds the `nibfin` CLI that runs inside every
 Job (routing and the Scope, Shape, Deliver, Accept and repair stages), the role skills,
-the workflow templates, and the Job image published as `ghcr.io/taco3064/nibfin`.
+the e2e notify workflow template, and the Job image published as `ghcr.io/taco3064/nibfin`.
 Nobody installs Core directly: `gh nibfin` sets a repository up and its Jobs pull
 this image.
 

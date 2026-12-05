@@ -3,7 +3,7 @@
 import { watch } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type RunPodman, realPodman } from "../action/pull-image.ts";
+import { type RunPodman, realPodman } from "./pull-image.ts";
 import { type ActingClient, connectAs } from "../github/client.ts";
 import { type LogLine, realWait, type Wait } from "../github/retry.ts";
 import { type GitRunner, runGitProcess } from "../stages/git.ts";

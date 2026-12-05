@@ -1,4 +1,4 @@
-// The `pull-image` command's retry: pulls the Nibfin image with `podman pull` and
+// nibfin-host's image pull: pulls the Nibfin image with `podman pull` and
 // retries a failed pull, whatever the error (Proposal R4.53, the R4.37 model).
 import {
   type ByteSink,

@@ -1,24 +1,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { RenderRequest } from "./inputs.ts";
-import { renderWorkflows } from "./render.ts";
-import { workflowDir } from "./sets.ts";
-
-/** The inputs of nibfin-core's own committed workflow files (#775 Decision 10). */
-export const coreWorkflowRequest: RenderRequest = {
-  set: "execution",
-  channel: "own",
-  image: "ghcr.io/taco3064/nibfin:main",
-  defaultBranch: "main",
-  workflows: ["CI", "Image"],
-};
+import { renderWorkflows, workflowDir } from "./render.ts";
 
 /**
- * Writes Core's own rendered workflow files under `root` and returns their paths. It
- * overwrites the rendered names and deletes nothing.
+ * Writes Core's rendered workflow file under `root` and returns its path. It
+ * overwrites the rendered name and deletes nothing.
  */
 export async function writeCoreWorkflows(root: string): Promise<string[]> {
-  const files = renderWorkflows(coreWorkflowRequest);
+  const files = renderWorkflows();
   await mkdir(join(root, workflowDir), { recursive: true });
   for (const [path, content] of Object.entries(files)) {
     await writeFile(join(root, path), content);

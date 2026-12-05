@@ -18,8 +18,7 @@ token is used only here; Octokit sends it as the `authorization` header and reda
 from request errors. No timeout is added. The other modules take
 `Pick<Octokit, "request" | "paginate">`. `connectAs(token, login, options?, log?)`
 reads the actor of a token `GET /user` cannot read, such as a job's `GITHUB_TOKEN`,
-by its account (`readUser`, `GET /users/{login}`): the runner request (#776) answers
-as `github-actions[bot]`.
+by its account (`readUser`, `GET /users/{login}`).
 
 Under the Worker route, `connectBot(tokens, { bot, seenCommit? }, options?, log?)`
 writes as the Nibfin App bot the job socket's token answer names (Proposal R4.34,
@@ -124,9 +123,6 @@ not run: `readExhaustedLimit(client, log)` reads `GET /rate_limit` (which does n
 count against the limit, past any kept answer) and returns the `core` or `graphql`
 resource with no requests left and its `reset` as a date, else `undefined`; a failed
 read is logged and also returns `undefined`, so detection never stops a report.
-`rateLimitedInLog(text)` finds GitHub's `API rate limit exceeded` or Core's own
-`rate limited (primary)` (`primaryLimitText`) in a job log; plain strings, so a log
-that only quotes them matches too.
 
 - `GITHUB_READ_FAILED`: any failed read, including a failed page of a list. A list is
   never returned partially, and fails only after its retries. Only the 404s that mean
@@ -349,13 +345,8 @@ attempt with the same `confirm`/`recover` handling and no retry.
 - `closeIssueAs(client, issue, reason)`: closes with `state_reason` `completed` or
   `not_planned` (the Scope stage's already-covered request, #735). A closed Issue is
   not written again; the close is confirmed by reading the state back.
-- `readIssueState(client, issue)` and `closeIssueNotPlanned(client, issue)` (#776,
-  `issue-state.ts`): the same over REST only (`GET` and `PATCH` of
-  `…/issues/{n}`), for a token with only the Issues permission (the runner request's
-  job token). The close goes through `write()`; its confirm drops the kept reads
-  (`freshReads`) and reads the state again. A closed Issue is not written again.
 - `isIssueDeleted(client, issue)` (`issue-state.ts`, imported from that module):
-  the same REST `GET` without following redirects. True only for a 410 whose message
+  REST `GET …/issues/{n}` without following redirects. True only for a 410 whose message
   says the Issue was deleted; false for an answer that did not fail (an open or closed
   Issue, a 301). Any other failure, a 404 or the 410 of disabled Issues included, is
   `GITHUB_READ_FAILED`.
@@ -429,24 +420,10 @@ wake (R4.35) or retest is harmless, so it is re-sent on any error without a pre-
 - `dispatchRepository(client, repo, eventType, payload)` (#776): sends the
   `repository_dispatch` event `eventType` to `repo` with `payload` as its
   `client_payload` (`POST /repos/{owner}/{repo}/dispatches`), re-sent and reported
-  like `dispatchWorkflow`. The Action's `repository-dispatch` command uses it.
+  like `dispatchWorkflow`. The JavaScript Action's `repository-dispatch` command uses it.
 - `readRepoOwnerId(client, repo)` (#721): the repository's `owner.id` (an
   organisation's id when it owns it), from the same `GET /repos/{owner}/{repo}`
   read as `readDefaultBranch`, so within a run it costs no extra request.
-
-## Runner access (#776)
-
-`runner-access.ts` holds what a runner request (`src/runner-request`) needs:
-
-- `readUserKeys(client, login)`: the account's public SSH keys
-  (`GET /users/{login}/keys`, all pages) as `{ id, key }`.
-- `addDeployKey(client, repo, title, key)`: adds `key` as a read-only deploy key
-  through `write()`. Its confirm lists the deploy keys (all pages) and matches the
-  key blob, so a key that is already a deploy key of the repository, also one an
-  earlier attempt added, is success (`added: false`).
-- `createRegistrationToken(client, repo)`: `POST …/actions/runners/registration-token`
-  through `write()` with a confirm that never confirms: a new token per send is
-  harmless, each expires unused. Returns `{ token, expiresAt }`.
 
 ## Merge admission (#673)
 
@@ -537,10 +514,7 @@ for the Writer check. The review stage (#673) merges, which needs Contents write
 Pull requests write, plus the workflows permission when the pull request changes
 `.github/workflows/`. The GitHub client itself only reads Contents. Dispatching a
 workflow needs Actions write (classic: `repo`); Nibfin's own token is a gh login
-token with `repo` and `workflow` (#674). The runner request (#776) creates a runner
-registration token and adds a deploy key with that token, which needs admin access to
-the repository, as the workflow did before; its job token keeps only
-`issues: write`. Reading Issues in
+token with `repo` and `workflow` (#674). Reading Issues in
 other repositories needs a credential that covers them (#674); without it the read
 fails with `GITHUB_READ_FAILED`.
 

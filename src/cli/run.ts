@@ -48,8 +48,7 @@ export const usage = `Usage: nibfin <option>
        nibfin host run
        nibfin host status [--follow]
        nibfin host log <job id>
-       nibfin render-workflows --set execution|peer --channel own|user [--image <ref>]
-                  [--commit <sha>] --default-branch <branch> [--workflow <name>]...
+       nibfin render-workflows
 
 Options:
   --help     Show this help

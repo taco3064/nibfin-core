@@ -108,7 +108,7 @@ value. Under the Worker route Core:
 - skips the Writer check's run listing (see the Deliver stage).
 
 A failure Core cannot report, such as a crash, is reported by nibfin-host with
-`job <id>` (R5.7); `run-ended` stays on the Actions route.
+`job <id>` (R5.7).
 
 ## Pending
 
@@ -147,14 +147,15 @@ line, also when GitHub rejects the body with the message and it is written again
 without it.
 
 A Job that fails before Core can report (checkout, image pull, container start or clean
-up) ends with the `job-failed` step of Core's Action (`src/action/README.md`). Except
-for a `repair` Job, it reads the Nibfin account's rate limit first
-(`readExhaustedLimit`) and calls `askPersonOnce(client, issue, cause, runUrl, stage)`
-with `new RateLimitedJobError(stage, limit)` while the REST or GraphQL limit is
-exhausted, else `new JobFailedError(stage)`. A `repair` Job always gets
-`new JobFailedError(stage)`: its cause names the repair stage, which never starts the
-repair stage again (R4.50), so `GITHUB_RATE_LIMITED` would gain nothing there. `askPersonOnce` reads the labels first and writes
-at most once per stop:
+up) is reported by nibfin-host with `reportJobFailed`. A cause the host knows, such as
+`STAGE_IMAGE_PULL_FAILED`, is kept. Without one, except for a `repair` Job, it reads
+the Nibfin account's rate limit first (`readExhaustedLimit`) and calls
+`askPersonOnce(client, issue, cause, runUrl, stage)` with
+`new RateLimitedJobError(stage, limit)` while the REST or GraphQL limit is exhausted,
+else `new JobFailedError(stage)`. A `repair` Job gets `new JobFailedError(stage)`:
+its cause names the repair stage, which never starts the repair stage again (R4.50), so
+`GITHUB_RATE_LIMITED` would gain nothing there. `askPersonOnce` reads the labels first
+and writes at most once per stop:
 
 1. For any Job but `repair`, an Issue that already has `pending` is left as it is: a
    stop stands and its comment (cause, repair record digest) stays. A `repair` Job goes
@@ -174,92 +175,18 @@ at most once per stop:
    ``- Stage: `repair` `` for a `repair` Job, so that stop ends at once (R4.50).
 
 `JOB_FAILED` is not temporary: the repair stage hands it to the repair agent, which
-reads the failed run's job logs. `JobFailedError(stage, result)` with a
-result says instead that the Job "ended as `<result>` without a report from Nibfin
-(failed last step, cancelled, timed out or lost runner)"; the check of an ended run
-writes it (see "Ended runs" below).
+reads the failed run's job logs.
 
 `GITHUB_RATE_LIMITED` (`RateLimitedJobError`) is temporary: the comment carries the
 temporary note, so the repair stage removes `pending` and dispatches the stage again
-(R4.42) without a person. With the limit its message names the resource (`core` or
-`graphql`) and its reset ("… was exhausted; it resets at `<ISO 8601 UTC>`"); without
-it (the ended-run check found the limit only in the run's log) it says the limit has
-reset since. A second stop with this code on the same Issue is not handled
-automatically (R4.47): it gets options or a follow-up advice. A Core-side rate-limit
-failure keeps its own `GITHUB_READ_FAILED` or `GITHUB_WRITE_UNCONFIRMED` code and is
-temporary already. Registry throttling of the image pull and secondary rate limits are
-not shown by `GET /rate_limit` and stay `JOB_FAILED`. `readRepairInput` reads the
-reader rule's inputs for both the repair stage and `askPersonOnce`.
-
-A failed wake (`runWake`, "Wake" in `src/route/README.md`) calls `askPersonOnce`
-without a stage and with the failure itself, so its comment carries the original
-code and the temporary note only when `pendingBody` gives it; an Issue that already
-has `pending` is left as it is (rule 1).
-
-### Ended runs
-
-The second line of defense (Issue #815): when the Job of a `nibfin-shared-runner.yml`
-run of an Issue fails, is cancelled, times out or loses its runner, the run's final
-`ended` job runs on a GitHub-hosted runner (so it also runs when the self-hosted runner
-is gone) and calls the Action's `run-ended` command. A successful run skips that job;
-it adds no run, wake, comment or label. The job runs inside the Issue's concurrency
-group (R4.25, R4.36): no other run of the Issue is in progress, and a newer one can
-only be queued. `checkEndedRun` (`run-ended.ts`) decides from GitHub's state, in order:
-
-1. The Issue is closed, or has neither `scope` nor `request`: nothing.
-2. A newer run of the Issue waits: nothing. `readNotStartedRuns` holds a run titled
-   `Nibfin · <owner>/<repo>#<n> · <stage>` (`nibfinRunTitle`) for a stage other than
-   `route`; for an ended `route` run any stage counts, so a route run that `retry`
-   already dispatched continues the Issue. Wake, e2e-notify and runner-request runs
-   never match.
-3. Otherwise `askPersonOnce` with the run's cause, under the rules above:
-   - a `repair` run: `JobFailedError(stage, false, result)`, for the reason given for
-     `job-failed`;
-   - otherwise, when the log of a completed, failed job of the run's latest attempt
-     (`readRunJobs`, `readJobLog`) shows the account's primary rate limit
-     (`rateLimitedInLog`: GitHub's `API rate limit exceeded` or Core's
-     `rate limited (primary)`), `RateLimitedJobError(stage, limit)` with the limit
-     while `readExhaustedLimit` still says exhausted and without it otherwise, so the
-     repair stage runs the stage again also after the limit has reset;
-   - otherwise `JobFailedError(stage, false, result)`.
-
-It never dispatches a run, so a route Job that keeps failing cannot loop; it starts
-work only by adding `pending`, which the repair stage handles under its own bounds
-(R4.42, R4.47). With `pending` standing it writes nothing, except the R4.50 comment for
-a `repair` Job under a `repairing` `agent` record. That includes a route Job
-killed while it held the Issue's repair: the cause comment and its digest stay, so a
-later wake while `pending` stands resumes the record (`readRepairNeed`), and a person
-removing `pending` re-runs the Issue through the normal route (R4.4, R4.52). When the
-current cause comment already names the run, only a missing label is added. A comment
-of the run that is no longer current (a person removed `pending` and re-ran the run,
-and the new attempt failed) is reported again: the run URL names no attempt.
-
-Cases that can still end silently or that need a person:
-
-- The `ended` job is not in `nibfin-shared-runner.yml` yet: it is added to the
-  template by hand (a protected path), and a user's execution repository gets it only
-  with `gh nibfin upgrade`, together with the pinned Action that has `run-ended`.
-  Until then no run gets this check.
-- GitHub does not start `ended` (a GitHub-hosted runner outage), does not start a
-  waiting `needs` job after a cancel, or force-cancels the run; or the run never starts
-  its jobs (`startup_failure`).
-- After a cancel, GitHub's forced termination ends `ended` while it waits for a
-  rate-limit reset.
-- `ended` itself fails (Action download, the limit still exhausted after its retries,
-  a GitHub outage), or dies between comment and label. Nothing listens to it; the
-  failed job in the run is the record.
-- A route run of a commit or branch (`@<ref>`) that fails before it maps an Issue:
-  `ended` is skipped.
-- `job-failed` reported `JOB_FAILED` after the limit had already reset, or a job's log
-  could not be read: the cause is not reclassified, because rewriting a reported cause
-  would replace the code R4.47 counts; the repair agent reads the log.
-- A run cancelled by a person, registry throttling and secondary limits stay
-  `JOB_FAILED`; a second rate-limit stop on the same Issue falls under R4.47.
-- A route Job killed while it held the Issue's repair keeps `pending` and its cause
-  comment; only a later wake while `pending` stands resumes the record.
-- A repair agent Job (`agent`) that ended without a result gets the R4.50
-  comment (``- Stage: `repair` ``) and keeps `pending` for a person, as today (see
-  Repair stage below).
+(R4.42) without a person. Its message names the resource (`core` or `graphql`) and its
+reset ("… was exhausted; it resets at `<ISO 8601 UTC>`"). A second stop with this code
+on the same Issue is not handled automatically (R4.47): it gets options or a follow-up
+advice. A Core-side rate-limit failure keeps its own `GITHUB_READ_FAILED` or
+`GITHUB_WRITE_UNCONFIRMED` code and is temporary already. Registry throttling of the
+image pull and secondary rate limits are not shown by `GET /rate_limit` and stay
+`JOB_FAILED`. `readRepairInput` reads the reader rule's inputs for both the repair
+stage and `askPersonOnce`.
 
 ## Repair stage
 
@@ -282,7 +209,7 @@ which reads only Core's own lines: the header before the first ` ```text ` line 
 the last ` ``` ` line (the whole body without a fence). It gives `code` (the
 first ``- Code: `X` ``; `none` is no code), `run` (the `- Run:` URL),
 `temporary` (the trailer has the temporary sentence, `temporarySentence`, which only
-`pendingBody` writes, a failed wake's comment included, #776), `reset` (``it resets at
+`pendingBody` writes), `reset` (``it resets at
 `<reset>` `` in the usage-limit note) and `fromRepair` (``- Stage: `repair` ``).
 Text inside the fenced failure message never counts; the stop line matches none of
 these lines.
@@ -761,8 +688,8 @@ Without a script entry, each role takes a fixed action that completes the Issue:
 |                       | `FOLLOW_UP`, class C, with one step linking the Issue             |
 
 A `delay` holds the role like a slow agent: a pause, close or Issue edit meanwhile is
-seen by the stage's usual re-checks after the run. The Job workflow template accepts
-`NIBFIN_PROVIDER=scripted`; its error text still names only claude and codex (R8.26).
+seen by the stage's usual re-checks after the run. `NIBFIN_PROVIDER=scripted` is
+accepted without being listed in the provider error (R8.26).
 
 ## Scope stage
 

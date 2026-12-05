@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { rateLimitAnswer, rateLimitRoute } from "../github/fake-github.test.ts";
 import { freshReads, upsertMarkedComment } from "../github/index.ts";
 import { StageError } from "./errors.ts";
 import { type FakeIssues, fakeIssue, fakeIssues, unlabel } from "./fake-job.test.ts";
@@ -92,19 +93,6 @@ describe("JobFailedError", () => {
     });
     assert.ok(!body.includes(temporarySentence));
   });
-
-  it("names the result of a Job that ended without a report", () => {
-    const error = new JobFailedError("review", "cancelled");
-    assert.equal(error.code, "JOB_FAILED");
-    assert.equal(error.result, "cancelled");
-    assert.equal(
-      error.message,
-      "The `review` Job ended as `cancelled` without a report from Nibfin (failed " +
-        "last step, cancelled, timed out or lost runner); see the run log.",
-    );
-    assert.equal(new JobFailedError("deliver").result, undefined);
-    assert.equal(pendingCauseOf(error, url).temporary, false);
-  });
 });
 
 describe("RateLimitedJobError", () => {
@@ -129,16 +117,6 @@ describe("RateLimitedJobError", () => {
       fromRepair: false,
     });
     assert.ok(body.includes(temporarySentence));
-  });
-
-  it("says the limit has reset when only the log showed it", () => {
-    const error = new RateLimitedJobError("review");
-    assert.equal(
-      error.message,
-      "The `review` run failed on the Nibfin account's GitHub API rate limit, " +
-        "which has reset since; see the run log.",
-    );
-    assert.equal(pendingCauseOf(error, url).temporary, true);
   });
 });
 
@@ -292,15 +270,6 @@ describe("askPersonOnce for a repair Job", () => {
     assert.ok(issues.main.labels.includes("pending"));
   });
 
-  it("keeps the result of an ended Job under an agent record", async () => {
-    const issues = await stopped();
-    await recordRepair(issues, "agent");
-    const ended = new JobFailedError("repair", "failure");
-    assert.equal(await once(issues, ended, other, "repair"), true);
-    const { body } = pendingComment(issues);
-    assert.ok(body.includes("ended as `failure` without a report"));
-  });
-
   it("keeps another error's message under an agent record", async () => {
     const issues = await stopped();
     await recordRepair(issues, "agent");
@@ -356,5 +325,51 @@ describe("reportJobFailed", () => {
       false,
     );
     assert.equal(issues.marked("pending").length, 1);
+  });
+});
+
+describe("reportJobFailed without a cause", () => {
+  const report = (issues: FakeIssues, stage: string) =>
+    reportJobFailed(issues.github.client, issue, stage, undefined, url, () => {});
+
+  it("names JOB_FAILED while the account's limit has requests left", async () => {
+    const issues = fakeIssues(fakeIssue({ labels: ["deliver"] }));
+    assert.equal(await report(issues, "deliver"), true);
+    const cause = readPendingCause(pendingComment(issues).body);
+    assert.equal(cause.code, "JOB_FAILED");
+    assert.equal(cause.run, url);
+  });
+
+  it("names GITHUB_RATE_LIMITED while the limit is exhausted", async () => {
+    const issues = fakeIssues(fakeIssue({ labels: ["deliver"] }));
+    // 2026-11-28T17:45:00Z
+    issues.github.routes.set(rateLimitRoute, rateLimitAnswer({ core: 0 }, 1795887900));
+    assert.equal(await report(issues, "deliver"), true);
+    const { body } = pendingComment(issues);
+    const cause = readPendingCause(body);
+    assert.equal(cause.code, "GITHUB_RATE_LIMITED");
+    assert.equal(cause.temporary, true);
+    assert.ok(
+      body.includes(
+        "`core` rate limit was exhausted; it resets at `2026-11-28T17:45:00.000Z`",
+      ),
+    );
+  });
+
+  it("reads no limit for a repair Job, whose cause is JOB_FAILED", async () => {
+    const issues = await stopped();
+    await recordRepair(issues, "agent");
+    issues.github.routes.set(rateLimitRoute, rateLimitAnswer({ core: 0 }));
+    freshReads(issues.github.client);
+    assert.equal(
+      await reportJobFailed(
+        issues.github.client, issue, "repair", undefined, other, () => {},
+      ),
+      true,
+    );
+    assert.ok(!issues.github.calls.some((call) => call.path === "/rate_limit"));
+    const cause = readPendingCause(pendingComment(issues).body);
+    assert.equal(cause.code, "JOB_FAILED");
+    assert.equal(cause.fromRepair, true);
   });
 });
