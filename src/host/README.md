@@ -1,7 +1,7 @@
 # nibfin-host
 
-nibfin-host runs on each user host in place of the GitHub Actions runner (Proposal
-R5.7, R5.79, R6.33). It keeps one outbound WebSocket to its owner's Nibfin Worker
+nibfin-host runs on each user host and executes the jobs of that user's Nibfin
+(Proposal R5.7, R5.79, R6.33). It keeps one outbound WebSocket to its owner's Nibfin Worker
 (`src/worker/README.md`), receives jobs, and runs each one in rootless Podman from the
 Nibfin image: it checks out, pulls
 the image, runs `podman run` and cleans up. Then it reports a failure on the Issue and acks the
@@ -218,15 +218,13 @@ list. It never gets the Podman socket, the host key, the host settings,
   podman-remote child's environment, which podman-remote reads on the client side, so
   no value is in an argument (R3.49). Finish and agent stages add
   `NIBFIN_NEXT_FILE=/nibfin/out/next.json`; agent stages add `NIBFIN_AGENT_HOME`,
-  `NIBFIN_WORKSPACE`, `NIBFIN_TOOL_CACHE` and `NIBFIN_MEMORY_REQUIRED` as the stage
-  template does.
+  `NIBFIN_WORKSPACE`, `NIBFIN_TOOL_CACHE` and `NIBFIN_MEMORY_REQUIRED`.
 - Command: `nibfin route --repo R (--issue N | --sha S)`, `nibfin run --stage finish
   --repo R --issue N`, or `nibfin run --stage S --repo R --issue N --provider P
   [--model M] [--reason X]`.
 
-Core in the container reads this job input once it supports the Worker route; until
-then it rejects the environment and exits non-zero, and the job is reported and acked
-as a failure.
+Core in the container reads this job input from its environment (`src/stages/README.md`,
+Worker job).
 
 ## Job socket
 

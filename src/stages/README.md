@@ -3,52 +3,42 @@
 Implements the delivery stages that move an Issue from Shape to a merged pull request.
 Owned by #671, #672 and #673. #671 adds the Shape stage and the harness the other
 stages reuse; #672 adds the Deliver stage; #673 adds the review stage, which reviews,
-merges, follows CD and closes the Issue. #674 runs the stages from workflows (see
-`src/route`), gives each Deliver Job the run name
-`Nibfin · <owner>/<repo>#<n> · deliver`, and adds `pending`, `progressed` and the
-memory check. #686 returns an Issue to the Shape stage when
-the Deliver Writer finds the approved Shape wrong (see Shape reported wrong).
+merges, follows CD and closes the Issue. Every stage runs as a job the Nibfin Worker
+sends to a host (see `src/route`); #674 adds `pending`, `progressed` and the memory
+check. #686 returns an Issue to the Shape stage when the Deliver Writer finds the
+approved Shape wrong (see Shape reported wrong).
 
 ## Job context
 
 `nibfin run --stage <stage> --repo <owner>/<repo> --issue <n> --provider <p>
-[--model <model>] [--reason <reason>]` runs one stage for one Issue. The caller
-(#674) supplies the rest of the context in the environment. `readJobContext(args,
-env)` reads and checks it; a missing or invalid field is `STAGE_INPUT_INVALID` naming
-the field, never its value.
+[--model <model>] [--reason <reason>]` runs one stage for one Issue. nibfin-host starts
+it in a job container (`src/host/README.md`) with the rest of the context in the
+environment. `readJobContext(args, env)` reads and checks the options and the stage
+inputs, `attachJobRoute` the job; a missing or invalid field is `STAGE_INPUT_INVALID`
+naming the field, never its value.
 
 | Input                    | Meaning                                                     |
 | ------------------------ | ----------------------------------------------------------- |
 | `--repo`                 | The repository, `<owner>/<repo>`                            |
 | `--issue`                | The Issue number                                            |
-| `--provider`             | `codex` or `claude`, from the Pool or runner configuration; |
-|                          | the Runner's `.env` may also give `scripted`, the e2e test  |
-|                          | provider (see Scripted provider)                            |
-| `--model`                | Optional: the Runner's own model, for every role of the Job |
+| `--provider`             | `codex` or `claude`, from nibfin-host's settings, which may |
+|                          | also give `scripted`, the e2e test provider (see Scripted   |
+|                          | provider)                                                   |
+| `--model`                | Optional: the host's own model, for every role of the job   |
 |                          | (see Models in Harness)                                     |
 | `--reason`               | Deliver only: `ci-failure`, `review`, `cd-failure` or       |
 |                          | `conflict`                                                  |
-| `NIBFIN_GITHUB_TOKEN`    | Issues and Pull requests write, the reads in `src/github`;  |
-|                          | Deliver: Contents write (plus the workflows permission when |
-|                          | a change touches `.github/workflows/`) and Actions read on  |
-|                          | the execution repository; review: Pull requests and         |
-|                          | Contents write (plus the workflows permission when the PR   |
-|                          | changes `.github/workflows/`), Actions read, and on the     |
-|                          | repositories of downstream Issues every read of the         |
-|                          | snapshot: Metadata, Contents, Issues, Pull requests,        |
-|                          | Checks, Commit statuses and Actions read (a downstream it   |
-|                          | cannot read is never woken); dispatching on the execution   |
-|                          | repository (#674)                                           |
+| `NIBFIN_JOB`             | The job the Worker sent (see Worker job)                    |
+| `NIBFIN_GITHUB_BOT`      | The Nibfin App bot, `<slug>[bot]` (see Worker job)          |
+| `NIBFIN_HOST_SOCKET`     | The job socket (absolute): `POST /token` and `POST /jobs`   |
+| `NIBFIN_GITHUB_TOKEN`    | The job's installation token, renewed through the job       |
+|                          | socket                                                      |
 | `NIBFIN_AGENT_HOME`      | The agent CLI's config home on the login volume (absolute)  |
 | `NIBFIN_WORKSPACE`       | A checkout of the base branch by name, without persisted    |
 |                          | credentials                                                 |
 | `NIBFIN_TOOL_CACHE`      | The cache for `.nibfin.json` tools, outside the workspace;  |
 |                          | the agent's run gets `PLAYWRIGHT_BROWSERS_PATH` set to its  |
 |                          | `ms-playwright` directory (#716)                            |
-| `NIBFIN_RUN_REPO`        | The execution repository (`GITHUB_REPOSITORY`): Deliver's   |
-|                          | Writer check, the run URL of `pending`, and where Core      |
-|                          | dispatches what runs next                                   |
-| `NIBFIN_RUN_ID`          | This Job's workflow run id (`GITHUB_RUN_ID`)                |
 | `NIBFIN_NEXT_FILE`       | Optional: where the stage writes its next action (absolute, |
 |                          | outside the workspace); read by the same `nibfin run` after |
 |                          | the stage                                                   |
@@ -56,27 +46,20 @@ the field, never its value.
 |                          | first agent run (`3g`, Podman units), the container's       |
 |                          | `--memory`; unset means no check                            |
 
-The actor (the account the token writes as, for marked comments and the commit
-identity) is read once with `GET /user`. The provider never comes from a workflow or
-dispatch input. The token is the gh login token of the Nibfin account (Owner
-decision A, scopes `repo` and `workflow`): its writes start workflow runs like the
-user's, so events only wake an Issue and Core decides the stage. It is used only for
-the GitHub client and Core's own Git remote calls, reaches the container only as
-`--env NIBFIN_GITHUB_TOKEN`, and is never printed or passed to an agent, whose
-environment, arguments and prompt are the allowlist in `src/agent`. The agent runs as
-the same uid in the same container and could read Core's process environment;
-decision A accepts this as equal to a local agent running `gh auth token`. Unknown
-stages and malformed options print the usage and exit 1. `STAGE_WRITER_ACTIVE` prints
-its code and message, writes nothing and exits 0. Any other failure prints its code
-and message, sets `pending` (see Pending) or reports that it could not, and exits 1,
-so a non-zero exit always means a person must act.
+The provider never comes from Issue text or the repository. The token is used only
+for the GitHub client and Core's own Git remote calls, and is never printed or passed
+to an agent, whose environment, arguments and prompt are the allowlist in
+`src/agent`. The agent runs as the same uid in the same container and could read
+Core's process environment; that is accepted as equal to a local agent using its
+user's own credentials. Unknown stages and malformed options print the usage and
+exit 1. Any other failure prints its code and message, sets `pending` (see Pending)
+or reports that it could not, and exits 1, so a non-zero exit always means a person
+must act.
 
-### Worker route
+### Worker job
 
-When nibfin-host starts Core in a job container (`src/host/README.md`), `NIBFIN_JOB`
-is set and Core runs under the Worker route; without it everything above holds (the
-Actions route). The route is read from Core's own environment before any agent runs
-(`readJobRoute`, `src/stages/job-route.ts`):
+The job is read from Core's own environment before any agent runs (`readJobRoute`,
+`src/stages/job-route.ts`):
 
 | Variable             | Use                                                         |
 | -------------------- | ----------------------------------------------------------- |
@@ -87,9 +70,8 @@ Actions route). The route is read from Core's own environment before any agent r
 |                      | token answer names                                          |
 | `NIBFIN_HOST_SOCKET` | The job socket (absolute): `POST /token` and `POST /jobs`   |
 
-`NIBFIN_JOB` together with `NIBFIN_RUN_REPO` or `NIBFIN_RUN_ID`, or a missing or
-malformed Worker variable, is `STAGE_INPUT_INVALID` naming the variable, never its
-value. Under the Worker route Core:
+A missing or malformed variable is `STAGE_INPUT_INVALID` naming the variable, never
+its value, before any GitHub call. Core:
 
 - asks the socket for the job's installation token once (`POST /token`, `{token,
   expires_at, bot}`) and asks again when less than ten minutes remain, on demand
@@ -99,21 +81,20 @@ value. Under the Worker route Core:
 - writes as the bot from the token answer (R4.34, R4.60), never reading `GET /user`.
   It reads `GET /apps/{slug}` once: for an App owned by a user account, that owner's
   earlier marked comments also count as Nibfin's (R4.61; see `src/github`);
-- names `job <id>` instead of a run URL in `pending` and cause comments (R4.59);
+- names `job <id>` as the run in `pending` and cause comments (R4.59);
 - sends the next stage and every wake to the Worker (`POST /jobs`, R4.32; see
   `src/route`);
 - asks for consent when the job starts (R4.26): a first Assignee who does not own the
   Issue's repository and has no Nibfin `consent-<id>` comment gets `pause` and that
-  one comment, and the job exits 0 without running the stage;
-- skips the Writer check's run listing (see the Deliver stage).
+  one comment, and the job exits 0 without running the stage.
 
 A failure Core cannot report, such as a crash, is reported by nibfin-host with
 `job <id>` (R5.7).
 
 ## Pending
 
-`requestPerson(client, issue, error, runUrl)` asks a person to act: it upserts the
-marked `pending` Issue comment (the code and message, the run URL, the note "this
+`requestPerson(client, issue, error, run)` asks a person to act: it upserts the
+marked `pending` Issue comment (the code and message, the run as `job <id>`, the note "this
 looks temporary (network, GitHub or a single agent run); removing the label retries
 it" for `GITHUB_READ_FAILED`, `GITHUB_WRITE_UNCONFIRMED`, `STAGE_GIT_FAILED`,
 `TOOL_INSTALL_FAILED`, `AGENT_RUN_FAILED`, `STAGE_RESULT_INVALID` and
@@ -125,12 +106,11 @@ message listing thousands of paths), it writes it once more as the same body wit
 the fenced message block replaced by "The full message is in the run log.", then adds
 `pending` as usual; no size limit applies. The full message always goes to the Job log.
 `nibfin run` and `nibfin route` call it on every failure once the Issue is known,
-whatever the code, except `STAGE_WRITER_ACTIVE` (a wait: another Writer runs and its
-own post-stage route continues the Issue; `nibfin run` exits 0 for it). The no-progress
+whatever the code. The no-progress
 stop (`STAGE_NO_PROGRESS`, see `src/route`) takes the same path. The stage-specific
 comments stay as they are.
 While `pending` is present the Issue derives `ineligible (pending)` and no stage is
-dispatched; the repair stage (below) runs in the route Job, and removing `pending`
+dispatched; the repair stage (below) runs in the route job, and removing `pending`
 resumes from GitHub state. `requestPerson(..., stage)` and `askPerson(..., stage)`
 add the header line ``- Stage: `repair` `` after `- Run:` when the repair stage
 itself failed; without `stage` the body is unchanged.
@@ -150,7 +130,7 @@ A Job that fails before Core can report (checkout, image pull, container start o
 up) is reported by nibfin-host with `reportJobFailed`. A cause the host knows, such as
 `STAGE_IMAGE_PULL_FAILED`, is kept. Without one, except for a `repair` Job, it reads
 the Nibfin account's rate limit first (`readExhaustedLimit`) and calls
-`askPersonOnce(client, issue, cause, runUrl, stage)` with
+`askPersonOnce(client, issue, cause, run, stage)` with
 `new RateLimitedJobError(stage, limit)` while the REST or GraphQL limit is exhausted,
 else `new JobFailedError(stage)`. A `repair` Job gets `new JobFailedError(stage)`:
 its cause names the repair stage, which never starts the repair stage again (R4.50), so
@@ -174,8 +154,7 @@ and writes at most once per stop:
    failed before Nibfin could report a cause …; see the run log."), naming
    ``- Stage: `repair` `` for a `repair` Job, so that stop ends at once (R4.50).
 
-`JOB_FAILED` is not temporary: the repair stage hands it to the repair agent, which
-reads the failed run's job logs.
+`JOB_FAILED` is not temporary: the repair stage hands it to the repair agent.
 
 `GITHUB_RATE_LIMITED` (`RateLimitedJobError`) is temporary: the comment carries the
 temporary note, so the repair stage removes `pending` and dispatches the stage again
@@ -249,7 +228,7 @@ A new stop is decided in this order:
    before any `handled` check: a second stop gets the same advice (R4.47), and
    `handled` does not change. `CONFIG_SKILL_PATH_INVALID` stays with the agent (it is
    thrown per role, and the repair Job resolves only `repair` and `scope`), and so do
-   `AGENT_CONFIG_INVALID` (the runner's CLI settings, not `.nibfin.json`) and
+   `AGENT_CONFIG_INVALID` (the host's CLI settings, not `.nibfin.json`) and
    `AGENT_CONFIG_GENERATION_FAILED` (the code does not say whether the repository, the
    tool or the host failed);
 4. a second `AGENT_USAGE_LIMIT` stop (the code is in the record's `handled` list) →
@@ -278,9 +257,9 @@ skips W1 and goes to the step its action names (a wait sleeps for the time left;
 `agent`, `amend` and `rerun` are under Repair agent).
 After W2 the route reads the Issue again and dispatches what it calls for once.
 Every write is idempotent (R4.35): a crash after W1 resumes, a crash after W2 is an
-Issue without `pending`. The wait holds the route Job and the Issue's concurrency
-group; it is not a timer for dispatch (R1.15). `jobLimitMinutes` is GitHub's
-360-minute job limit less a margin.
+Issue without `pending`. The wait holds the route job, so the Worker starts no other
+job for the Issue; it is not a timer for dispatch (R1.15). `jobLimitMinutes` bounds
+it: a reset further away becomes advice instead of a job held open.
 
 A failure inside `runRepair` goes through `askPerson(..., "repair")`: the `pending`
 comment gets ``- Stage: `repair` ``, `pending` stays, and the stage does not start
@@ -333,28 +312,21 @@ never starts one. `recordReason(body)` gives the `- Reason:` line.
 
 A stop the decision order hands to the agent (#778, R4.40) is planned before any
 record is written: `runRepair` calls the route's `planDispatch` for `stage: repair`
-with the Issue's Assignees (the same runner choice, waiting-run check and consent as
-every stage, R4.20–R4.26):
+with the Issue's Assignees (the first Assignee, R4.20, as for every stage):
 
-- `none` (no runner of an Assignee) → advice that no runner can run the repair agent;
-- `consent` → no record. The Issue has `pause` and the consent comments, so the reader
-  shows `needs-person`; removing `pause` wakes the route, which plans again and finds
-  the Assignee asked;
-- `waiting` → W1 writes the `agent` record (`repairing`, category `being
-classified`); the queued repair run picks it up;
+- `none` (no Assignee) → advice that no runner can run the repair agent;
 - `ready` → W1, then the dispatch. A failed dispatch goes to R4.50.
 
-The repair Job (`nibfin run --stage repair`, `runRepairStage`) runs in the Issue's
-concurrency group and has no post-stage route:
+The repair job (`nibfin run --stage repair`, `runRepairStage`) is one of the Issue's
+jobs and has no post-stage route:
 
 1. It reads the Issue and goes on only while the Issue derives `ineligible (pending)`
    and an `agent` record covers the current stop. When the Issue was paused or closed
-   while the run was queued, it writes a `needs-person` record (the agent did not run)
+   while the job was queued, it writes a `needs-person` record (the agent did not run)
    and runs nothing; otherwise it writes nothing.
 2. It resolves the `repair` and `scope` skills and gives the read-only agent
    (`repairRole`): the Issue (body, labels, Assignees, Blocked by), the `pending`
-   comment, the failed run's jobs and the 200-line log tail of each failed job (only
-   when `- Run:` names a run of the execution repository), the open pull request
+   comment, the open pull request
    (head, the head's CI (required checks, or all checks when the base requires none,
    R3.57), failed Actions checks' log tails, changed files), the
    current record (with the R4.47 line when the stop's key is in `handled`), the
@@ -405,13 +377,12 @@ concurrency group and has no post-stage route:
 Core performs every write; the agent holds no credential and must leave its workspace
 unchanged. A failure Core catches in the repair Job (an invalid result, a usage limit,
 a login or write failure) rewrites the `pending` comment with ``- Stage: `repair` ``
-(R4.50). When the route resumes an `agent` record and no repair run of the Issue is
-waiting to start, the repair Job ended without a result (or was never dispatched):
+(R4.50). When the route resumes an `agent` record, the repair job ended without a
+result (or was never dispatched):
 `STAGE_REPAIR_ENDED` goes to R4.50 the same way, and the agent never runs twice for
 one stop. That includes a crash between an `AMEND` Issue write and its record; the
-Issue's edit history and timeline show what was applied. Until the job workflow wakes
-the Issue on such an end, it is detected on the Issue's next wake; until then the
-reader shows `repairing`. When the route resumes an `amend` record (a crash after
+Issue's edit history and timeline show what was applied. Such an end is detected on
+the Issue's next wake; until then the reader shows `repairing`. When the route resumes an `amend` record (a crash after
 the record but before the release), the change is done: it removes `pending` and
 dispatches, as for `retry`.
 
@@ -506,8 +477,8 @@ decision and the route does not send the Issue to Shape for it.
   scripted provider (see Scripted provider); a CLI run ignores it. Each call is a
   separate agent session, with the CLI's auto memory off, so roles share nothing
   except what the prompt and GitHub carry.
-- **Models.** Each agent run uses the first of these that exists: the Runner's
-  `NIBFIN_MODEL` (`--model`); the `models` entry of `.nibfin.json` for the Runner's
+- **Models.** Each agent run uses the first of these that exists: the host's
+  model (`--model`); the `models` entry of `.nibfin.json` for the job's
   provider and the role's kind of work (`StageRole.work`); Core's default for the
   provider (Proposal R6.26, R6.27, R7.11, R7.12). The kinds of work are:
 
@@ -598,11 +569,10 @@ decision and the route does not send the Issue to Shape for it.
 
 `scripted` is a test provider for e2e only (Proposal R8.26, R8.27). It runs every
 agent role without an AI CLI, so an e2e run checks Nibfin's flow without spending a
-model quota or depending on model output. Only the Runner's own setting selects it:
-`NIBFIN_PROVIDER=scripted` in the Runner's `.env`, passed as `--provider` (R4.17,
-R4.18). Nothing in `.nibfin.json` selects a provider (its `models` only name models for
-`claude` and `codex`, and `scripted` is an unknown key there), and no Issue text,
-repository variable or workflow input does. Under `claude` or `codex` a script block is
+model quota or depending on model output. Only nibfin-host's settings select it: a
+`scripted` provider there, passed as `--provider` (R4.17, R4.18). Nothing in `.nibfin.json` selects a provider (its `models` only name models for
+`claude` and `codex`, and `scripted` is an unknown key there), and no Issue text
+does. Under `claude` or `codex` a script block is
 ordinary Issue text. The `--provider` error and `nibfin --help` name only `codex`
 and `claude`; the root README and the public docs do not mention `scripted`.
 
@@ -766,10 +736,9 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
       nothing written).
       Each distinct URL blocker is resolved once, and the resolved edges are what the
       checks above, the cycle walk and the writes use; the plan itself is not changed.
-      Its repository must be the request's or a new or reused Issue's, or, under the
-      Worker route, one registered with the Worker for this installation (R4.33;
-      `readInstallationRepositories`, read only for such another repository). The
-      Actions route cannot list those, so there other repositories stay refused.
+      Its repository must be the request's or a new or reused Issue's, or one
+      registered with the Worker for this installation (R4.33;
+      `readInstallationRepositories`, read only for such another repository).
       Nothing is read from a refused repository. The plan's own request is refused. A
       request (`request` without `scope`, not closed as `delivered`) never gets
       `delivered`, so an edge to it would never clear: when closed as completed, the
@@ -829,7 +798,7 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
      `PARTIAL_PUBLICATION` when a write took or may have taken effect, otherwise
      `PUBLICATION_BLOCKED`. The Job log gets `nibfin: <code>: <message>` (R1.14); the
      comment also carries the generic `pending` comment's content (`pendingBody`:
-     code, run URL, message, usage-limit and temporary notes), its stop line the same
+     code, run, message, usage-limit and temporary notes), its stop line the same
      code, run, temporary flag and reset, which the repair stage reads (see Reading the
      cause comment), and it is written once more with a pointer to the run log when
      GitHub rejects it (`upsertCauseComment`).
@@ -848,7 +817,8 @@ visibility and each new Issue to its target's; `internal` counts as private. Age
 result and GitHub failures are thrown with their codes and end in the generic
 `pending` (`src/cli/run.ts`), except a failed publication write, which step 7 handles.
 After a Scope run Core dispatches only its wakes, never the request's own route (see
-`src/route`); the per-Issue concurrency group keeps two runs on one request apart.
+`src/route`); the Worker starts one job per Issue at a time, so two runs on one
+request never overlap.
 
 ## Shape stage
 
@@ -1004,13 +974,8 @@ decision that was not stored yet before it replaces its record (see What decides
    `cd-failed` (work on `nextFixBranch`), or `deliver` on a fix branch (a redo);
    `conflict` → `conflict` (the open PR conflicts with its base). Otherwise it logs
    the stage and exits 0.
-2. **Writer check.** It lists the in-progress workflow runs of `NIBFIN_RUN_REPO`
-   (every workflow and page) other than `NIBFIN_RUN_ID`. Another run named
-   `Nibfin · <owner>/<repo>#<n> · deliver` (run name or workflow name) is
-   `STAGE_WRITER_ACTIVE`: Pending, nothing written. GitHub offers no query for a
-   concurrency holder.
-   Under the Worker route nothing is listed: the Worker starts one job per Issue
-   at a time, and a started job stays started until its host acks it after the
+2. **One Writer.** Nothing is read or checked here: the Worker starts one job per
+   Issue at a time, and a started job stays started until its host acks it after the
    container exited, or until the host has been offline past the Worker's limit and
    the job is taken back, which counts as stopped (Proposal R3.44, R4.23, R4.36,
    R4.62). This does not hold after a host is revoked: the Worker then requeues its
@@ -1215,10 +1180,9 @@ Results:
 the merge of a head whose passing review an `approval-wait` comment records, the
 review fix from a writer's request for changes on that head, `done` and the
 wake-only redo. `readFinishContext(args, env)` accepts no `--provider`, `--model` or
-`--reason` and reads only `NIBFIN_GITHUB_TOKEN`, `NIBFIN_RUN_REPO`, `NIBFIN_RUN_ID`
-and `NIBFIN_NEXT_FILE`, so the Job needs no login volume, workspace or tool cache and
-runs on a GitHub-hosted runner when the execution repository is public. A head that
-still needs the reviewer is never reviewed here: the run writes next
+`--reason` and reads only `NIBFIN_GITHUB_TOKEN`, `NIBFIN_NEXT_FILE` and the job's
+variables (see Worker job), so the job needs no login volume, workspace or tool cache.
+A head that still needs the reviewer is never reviewed here: the run writes next
 `{ "stage": "review", "reason": null }` and the route dispatches the review stage.
 
 ### Review
