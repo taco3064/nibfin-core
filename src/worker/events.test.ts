@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   decideDelivery,
@@ -7,19 +6,6 @@ import {
   subscribedEvents,
   titleChange,
 } from "./events.ts";
-
-const template = readFileSync(
-  new URL("../../templates/workflows/nibfin-issue.yml.eta", import.meta.url),
-  "utf8",
-);
-
-function templateTypes(event: string): string[] {
-  const match = new RegExp(`\\n  ${event}:\\n(?:.*\\n)*?    types: \\[(.*)\\]`).exec(
-    template,
-  );
-  assert.ok(match, `${event} has types in the template`);
-  return match[1].split(",").map((type) => type.trim());
-}
 
 const context = (
   registered: string[] = ["acme/app"],
@@ -40,15 +26,23 @@ const issues = (issue: Record<string, unknown>, action = "labeled") => ({
 });
 
 describe("subscribed events", () => {
-  it("match the events nibfin-issue.yml subscribes to", () => {
-    assert.deepEqual(subscribedEvents.issues, templateTypes("issues"));
-    assert.deepEqual(
-      subscribedEvents.pull_request_review,
-      templateTypes("pull_request_review"),
-    );
-    assert.deepEqual(subscribedEvents.workflow_run, templateTypes("workflow_run"));
-    assert.deepEqual(subscribedEvents.check_suite, templateTypes("check_suite"));
-    assert.match(template, /\n {2}status:\n {2}push:\n/);
+  it("are the events and actions that wake an Issue", () => {
+    assert.deepEqual(subscribedEvents, {
+      issues: [
+        "opened",
+        "reopened",
+        "closed",
+        "assigned",
+        "unassigned",
+        "labeled",
+        "unlabeled",
+      ],
+      pull_request_review: ["submitted"],
+      workflow_run: ["completed"],
+      check_suite: ["completed"],
+      status: "any",
+      push: "any",
+    });
   });
 });
 

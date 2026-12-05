@@ -3,8 +3,8 @@
 nibfin-host runs on each user host in place of the GitHub Actions runner (Proposal
 R5.7, R5.79, R6.33). It keeps one outbound WebSocket to its owner's Nibfin Worker
 (`src/worker/README.md`), receives jobs, and runs each one in rootless Podman from the
-Nibfin image, as `templates/workflows/nibfin-job.yml.eta` runs a Job: check out, pull
-the image, `podman run`, clean up. Then it reports a failure on the Issue and acks the
+Nibfin image: it checks out, pulls
+the image, runs `podman run` and cleans up. Then it reports a failure on the Issue and acks the
 job. It ships in the Nibfin image as `nibfin host …`; gh-nibfin installs it as a
 rootless Podman quadlet (a systemd user service).
 

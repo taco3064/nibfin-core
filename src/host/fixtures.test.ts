@@ -1,7 +1,7 @@
 // Shared test support for nibfin-host: fixed values, a fake fetch and timers the test
 // moves. It holds no tests of its own.
 import assert from "node:assert/strict";
-import type { PodmanRequest } from "../action/pull-image.ts";
+import type { PodmanRequest } from "./pull-image.ts";
 import type { After } from "./link.ts";
 
 export const jobId = "0f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b";

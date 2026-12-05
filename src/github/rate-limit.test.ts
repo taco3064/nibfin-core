@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { primaryLimitText } from "./errors.ts";
 import {
   failure,
   fakeGitHub,
   rateLimitAnswer,
   rateLimitRoute,
 } from "./fake-github.test.ts";
-import { rateLimitedInLog, readExhaustedLimit } from "./rate-limit.ts";
+import { readExhaustedLimit } from "./rate-limit.ts";
 
 const reset = 1795874400;
 
@@ -57,29 +56,5 @@ describe("readExhaustedLimit", () => {
       "Could not read the rate limit (read the rate limit: read failed (HTTP 500)); " +
         "taken as not exhausted",
     ]);
-  });
-});
-
-describe("rateLimitedInLog", () => {
-  it("finds GitHub's and Core's primary rate-limit texts", () => {
-    assert.ok(
-      rateLimitedInLog(
-        "2026-11-27T16:45:01Z ##[error]API rate limit exceeded for user ID 42.",
-      ),
-    );
-    assert.ok(
-      rateLimitedInLog(
-        "nibfin: GITHUB_READ_FAILED: read acme/app: read failed (HTTP 403, " +
-          `${primaryLimitText})`,
-      ),
-    );
-  });
-
-  it("ignores other failures and secondary limits", () => {
-    assert.equal(rateLimitedInLog(""), false);
-    assert.equal(rateLimitedInLog("Error: Process completed with exit code 1."), false);
-    const secondary = "read failed (HTTP 403, rate limited (secondary))";
-    assert.equal(rateLimitedInLog(secondary), false);
-    assert.equal(rateLimitedInLog("api rate limit"), false);
   });
 });

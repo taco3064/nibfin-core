@@ -92,7 +92,7 @@ export function runUrl(repo: Repo | undefined, id: number | undefined) {
 
 /**
  * The sentence a `pending` comment carries for a failure that looks temporary. Only
- * `pendingBody` writes it (a failed wake too, #776); the repair stage reads it.
+ * `pendingBody` writes it; the repair stage reads it.
  */
 export const temporarySentence =
   "This looks temporary (network, GitHub or a single agent run); removing the " +
@@ -475,49 +475,37 @@ export async function readRepairInput(
 }
 
 /**
- * A Job that failed before Core could report a cause: the workflow's last step writes
- * it (#776). Not temporary, so the repair stage hands it to the repair agent. With a
- * `result` (`failure` or `cancelled`), the Job ended without any report from Nibfin
- * and the final `ended` job of its run writes it (`checkEndedRun`, #815).
+ * A Job that failed before Core could report a cause (`reportJobFailed`). Not
+ * temporary, so the repair stage hands it to the repair agent.
  */
 export class JobFailedError extends Error {
   readonly code = "JOB_FAILED";
   readonly stage: string;
-  readonly result: string | undefined;
 
-  /** With `result`, the message names how the Job ended. */
-  constructor(stage: string, result?: string) {
-    const what =
-      result === undefined
-        ? `The \`${stage}\` Job failed before Nibfin could report a cause (checkout, ` +
-          "image pull, container start or clean up)"
-        : `The \`${stage}\` Job ended as \`${result}\` without a report from ` +
-          "Nibfin (failed last step, cancelled, timed out or lost runner)";
-    super(`${what}; see the run log.`);
+  constructor(stage: string) {
+    super(
+      `The \`${stage}\` Job failed before Nibfin could report a cause (checkout, ` +
+        "image pull, container start or clean up); see the run log.",
+    );
     this.name = "JobFailedError";
     this.stage = stage;
-    this.result = result;
   }
 }
 
 /**
  * A Job that failed while the Nibfin account's GitHub rate limit was exhausted
  * (checkout, image pull, container start or clean up). Temporary: the repair stage
- * removes `pending` and runs the stage again (Proposal R4.42). Without `limit` the
- * limit was seen only in the run's log and has reset since.
+ * removes `pending` and runs the stage again (Proposal R4.42).
  */
 export class RateLimitedJobError extends Error {
   readonly code = "GITHUB_RATE_LIMITED";
   readonly stage: string;
 
-  constructor(stage: string, limit?: ExhaustedLimit) {
+  constructor(stage: string, limit: ExhaustedLimit) {
     super(
-      limit === undefined
-        ? `The \`${stage}\` run failed on the Nibfin account's GitHub API rate ` +
-          "limit, which has reset since; see the run log."
-        : `The \`${stage}\` run failed while the Nibfin account's GitHub ` +
-          `\`${limit.resource}\` rate limit was exhausted; it resets at ` +
-          `\`${limit.reset.toISOString()}\`; see the run log.`,
+      `The \`${stage}\` run failed while the Nibfin account's GitHub ` +
+        `\`${limit.resource}\` rate limit was exhausted; it resets at ` +
+        `\`${limit.reset.toISOString()}\`; see the run log.`,
     );
     this.name = "RateLimitedJobError";
     this.stage = stage;
@@ -525,9 +513,8 @@ export class RateLimitedJobError extends Error {
 }
 
 /**
- * Asks a person once after a failure that Core may already have reported (#776): the
- * failed Job's last step (`stage` is the Job's stage) and a failed wake (no `stage`).
- * The labels are read first.
+ * Asks a person once after a failure that Core may already have reported, such as
+ * that of a failed Job (`stage` is the Job's stage). The labels are read first.
  *
  * 1. Not `repair` and `pending` is there: nothing; the standing stop's comment stays.
  *    For `repair` it goes on only while Nibfin's repair record covers the current
@@ -581,8 +568,8 @@ export async function askPersonOnce(
 }
 
 /**
- * Reports a failed route, finish or stage Job on its Issue (`askPersonOnce`), as the
- * Action's `job-failed` step and nibfin-host do. With `cause`, the original error the
+ * Reports a failed route, finish or stage Job on its Issue (`askPersonOnce`), as
+ * nibfin-host does. With `cause`, the original error the
  * caller saw (such as `STAGE_IMAGE_PULL_FAILED`) is the cause and keeps its code
  * (R1.14). Without it the cause is `GITHUB_RATE_LIMITED` when the Nibfin account's
  * GitHub rate limit is exhausted (`readExhaustedLimit`), so the repair stage runs the

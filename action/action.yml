@@ -1,44 +1,14 @@
 name: Nibfin
 description: >-
-  Core's steps for the Nibfin workflows that run where the Nibfin image is not
-  available. Built from nibfin-core's src/action/; see src/action/README.md.
+  Sends a repository_dispatch event, as Nibfin's e2e notify workflow asks
+  nibfin-e2e to retest a delivered Issue. Built from nibfin-core's src/action/; see
+  src/action/README.md.
 inputs:
   command:
-    description: >-
-      What to run: job-failed, pull-image, repository-dispatch, run-ended,
-      runner-request or wake
+    description: "What to run: repository-dispatch"
     required: true
   token:
-    description: >-
-      The gh login token of the Nibfin account. A wake reads it only for an event
-      that wakes an Issue (a review on a fork pull request gets no secret); a runner
-      request only once the request passed its body checks.
-    required: false
-  repo:
-    description: "job-failed, run-ended: the Issue's repository, <owner>/<repo>"
-    required: false
-  issue:
-    description: "job-failed, run-ended: the Issue number"
-    required: false
-  stage:
-    description: "job-failed, run-ended: the stage of the Job that failed"
-    required: false
-  result:
-    description: >-
-      run-ended: how the run's Job ended (needs.job.result), failure or cancelled
-    required: false
-  image:
-    description: >-
-      pull-image: the Nibfin image to pull, ghcr.io/taco3064/nibfin@sha256:<digest>
-      or ghcr.io/taco3064/nibfin:<tag>
-    required: false
-  execution-repo:
-    description: "wake: the execution repository, <owner>/<repo> (NIBFIN_EXECUTION_REPO)"
-    required: false
-  job-token:
-    description: >-
-      runner-request: the job's GITHUB_TOKEN, which reads the request and writes the
-      answer as github-actions[bot]
+    description: "repository-dispatch: the gh login token of the Nibfin account"
     required: false
   repository:
     description: "repository-dispatch: the repository the event goes to, <owner>/<repo>"

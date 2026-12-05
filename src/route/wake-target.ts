@@ -1,7 +1,6 @@
 // The payload rules of a wake: which Issue, branch or commit one GitHub event of a
-// repository names, decided from the payload alone. Both the Action's wake
-// (`wake.ts`) and the Nibfin Worker use them, so the module imports no Node or
-// GitHub client code.
+// repository names, decided from the payload alone. The Nibfin Worker uses them, so
+// the module imports no Node or GitHub client code.
 import type { Repo } from "../github/repo.ts";
 import { StageError } from "../stages/errors.ts";
 import type { RouteTarget } from "./event-issues.ts";
@@ -99,7 +98,7 @@ function issuesTarget(payload: WakePayload, name: string): WakeTarget {
 /**
  * The branch a review wakes: a `nibfin/issue-*` head of the same repository; any
  * other review is a skip with its reason. The sender is checked apart
- * (`reviewTarget`), so the Action's wake can read the execution repository between.
+ * (`reviewWriter`).
  */
 export function reviewBranch(
   payload: WakePayload,

@@ -1,4 +1,4 @@
-// `npm run render:workflows`: renders Core's own workflow files into the current
+// `npm run render:workflows`: renders Core's own workflow file into the current
 // directory's .github/workflows/ (the repository root when run through npm).
 import { writeCoreWorkflows } from "./core.ts";
 

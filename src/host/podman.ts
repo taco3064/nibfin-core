@@ -4,7 +4,7 @@
 // again instead of starting a second one.
 import type { ByteSink } from "../agent/process.ts";
 import { childEnvironment } from "../agent/environment.ts";
-import { PodmanExit, type RunPodman } from "../action/pull-image.ts";
+import { PodmanExit, type RunPodman } from "./pull-image.ts";
 import { redactToken } from "../stages/git.ts";
 import { HostError } from "./errors.ts";
 import { type HostJob, parseJob } from "./job.ts";

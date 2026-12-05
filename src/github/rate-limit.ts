@@ -1,8 +1,7 @@
 // Whether the Nibfin account's GitHub rate limit stopped a run: from GitHub's own
-// `GET /rate_limit` while the limit is still exhausted, or from a finished run's log
-// once it may have reset.
+// `GET /rate_limit` while the limit is still exhausted.
 import type { GitHubClient } from "./client.ts";
-import { primaryLimitText, read } from "./errors.ts";
+import { read } from "./errors.ts";
 import { freshReads } from "./read-cache.ts";
 
 /** A rate-limit resource that has no requests left, and when GitHub resets it. */
@@ -47,16 +46,4 @@ export async function readExhaustedLimit(
     }
   }
   return undefined;
-}
-
-/** What GitHub writes when a request ran out of the account's limit. */
-const githubLimitText = "API rate limit exceeded";
-
-/**
- * Whether a run's log shows the account's primary rate limit: GitHub's own
- * `API rate limit exceeded` (for example from `actions/checkout`) or the text Core's
- * errors add for a primary limit (`primaryLimitText`).
- */
-export function rateLimitedInLog(text: string): boolean {
-  return text.includes(githubLimitText) || text.includes(primaryLimitText);
 }

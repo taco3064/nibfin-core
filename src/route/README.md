@@ -64,52 +64,35 @@ only the second way (#771): `GET …/git/commits/{sha}` gives the commit's commi
 date, and `GET …/pulls?state=closed&sort=updated&direction=desc&per_page=100` is
 read page by page up to the first page holding a pull request updated before that
 date. Anything else belongs to no Issue. `routeEvent` and `RouteTarget` live in
-`event-issues.ts`, which imports only `src/github`, so the Action can use them;
-`route.ts` and the barrel re-export them.
+`event-issues.ts`, which imports only `src/github`; `route.ts` and the barrel
+re-export them.
 
 ## Wake
 
-`wake.ts` is the job of `nibfin-events.yml` and of the user `nibfin-issue.yml`, run by
-the Action's `wake` command (see `src/action/README.md`, #776). Events only wake an
-Issue (R4.35).
+Events only wake an Issue (R4.35). `wakeTargetOf(eventName, payload, repo)`
+(`wake-target.ts`) decides from the event payload alone what an event names. It
+imports no Node or GitHub client code, so the Nibfin Worker (`src/worker`) can use it.
+It gives a target and, where one is named below, the writer who must have admin or
+write permission before the target is woken:
 
-`wakeOf(eventName, payload, repo, executionRepo)` decides from the event payload
-alone, before any token is used. Its payload rules live in `wake-target.ts`
-(`wakeTargetOf`), which imports no Node or GitHub client code so the Nibfin Worker
-(`src/worker`) applies the same rules. The order:
-
-1. every event but `pull_request_review` first needs `NIBFIN_EXECUTION_REPO`;
-2. `issues`: the Issue needs `scope` or `request`; a `labeled` or `unlabeled`
+1. `issues`: the Issue needs `scope` or `request`; a `labeled` or `unlabeled`
    `shaped` or `delivered` wakes nothing (any other label change, such as re-adding a
    flow label or removing `pause`, and `assigned`/`unassigned` wake), except a
    `labeled delivered` on an Issue whose payload state is not `open`: a person closed
    it and marked it delivered afterwards. Nibfin adds `delivered` while the Issue is
-   still open, so its own label add stays filtered; target
-   `{ issue }`, if the sender has admin or write permission;
-3. `pull_request_review`: a `nibfin/issue-*` head of the same repository, then
-   `NIBFIN_EXECUTION_REPO`; target `{ branch }`, if the reviewer has admin or write
-   permission. A review on a fork pull request is skipped before the (then empty)
-   token is read;
-4. `workflow_run`: from `pull_request`, a `nibfin/issue-*` head branch of the same
+   still open, so its own label add stays filtered; target `{ issue }`, writer the
+   sender;
+2. `pull_request_review`: a `nibfin/issue-*` head of the same repository, target
+   `{ branch }`, writer the sender;
+3. `workflow_run`: from `pull_request`, a `nibfin/issue-*` head branch of the same
    repository, target `{ branch }`; a run that fails that check is not routed (never
    by its commit); from anything else, `{ sha: head_sha }`;
-5. `check_suite`: not of the `github-actions` app and with a head branch,
+4. `check_suite`: not of the `github-actions` app and with a head branch,
    `{ branch }`;
-6. `status`: `{ sha }`; `push`: only to the default branch, `{ sha: after }`;
-7. any other event is not routed.
+5. `status`: `{ sha }`; `push`: only to the default branch, `{ sha: after }`;
+6. any other event is not routed.
 
-A missing or invalid `NIBFIN_EXECUTION_REPO`, or a payload without a field its event
-always has, is `STAGE_INPUT_INVALID`: the run fails with that line and no Issue gets
-`pending`.
-
-`runWake` logs a skipped event and returns without connecting. Otherwise it connects,
-checks the writer (`hasWritePermission`; without write access the event is not
-routed) and dispatches with `dispatchRoute` to the execution repository. When the
-permission read or the dispatch fails, the Issues of the target (`routeEvent`) each
-go through `askPersonOnce` with the failure itself: its own code, and the temporary
-note exactly when `pendingBody` gives it. An Issue whose `pending` stands is left as
-it is. Then the failure is thrown on and the run fails. A target of no Issue, or one
-whose Issues cannot be read, gets no `pending`; the failed run is the record.
+A payload without a field its event always has is `STAGE_INPUT_INVALID`.
 
 ## Dispatch
 
@@ -257,7 +240,7 @@ workflow is dispatched or run listed.
 - `nibfin route` checks the job's writers before routing (R3.56): a job that is not
   `unconditional` needs one writer that is an App bot (`<slug>[bot]`, acting through
   its installation) or has admin or write permission; otherwise it logs "not routed"
-  and exits 0 with nothing written. `runWake` accepts App bot senders the same way.
+  and exits 0 with nothing written.
 - CD has no Nibfin push workflow to read (R3.35). The commit job of a push to the
   default branch wakes each Issue whose newest merge is that commit with the reason
   `commit:<sha>`; the Issue's route passes it on to `finish`. A merge's push runs

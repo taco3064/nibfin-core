@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { capture } from "../cli/fake-io.test.ts";
-import { realPodman } from "../action/pull-image.ts";
+import { realPodman } from "./pull-image.ts";
 import { realWait } from "../github/retry.ts";
 import { runGitProcess } from "../stages/git.ts";
 import { reportJobFailed } from "../stages/pending.ts";

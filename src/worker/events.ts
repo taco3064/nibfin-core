@@ -1,7 +1,7 @@
-// A verified webhook delivery turned into a wake (R4.55): only the events Nibfin's
-// Issue workflow subscribes to, only for registered repositories, with the same
-// payload rules as the Action's wake (`wakeTargetOf`), and only when the Issue's
-// first Assignee is one this Worker serves (R4.20, R4.22).
+// A verified webhook delivery turned into a wake (R4.55): only the events in
+// `subscribedEvents`, only for registered repositories, by the payload rules of
+// `wakeTargetOf`, and only when the Issue's first Assignee is one this Worker serves
+// (R4.20, R4.22).
 import { issueOfBranch } from "../github/branches.ts";
 import type { RouteTarget } from "../route/event-issues.ts";
 import { wakeTargetOf, type WakePayload } from "../route/wake-target.ts";
@@ -10,8 +10,7 @@ import { WorkerError } from "./http.ts";
 import type { Subject, Wake } from "./queue.ts";
 
 /**
- * The events and actions handled, matching `templates/workflows/nibfin-issue.yml.eta`
- * (a test keeps them equal); `"any"` takes every action.
+ * The events and actions handled; `"any"` takes every action.
  */
 export const subscribedEvents: Readonly<Record<string, readonly string[] | "any">> = {
   issues: [

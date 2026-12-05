@@ -1,9 +1,0 @@
-      - name: Ask a person to act
-        if: failure() && inputs.issue != ''
-        uses: <%~ it.actionUses %>
-        with:
-          command: job-failed
-          token: ${{ secrets.token }}
-          repo: ${{ inputs.repo }}
-          issue: ${{ inputs.issue }}
-          stage: ${{ inputs.stage }}

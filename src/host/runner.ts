@@ -1,6 +1,6 @@
 // How nibfin-host runs the jobs the Worker pushes: each one in its own rootless Podman
-// container from the Nibfin image, as `nibfin-job.yml` runs a Job (check out, pull,
-// `podman run`, clean up), then a failure report on the Issue and the job's `done`.
+// container from the Nibfin image (check out, pull, `podman run`, clean up), then a
+// failure report on the Issue and the job's `done`.
 // Light jobs (`route`, `finish`) and agent jobs start at once: the Worker sends an
 // agent job only when a slot of its provider is free (R5.70, R5.79).
 //
@@ -18,7 +18,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { childEnvironment } from "../agent/environment.ts";
-import { pullImage } from "../action/pull-image.ts";
+import { pullImage } from "./pull-image.ts";
 import type { ActingClient } from "../github/client.ts";
 import { isIssueDeleted } from "../github/issue-state.ts";
 import type { IssueRef } from "../github/repo.ts";
