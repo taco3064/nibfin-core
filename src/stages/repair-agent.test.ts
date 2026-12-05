@@ -39,9 +39,8 @@ async function handOff(world: RepairWorld) {
   freshReads(client);
   const need = await readRepairNeed(client, issue);
   const dispatcher = {
-    plan: () => Promise.resolve({ kind: "ready" as const, assignee: 5 }),
+    plan: () => ({ kind: "ready" as const, assignee: 5 }),
     dispatch: () => Promise.resolve(),
-    waitingRun: () => Promise.resolve(undefined),
   };
   assert.equal(
     await runRepair(client, issue, need!, systemClock, () => {}, dispatcher),
@@ -53,29 +52,9 @@ async function handOff(world: RepairWorld) {
 /** A world stopped on `error` with the agent record, and one scripted agent run. */
 async function stoppedWorld(steps: AgentStep[], error: unknown = blocked()) {
   const world = await repairWorld(steps);
-  routeFailedRun(world);
   await stopIssue(world, error);
   await handOff(world);
   return world;
-}
-
-function routeFailedRun(world: RepairWorld) {
-  const { routes } = world.issues.github;
-  const job = (id: number, name: string, conclusion: string) => ({
-    id,
-    name,
-    status: "completed",
-    conclusion,
-    html_url:
-      id === 32 ? null : `https://github.com/acme/runner/actions/runs/800/job/${id}`,
-  });
-  routes.set(
-    "GET /repos/acme/runner/actions/runs/800/jobs",
-    paged([job(31, "stage", "failure"), job(32, "route", "success")], "jobs"),
-  );
-  routes.set("GET /repos/acme/runner/actions/jobs/31/logs", {
-    data: `step 1\nShape blocked\ntoken ${fakeToken}\n`,
-  });
 }
 
 function run(world: RepairWorld) {
@@ -124,10 +103,7 @@ describe("runRepairStage", () => {
       "Assignees: taco",
       "Blocked by: https://github.com/acme/app/issues/8 (closed)",
       "Code: `STAGE_BLOCKED`",
-      "Run: https://github.com/acme/runner/actions/runs/800",
-      "- stage: failed (https://github.com/acme/runner/actions/runs/800/job/31)",
-      "- route: success (no URL)",
-      "Shape blocked\ntoken ***",
+      "Run: job 800",
       `Head: \`${sha}\` (nibfin/issue-1)`,
       "- verify: failed (https://github.com/acme/app/runs/55)",
       "- src/widget.ts",
@@ -379,7 +355,7 @@ describe("runRepairStage", () => {
         steps: [
           {
             text: "Read the run log.",
-            link: "https://github.com/acme/runner/actions/runs/800",
+            link: "https://github.com/acme/app/actions/runs/800",
           },
           { text: "Resolve the conflict by hand.", command: "git rebase origin/main" },
           {
@@ -401,7 +377,7 @@ describe("runRepairStage", () => {
     );
     assert.ok(
       body.includes(
-        "1. Read the run log.\n   Link: https://github.com/acme/runner/actions/runs/800",
+        "1. Read the run log.\n   Link: https://github.com/acme/app/actions/runs/800",
       ),
     );
     assert.ok(
@@ -435,7 +411,6 @@ describe("runRepairStage", () => {
   it("rejects Rerun and Amend for a cause already handled (R4.47)", async () => {
     const rerun = agentResult({ ...base, class: "A", outcome: "RERUN" });
     const world = await repairWorld([rerun, rerun]);
-    routeFailedRun(world);
     const git = new StageError("STAGE_GIT_FAILED", "git failed");
     await stopIssue(world, git);
     const { client } = world.issues.github;
@@ -443,10 +418,6 @@ describe("runRepairStage", () => {
     await runRepair(client, issue, need!, systemClock, () => {}, unusedDispatcher);
     // The same code stops the Issue again: the agent gets it with the guard.
     await stopIssue(world, git, 801);
-    world.issues.github.routes.set(
-      "GET /repos/acme/runner/actions/runs/801/jobs",
-      paged([], "jobs"),
-    );
     await handOff(world);
     const error = await rejection(run(world));
     assert.ok(error instanceof StageError);
@@ -454,11 +425,10 @@ describe("runRepairStage", () => {
     assert.match(error.message, /already received an automatic step/);
     const { prompt } = world.agent.runs[0];
     assert.ok(prompt.includes("already received an automatic step (Proposal R4.47)"));
-    assert.ok(prompt.includes("Jobs of the latest attempt:\n\nNone."));
     assert.equal(record(world).state.action, "agent");
   });
 
-  it("does not follow a run link outside the execution repository", async () => {
+  it("reads no workflow run for the run a pending comment names", async () => {
     const world = await repairWorld([
       agentResult({ ...base, class: "A", outcome: "RERUN" }),
     ]);
@@ -467,7 +437,8 @@ describe("runRepairStage", () => {
     await handOff(world);
     assert.equal(await run(world), 0);
     const { prompt } = world.agent.runs[0];
-    assert.ok(prompt.includes("Not available: the `pending` comment names no run"));
+    assert.ok(prompt.includes(`Run: ${url}`));
+    assert.ok(!prompt.includes("## Failed run"));
     assert.ok(prompt.includes("The Issue has no open pull request."));
     assert.ok(
       !world.issues.github.calls.some((call) => call.path.startsWith("/repos/other")),
@@ -490,22 +461,12 @@ describe("runRepairStage", () => {
     for (const part of [
       "(no description)",
       "Run: unknown",
-      "Not available: the `pending` comment names no run",
       "Checks on the head:\n\nNone reported.",
       "Changed files:\n\nNone.",
       "## Open Issues of acme/app\n\nNone.",
     ]) {
       assert.ok(prompt.includes(part), part);
     }
-  });
-
-  it("follows no run link without an execution repository", async () => {
-    const world = await stoppedWorld([
-      agentResult({ ...base, class: "A", outcome: "RERUN" }),
-    ]);
-    delete world.context.runRepo;
-    assert.equal(await run(world), 0);
-    assert.ok(world.agent.runs[0].prompt.includes("Not available"));
   });
 
   it("does nothing without an agent record for the current stop", async () => {
@@ -719,9 +680,10 @@ describe("smallAmendments", () => {
 });
 
 const unusedDispatcher = {
-  plan: () => Promise.reject(new Error("not planned")),
+  plan: (): never => {
+    throw new Error("not planned");
+  },
   dispatch: () => Promise.reject(new Error("not dispatched")),
-  waitingRun: () => Promise.reject(new Error("not read")),
 };
 
 /**
@@ -785,17 +747,12 @@ describe("runRepairStage with the scripted provider", () => {
   it("advises a follow-up by default once the cause had an automatic step", async () => {
     const world = await repairWorld([]);
     world.context = { ...world.context, provider: "scripted" };
-    routeFailedRun(world);
     const git = new StageError("STAGE_GIT_FAILED", "git failed");
     await stopIssue(world, git);
     const { client } = world.issues.github;
     const need = await readRepairNeed(client, issue);
     await runRepair(client, issue, need!, systemClock, () => {}, unusedDispatcher);
     await stopIssue(world, git, 801);
-    world.issues.github.routes.set(
-      "GET /repos/acme/runner/actions/runs/801/jobs",
-      paged([], "jobs"),
-    );
     await handOff(world);
     assert.equal(await run(world), 0);
     const { state, body } = record(world);

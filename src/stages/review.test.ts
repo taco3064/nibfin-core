@@ -455,12 +455,12 @@ describe("runFinishStage under the Worker route", () => {
   }
 
   function finish(w: ReviewWorld, client: ReturnType<typeof workerClient>) {
-    const { repo, issue, token, runRepo, runId, nextFile } = w.context;
-    const context = { repo, issue, token, runRepo, runId, nextFile };
+    const { repo, issue, token, route, tokens, nextFile } = w.context;
+    const context = { repo, issue, token, route, tokens, nextFile };
     return runFinishStage(context, client, w.reviewDeps);
   }
 
-  /** Merges PR 7 without Nibfin's push run, which the Worker route does not have. */
+  /** Merges PR 7 without a push run of a Nibfin workflow. */
   function mergeWithoutNibfinRun(w: ReviewWorld, cdRun: boolean) {
     mergePull(w, w.pull);
     w.pushRuns.splice(0, cdRun ? 1 : 2);

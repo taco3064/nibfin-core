@@ -22,20 +22,19 @@ export type NibfinOctokit = InstanceType<typeof NibfinOctokit>;
 export type GitHubClient = Pick<Octokit, "request" | "paginate">;
 
 /**
- * Where the CD of a merge is read from under the Worker route, which has no Nibfin
- * push workflow (Proposal R3.35): `seenCommit` is the commit whose push woke this job,
- * so its push runs are known even when there are none. Absent under the Actions route.
+ * What a job knows about the CD of merges beyond GitHub's run list (Proposal R3.35):
+ * `seenCommit` is the commit whose push woke this job, so its push runs are known even
+ * when there are none.
  */
 export interface CdSource {
-  kind: "worker";
   seenCommit?: string;
 }
 
 /**
  * A client that also knows the account it writes as. `ownAuthors` are the accounts
  * whose marked comments count as Nibfin's own: the actor when absent, and for a
- * user-owned Nibfin App also its owner (Proposal R4.61). `cd` is the Worker-route CD
- * source (see `CdSource`).
+ * user-owned Nibfin App also its owner (Proposal R4.61). `cd` is the job's CD source
+ * (see `CdSource`).
  */
 export type ActingClient = GitHubClient & {
   readonly actor: Actor;
@@ -159,7 +158,7 @@ export async function connectAs(
   return withActor(octokit, await readUser(octokit, login));
 }
 
-/** The token a Worker-route client sends, renewed by its source when due. */
+/** The token a job's client sends, renewed by its source when due. */
 export interface CurrentToken {
   current(): Promise<string>;
 }
@@ -172,13 +171,13 @@ export interface BotIdentity {
 }
 
 /**
- * A client for the Worker route that writes as the Nibfin App bot `bot` (Proposal
+ * A job's client that writes as the Nibfin App bot `bot` (Proposal
  * R4.34, R4.60) with the job's installation token: each request takes its
  * `authorization` from `tokens.current()`, so a token near its expiry is renewed
  * first; Octokit redacts the header from request errors. It reads the App once with
  * `GET /apps/{slug}` (an installation token cannot call `GET /user` or `GET /app`);
  * for an App owned by a user account, that owner's marked comments also count as
- * Nibfin's own (R4.61). The client carries the Worker-route CD source.
+ * Nibfin's own (R4.61). The client carries the job's CD source.
  */
 export async function connectBot(
   tokens: CurrentToken,
@@ -202,9 +201,8 @@ export async function connectBot(
   const acting = withActor(octokit, bot);
   return Object.assign(acting, {
     ownAuthors: Object.freeze([bot.id, ...ownerId]),
-    cd: Object.freeze({
-      kind: "worker" as const,
-      ...(identity.seenCommit === undefined ? {} : { seenCommit: identity.seenCommit }),
-    }),
+    cd: Object.freeze(
+      identity.seenCommit === undefined ? {} : { seenCommit: identity.seenCommit },
+    ),
   });
 }

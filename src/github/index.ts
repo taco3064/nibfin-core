@@ -13,7 +13,6 @@ export { type CdState, readCdRuns, type WorkflowRunSummary } from "./cd-runs.ts"
 export {
   type ActingClient,
   type Actor,
-  connectClient,
   type GitHubClient,
 } from "./client.ts";
 export { freshReads, shareReadCache } from "./read-cache.ts";
@@ -58,10 +57,6 @@ export {
   rerunJob,
 } from "./job-logs.ts";
 export { nibfinLabels } from "./labels.ts";
-export {
-  nibfinRunTitle,
-  nibfinWorkflowPrefix,
-} from "./nibfin-workflows.ts";
 export {
   type ExhaustedLimit,
 } from "./rate-limit.ts";
@@ -120,14 +115,7 @@ export {
   setLabels,
   upsertMarkedComment,
 } from "./writes.ts";
-export {
-  dispatchWorkflow,
-  type QueuedRun,
-  readDefaultBranch,
-  readNotStartedRuns,
-  readRepoOwnerId,
-} from "./workflow-dispatch.ts";
-export { readRunners, type RunnerLabels, runnerLabel } from "./runners.ts";
+export { readDefaultBranch, readRepoOwnerId } from "./workflow-dispatch.ts";
 export {
   checkAssignable,
   hasOriginLine,

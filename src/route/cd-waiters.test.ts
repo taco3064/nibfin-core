@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { nibfinPushRun } from "../github/fixtures.test.ts";
-import { redMain, routeRun, sha } from "./fake-red-main.test.ts";
+import { leftoverNibfinRun } from "../github/fixtures.test.ts";
+import {
+  redMain,
+  routeRun,
+  sha,
+  signalled,
+  commit,
+} from "./fake-red-main.test.ts";
 
 const headsCalls = (red: Awaited<ReturnType<typeof redMain>>) =>
   red.world.issues.github.calls.filter((call) =>
-    /\/actions\/workflows\/\d+\/runs$/.test(call.path),
+    call.path.endsWith("/activity"),
   ).length;
 
 describe("cdWaiters (#772)", () => {
@@ -15,14 +21,14 @@ describe("cdWaiters (#772)", () => {
     red.merge(5, "nibfin/issue-2", sha.m1, { CI: "success" });
     const result = await red.cli("--sha", sha.m1);
     assert.equal(result.code, 0);
-    assert.deepEqual(result.dispatched, [routeRun(2)]);
+    assert.deepEqual(result.dispatched, [signalled(2, sha.m1)]);
     assert.equal(headsCalls(red), 1);
-    assert.match(result.out, /acme\/app@aaaa001: no Issue waits on it\n/);
+    assert.match(result.out, /aaaa001: no Issue waits on it\n/);
   });
 
   it("wakes nobody for a push of no Issue that is not on the page", async () => {
     const red = await redMain();
-    red.world.pushRuns.push({ ...nibfinPushRun(900, sha.m1), head_branch: "other" });
+    red.world.pushRuns.push({ ...leftoverNibfinRun(900, sha.m1), head_branch: "other" });
     const result = await red.cli("--sha", sha.m1);
     assert.equal(result.code, 0);
     assert.deepEqual(result.dispatched, []);
@@ -32,7 +38,8 @@ describe("cdWaiters (#772)", () => {
 
   it("wakes nobody while the head's CD is incomplete", async () => {
     const red = await redMain();
-    const result = await red.cli("--sha", "abcdef1");
+    red.push(commit("abcdef1"), { CI: null });
+    const result = await red.cli("--sha", commit("abcdef1"));
     assert.deepEqual(result.dispatched, []);
     assert.match(result.out, /CD is not complete on main/);
     assert.equal(headsCalls(red), 0);
@@ -44,19 +51,21 @@ describe("cdWaiters (#772)", () => {
       red.addIssue(number);
     }
     red.issues.get(3)!.state = "closed";
-    red.merge(60, "nibfin/issue-6", "bbbb001", { CI: "failure" });
-    red.push("bbbb002", { CI: "success" });
-    red.merge(30, "nibfin/issue-3", "bbbb003", { CI: "failure" });
-    red.push("bbbb004", { CI: "failure" });
-    red.merge(40, "nibfin/issue-4", "bbbb005", { CI: "failure" });
-    red.merge(41, "nibfin/issue-4-cd-1", "bbbb006", { CI: "failure" });
-    red.merge(50, "nibfin/issue-5", "bbbb007", { CI: "success" });
-    const result = await red.cli("--sha", "bbbb007");
-    assert.deepEqual(result.dispatched, [routeRun(5), routeRun(4)]);
-    assert.match(result.out, /acme\/app#4: its red merge bbbb006 may wait on bbbb007/);
+    red.merge(60, "nibfin/issue-6", commit("bbbb001"), { CI: "failure" });
+    red.push(commit("bbbb002"), { CI: "success" });
+    red.merge(30, "nibfin/issue-3", commit("bbbb003"), { CI: "failure" });
+    red.push(commit("bbbb004"), { CI: "failure" });
+    red.merge(40, "nibfin/issue-4", commit("bbbb005"), { CI: "failure" });
+    red.merge(41, "nibfin/issue-4-cd-1", commit("bbbb006"), { CI: "failure" });
+    red.merge(50, "nibfin/issue-5", commit("bbbb007"), { CI: "success" });
+    const result = await red.cli("--sha", commit("bbbb007"));
+    const first = signalled(5, commit("bbbb007"));
+    assert.deepEqual(result.dispatched, [first, routeRun(4)]);
+    const waits = /acme\/app#4: its red merge 0*bbbb006 may wait on 0*bbbb007/;
+    assert.match(result.out, waits);
     // The excluded Issue itself is skipped, and a newer green head wakes nobody.
-    const own = await red.cli("--sha", "bbbb006");
-    assert.deepEqual(own.dispatched, [routeRun(4)]);
+    const own = await red.cli("--sha", commit("bbbb006"));
+    assert.deepEqual(own.dispatched, [signalled(4, commit("bbbb006"))]);
   });
 
   it("wakes every Issue merged to a red head (#771 included)", async () => {
@@ -64,7 +73,7 @@ describe("cdWaiters (#772)", () => {
     for (const number of [7, 8, 9]) {
       red.addIssue(number);
     }
-    red.merge(70, "nibfin/issue-7", "cccc001", { CI: "failure" });
+    red.merge(70, "nibfin/issue-7", commit("cccc001"), { CI: "failure" });
     // Issue 8's pull request merged to cccc001 without moving main (#771).
     red.world.pulls.push({
       number: 80,
@@ -72,10 +81,11 @@ describe("cdWaiters (#772)", () => {
       merged: true,
       head: "nibfin/issue-8",
       sha: "head-80",
-      mergeSha: "cccc001",
+      mergeSha: commit("cccc001"),
     });
-    red.merge(90, "nibfin/issue-9", "cccc002", { CI: "success" });
-    const result = await red.cli("--sha", "cccc002");
-    assert.deepEqual(result.dispatched, [routeRun(9), routeRun(7), routeRun(8)]);
+    red.merge(90, "nibfin/issue-9", commit("cccc002"), { CI: "success" });
+    const result = await red.cli("--sha", commit("cccc002"));
+    const woken = [signalled(9, commit("cccc002")), routeRun(7), routeRun(8)];
+    assert.deepEqual(result.dispatched, woken);
   });
 });

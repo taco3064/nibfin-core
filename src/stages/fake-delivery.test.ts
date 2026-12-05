@@ -50,8 +50,6 @@ export interface DeliveryWorld {
   checkRuns: Map<string, unknown[]>;
   /** Push runs of merge commits (CD). */
   pushRuns: unknown[];
-  /** In-progress runs of the execution repository. */
-  runnerRuns: unknown[];
   /** Comments on pull requests, by number. */
   pullComments: Map<number, FakeComment[]>;
   /** The pull requests GitHub associates with a commit, by SHA. */
@@ -151,15 +149,6 @@ function dynamicRoute(world: DeliveryWorld, request: FakeRequest) {
   if (commitPulls) {
     return paged(world.commitPulls.get(commitPulls[1]) ?? [])(request);
   }
-  const workflowRuns = /^\/repos\/acme\/app\/actions\/workflows\/(\d+)\/runs$/.exec(
-    request.path,
-  );
-  if (workflowRuns) {
-    return paged(
-      workflowRunsOf(world, Number(workflowRuns[1]), request),
-      "workflow_runs",
-    )(request);
-  }
   const checks = /^\/repos\/acme\/app\/commits\/([^/]+)\/check-runs$/.exec(request.path);
   if (checks) {
     return paged(world.checkRuns.get(checks[1]) ?? [], "check_runs")(request);
@@ -182,21 +171,15 @@ function dynamicRoute(world: DeliveryWorld, request: FakeRequest) {
   return undefined;
 }
 
-/** The push runs of workflow `id`, filtered by `event` and `branch` like GitHub. */
-function workflowRunsOf(world: DeliveryWorld, id: number, request: FakeRequest) {
-  const event = request.query.get("event");
-  const branch = request.query.get("branch");
-  return world.pushRuns.filter((run) => {
-    const { workflow_id, head_branch } = run as {
-      workflow_id?: number;
-      head_branch: string;
-    };
-    return (
-      workflow_id === id &&
-      (event === null || event === "push") &&
-      (branch === null || head_branch === branch)
-    );
-  });
+/** The activity list of `branch`: the heads of its runs, the latest pushed first. */
+function pushesOf(world: DeliveryWorld, branch: string | null) {
+  const heads = (world.pushRuns as Array<{ head_sha: string; head_branch: string }>)
+    .filter((run) => run.head_branch === branch)
+    .map((run) => run.head_sha);
+  return [...new Set(heads.toReversed())].map((after) => ({
+    after,
+    activity_type: "push",
+  }));
 }
 
 function routeRuns(world: DeliveryWorld) {
@@ -223,9 +206,9 @@ function routeRuns(world: DeliveryWorld) {
         : [];
     return paged(runs, "workflow_runs")(request);
   });
-  routes.set("GET /repos/acme/runner/actions/runs", (request) =>
-    paged(world.runnerRuns, "workflow_runs")(request),
-  );
+  routes.set("GET /repos/acme/app/activity", (request) => ({
+    data: pushesOf(world, request.query.get("ref")),
+  }));
 }
 
 export interface WorldOptions {
@@ -260,8 +243,6 @@ export async function deliveryWorld(options: WorldOptions = {}): Promise<Deliver
   const waits: number[] = [];
   const context: JobContext = {
     ...jobContext(fixture.workspace),
-    runRepo: { owner: "acme", repo: "runner" },
-    runId: 900,
     nextFile,
     ...(options.reason === undefined ? {} : { reason: options.reason }),
   };
@@ -283,7 +264,6 @@ export async function deliveryWorld(options: WorldOptions = {}): Promise<Deliver
     required: [],
     checkRuns: new Map(),
     pushRuns: [],
-    runnerRuns: [],
     pullComments: new Map(),
     commitPulls: new Map(),
     agent,

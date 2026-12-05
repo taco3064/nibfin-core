@@ -3,6 +3,7 @@ export {
 } from "./agent.ts";
 export { closedAsDelivered } from "./closing.ts";
 export {
+  type ContextInput,
   type FinishContext,
   type FixReason,
   type JobContext,
@@ -24,7 +25,6 @@ export {
 } from "./next.ts";
 export {
   describeFailure,
-  isWait,
   type PendingStage,
   requestPerson,
 } from "./pending.ts";

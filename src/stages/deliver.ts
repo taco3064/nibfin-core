@@ -48,7 +48,6 @@ import {
   reportWrongShape,
 } from "./deliver-shape-wrong.ts";
 import { StageError } from "./errors.ts";
-import { tokenSourceOf } from "./job-token.ts";
 import { describeFix } from "./fix-context.ts";
 import {
   checkedOutBranch,
@@ -77,7 +76,6 @@ import {
 } from "./protected-paths.ts";
 import { BranchPusher } from "./push.ts";
 import { type RefWatcher, watchRefDirectory } from "./ref-watcher.ts";
-import { requireNoOtherWriter } from "./writer-guard.ts";
 
 /** The comment key of the report a blocked Deliver run leaves on the Issue. */
 export const deliverBlockedCommentKey = "deliver-blocked";
@@ -518,7 +516,7 @@ async function startRun(
     workspace: context.workspace,
     coreRepo,
     remoteUrl: deps.remoteUrl(context.repo),
-    token: tokenSourceOf(context),
+    token: context.tokens,
     run: deps.runGit,
   });
   const base = await checkedOutBranch(git);
@@ -559,9 +557,17 @@ async function startRun(
  * The Deliver stage: on an eligible Issue, a Writer implements (or fixes) the Shape on
  * the Issue's branch, Core pushes its commits, a fresh read-only Acceptor checks the
  * local diff, and only after a pass Core pushes what is pending and opens or reuses
- * the pull request. Returns the exit code; stops with `STAGE_WRITER_ACTIVE`,
- * `STAGE_BLOCKED`, `STAGE_PUSH_REJECTED`, `STAGE_PROTECTED_PATH` or another coded
- * error.
+ * the pull request. Returns the exit code; stops with `STAGE_BLOCKED`,
+ * `STAGE_PUSH_REJECTED`, `STAGE_PROTECTED_PATH` or another coded error.
+ *
+ * Only one Writer works on an Issue: the Worker starts one job per Issue at a time,
+ * and a started job stays started until its host acks it after the container exited,
+ * or until the host has been offline past the Worker's limit and the job is taken
+ * back, which counts as stopped (Proposal R3.44, R4.23, R4.36, R4.62). It does not
+ * hold after a host is revoked: the Worker then requeues that host's started jobs
+ * while their containers may still run, until their installation token expires (at
+ * most an hour). Core sees no difference between such a requeued Deliver and a first
+ * one, so it cannot confirm the previous Writer stopped in that case.
  */
 export async function runDeliverStage(
   context: JobContext,
@@ -589,12 +595,6 @@ export async function runDeliverStage(
     const next = await ineligibleNextAction(scope, eligibility, true);
     await writeNextAction(context, next, progress.progressed);
     return 0;
-  }
-  try {
-    await requireNoOtherWriter(client, context);
-  } catch (error) {
-    await writeNextAction(context, noNextAction, progress.progressed);
-    throw error;
   }
   const coreRepo = await mkdtemp(join(deps.coreRepoParent, "nibfin-push-"));
   let run: DeliverRun | undefined;

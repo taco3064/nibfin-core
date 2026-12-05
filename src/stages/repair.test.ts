@@ -47,7 +47,7 @@ import {
 } from "./repair-record.ts";
 
 const issue = { owner: "acme", repo: "app", number: 1 };
-const url = "https://github.com/acme/runner/actions/runs/900";
+const url = "https://example.test/runs/900";
 const start = Date.parse("2026-11-27T12:00:00Z");
 const minute = 60_000;
 
@@ -83,7 +83,7 @@ async function stopped(error: unknown, runId = 900): Promise<FakeIssues> {
 }
 
 async function stopAgain(issues: FakeIssues, error: unknown, runId: number) {
-  const run = `https://github.com/acme/runner/actions/runs/${runId}`;
+  const run = `https://example.test/runs/${runId}`;
   await requestPerson(issues.github.client, issue, error, run);
 }
 
@@ -98,28 +98,17 @@ const log = () => {};
 /** A repair dispatcher that records what the stage asked of it. */
 function fakeDispatcher(plan: RepairDispatchPlan = { kind: "ready", assignee: 5 }) {
   const calls: string[] = [];
-  let waiting: number | undefined;
   const dispatcher: RepairDispatcher = {
     plan: () => {
       calls.push("plan");
-      return Promise.resolve(plan);
+      return plan;
     },
     dispatch: (assignee) => {
       calls.push(`dispatch ${assignee}`);
       return Promise.resolve();
     },
-    waitingRun: () => {
-      calls.push("waitingRun");
-      return Promise.resolve(waiting);
-    },
   };
-  return {
-    dispatcher,
-    calls,
-    wait: (id: number | undefined) => {
-      waiting = id;
-    },
-  };
+  return { dispatcher, calls };
 }
 
 const noDispatch = fakeDispatcher().dispatcher;
@@ -423,30 +412,7 @@ describe("runRepair", () => {
       const { state } = record(issues);
       assert.equal(state.action, "agent");
       assert.deepEqual(state.handled, []);
-      // The queued repair run resumes the record: the route writes nothing more.
-      fake.wait(1001);
-      const writes = issues.github.writes().length;
-      assert.equal(await repair(issues, testClock().clock, fake.dispatcher), "stopped");
-      assert.equal(issues.github.writes().length, writes);
     }
-  });
-
-  it("writes the agent record without dispatching when a repair run waits", async () => {
-    const issues = await stopped(new StageError("STAGE_BLOCKED", "x"));
-    const fake = fakeDispatcher({ kind: "waiting", runId: 1001 });
-    assert.equal(await repair(issues, testClock().clock, fake.dispatcher), "agent");
-    assert.deepEqual(fake.calls, ["plan"]);
-    assert.equal(record(issues).state.action, "agent");
-  });
-
-  it("writes no record when the plan asked for consent", async () => {
-    const issues = await stopped(new StageError("STAGE_BLOCKED", "x"));
-    const fake = fakeDispatcher({ kind: "consent" });
-    const writes = issues.github.writes().length;
-    assert.equal(await repair(issues, testClock().clock, fake.dispatcher), "stopped");
-    assert.deepEqual(fake.calls, ["plan"]);
-    assert.deepEqual(issues.marked("repair"), []);
-    assert.equal(issues.github.writes().length, writes);
   });
 
   it("advises when no runner of an Assignee can run the agent", async () => {
@@ -486,7 +452,7 @@ describe("runRepair", () => {
     );
   }
 
-  it("ends a resumed agent record without a waiting run (R4.50)", async () => {
+  it("ends a resumed agent record without dispatching again (R4.50)", async () => {
     const issues = await stopped(new StageError("STAGE_BLOCKED", "x"));
     await seedRecord(issues, "agent");
     const fake = fakeDispatcher();
@@ -499,7 +465,7 @@ describe("runRepair", () => {
       "The repair Job for this stop ended without a result, so the repair agent's " +
         "step was not completed.",
     );
-    assert.deepEqual(fake.calls, ["waitingRun"]);
+    assert.deepEqual(fake.calls, []);
     assert.equal(issues.github.writes().length, writes);
   });
 

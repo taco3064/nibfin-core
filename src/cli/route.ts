@@ -10,7 +10,6 @@ import {
   continueAfterStage,
   deleteIssueBranches,
   dispatchRoute,
-  type DispatchScope,
   dispatchStage,
   readRoute,
   repairDispatcher,
@@ -19,6 +18,7 @@ import {
   type RouteTarget,
   stopUndelivered,
   wakeBlocked,
+  type WorkerScope,
 } from "../route/index.ts";
 import {
   describeStage,
@@ -49,26 +49,18 @@ import {
   workerScope,
 } from "./worker.ts";
 
-/**
- * How the CLI connects to GitHub: a client that writes as the token's account and
- * writes its rate-limit waits to `log` (the Job log).
- */
-export type Connect = (
-  token: string,
-  log: (line: string) => void,
-) => Promise<ActingClient>;
+/** An event target `nibfin route` takes: an Issue, or a commit to map to Issues. */
+type CommandTarget = Exclude<RouteTarget, { branch: string }>;
 
-/** The input of `nibfin route`: the Actions run, or the Worker-route job (`route`). */
+/** The input of `nibfin route`. */
 interface RouteInput {
   repo: Repo;
-  target: RouteTarget;
+  target: CommandTarget;
   token: string;
-  runRepo?: Repo;
-  runId?: number | undefined;
-  route?: WorkerRoute;
+  route: WorkerRoute;
 }
 
-const routeFlags = ["--repo", "--issue", "--sha", "--branch"];
+const routeFlags = ["--repo", "--issue", "--sha"];
 
 function invalid(message: string): StageError {
   return new StageError("STAGE_INPUT_INVALID", message);
@@ -94,28 +86,24 @@ function routeOptions(args: readonly string[]): Map<string, string> {
   return options;
 }
 
-function readTarget(options: Map<string, string>): RouteTarget {
-  const given = ["--issue", "--sha", "--branch"].filter((flag) => options.has(flag));
+function readTarget(options: Map<string, string>): CommandTarget {
+  const given = ["--issue", "--sha"].filter((flag) => options.has(flag));
   if (given.length !== 1) {
-    throw invalid("exactly one of --issue, --sha and --branch is needed");
+    throw invalid("exactly one of --issue and --sha is needed");
   }
   const value = options.get(given[0])!;
   if (given[0] === "--issue") {
     return { issue: positiveInteger(value, "--issue") };
   }
-  if (given[0] === "--sha") {
-    if (!/^[0-9a-f]{7,64}$/.test(value)) {
-      throw invalid("--sha must be a commit SHA");
-    }
-    return { sha: value };
+  if (!/^[0-9a-f]{7,64}$/.test(value)) {
+    throw invalid("--sha must be a commit SHA");
   }
-  return { branch: value };
+  return { sha: value };
 }
 
 /**
- * The `nibfin route` options and environment; names a bad field, never its value.
- * Under the Worker route (`NIBFIN_JOB`) the command must name the job's repository
- * and Issue or commit, and no Actions variable is read.
+ * The `nibfin route` options and environment; names a bad field, never its value. The
+ * command must name the job's repository and Issue or commit.
  */
 export function readRouteInput(
   args: readonly string[],
@@ -128,21 +116,11 @@ export function readRouteInput(
     target: readTarget(options),
     token: required(env.NIBFIN_GITHUB_TOKEN, "NIBFIN_GITHUB_TOKEN"),
   };
-  if (route.kind === "worker") {
-    checkJobSubject(route, { repo: input.repo, stage: "route", ...input.target });
-    return { ...input, route };
-  }
-  return {
-    ...input,
-    runRepo: readRepo(env.NIBFIN_RUN_REPO, "NIBFIN_RUN_REPO"),
-    runId:
-      env.NIBFIN_RUN_ID === undefined
-        ? undefined
-        : positiveInteger(env.NIBFIN_RUN_ID, "NIBFIN_RUN_ID"),
-  };
+  checkJobSubject(route, { repo: input.repo, stage: "route", ...input.target });
+  return { ...input, route };
 }
 
-/** What the Worker route uses; tests replace the connection and the job socket. */
+/** How a job reaches GitHub and the Worker; tests replace both. */
 export interface WorkerDeps {
   connectJob?: ConnectJob;
   post?: HostPost;
@@ -153,10 +131,10 @@ export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${
 
 /**
  * `nibfin route`: for `--issue`, derives the Issue's route, deletes a closed Issue's
- * branches (#700), then dispatches its stage (deduplicated); for `--sha` or
- * `--branch`, maps the event to its Issues (a commit can belong to several, #771)
- * and dispatches one route run per Issue in turn, so every stage decision happens
- * inside the Issue's own concurrency group. Then, for `--sha` (also a commit of no
+ * branches (#700), then dispatches its stage; for `--sha`, maps the commit to its
+ * Issues (it can belong to several, #771) and wakes one route job per Issue in turn,
+ * so every stage decision happens in the Issue's own job, which the Worker serializes.
+ * Then, for `--sha` (also a commit of no
  * Issue) and for a closed Issue's newest merge, wakes the Issues whose red merge may
  * wait on that push head (`cdWaiters`, #772). A failure once an Issue is known sets
  * `pending` on that Issue only (for the `--sha` waiter walk, on the commit's first
@@ -174,11 +152,10 @@ export async function runRoute(
   args: readonly string[],
   io: CliIo,
   env: NodeJS.ProcessEnv,
-  connect: Connect,
   clock: RepairClock = systemClock,
   worker: WorkerDeps = {},
 ): Promise<number> {
-  const connectWorker = worker.connectJob ?? connectJob;
+  const connect = worker.connectJob ?? connectJob;
   let input: RouteInput;
   let client: ActingClient;
   let issues: number[];
@@ -186,10 +163,8 @@ export async function runRoute(
   try {
     input = readRouteInput(args, env);
     const { route } = input;
-    client = route === undefined
-      ? await connect(input.token, log)
-      : (await connectWorker(route, input.token, log)).client;
-    if (route !== undefined && !(await hasWriteSource(route, client, input.repo))) {
+    client = (await connect(route, input.token, log)).client;
+    if (!(await hasWriteSource(route, client, input.repo))) {
       log("No writer of this job has write access; not routed");
       return 0;
     }
@@ -199,9 +174,7 @@ export async function runRoute(
     return 1;
   }
   const { repo, target, route } = input;
-  const scope: DispatchScope = route === undefined
-    ? { client, runRepo: input.runRepo!, runId: input.runId, log }
-    : workerScope(route, client, log, worker.post);
+  const scope = workerScope(route, client, log, worker.post);
   const name = `${repo.owner}/${repo.repo}`;
   if (issues.length === 0) {
     log(`${name}: ${JSON.stringify(target)} belongs to no Issue; nothing to route`);
@@ -249,7 +222,7 @@ export async function runRoute(
           await wakeAfterClose(scope, repo, issue);
         }
       } else {
-        const reason = await commitSignal(scope, target, ref);
+        const reason = await commitSignal(scope, target.sha, ref);
         await dispatchRoute(scope, repo, { issue }, reason);
       }
     } catch (error) {
@@ -274,21 +247,17 @@ export async function runRoute(
 }
 
 /**
- * Under the Worker route, the reason a commit wake gives the route of Issue `ref`:
- * `commit:<sha>` when the woken commit is the Issue's newest merge, so its route and
- * finish know that merge's push runs (Proposal R3.35; see `CdSource`). None
- * otherwise, and none under the Actions route.
+ * The reason the wake of commit `sha` gives the route of Issue `ref`: `commit:<sha>`
+ * when that commit is the Issue's newest merge, so its route and finish know that
+ * merge's push runs are known (Proposal R3.35; see `CdSource`). None otherwise.
  */
 async function commitSignal(
-  scope: DispatchScope,
-  target: RouteTarget,
+  scope: WorkerScope,
+  sha: string,
   ref: IssueRef,
 ): Promise<string | undefined> {
-  if (scope.kind !== "worker" || !("sha" in target)) {
-    return undefined;
-  }
   const { merge } = await newestMergeOf(scope.client, ref, ref.number);
-  return merge?.sha === target.sha ? commitReason(target.sha) : undefined;
+  return merge?.sha === sha ? commitReason(sha) : undefined;
 }
 
 /**
@@ -296,7 +265,7 @@ async function commitSignal(
  * when it has one, starts the same waiter walk as a completed CD event.
  */
 async function wakeAfterClose(
-  scope: DispatchScope,
+  scope: WorkerScope,
   repo: Repo,
   issue: number,
 ): Promise<void> {
@@ -315,10 +284,7 @@ async function wakeAfterClose(
 export async function routeAfterStage(
   io: CliIo,
   client: ActingClient,
-  context: Pick<
-    JobContext,
-    "repo" | "issue" | "reason" | "runRepo" | "runId" | "nextFile" | "route"
-  >,
+  context: Pick<JobContext, "repo" | "issue" | "reason" | "nextFile" | "route">,
   stage: "scope" | "shape" | "deliver" | "review" | "finish",
   post?: HostPost,
 ): Promise<void> {
@@ -326,15 +292,7 @@ export async function routeAfterStage(
     io.stdout.write("NIBFIN_NEXT_FILE is not set; nothing is dispatched\n");
     return;
   }
-  const log = lineLog(io);
-  let scope: DispatchScope;
-  if (context.route?.kind === "worker") {
-    scope = workerScope(context.route, client, log, post);
-  } else if (context.runRepo === undefined) {
-    throw invalid("NIBFIN_RUN_REPO is missing");
-  } else {
-    scope = { client, runRepo: context.runRepo, runId: context.runId, log };
-  }
+  const scope = workerScope(context.route, client, lineLog(io), post);
   const record = await readNextAction(context.nextFile);
   const finished = {
     repo: context.repo,

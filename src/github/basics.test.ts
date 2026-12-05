@@ -11,11 +11,7 @@ import {
 import { GitHubError } from "./errors.ts";
 import { failure, fakeGitHub, rejection } from "./fake-github.test.ts";
 import { nibfinLabels } from "./labels.ts";
-import {
-  isNibfinWorkflow,
-  nibfinRunTitle,
-  nibfinWorkflowPrefix,
-} from "./nibfin-workflows.ts";
+import { isNibfinWorkflow } from "./nibfin-workflows.ts";
 import { formatIssue } from "./repo.ts";
 import { commitStatusState, runState } from "./run-state.ts";
 
@@ -99,15 +95,11 @@ describe("readUser and connectAs", () => {
 
 describe("Nibfin workflows", () => {
   it("recognizes names by the single prefix", () => {
-    assert.equal(nibfinWorkflowPrefix, "Nibfin ·");
     assert.equal(isNibfinWorkflow("Nibfin · events"), true);
     assert.equal(isNibfinWorkflow("CI"), false);
     assert.equal(isNibfinWorkflow("nibfin · events"), false);
     assert.equal(isNibfinWorkflow(null), false);
     assert.equal(isNibfinWorkflow(undefined), false);
-    const title = nibfinRunTitle({ owner: "acme", repo: "app" }, 3, "route");
-    assert.equal(title, "Nibfin · acme/app#3 · route");
-    assert.equal(isNibfinWorkflow(title), true);
   });
 
   it("names the labels Nibfin uses", () => {

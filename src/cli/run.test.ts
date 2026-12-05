@@ -3,18 +3,25 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
-import { failure, fakeToken, rejection } from "../github/fake-github.test.ts";
+import { failure, fakeToken } from "../github/fake-github.test.ts";
 import { type ActingClient, GitHubError } from "../github/index.ts";
-import { fakeRunner } from "../route/fake-runner.test.ts";
 import {
   fakeIssue,
   type FakeIssues,
   fakeIssues,
   jobContext,
 } from "../stages/fake-job.test.ts";
+import {
+  fakeHost,
+  fakeTokens,
+  jobId,
+  workerEnv,
+  workerRoute,
+} from "../stages/fake-worker.test.ts";
+import type { HostAnswer } from "../stages/host-socket.ts";
 import { type FinishContext, type JobContext, StageError } from "../stages/index.ts";
 import { capture } from "./fake-io.test.ts";
-import { defaultRunDeps, rerouteAfterRepair, type RunDeps, usage } from "./run.ts";
+import { defaultRunDeps, type RunDeps, usage } from "./run.ts";
 import { readVersion } from "./version.ts";
 
 describe("run", () => {
@@ -45,9 +52,9 @@ describe("run --stage", () => {
     NIBFIN_AGENT_HOME: "/login/claude",
     NIBFIN_WORKSPACE: "/nibfin-test-workspace",
     NIBFIN_TOOL_CACHE: "/cache",
-    NIBFIN_RUN_REPO: "acme/runner",
-    NIBFIN_RUN_ID: "900",
   };
+  const queued: HostAnswer = { status: 202, body: { state: "queued", id: "j-1" } };
+  const refused: HostAnswer = { status: 403, body: { code: "HOST_WAKE_OUT_OF_SCOPE" } };
   const args = ["--repo", "acme/app", "--issue", "1", "--provider", "claude"];
 
   function stageDeps(
@@ -56,7 +63,9 @@ describe("run --stage", () => {
   ) {
     const seen: { token?: string; context?: JobContext | FinishContext } = {};
     const client = issues.github.client;
-    const runner = fakeRunner(issues.github);
+    /** What the job socket answers; a test may replace it. */
+    const socket = { answer: (): HostAnswer => queued };
+    const host = fakeHost(() => socket.answer());
     const stage = (context: JobContext, given: ActingClient) => {
       assert.equal(given, client);
       seen.context = context;
@@ -69,10 +78,11 @@ describe("run --stage", () => {
     };
     const deps: RunDeps = {
       env,
-      connect: (token) => {
+      connectJob: (_route, token) => {
         seen.token = token;
-        return Promise.resolve(client);
+        return Promise.resolve({ client, tokens: fakeTokens(token) });
       },
+      post: host.post,
       stages: {
         scope: stage,
         shape: stage,
@@ -82,7 +92,17 @@ describe("run --stage", () => {
         finish,
       },
     };
-    return { deps, seen, issues, runner };
+    return { deps, seen, issues, host, socket };
+  }
+
+  /** `nibfin run --stage <stage>` as that stage's job; `t.deps.env` adds to it. */
+  function runAs(
+    t: ReturnType<typeof stageDeps>,
+    stage: string,
+    options: readonly string[] = args,
+  ) {
+    const deps = { ...t.deps, env: { ...workerEnv({ stage }), ...t.deps.env } };
+    return capture(["run", "--stage", stage, ...options], deps);
   }
 
   function atShapeFor(outcome: (context: JobContext) => Promise<number>) {
@@ -98,7 +118,7 @@ describe("run --stage", () => {
 
   it("runs the Shape stage with the Job context", async () => {
     const t = stageDeps(() => Promise.resolve(0));
-    const result = await capture(["run", "--stage", "shape", ...args], t.deps);
+    const result = await runAs(t, "shape");
     assert.deepEqual(result, {
       code: 0,
       stdout: "NIBFIN_NEXT_FILE is not set; nothing is dispatched\n",
@@ -111,27 +131,25 @@ describe("run --stage", () => {
 
   it("runs the Scope stage with the Job context", async () => {
     const t = stageDeps(() => Promise.resolve(0));
-    const scope = ["run", "--stage", "scope", ...args];
-    assert.equal((await capture(scope, t.deps)).code, 0);
+    assert.equal((await runAs(t, "scope")).code, 0);
     assert.equal(t.seen.context?.issue, 1);
-    const withReason = await capture([...scope, "--reason", "review"], t.deps);
+    const withReason = await runAs(t, "scope", [...args, "--reason", "review"]);
     assert.equal(withReason.code, 1);
     assert.match(withReason.stderr, /--reason is only valid with --stage deliver/);
   });
 
   it("runs the Deliver stage with its reason", async () => {
     const t = stageDeps(() => Promise.resolve(0));
-    const deliver = ["run", "--stage", "deliver", ...args, "--reason", "cd-failure"];
-    assert.equal((await capture(deliver, t.deps)).code, 0);
+    const deliver = [...args, "--reason", "cd-failure"];
+    assert.equal((await runAs(t, "deliver", deliver)).code, 0);
     assert.equal((t.seen.context as JobContext | undefined)?.reason, "cd-failure");
   });
 
   it("runs the review stage", async () => {
     const t = stageDeps(() => Promise.resolve(0));
-    const review = ["run", "--stage", "review", ...args];
-    assert.equal((await capture(review, t.deps)).code, 0);
+    assert.equal((await runAs(t, "review")).code, 0);
     assert.equal(t.seen.context?.issue, 1);
-    const withReason = await capture([...review, "--reason", "review"], t.deps);
+    const withReason = await runAs(t, "review", [...args, "--reason", "review"]);
     assert.equal(withReason.code, 1);
     assert.match(withReason.stderr, /--reason is only valid with --stage deliver/);
   });
@@ -145,16 +163,16 @@ describe("run --stage", () => {
       progressed: true,
     });
     t.deps.env = { ...env, NIBFIN_NEXT_FILE: nextFile };
-    const result = await capture(["run", "--stage", "repair", ...args], t.deps);
+    const result = await runAs(t, "repair");
     assert.equal(result.code, 0);
     assert.equal(t.seen.context?.issue, 1);
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.deepEqual(t.host.wakes, []);
   });
 
   it("names the repair stage on the pending comment when it fails (R4.50)", async () => {
     const error = new StageError("STAGE_RESULT_INVALID", "bad result");
     const t = stageDeps(() => Promise.reject(error));
-    const result = await capture(["run", "--stage", "repair", ...args], t.deps);
+    const result = await runAs(t, "repair");
     assert.equal(result.code, 1);
     const [comment] = t.issues.marked("pending");
     assert.match(
@@ -162,46 +180,24 @@ describe("run --stage", () => {
       /- Code: `STAGE_RESULT_INVALID`\n- Run: .*\n- Stage: `repair`\n/,
     );
     const shape = stageDeps(() => Promise.reject(error));
-    await capture(["run", "--stage", "shape", ...args], shape.deps);
+    await runAs(shape, "shape");
     assert.doesNotMatch(shape.issues.marked("pending")[0].body, /- Stage:/);
-  });
-
-  it("re-routes after the repair Job from the execution repository", async () => {
-    const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
-    const runner = fakeRunner(issues.github);
-    const context = { ...jobContext("/w"), runRepo: { owner: "acme", repo: "runner" } };
-    const write = process.stdout.write.bind(process.stdout);
-    const lines: string[] = [];
-    process.stdout.write = (text: string | Uint8Array, ...rest: never[]) =>
-      typeof text === "string" ? lines.push(text) > 0 : write(text, ...rest);
-    try {
-      await rerouteAfterRepair(context, issues.github.client);
-    } finally {
-      process.stdout.write = write;
-    }
-    assert.deepEqual(
-      runner.dispatched.map((inputs) => inputs.stage),
-      ["shape"],
-    );
-    assert.match(lines.join(""), /Dispatched Nibfin · acme\/app#1 · shape/);
-    const error = await rejection(
-      rerouteAfterRepair(jobContext("/w"), issues.github.client),
-    );
-    assert.match(String(error), /NIBFIN_RUN_REPO is missing/);
   });
 
   it("runs the finish stage without the agent fields", async () => {
     const t = stageDeps(() => Promise.resolve(0));
-    const finish = ["run", "--stage", "finish", "--repo", "acme/app", "--issue", "1"];
-    t.deps.env = { NIBFIN_GITHUB_TOKEN: fakeToken, NIBFIN_RUN_REPO: "acme/runner" };
-    assert.equal((await capture(finish, t.deps)).code, 0);
-    assert.deepEqual(t.seen.context, {
+    const finish = ["--repo", "acme/app", "--issue", "1"];
+    t.deps.env = { NIBFIN_GITHUB_TOKEN: fakeToken };
+    assert.equal((await runAs(t, "finish", finish)).code, 0);
+    const { tokens, ...context } = t.seen.context!;
+    assert.deepEqual(context, {
       repo: { owner: "acme", repo: "app" },
       issue: 1,
       token: fakeToken,
-      runRepo: { owner: "acme", repo: "runner" },
+      route: workerRoute({ stage: "finish" }),
     });
-    const withProvider = await capture([...finish, "--provider", "claude"], t.deps);
+    assert.equal(await tokens.current(), fakeToken);
+    const withProvider = await runAs(t, "finish", [...finish, "--provider", "claude"]);
     assert.equal(withProvider.code, 1);
     assert.match(withProvider.stderr, /--provider is not valid with --stage finish/);
   });
@@ -233,8 +229,9 @@ describe("run --stage", () => {
       assert.equal(await defaultRunDeps.stages.deliver(context, client), 0);
       assert.equal(await defaultRunDeps.stages.review(context, client), 0);
       assert.equal(await defaultRunDeps.stages.repair(context, client), 0);
-      const { repo, issue, token } = context;
-      assert.equal(await defaultRunDeps.stages.finish({ repo, issue, token }, client), 0);
+      const { repo, issue, token, route, tokens } = context;
+      const finish = { repo, issue, token, route, tokens };
+      assert.equal(await defaultRunDeps.stages.finish(finish, client), 0);
     } finally {
       process.stdout.write = write;
     }
@@ -244,32 +241,6 @@ describe("run --stage", () => {
       "acme/app#1 is not at the review stage: ineligible (closed)\n",
       "acme/app#1: no repair agent record covers the current stop; nothing to do\n",
       "acme/app#1 is not at the review stage: ineligible (closed)\n",
-    ]);
-  });
-
-  it("connects with the token's own account, logging rate limits", async () => {
-    const original = globalThis.fetch;
-    const answers = [
-      // A primary rate limit whose reset has passed: retried at once.
-      Response.json(
-        { message: "API rate limit exceeded" },
-        {
-          status: 403,
-          headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "0" },
-        },
-      ),
-      Response.json({ id: 7, login: "owner" }),
-    ];
-    globalThis.fetch = () => Promise.resolve(answers.shift()!);
-    const lines: string[] = [];
-    try {
-      const client = await defaultRunDeps.connect("token", (line) => lines.push(line));
-      assert.deepEqual(client.actor, { id: 7, login: "owner" });
-    } finally {
-      globalThis.fetch = original;
-    }
-    assert.deepEqual(lines, [
-      "GitHub GET /user (retry 1 of 3): primary rate limit; waiting 0 s",
     ]);
   });
 
@@ -284,21 +255,36 @@ describe("run --stage", () => {
 
   it("names an invalid context field without its value", async () => {
     const t = stageDeps(() => Promise.resolve(0));
-    t.deps.env = { ...env, NIBFIN_RUN_ID: "x" };
-    const result = await capture(["run", "--stage", "shape", ...args], t.deps);
+    t.deps.env = { ...env, NIBFIN_NEXT_FILE: "secret.json" };
+    const result = await runAs(t, "shape");
     assert.equal(result.code, 1);
     assert.equal(
       result.stderr,
-      "nibfin: STAGE_INPUT_INVALID: NIBFIN_RUN_ID must be a positive integer\n",
+      "nibfin: STAGE_INPUT_INVALID: NIBFIN_NEXT_FILE must be an absolute path\n",
     );
     assert.deepEqual(t.issues.github.writes(), []);
   });
 
-  it("fails without pending when the token's account cannot be read", async () => {
+  for (const stage of ["shape", "finish"]) {
+    it(`needs the job to run the ${stage} stage, before any GitHub call`, async () => {
+      const t = stageDeps(() => Promise.resolve(0));
+      const options = stage === "finish" ? args.slice(0, 4) : args;
+      const result = await capture(["run", "--stage", stage, ...options], t.deps);
+      assert.deepEqual(result, {
+        code: 1,
+        stdout: "",
+        stderr: "nibfin: STAGE_INPUT_INVALID: NIBFIN_JOB is missing\n",
+      });
+      assert.equal(t.seen.token, undefined);
+      assert.deepEqual(t.issues.github.calls, []);
+    });
+  }
+
+  it("fails without pending when the job cannot connect", async () => {
     const t = stageDeps(() => Promise.resolve(0));
-    t.deps.connect = () =>
+    t.deps.connectJob = () =>
       Promise.reject(new GitHubError("GITHUB_READ_FAILED", "read user", new Error()));
-    const result = await capture(["run", "--stage", "shape", ...args], t.deps);
+    const result = await runAs(t, "shape");
     assert.equal(result.code, 1);
     assert.match(result.stderr, /^nibfin: GITHUB_READ_FAILED: read user/);
     assert.deepEqual(t.issues.github.writes(), []);
@@ -322,7 +308,7 @@ describe("run --stage", () => {
       // A stage may fail with any value; the CLI must still print it.
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
       const t = stageDeps(() => Promise.reject(error));
-      const result = await capture(["run", "--stage", "shape", ...args], t.deps);
+      const result = await runAs(t, "shape");
       assert.deepEqual(result, {
         code: 1,
         stdout: "Added pending to acme/app#1\n",
@@ -332,33 +318,24 @@ describe("run --stage", () => {
       assert.ok(t.issues.main.labels.includes("pending"));
       const [comment] = t.issues.marked("pending");
       assert.ok(!comment.body.includes(fakeToken));
-      assert.match(comment.body, /acme\/runner\/actions\/runs\/900/);
+      assert.match(comment.body, new RegExp(`- Run: job ${jobId}`));
     });
   }
 
-  it("adds no pending while another Writer runs", async () => {
-    const error = new StageError("STAGE_WRITER_ACTIVE", "another Writer runs");
-    const t = stageDeps(() => Promise.reject(error));
-    const result = await capture(["run", "--stage", "deliver", ...args], t.deps);
-    assert.equal(result.code, 0);
-    assert.equal(result.stdout, "");
-    assert.equal(result.stderr, "nibfin: STAGE_WRITER_ACTIVE: another Writer runs\n");
-    assert.deepEqual(t.issues.github.writes(), []);
-    assert.deepEqual(t.runner.dispatched, []);
-  });
-
   it("reports a pending write that fails too", async () => {
-    const t = stageDeps(() => Promise.reject(new Error("boom")));
-    t.issues.github.routes.set("GET /repos/acme/app/issues/1/comments", failure(500));
-    const result = await capture(["run", "--stage", "shape", ...args], t.deps);
+    const t = stageDeps(() => {
+      t.issues.github.routes.set("GET /repos/acme/app/issues/1/comments", failure(500));
+      return Promise.reject(new Error("boom"));
+    });
+    const result = await runAs(t, "shape");
     assert.equal(result.code, 1);
     assert.match(result.stderr, /^nibfin: boom\nnibfin: could not add pending: /);
   });
 
   it("returns a non-zero stage exit code without dispatching", async () => {
     const t = stageDeps(() => Promise.resolve(3));
-    assert.equal((await capture(["run", "--stage", "shape", ...args], t.deps)).code, 3);
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.equal((await runAs(t, "shape")).code, 3);
+    assert.deepEqual(t.host.wakes, []);
   });
 
   function atShape() {
@@ -374,37 +351,35 @@ describe("run --stage", () => {
       progressed: true,
     });
     t.deps.env = { ...env, NIBFIN_NEXT_FILE: nextFile };
-    const result = await capture(["run", "--stage", "shape", ...args], t.deps);
+    const result = await runAs(t, "shape");
     assert.equal(result.code, 0);
-    assert.deepEqual(
-      t.runner.dispatched.map((inputs) => inputs.stage),
-      ["route", "shape"],
-    );
-    assert.match(result.stdout, /Dispatched Nibfin · acme\/lib#2 · route/);
-    assert.match(result.stdout, /Dispatched Nibfin · acme\/app#1 · shape/);
+    assert.deepEqual(t.host.wakes, [
+      { repo: "acme/lib", issue: 2, stage: "route" },
+      { repo: "acme/app", issue: 1, stage: "shape", assignee: 5 },
+    ]);
+    assert.match(result.stdout, /Sent acme\/lib#2 · route to the Worker/);
+    assert.match(result.stdout, /Sent acme\/app#1 · shape to the Worker/);
   });
 
   it("adds pending when the stage made no progress", async () => {
     const t = atShape();
     const nextFile = await withNextFile({ stage: null, reason: null, progressed: false });
     t.deps.env = { ...env, NIBFIN_NEXT_FILE: nextFile };
-    const result = await capture(["run", "--stage", "shape", ...args], t.deps);
+    const result = await runAs(t, "shape");
     assert.equal(result.code, 1);
     assert.match(result.stderr, /^nibfin: STAGE_NO_PROGRESS: /);
     assert.ok(t.issues.main.labels.includes("pending"));
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.deepEqual(t.host.wakes, []);
   });
 
   it("adds pending when a dispatch fails", async () => {
     const t = atShape();
-    const path =
-      "/repos/acme/runner/actions/workflows/nibfin-shared-runner.yml/dispatches";
-    t.issues.github.routes.set(`POST ${path}`, failure(422));
+    t.socket.answer = () => refused;
     const nextFile = await withNextFile({ stage: null, reason: null, progressed: true });
     t.deps.env = { ...env, NIBFIN_NEXT_FILE: nextFile };
-    const result = await capture(["run", "--stage", "shape", ...args], t.deps);
+    const result = await runAs(t, "shape");
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /^nibfin: GITHUB_WRITE_REJECTED: dispatch /);
+    assert.match(result.stderr, /^nibfin: HOST_WAKE_OUT_OF_SCOPE: /);
     assert.ok(t.issues.main.labels.includes("pending"));
   });
 
@@ -415,22 +390,13 @@ describe("run --stage", () => {
     );
     const nextFile = await withNextFile({ stage: null, reason: null, progressed: false });
     t.deps.env = { ...env, NIBFIN_NEXT_FILE: nextFile };
-    const result = await capture(["run", "--stage", "scope", ...args], t.deps);
+    const result = await runAs(t, "scope");
     assert.deepEqual(result, {
       code: 0,
       stdout: "acme/app#1: a Scope run never re-routes its own request\n",
       stderr: "",
     });
     assert.ok(!t.issues.main.labels.includes("pending"));
-    assert.deepEqual(t.runner.dispatched, []);
-  });
-
-  it("needs the execution repository to continue the Issue", async () => {
-    const t = stageDeps(() => Promise.resolve(0));
-    const nextFile = await withNextFile({ stage: null, reason: null, progressed: true });
-    t.deps.env = { ...env, NIBFIN_RUN_REPO: undefined, NIBFIN_NEXT_FILE: nextFile };
-    const result = await capture(["run", "--stage", "shape", ...args], t.deps);
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /STAGE_INPUT_INVALID: NIBFIN_RUN_REPO is missing/);
+    assert.deepEqual(t.host.wakes, []);
   });
 });

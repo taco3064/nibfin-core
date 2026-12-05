@@ -61,14 +61,12 @@ export type DeliveryOutcome =
     };
 
 /**
- * Why a merged Issue waits for CD: no Nibfin push run yet (Actions route), or the
- * merge's push runs not known yet (`push-pending`, Worker route); CD runs still
- * pending; the push before its red merge still runs CD; that push is red and its open
- * Issue has not merged a fix since; or that Issue's fix has no complete CD on a newer
- * head.
+ * Why a merged Issue waits for CD: the merge's push runs are not known yet
+ * (`push-pending`); CD runs still pending; the push before its red merge still runs CD;
+ * that push is red and its open Issue has not merged a fix since; or that Issue's fix
+ * has no complete CD on a newer head.
  */
 export type AwaitingCdReason =
-  | "nibfin-push-run-missing"
   | "push-pending"
   | "cd-runs-pending"
   | "previous-cd-pending"
@@ -204,14 +202,9 @@ interface CdBase {
 
 /**
  * The CD of the current branch's merged pull request `M`: waiting while its push runs
- * are not known (`unknownReason`); then a red M goes to `redMergeOutcome`; then
+ * are not known (`push-pending`); then a red M goes to `redMergeOutcome`; then
  * waiting while runs are pending; else `done`.
  */
-/** Why the push runs of a merge are not known yet, by the route that reads them. */
-function unknownReason(cd: CdState | null): AwaitingCdReason {
-  return cd?.route === "worker" ? "push-pending" : "nibfin-push-run-missing";
-}
-
 function cdOutcome(
   base: CdBase,
   baseCd: BaseCd | null,
@@ -219,10 +212,10 @@ function cdOutcome(
 ): DeliveryOutcome {
   const { branch, pullRequest } = base;
   const runs = pullRequest.cd?.runs ?? [];
-  if (!pullRequest.cd?.nibfinRunPresent) {
+  if (!pullRequest.cd?.pushRunsKnown) {
     return {
       stage: "awaiting-cd",
-      reason: unknownReason(pullRequest.cd),
+      reason: "push-pending",
       branch,
       pullRequest,
       runs,
@@ -240,9 +233,9 @@ function cdOutcome(
 
 type CdStatus = "pending" | "failed" | "green";
 
-/** A failed run makes a CD red even while others run; no Nibfin run is pending. */
+/** A failed run makes a CD red even while others run; unknown push runs are pending. */
 function cdStatus(cd: CdState): CdStatus {
-  if (!cd.nibfinRunPresent) {
+  if (!cd.pushRunsKnown) {
     return "pending";
   }
   const states = cd.runs.map((run) => run.state);
@@ -280,8 +273,8 @@ function missingPaths(head: CdState, merge: CdState): WorkflowRunSummary[] {
  *    fix M's runs.
  * 3. The predecessor still runs CD → wait.
  * 4. The predecessor's Issue merged nothing since: open → wait for it; closed → fix.
- * 5. That Issue's newer merge F (open or closed): not yet a newer head with Nibfin's
- *    run → wait; red → fix F's runs; pending → wait; contains and passes for M →
+ * 5. That Issue's newer merge F (open or closed): not yet a newer head with known
+ *    push runs → wait; red → fix F's runs; pending → wait; contains and passes for M →
  *    `done`; green but not containing M → fix M's runs; green but missing a path that
  *    failed on M → fix M's runs on those paths.
  * Without `baseCd` (no head list) M is fixed, as before.

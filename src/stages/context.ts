@@ -3,7 +3,7 @@ import { jobProviders, type Provider, providers } from "../agent/index.ts";
 import type { Repo } from "../github/index.ts";
 import { StageError } from "./errors.ts";
 import { parseMemory } from "./host-memory.ts";
-import type { JobRoute } from "./job-route.ts";
+import type { WorkerRoute } from "./job-route.ts";
 import type { TokenSource } from "./job-token.ts";
 
 /** The fix reasons of a Deliver run. */
@@ -14,10 +14,10 @@ export type FixReason = (typeof fixReasons)[number];
 export interface JobContext {
   repo: Repo;
   issue: number;
-  /** From the Pool or runner configuration, never from a workflow or dispatch input. */
+  /** From nibfin-host's settings, never from Issue text or the repository. */
   provider: Provider;
   model?: string;
-  /** Only for the GitHub client and Core's Git remote calls; never given to an agent. */
+  /** The job's first token, which `tokens` masks too; never given to an agent. */
   token: string;
   /** The agent CLI's config home on the login volume. */
   agentHome: string;
@@ -27,25 +27,17 @@ export interface JobContext {
   toolCache: string;
   /** Why a Deliver run is a fix run; only with `--stage deliver`. */
   reason?: FixReason;
-  /** The repository whose workflow runs this Job (#674), from `NIBFIN_RUN_REPO`. */
-  runRepo?: Repo;
-  /** This Job's workflow run id, from `NIBFIN_RUN_ID`. */
-  runId?: number;
   /** Where the stage writes its next action, from `NIBFIN_NEXT_FILE`. */
   nextFile?: string;
   /** Bytes the host must have available before the first agent run. */
   memoryRequired?: number;
+  /** The job nibfin-host started (`NIBFIN_JOB`), set by `attachJobRoute`. */
+  route: WorkerRoute;
   /**
-   * The Worker route (`NIBFIN_JOB`, set by `attachJobRoute`); absent under the
-   * Actions route.
+   * The job's renewing token, which the client and Git remote calls use, and the
+   * masking of every token held; set once connected.
    */
-  route?: JobRoute;
-  /**
-   * The token the client and Git remote calls use now, and the masking of every token
-   * held; set once connected under the Worker route, where the token is renewed. When
-   * absent, `token` is used as it is.
-   */
-  tokens?: TokenSource;
+  tokens: TokenSource;
 }
 
 /** The options `nibfin run` takes, each as `--<name> <value>`. */
@@ -159,19 +151,13 @@ function optionalFields(
   options: JobOptions,
   env: NodeJS.ProcessEnv,
   workspace: string,
-): Partial<JobContext> {
-  const fields: Partial<JobContext> = {};
+): Partial<ContextInput<JobContext>> {
+  const fields: Partial<ContextInput<JobContext>> = {};
   if (options.model !== undefined) {
     fields.model = required(options.model, "--model");
   }
   if (options.reason !== undefined) {
     fields.reason = readReason(options);
-  }
-  if (env.NIBFIN_RUN_REPO !== undefined) {
-    fields.runRepo = readRepo(env.NIBFIN_RUN_REPO, "NIBFIN_RUN_REPO");
-  }
-  if (env.NIBFIN_RUN_ID !== undefined) {
-    fields.runId = positiveInteger(env.NIBFIN_RUN_ID, "NIBFIN_RUN_ID");
   }
   if (env.NIBFIN_NEXT_FILE !== undefined) {
     fields.nextFile = readNextFile(env.NIBFIN_NEXT_FILE, workspace);
@@ -186,6 +172,9 @@ function optionalFields(
   return fields;
 }
 
+/** A context before its job is attached and connected. */
+export type ContextInput<T extends FinishContext> = Omit<T, "route" | "tokens">;
+
 /**
  * The Job context from `nibfin run` options and the environment. A missing or invalid
  * field is `STAGE_INPUT_INVALID` naming the field, never its value.
@@ -193,9 +182,9 @@ function optionalFields(
 export function readJobContext(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
-): JobContext {
+): ContextInput<JobContext> {
   const options = parseJobOptions(args);
-  const context: JobContext = {
+  const context: ContextInput<JobContext> = {
     repo: readRepo(options.repo, "--repo"),
     issue: positiveInteger(options.issue, "--issue"),
     provider: readProvider(options.provider),
@@ -209,18 +198,17 @@ export function readJobContext(
 
 /**
  * The context of a Job that runs no agent (`--stage finish`): no provider, model,
- * login volume, workspace or tool cache, so such a Job can run on a GitHub-hosted
- * runner.
+ * login volume, workspace or tool cache.
  */
 export type FinishContext = Pick<
   JobContext,
-  "repo" | "issue" | "token" | "runRepo" | "runId" | "nextFile" | "route" | "tokens"
+  "repo" | "issue" | "token" | "nextFile" | "route" | "tokens"
 >;
 
 /** Whether a context carries what an agent run needs (every stage but finish). */
 export function isAgentContext(
-  context: JobContext | FinishContext,
-): context is JobContext {
+  context: ContextInput<JobContext> | ContextInput<FinishContext>,
+): context is ContextInput<JobContext> {
   return "workspace" in context;
 }
 
@@ -232,24 +220,18 @@ export function isAgentContext(
 export function readFinishContext(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
-): FinishContext {
+): ContextInput<FinishContext> {
   const options = parseJobOptions(args);
   for (const name of ["provider", "model", "reason"] as const) {
     if (options[name] !== undefined) {
       throw invalid(`--${name}`, "is not valid with --stage finish");
     }
   }
-  const context: FinishContext = {
+  const context: ContextInput<FinishContext> = {
     repo: readRepo(options.repo, "--repo"),
     issue: positiveInteger(options.issue, "--issue"),
     token: required(env.NIBFIN_GITHUB_TOKEN, "NIBFIN_GITHUB_TOKEN"),
   };
-  if (env.NIBFIN_RUN_REPO !== undefined) {
-    context.runRepo = readRepo(env.NIBFIN_RUN_REPO, "NIBFIN_RUN_REPO");
-  }
-  if (env.NIBFIN_RUN_ID !== undefined) {
-    context.runId = positiveInteger(env.NIBFIN_RUN_ID, "NIBFIN_RUN_ID");
-  }
   if (env.NIBFIN_NEXT_FILE !== undefined) {
     context.nextFile = absolutePath(env.NIBFIN_NEXT_FILE, "NIBFIN_NEXT_FILE");
   }

@@ -1,5 +1,5 @@
-// What `nibfin run` and `nibfin route` do differently under the Worker route, where
-// nibfin-host started Core in a job container (src/host/README.md): connect as the
+// What `nibfin run` and `nibfin route` do for the job nibfin-host started Core for in a
+// job container (src/host/README.md): connect as the
 // Nibfin App bot with the job's renewing installation token, send every wake to the
 // Worker, check the job's writers, and ask for consent when the job starts.
 import { type ClientOptions, connectBot } from "../github/client.ts";

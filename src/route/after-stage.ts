@@ -4,7 +4,7 @@ import {
   NoProgressError,
   type NextActionRecord,
 } from "../stages/index.ts";
-import { type DispatchScope, dispatchRoute, dispatchStage } from "./dispatch.ts";
+import { dispatchRoute, dispatchStage, type WorkerScope } from "./dispatch.ts";
 import { readRoute } from "./route.ts";
 
 /** The stage that just exited 0, for one Issue. */
@@ -43,7 +43,7 @@ function noProgress(finished: FinishedStage): NoProgressError {
  * R3.6, R3.8, R3.9), and the Issues it publishes continue through `wake` (#734).
  */
 export async function continueAfterStage(
-  scope: DispatchScope,
+  scope: WorkerScope,
   finished: FinishedStage,
   record: NextActionRecord,
 ): Promise<void> {

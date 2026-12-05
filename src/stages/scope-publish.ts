@@ -51,11 +51,9 @@ export interface PublishScope {
   recheck: () => Promise<Recheck>;
   /**
    * The lowercase `owner/repo` of the repositories registered with the Worker for
-   * this App installation, where a URL blocker may also be (Proposal R4.33). Absent
-   * under the Actions route, whose token cannot list them: URL blockers then stay in
-   * the repositories of the request and the plan.
+   * this App installation, where a URL blocker may also be (Proposal R4.33).
    */
-  registeredRepositories?: () => Promise<readonly string[]>;
+  registeredRepositories: () => Promise<readonly string[]>;
 }
 
 /** A planned Issue that exists: created, reused or adopted. */
@@ -331,9 +329,6 @@ function repositoryCheck(
   return async (repository) => {
     if (planned.has(lower(repository))) {
       return undefined;
-    }
-    if (scope.registeredRepositories === undefined) {
-      return "outside the repositories of the plan.";
     }
     registered ??= scope.registeredRepositories();
     return (await registered).includes(lower(repository))

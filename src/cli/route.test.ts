@@ -8,35 +8,63 @@ import {
   StageError,
 } from "../stages/index.ts";
 import { fakeBranches } from "../route/fake-branches.test.ts";
-import { fakeRunner, selfHostedRunner } from "../route/fake-runner.test.ts";
+import {
+  fakeHost,
+  fakeTokens,
+  workerEnv,
+  workerRoute,
+} from "../stages/fake-worker.test.ts";
+import type { HostAnswer } from "../stages/host-socket.ts";
 import {
   fakeIssue,
   type FakeIssue,
   fakeIssues,
+  routeIssue,
   seedComment,
-  unlabel,
 } from "../stages/fake-job.test.ts";
 import { capture } from "./fake-io.test.ts";
 import { readRouteInput } from "./route.ts";
 import type { RunDeps } from "./run.ts";
 import { parseRepairRecord, recordApplies } from "../stages/repair-record.ts";
 
-const env: NodeJS.ProcessEnv = {
+/** The environment of the route job of acme/app#1; `job` overrides its fields. */
+const jobEnv = (job: Record<string, unknown> = {}) => ({
+  ...workerEnv(job),
   NIBFIN_GITHUB_TOKEN: fakeToken,
-  NIBFIN_RUN_REPO: "acme/runner",
-  NIBFIN_RUN_ID: "900",
+});
+
+const queued: HostAnswer = { status: 202, body: { state: "queued", id: "j-1" } };
+const ignored: HostAnswer = {
+  status: 200,
+  body: { state: "ignored", code: "ASSIGNEE_NOT_SERVED" },
 };
+const refused: HostAnswer = { status: 403, body: { code: "HOST_WAKE_OUT_OF_SCOPE" } };
+
+const wake = (issue: number, stage: string, assignee?: number) => ({
+  repo: "acme/app",
+  issue,
+  stage,
+  ...(assignee === undefined ? {} : { assignee }),
+});
 
 function routeDeps(overrides: Partial<FakeIssue> = {}, blockers: FakeIssue[] = []) {
   const issues = fakeIssues(fakeIssue(overrides), blockers);
-  const runner = fakeRunner(issues.github);
+  /** What the job socket answers; a test may replace it. */
+  const socket: { answer: (body: Record<string, unknown>) => HostAnswer } = {
+    answer: () => queued,
+  };
+  const host = fakeHost((body) => socket.answer(body));
   const tokens: string[] = [];
   const deps: RunDeps = {
-    env,
-    connect: (token) => {
+    env: jobEnv(),
+    connectJob: (_route, token) => {
       tokens.push(token);
-      return Promise.resolve(issues.github.client);
+      return Promise.resolve({
+        client: issues.github.client,
+        tokens: fakeTokens(token),
+      });
     },
+    post: host.post,
     stages: {
       scope: () => Promise.reject(new Error("no stage runs in a route run")),
       shape: () => Promise.reject(new Error("no stage runs in a route run")),
@@ -46,34 +74,29 @@ function routeDeps(overrides: Partial<FakeIssue> = {}, blockers: FakeIssue[] = [
       finish: () => Promise.reject(new Error("no stage runs in a route run")),
     },
   };
-  return { issues, runner, deps, tokens };
+  return { issues, host, socket, deps, tokens };
 }
 
 const route = ["route", "--repo", "acme/app"];
 
 describe("nibfin route --issue", () => {
-  it("dispatches the Issue's stage with the token's client", async () => {
+  it("sends the Issue's stage to the Worker with the job's client", async () => {
     const t = routeDeps({ labels: ["scope"] });
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
     assert.deepEqual(t.tokens, [fakeToken]);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "shape", repo: "acme/app", issue: "1", reason: "", assignee: "5" },
-    ]);
-    const [chosen, dispatched] = result.stdout.split("\n");
-    assert.equal(chosen, "acme/app#1: Assignee 5 has an online runner");
-    assert.match(dispatched, /^Dispatched Nibfin · acme\/app#1 · shape: https:/);
-    assert.ok(!result.stdout.includes(fakeToken));
+    assert.deepEqual(t.host.wakes, [wake(1, "shape", 5)]);
+    assert.equal(
+      result.stdout,
+      "Sent acme/app#1 · shape to the Worker: queued as job j-1\n",
+    );
   });
 
   it("dispatches the Scope stage for a request", async () => {
     const t = routeDeps({ labels: ["request"] });
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "scope", repo: "acme/app", issue: "1", reason: "", assignee: "5" },
-    ]);
-    assert.match(result.stdout, /Dispatched Nibfin · acme\/app#1 · scope: https:/);
+    assert.deepEqual(t.host.wakes, [wake(1, "scope", 5)]);
   });
 
   for (const labels of [
@@ -88,7 +111,7 @@ describe("nibfin route --issue", () => {
         result.stdout,
         "acme/app#1: repair (new)\nacme/app#1: repair: not classified, advice\n",
       );
-      assert.deepEqual(t.runner.dispatched, []);
+      assert.deepEqual(t.host.wakes, []);
       assert.ok(t.issues.main.labels.includes("pending"));
       const [record] = t.issues.marked("repair");
       assert.match(record.body, /status=needs-person action=advice handled= -->/);
@@ -100,74 +123,35 @@ describe("nibfin route --issue", () => {
     });
   }
 
-  it("writes nothing when no runner has the Assignee's label", async () => {
+  it("writes nothing when the Worker does not serve the Assignee", async () => {
     const t = routeDeps({ labels: ["scope"] });
-    t.runner.runners = [];
+    t.socket.answer = () => ignored;
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
-    assert.deepEqual(t.runner.dispatched, []);
     assert.deepEqual(t.issues.github.writes(), []);
-    assert.equal(
-      result.stdout,
-      "acme/app#1: no runner of the execution repository has the label " +
-        "nibfin-<id> of any Assignee (5); an ordinary assignment, nothing dispatched\n",
-    );
+    assert.match(result.stdout, /the Worker does not serve this Assignee/);
   });
 
-  it("dispatches to the second of two Assignees with the online runner", async () => {
+  it("dispatches to the first of two Assignees, asking nobody", async () => {
     const assignees = [
       { id: 6, login: "other" },
       { id: 5, login: "taco" },
     ];
     const t = routeDeps({ labels: ["scope", "shaped"], assignees });
-    seedComment(t.issues, t.issues.main, "<!-- nibfin:consent-6 -->\nAsked.");
-    t.runner.runners = [
-      selfHostedRunner(1, ["nibfin-6"], { status: "offline" }),
-      selfHostedRunner(2, ["nibfin-5"]),
-    ];
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "deliver", repo: "acme/app", issue: "1", reason: "", assignee: "5" },
-    ]);
-    assert.match(result.stdout, /^acme\/app#1: Assignee 5 has an online runner\n/);
-    assert.ok(!t.issues.main.labels.includes("pending"));
-    assert.deepEqual(t.issues.marked("pending"), []);
-    assert.deepEqual(
-      t.issues.github.writes().map((call) => call.method),
-      ["POST"],
-    );
+    assert.deepEqual(t.host.wakes, [wake(1, "deliver", 6)]);
+    assert.deepEqual(t.issues.github.writes(), []);
   });
 
   it("adds pending when the route fails", async () => {
     const t = routeDeps({ labels: ["scope"] });
-
-    t.issues.github.routes.set("GET /repos/acme/runner/actions/runs", failure(500));
+    t.socket.answer = () => refused;
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /^nibfin: GITHUB_READ_FAILED: list requested runs/);
+    assert.match(result.stderr, /^nibfin: HOST_WAKE_OUT_OF_SCOPE: /);
     assert.match(result.stdout, /Added pending to acme\/app#1/);
     assert.ok(t.issues.main.labels.includes("pending"));
-  });
-
-  it("pauses for a collaborator Assignee, then dispatches without pause", async () => {
-    const t = routeDeps({ labels: ["scope"], assignees: [{ id: 7, login: "ann" }] });
-    t.runner.runners = [selfHostedRunner(1, ["nibfin-7"])];
-    const first = await capture([...route, "--issue", "1"], t.deps);
-    assert.equal(first.code, 0);
-    assert.deepEqual(t.runner.dispatched, []);
-    assert.ok(t.issues.main.labels.includes("pause"));
-    const [comment] = t.issues.marked("consent-7");
-    assert.match(comment.body, /^<!-- nibfin:consent-7 -->\n@ann, /);
-    assert.match(first.stdout, /added pause for the consent of Assignee\(s\) 7/);
-    t.issues.main.labels.splice(t.issues.main.labels.indexOf("pause"), 1);
-    freshReads(t.issues.github.client);
-    const second = await capture([...route, "--issue", "1"], t.deps);
-    assert.equal(second.code, 0);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "shape", repo: "acme/app", issue: "1", reason: "", assignee: "7" },
-    ]);
-    assert.equal(t.issues.marked("consent-7").length, 1);
   });
 });
 
@@ -185,11 +169,11 @@ describe("nibfin route --issue deletes a closed Issue's branches", () => {
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
     assert.deepEqual(t.branches.deleted, branches);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "finish", repo: "acme/app", issue: "1", reason: "", assignee: "5" },
+    assert.deepEqual(t.host.wakes, [
+      wake(1, "finish", 5),
     ]);
     const writes = t.issues.github.writes().map((call) => call.method);
-    assert.deepEqual(writes, ["DELETE", "DELETE", "POST"]);
+    assert.deepEqual(writes, ["DELETE", "DELETE"]);
     assert.match(result.stdout, /^acme\/app#1: deleted branch nibfin\/issue-1\n/);
   });
 
@@ -210,7 +194,7 @@ describe("nibfin route --issue deletes a closed Issue's branches", () => {
     assert.equal(result.code, 1);
     assert.match(result.stderr, /GITHUB_WRITE_REJECTED: delete branch acme\/app:/);
     assert.ok(t.issues.main.labels.includes("pending"));
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.deepEqual(t.host.wakes, []);
   });
 
   it("deletes nothing for an open Issue", async () => {
@@ -219,160 +203,133 @@ describe("nibfin route --issue deletes a closed Issue's branches", () => {
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
     assert.deepEqual(kept.deleted, []);
-    assert.equal(t.runner.dispatched.length, 1);
+    assert.equal(t.host.wakes.length, 1);
   });
 });
 
-describe("nibfin route --sha and --branch", () => {
-  it("dispatches the route run of a branch's Issue", async () => {
-    const t = routeDeps();
-    const result = await capture([...route, "--branch", "nibfin/issue-4-cd-1"], t.deps);
-    assert.equal(result.code, 0);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "route", repo: "acme/app", issue: "4" },
-    ]);
-  });
+describe("nibfin route --sha", () => {
+  const head = "abcdef1".padStart(40, "0");
+  const bySha = [...route, "--sha", head];
+
+  /** The route job of commit `head` on `t`. */
+  function commitJob(overrides: Partial<FakeIssue> = {}) {
+    const t = routeDeps(overrides);
+    t.deps.env = jobEnv({ issue: undefined, sha: head });
+    return t;
+  }
 
   /**
-   * Commit abcdef1: GitHub associates `associated` with it; `merged` also merged to
+   * Commit `head`: GitHub associates `associated` with it; `merged` also merged to
    * it (the base did not move).
    */
   function commitOf(t: ReturnType<typeof routeDeps>, associated: number, merged = 0) {
     const { routes } = t.issues.github;
     const pulls = [pull(9, { head: `nibfin/issue-${associated}`, merged: true })];
-    routes.set("GET /repos/acme/app/commits/abcdef1/pulls", paged(pulls));
-    routes.set("GET /repos/acme/app/git/commits/abcdef1", {
-      data: { sha: "abcdef1", committer: { date: "2026-11-26T19:34:27Z" } },
+    routes.set(`GET /repos/acme/app/commits/${head}/pulls`, paged(pulls));
+    routes.set(`GET /repos/acme/app/git/commits/${head}`, {
+      data: { sha: head, committer: { date: "2026-11-26T19:34:27Z" } },
     });
     const listed = [10, 9].map((number) => {
       const issue = number === 9 ? associated : merged;
-      const options = {
-        head: `nibfin/issue-${issue}`,
-        merged: true,
-        mergeSha: "abcdef1",
-      };
+      const options = { head: `nibfin/issue-${issue}`, merged: true, mergeSha: head };
       return { ...pull(number, options), updated_at: "2026-11-26T19:35:00Z" };
     });
     routes.set(
       "GET /repos/acme/app/pulls",
       paged(merged === 0 ? listed.slice(1) : listed),
     );
+    routes.set("GET /repos/acme/app/activity", { data: [] });
+    if (merged !== 0) {
+      routeIssue(t.issues.github, fakeIssue({ number: merged }), []);
+    }
   }
 
-  it("dispatches the route run of a commit's Issue", async () => {
-    const t = routeDeps();
+  const wakesOf = (t: ReturnType<typeof routeDeps>) =>
+    t.host.wakes.map(({ issue, stage }) => [issue, stage]);
+
+  it("wakes the route of a commit's Issue", async () => {
+    const t = commitJob();
     commitOf(t, 1);
-    const result = await capture([...route, "--sha", "abcdef1"], t.deps);
-    assert.equal(result.code, 0);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "route", repo: "acme/app", issue: "1" },
+    const result = await capture(bySha, t.deps);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(wakesOf(t), [[1, "route"]]);
+  });
+
+  it("wakes one route job per Issue merged to the commit", async () => {
+    const t = commitJob();
+    commitOf(t, 1, 2);
+    const result = await capture(bySha, t.deps);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(wakesOf(t), [
+      [1, "route"],
+      [2, "route"],
     ]);
   });
 
-  it("dispatches one route run per Issue merged to the commit", async () => {
-    const t = routeDeps();
+  it("still wakes the other Issues when one wake fails", async () => {
+    const t = commitJob();
     commitOf(t, 1, 2);
-    const result = await capture([...route, "--sha", "abcdef1"], t.deps);
-    assert.equal(result.code, 0);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "route", repo: "acme/app", issue: "1" },
-      { stage: "route", repo: "acme/app", issue: "2" },
-    ]);
-  });
-
-  it("still dispatches the other Issues when one dispatch fails", async () => {
-    const t = routeDeps();
-    commitOf(t, 1, 2);
-    const path =
-      "/repos/acme/runner/actions/workflows/nibfin-shared-runner.yml/dispatches";
-    const dispatch = t.issues.github.routes.get(`POST ${path}`) as Handler;
-    t.issues.github.routes.set(`POST ${path}`, (request) => {
-      const { inputs } = request.body as { inputs: Record<string, string> };
-      return inputs.issue === "1" ? failure(502) : dispatch(request);
-    });
-    const result = await capture([...route, "--sha", "abcdef1"], t.deps);
+    t.socket.answer = (body) => (body.issue === 1 ? refused : queued);
+    const result = await capture(bySha, t.deps);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /GITHUB_WRITE_UNCONFIRMED/);
+    assert.match(result.stderr, /HOST_WAKE_OUT_OF_SCOPE/);
     assert.ok(t.issues.main.labels.includes("pending"));
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "route", repo: "acme/app", issue: "2" },
+    assert.deepEqual(wakesOf(t), [
+      [1, "route"],
+      [2, "route"],
     ]);
-  });
-
-  it("does nothing for a branch of no Issue", async () => {
-    const t = routeDeps();
-    const result = await capture([...route, "--branch", "main"], t.deps);
-    assert.deepEqual(result, {
-      code: 0,
-      stdout: 'acme/app: {"branch":"main"} belongs to no Issue; nothing to route\n',
-      stderr: "",
-    });
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.match(result.stdout, /Sent acme\/app#2 · route to the Worker/);
   });
 
   it("fails without pending while the Issue is unknown", async () => {
-    const t = routeDeps();
-    t.issues.github.routes.set("GET /repos/acme/app/commits/abcdef1/pulls", failure(500));
-    const result = await capture([...route, "--sha", "abcdef1"], t.deps);
+    const t = commitJob();
+    const path = `GET /repos/acme/app/commits/${head}/pulls`;
+    t.issues.github.routes.set(path, failure(500));
+    const result = await capture(bySha, t.deps);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /^nibfin: GITHUB_READ_FAILED: /);
     assert.deepEqual(t.issues.github.writes(), []);
   });
 
   it("adds pending to the commit's Issue when the waiter walk fails", async () => {
-    const t = routeDeps();
+    const t = commitJob();
     commitOf(t, 1);
     t.issues.github.routes.set("GET /repos/acme/app/actions/runs", failure(500));
-    const result = await capture([...route, "--sha", "abcdef1"], t.deps);
+    const result = await capture(bySha, t.deps);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /GITHUB_READ_FAILED/);
     assert.ok(t.issues.main.labels.includes("pending"));
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "route", repo: "acme/app", issue: "1" },
-    ]);
+    assert.deepEqual(wakesOf(t), [[1, "route"]]);
   });
 
   it("fails without pending when the walk of a commit of no Issue fails", async () => {
-    const t = routeDeps();
-    t.issues.github.routes.set("GET /repos/acme/app/commits/abcdef1/pulls", paged([]));
-    t.issues.github.routes.set("GET /repos/acme/app/git/commits/abcdef1", {
-      data: { sha: "abcdef1", committer: { date: "2026-11-26T19:34:27Z" } },
+    const t = commitJob();
+    const { routes } = t.issues.github;
+    routes.set(`GET /repos/acme/app/commits/${head}/pulls`, paged([]));
+    routes.set(`GET /repos/acme/app/git/commits/${head}`, {
+      data: { sha: head, committer: { date: "2026-11-26T19:34:27Z" } },
     });
-    t.issues.github.routes.set("GET /repos/acme/app/pulls", paged([]));
-    t.issues.github.routes.set("GET /repos/acme/app/actions/runs", failure(500));
-    const result = await capture([...route, "--sha", "abcdef1"], t.deps);
+    routes.set("GET /repos/acme/app/pulls", paged([]));
+    routes.set("GET /repos/acme/app/activity", { data: [] });
+    routes.set("GET /repos/acme/app/actions/runs", failure(500));
+    const result = await capture(bySha, t.deps);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /GITHUB_READ_FAILED/);
     assert.deepEqual(t.issues.github.writes(), []);
   });
-
-  it("adds pending to the mapped Issue when its dispatch fails", async () => {
-    const t = routeDeps();
-    const path =
-      "/repos/acme/runner/actions/workflows/nibfin-shared-runner.yml/dispatches";
-    t.issues.github.routes.set(`POST ${path}`, failure(502));
-    const result = await capture([...route, "--branch", "nibfin/issue-1"], t.deps);
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /GITHUB_WRITE_UNCONFIRMED/);
-    assert.ok(t.issues.main.labels.includes("pending"));
-  });
 });
 
 describe("nibfin route input", () => {
-  it("reads the target, the token and the execution run", () => {
-    const input = readRouteInput(["--repo", "acme/app", "--sha", "abcdef1"], env);
+  it("reads the target, the token and the job", () => {
+    const sha = "a".repeat(40);
+    const env = jobEnv({ issue: undefined, sha });
+    const input = readRouteInput(["--repo", "acme/app", "--sha", sha], env);
     assert.deepEqual(input, {
       repo: { owner: "acme", repo: "app" },
-      target: { sha: "abcdef1" },
+      target: { sha },
       token: fakeToken,
-      runRepo: { owner: "acme", repo: "runner" },
-      runId: 900,
+      route: workerRoute({ issue: undefined, sha }),
     });
-    const noRun = { ...env, NIBFIN_RUN_ID: undefined };
-    assert.equal(
-      readRouteInput(["--repo", "a/b", "--issue", "2"], noRun).runId,
-      undefined,
-    );
   });
 
   for (const [name, args, change, message] of [
@@ -389,13 +346,13 @@ describe("nibfin route input", () => {
       "no target",
       ["--repo", "a/b"],
       {},
-      "exactly one of --issue, --sha and --branch is needed",
+      "exactly one of --issue and --sha is needed",
     ],
     [
       "two targets",
-      ["--repo", "a/b", "--issue", "1", "--branch", "x"],
+      ["--repo", "a/b", "--issue", "1", "--sha", "abcdef1"],
       {},
-      "exactly one of --issue, --sha and --branch is needed",
+      "exactly one of --issue and --sha is needed",
     ],
     [
       "a bad Issue",
@@ -406,21 +363,27 @@ describe("nibfin route input", () => {
     ["a bad SHA", ["--repo", "a/b", "--sha", "main"], {}, "--sha must be a commit SHA"],
     ["no repository", ["--issue", "1"], {}, "--repo is missing"],
     [
+      "a branch",
+      ["--repo", "a/b", "--branch", "main"],
+      {},
+      '"--branch" is not a known option',
+    ],
+    [
       "no token",
       ["--repo", "a/b", "--issue", "1"],
       { NIBFIN_GITHUB_TOKEN: undefined },
       "NIBFIN_GITHUB_TOKEN is missing",
     ],
     [
-      "no execution repository",
+      "no job",
       ["--repo", "a/b", "--issue", "1"],
-      { NIBFIN_RUN_REPO: undefined },
-      "NIBFIN_RUN_REPO is missing",
+      { NIBFIN_JOB: undefined },
+      "NIBFIN_JOB is missing",
     ],
   ] as const) {
     it(`rejects ${name} without a GitHub call`, async () => {
       const t = routeDeps();
-      t.deps.env = { ...env, ...change };
+      t.deps.env = { ...jobEnv(), ...change };
       const result = await capture(["route", ...args], t.deps);
       assert.deepEqual(result, {
         code: 1,
@@ -431,9 +394,19 @@ describe("nibfin route input", () => {
     });
   }
 
-  it("fails when the token's account cannot be read", async () => {
+  it("connects through the job's socket by default", async () => {
+    const t = routeDeps({ labels: ["scope"] });
+    t.deps.env = { ...jobEnv(), NIBFIN_HOST_SOCKET: "/nonexistent/host.sock" };
+    delete t.deps.connectJob;
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /HOST_SOCKET_UNREACHABLE/);
+    assert.deepEqual(t.issues.github.calls, []);
+  });
+
+  it("fails when the job cannot connect", async () => {
     const t = routeDeps();
-    t.deps.connect = () =>
+    t.deps.connectJob = () =>
       Promise.reject(new GitHubError("GITHUB_READ_FAILED", "read user", new Error()));
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 1);
@@ -453,7 +426,7 @@ describe("nibfin route --issue runs the repair stage", () => {
     const t = routeDeps({ labels: ["scope"], ...overrides });
     t.deps.clock = instant;
     const issue = { owner: "acme", repo: "app", number: 1 };
-    const url = "https://github.com/acme/runner/actions/runs/800";
+    const url = "job 800";
     await requestPerson(t.issues.github.client, issue, error, url);
     return t;
   }
@@ -463,13 +436,13 @@ describe("nibfin route --issue runs the repair stage", () => {
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
     assert.ok(!t.issues.main.labels.includes("pending"));
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "shape", repo: "acme/app", issue: "1", reason: "", assignee: "5" },
+    assert.deepEqual(t.host.wakes, [
+      wake(1, "shape", 5),
     ]);
     const lines = result.stdout.split("\n");
     assert.equal(lines[0], "acme/app#1: repair (new)");
     assert.equal(lines[1], "acme/app#1: repair: external temporary problem, retry");
-    assert.match(result.stdout, /Dispatched Nibfin · acme\/app#1 · shape: https:/);
+    assert.match(result.stdout, /Sent acme\/app#1 · shape to the Worker/);
     assert.match(t.issues.marked("repair")[0].body, /status=repairing action=retry/);
   });
 
@@ -478,7 +451,7 @@ describe("nibfin route --issue runs the repair stage", () => {
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
     assert.ok(!t.issues.main.labels.includes("pending"));
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.deepEqual(t.host.wakes, []);
     assert.match(
       result.stdout,
       /acme\/app#1: nothing to run \(ineligible \(no-assignee\)\)\n$/,
@@ -500,7 +473,7 @@ describe("nibfin route --issue runs the repair stage", () => {
       pending.body,
       /- Code: `GITHUB_WRITE_UNCONFIRMED`\n- Run: .*\n- Stage: `repair`\n/,
     );
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.deepEqual(t.host.wakes, []);
     // The repair stage does not start again for that stop.
     freshReads(t.issues.github.client);
     const writes = t.issues.github.writes().length;
@@ -522,12 +495,11 @@ describe("nibfin route --issue runs the repair stage", () => {
 
 describe("nibfin route --issue hands undecided stops to the repair agent (#778)", () => {
   const issue = { owner: "acme", repo: "app", number: 1 };
-  const repairTitle = "Nibfin · acme/app#1 · repair";
   const blocked = () => new StageError("STAGE_BLOCKED", "Shape is blocked");
 
   async function stopped(overrides: Partial<FakeIssue> = {}) {
     const t = routeDeps({ labels: ["scope"], ...overrides });
-    const url = "https://github.com/acme/runner/actions/runs/800";
+    const url = "job 800";
     await requestPerson(t.issues.github.client, issue, blocked(), url);
     return t;
   }
@@ -563,67 +535,23 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
     const t = await stopped();
     const result = await route(t);
     assert.equal(result.code, 0);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "repair", repo: "acme/app", issue: "1", reason: "", assignee: "5" },
+    assert.deepEqual(t.host.wakes, [wake(1, "repair", 5)]);
+    assert.deepEqual(result.stdout.split("\n"), [
+      "acme/app#1: repair (new)",
+      "acme/app#1: repair: being classified, agent",
+      "Sent acme/app#1 · repair to the Worker: queued as job j-1",
+      "",
     ]);
-    const lines = result.stdout.split("\n");
-    assert.equal(lines[0], "acme/app#1: repair (new)");
-    assert.equal(lines[1], "acme/app#1: Assignee 5 has an online runner");
-    assert.equal(lines[2], "acme/app#1: repair: being classified, agent");
-    assert.match(lines[3], /^Dispatched Nibfin · acme\/app#1 · repair: https:/);
     assert.match(t.issues.marked("repair")[0].body, /status=repairing action=agent/);
     assert.ok(t.issues.main.labels.includes("pending"));
     assert.equal(status(t), "repairing");
   });
 
-  it("writes the agent record without a dispatch when a repair run waits", async () => {
-    const t = await stopped();
-    t.runner.runs.push({ id: 3, status: "queued", display_title: repairTitle });
+  it("advises when there is no Assignee to run the repair agent", async () => {
+    const t = await stopped({ assignees: [] });
     const result = await route(t);
     assert.equal(result.code, 0);
-    assert.deepEqual(t.runner.dispatched, []);
-    assert.match(t.issues.marked("repair")[0].body, /action=agent/);
-    // A later wake while that run waits writes nothing.
-    const writes = t.issues.github.writes().length;
-    const again = await route(t);
-    assert.equal(again.code, 0);
-    assert.match(again.stdout, /repair: repair run 3 is waiting to start/);
-    assert.equal(t.issues.github.writes().length, writes);
-  });
-
-  it("asks an Assignee for consent, then dispatches once pause is removed", async () => {
-    const ann = { id: 6, login: "ann" };
-    const t = await stopped({ assignees: [ann] });
-    t.runner.runners = [selfHostedRunner(1, ["nibfin-6"])];
-    const [before] = t.issues.marked("pending");
-    const first = await route(t);
-    assert.equal(first.code, 0);
-    assert.ok(t.issues.main.labels.includes("pause"));
-    assert.equal(t.issues.marked("consent-6").length, 1);
-    assert.deepEqual(t.issues.marked("repair"), []);
-    assert.deepEqual(t.runner.dispatched, []);
-    assert.equal(status(t), "needs-person");
-    // Removing pause is the go-ahead: the next wake plans again and dispatches once.
-    t.issues.main.labels.splice(t.issues.main.labels.indexOf("pause"), 1);
-    unlabel(t.issues.main, "pause");
-    const second = await route(t);
-    assert.equal(second.code, 0);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "repair", repo: "acme/app", issue: "1", reason: "", assignee: "6" },
-    ]);
-    assert.match(t.issues.marked("repair")[0].body, /action=agent/);
-    assert.equal(t.issues.marked("consent-6").length, 1);
-    // No false R4.50 result: the pending comment is the original stop.
-    assert.equal(t.issues.marked("pending")[0].body, before.body);
-    assert.equal(status(t), "repairing");
-  });
-
-  it("advises when no runner of an Assignee can run the agent", async () => {
-    const t = await stopped();
-    t.runner.runners = [];
-    const result = await route(t);
-    assert.equal(result.code, 0);
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.deepEqual(t.host.wakes, []);
     const [record] = t.issues.marked("repair");
     assert.match(record.body, /status=needs-person action=advice/);
     assert.match(record.body, /No runner of an Assignee can run the repair agent/);
@@ -633,8 +561,8 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
   it("ends the stop when the repair Job ended without a result (R4.50)", async () => {
     const t = await stopped();
     await route(t);
-    assert.equal(t.runner.dispatched.length, 1);
-    // The repair run ended without writing; the next wake finds no waiting run.
+    assert.equal(t.host.wakes.length, 1);
+    // The repair job ended without writing; the next wake finds its record.
     const result = await route(t);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /STAGE_REPAIR_ENDED: The repair Job for this stop ended/);
@@ -644,7 +572,7 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
       /- Code: `STAGE_REPAIR_ENDED`\n- Run: .*\n- Stage: `repair`\n/,
     );
     assert.ok(t.issues.main.labels.includes("pending"));
-    assert.equal(t.runner.dispatched.length, 1);
+    assert.equal(t.host.wakes.length, 1);
     assert.equal(status(t), "needs-person");
     // Repair does not start again for that stop.
     const writes = t.issues.github.writes().length;
@@ -656,10 +584,7 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
 
   it("sends a failed repair dispatch to R4.50", async () => {
     const t = await stopped();
-    t.issues.github.routes.set(
-      "POST /repos/acme/runner/actions/workflows/nibfin-shared-runner.yml/dispatches",
-      failure(422),
-    );
+    t.socket.answer = () => refused;
     const result = await route(t);
     assert.equal(result.code, 1);
     assert.match(t.issues.marked("pending")[0].body, /- Stage: `repair`/);
@@ -673,11 +598,18 @@ describe("nibfin route --issue with a blocker closed without delivered", () => {
   const delivered = () =>
     fakeIssue({ number: 4, state: "closed", labels: ["scope", "delivered"] });
 
+  /** The route job of acme/app#1 that names its first Assignee. */
+  function ownJob(overrides: Partial<FakeIssue>, blockers: FakeIssue[]) {
+    const t = routeDeps(overrides, blockers);
+    t.deps.env = jobEnv({ assignee: 5 });
+    return t;
+  }
+
   it("adds pending with a comment that names that blocker", async () => {
-    const t = routeDeps({ labels: ["scope"] }, [notPlanned(), open(), delivered()]);
+    const t = ownJob({ labels: ["scope"] }, [notPlanned(), open(), delivered()]);
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.deepEqual(t.host.wakes, []);
     assert.ok(t.issues.main.labels.includes("pending"));
     const [comment] = t.issues.marked("pending");
     assert.match(comment.body, /- Code: `STAGE_BLOCKER_UNDELIVERED`/);
@@ -693,7 +625,7 @@ describe("nibfin route --issue with a blocker closed without delivered", () => {
 
   it("names every such blocker", async () => {
     const other = { ...notPlanned(), number: 5 };
-    const t = routeDeps({ labels: ["request"] }, [notPlanned(), other]);
+    const t = ownJob({ labels: ["request"] }, [notPlanned(), other]);
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0, result.stderr);
     const [comment] = t.issues.marked("pending");
@@ -709,23 +641,25 @@ describe("nibfin route --issue with a blocker closed without delivered", () => {
     assert.match(result.stdout, /nothing to run \(ineligible \(blocked\)/);
   });
 
-  type Deps = ReturnType<typeof routeDeps>;
-  for (const [name, change] of [
-    ["no Assignee", (t: Deps) => (t.issues.main.assignees = [])],
-    ["no Assignee with a runner", (t: Deps) => (t.runner.runners = [])],
-  ] as const) {
-    it(`only logs it for an Issue with ${name}`, async () => {
-      const t = routeDeps({ labels: ["scope"] }, [notPlanned()]);
-      change(t);
-      const result = await capture([...route, "--issue", "1"], t.deps);
-      assert.equal(result.code, 0);
-      assert.deepEqual(t.issues.github.writes(), []);
-      assert.match(
-        result.stdout,
-        /issues\/2 closed without delivered; no Assignee has a Nibfin runner, so nothing/,
-      );
-    });
-  }
+  it("only logs it for an Issue with no Assignee", async () => {
+    const t = routeDeps({ labels: ["scope"], assignees: [] }, [notPlanned()]);
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 0);
+    assert.deepEqual(t.issues.github.writes(), []);
+    assert.match(
+      result.stdout,
+      /issues\/2 closed without delivered; no Assignee, so nothing is written/,
+    );
+  });
+
+  it("writes nothing when the Worker does not serve the first Assignee", async () => {
+    const t = routeDeps({ labels: ["scope"] }, [notPlanned()]);
+    t.socket.answer = () => ignored;
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 0);
+    assert.deepEqual(t.issues.github.writes(), []);
+    assert.deepEqual(t.host.wakes, [wake(1, "route", 5)]);
+  });
 
   it("leaves a paused Issue alone", async () => {
     const t = routeDeps({ labels: ["scope", "pause"] }, [notPlanned()]);
@@ -735,7 +669,7 @@ describe("nibfin route --issue with a blocker closed without delivered", () => {
   });
 
   it("follows the failure path when the stop cannot be written", async () => {
-    const t = routeDeps({ labels: ["scope"] }, [notPlanned()]);
+    const t = ownJob({ labels: ["scope"] }, [notPlanned()]);
     t.issues.github.routes.set("POST /repos/acme/app/issues/1/labels", failure(500));
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 1);
@@ -767,9 +701,9 @@ describe("nibfin route --issue for an Issue closed without delivery", () => {
     const t = closedBlocking(["scope"]);
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(t.runner.dispatched, [
-      { stage: "route", repo: "acme/app", issue: "2" },
-      { stage: "route", repo: "other/lib", issue: "4" },
+    assert.deepEqual(t.host.wakes, [
+      wake(2, "route"),
+      { repo: "other/lib", issue: 4, stage: "route" },
     ]);
   });
 
@@ -782,6 +716,6 @@ describe("nibfin route --issue for an Issue closed without delivery", () => {
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /GITHUB_READ_FAILED: read blocking of acme\/app#1/);
-    assert.deepEqual(t.runner.dispatched, []);
+    assert.deepEqual(t.host.wakes, []);
   });
 });

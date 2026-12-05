@@ -1,19 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { containsCommit, newestMergeOf, readBaseCd, readBaseHeads } from "./base-cd.ts";
+import { containsCommit, newestMergeOf, readBaseCd } from "./base-cd.ts";
 import { readCdRuns } from "./cd-runs.ts";
 import { GitHubError } from "./errors.ts";
 import { failure, fakeGitHub, paged, rejection, repo } from "./fake-github.test.ts";
 import {
   cdRun,
   issue,
-  nibfinPushRun,
-  nibfinPushWorkflowId,
+  leftoverNibfinRun,
   pull,
-  workflowRun,
 } from "./fixtures.test.ts";
 
-const headsPath = `GET /repos/acme/app/actions/workflows/${nibfinPushWorkflowId}/runs`;
+const headsPath = "GET /repos/acme/app/activity";
 
 interface Setup {
   /** Push runs of every workflow on `main`. */
@@ -48,6 +46,17 @@ function routeCompare(github: ReturnType<typeof fakeGitHub>, setup: Setup) {
   }
 }
 
+/** The activity list of `main`: the heads of its runs, the latest pushed first. */
+function pushes(runs: unknown[]) {
+  const onMain = (runs as Array<{ head_sha: string; head_branch: string }>)
+    .filter((run) => run.head_branch === "main")
+    .map((run) => run.head_sha);
+  return [...new Set(onMain.toReversed())].map((after) => ({
+    after,
+    activity_type: "push",
+  }));
+}
+
 function scenario(setup: Setup) {
   const github = fakeGitHub({
     "GET /repos/acme/app/actions/runs": (request) => {
@@ -57,13 +66,7 @@ function scenario(setup: Setup) {
       );
       return paged(runs, "workflow_runs")(request);
     },
-    [headsPath]: (request) =>
-      paged(
-        setup.runs.filter(
-          (run) => (run as { workflow_id?: number }).workflow_id === nibfinPushWorkflowId,
-        ),
-        "workflow_runs",
-      )(request),
+    [headsPath]: () => ({ data: pushes(setup.runs) }),
     "GET /repos/acme/app/issues/2": {
       data: issue(2, { state: setup.issueState ?? "open", labels: ["scope"] }),
     },
@@ -81,63 +84,14 @@ function scenario(setup: Setup) {
   return github;
 }
 
-/** A push head: Nibfin's run and one CD run of `workflow`. */
+/** A push head: a leftover Nibfin run and one CD run of `workflow`. */
 function head(id: number, sha: string, conclusion: string | null, workflow = "CI") {
-  return [nibfinPushRun(id, sha), cdRun(id + 1, sha, workflow, conclusion)];
+  return [leftoverNibfinRun(id, sha), cdRun(id + 1, sha, workflow, conclusion)];
 }
 
 const ofIssue = (number: number, sha: string, branch = `nibfin/issue-${number}`) => [
   pull(number * 10, { head: branch, merged: true, mergeSha: sha }),
 ];
-
-describe("readBaseHeads", () => {
-  it("lists Nibfin's push workflow runs, newest first, one SHA per run", async () => {
-    const github = scenario({
-      runs: [
-        nibfinPushRun(3, "m3"),
-        nibfinPushRun(9, "m9"),
-        nibfinPushRun(5, "m5"),
-        nibfinPushRun(10, "m9"),
-        workflowRun(11, {
-          sha: "x",
-          event: "workflow_dispatch",
-          workflowId: nibfinPushWorkflowId,
-        }),
-        workflowRun(12, { sha: "y", branch: "other", workflowId: nibfinPushWorkflowId }),
-        cdRun(13, "m3", "CI"),
-      ],
-    });
-    const heads = await readBaseHeads(github.client, repo, "main", nibfinPushWorkflowId);
-    assert.deepEqual(heads, ["m9", "m5", "m3"]);
-    const [call] = github.calls;
-    assert.equal(call.path, headsPath.slice("GET ".length));
-    assert.equal(call.query.get("event"), "push");
-    assert.equal(call.query.get("branch"), "main");
-    assert.equal(call.query.get("per_page"), "100");
-    assert.equal(call.query.get("page"), null);
-  });
-
-  it("other workflows' push runs take no slot of the page", async () => {
-    const runs = Array.from({ length: 100 }, (_, index) => [
-      nibfinPushRun(index * 10 + 1, `m${index}`),
-      ...["A", "B", "C"].map((name, at) => cdRun(index * 10 + 2 + at, `m${index}`, name)),
-    ]).flat();
-    const github = scenario({ runs });
-    const heads = await readBaseHeads(github.client, repo, "main", nibfinPushWorkflowId);
-    assert.equal(heads.length, 100);
-    assert.equal(heads[0], "m99");
-    assert.equal(heads.at(-1), "m0");
-  });
-
-  it("fails as a read when GitHub fails", async () => {
-    const github = fakeGitHub({ [headsPath]: failure(500) });
-    const error = await rejection(
-      readBaseHeads(github.client, repo, "main", nibfinPushWorkflowId),
-    );
-    assert.ok(error instanceof GitHubError);
-    assert.equal(error.code, "GITHUB_READ_FAILED");
-  });
-});
 
 describe("containsCommit", () => {
   const contains = (answer: unknown) => {
@@ -217,17 +171,10 @@ describe("readBaseCd", () => {
     };
   }
 
-  it("is null without Nibfin's workflow id", async () => {
-    const runs = [workflowRun(1, { name: "Nibfin · x", sha: "m1" })];
-    const { base, github } = await baseCd({ runs }, "m1");
-    assert.equal(base, null);
-    assert.equal(github.calls.length, 1);
-  });
-
   it("knows nothing around a merge that is not on the page", async () => {
     // GitHub answers M's runs, but M is past the page of push heads.
-    const off = { ...nibfinPushRun(1, "m1"), head_branch: "gone" };
-    const runs = [off, ...head(3, "m2", "success"), nibfinPushRun(5, "x")];
+    const off = { ...leftoverNibfinRun(1, "m1"), head_branch: "gone" };
+    const runs = [off, ...head(3, "m2", "success"), leftoverNibfinRun(5, "x")];
     const { base } = await baseCd({ runs }, "m1");
     assert.deepEqual(base, {
       heads: ["x", "m2"],

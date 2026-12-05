@@ -19,10 +19,9 @@ async function invalid(env: NodeJS.ProcessEnv): Promise<string> {
 }
 
 describe("readJobRoute", () => {
-  it("is the Actions route without NIBFIN_JOB", () => {
-    assert.deepEqual(readJobRoute({ NIBFIN_RUN_REPO: "acme/runner" }), {
-      kind: "actions",
-    });
+  it("needs NIBFIN_JOB", async () => {
+    const env = { ...workerEnv(), NIBFIN_JOB: undefined };
+    assert.equal(await invalid(env), "NIBFIN_JOB is missing");
   });
 
   it("reads the job, the bot and the socket", () => {
@@ -40,13 +39,6 @@ describe("readJobRoute", () => {
       unconditional: true,
     });
   });
-
-  for (const name of ["NIBFIN_RUN_REPO", "NIBFIN_RUN_ID"]) {
-    it(`refuses NIBFIN_JOB together with ${name}`, async () => {
-      const message = await invalid({ ...workerEnv(), [name]: "1" });
-      assert.equal(message, `NIBFIN_JOB cannot be set together with ${name}`);
-    });
-  }
 
   it("names a malformed job without its value", async () => {
     const secret = "not-json-secret";
@@ -82,10 +74,6 @@ describe("readJobRoute", () => {
 });
 
 describe("checkJobSubject", () => {
-  it("checks nothing under the Actions route", () => {
-    checkJobSubject({ kind: "actions" }, { repo, stage: "deliver", issue: 9 });
-  });
-
   it("accepts the job's repository without case, Issue and stage", () => {
     const route = workerRoute();
     const upper = { owner: "Acme", repo: "App" };
@@ -114,15 +102,7 @@ describe("checkJobSubject", () => {
 });
 
 describe("runReference", () => {
-  it("is the Actions run URL, or nothing without one", () => {
-    assert.equal(
-      runReference({ runRepo: { owner: "acme", repo: "runner" }, runId: 7 }),
-      "https://github.com/acme/runner/actions/runs/7",
-    );
-    assert.equal(runReference({ route: { kind: "actions" } }), undefined);
-  });
-
-  it("is the job id under the Worker route", () => {
+  it("is the job id", () => {
     assert.equal(runReference({ route: workerRoute() }), `job ${jobId}`);
   });
 });
@@ -133,9 +113,8 @@ describe("seenCommitOf", () => {
     assert.equal(seenCommitOf(workerRoute({ reason: commitReason(mergeSha) })), mergeSha);
   });
 
-  it("is nothing for another reason, no reason or the Actions route", () => {
+  it("is nothing for another reason or no reason", () => {
     assert.equal(seenCommitOf(workerRoute({ reason: "ci-failure" })), undefined);
     assert.equal(seenCommitOf(workerRoute()), undefined);
-    assert.equal(seenCommitOf({ kind: "actions" }), undefined);
   });
 });

@@ -148,21 +148,15 @@ describe("readIssueSnapshot", () => {
     assert.equal(snapshot.pullRequests[0]?.cd, null);
   });
 
-  it("derives the stage from GitHub data, before and after Nibfin's run", async () => {
+  it("derives the stage from GitHub data, before and after the push run", async () => {
     const pulls = { "nibfin/issue-1": [pull(4, { merged: true, mergeSha: "m4" })] };
-    const before = scenario({ pulls, runs: [workflowRun(1, { sha: "m4" })] });
+    const before = scenario({ pulls, runs: [] });
     const waiting = deriveStage(await readIssueSnapshot(before.client, repo, 1));
     assert.deepEqual(
       [waiting.stage, "reason" in waiting ? waiting.reason : undefined],
-      ["awaiting-cd", "nibfin-push-run-missing"],
+      ["awaiting-cd", "push-pending"],
     );
-    const after = scenario({
-      pulls,
-      runs: [
-        workflowRun(1, { sha: "m4" }),
-        workflowRun(2, { sha: "m4", name: "Nibfin · events", path: "n.yml" }),
-      ],
-    });
+    const after = scenario({ pulls, runs: [workflowRun(1, { sha: "m4" })] });
     assert.equal(
       deriveStage(await readIssueSnapshot(after.client, repo, 1)).stage,
       "done",
@@ -207,7 +201,7 @@ describe("readIssueSnapshot", () => {
       },
     });
     const ci = { requiredChecks: [], results: [], basis: "all" as const };
-    const cd = { mergeCommitSha: "m10", nibfinRunPresent: true, runs: [] };
+    const cd = { mergeCommitSha: "m10", pushRunsKnown: true, runs: [] };
     const snapshot = await readIssueSnapshot(github.client, repo, 1, {
       readCi: () => Promise.resolve(ci),
       readCdRuns: () => Promise.resolve(cd),
@@ -225,7 +219,7 @@ describe("readIssueSnapshot", () => {
   it("reads the base around a red merge of the current branch only (#772)", async () => {
     const red = (sha: string) => ({
       mergeCommitSha: sha,
-      nibfinRunPresent: true,
+      pushRunsKnown: true,
       runs: [
         {
           id: 1,

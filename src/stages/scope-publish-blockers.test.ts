@@ -45,6 +45,7 @@ function setup() {
     assignees: ["taco"],
     log: (line) => logs.push(line),
     recheck: () => Promise.resolve("scope"),
+    registeredRepositories: () => Promise.resolve([]),
   };
   const publish = (issues: PlannedIssue[]) => {
     const plan: RequestPlan = {
@@ -154,16 +155,6 @@ describe("publishRequestPlan URL blockers", () => {
         call.path.includes("/secret/") || JSON.stringify(call.body)?.includes("secret"),
     );
     assert.deepEqual(read, []);
-  });
-
-  it("keeps the plan's repositories without a registered list", async () => {
-    const t = setup();
-    t.world.add({ repo: "core", number: 5 });
-    const reason = await blocked(t, blockedOn(url("core/issues/5")));
-    assert.equal(
-      reason,
-      `p is Blocked by ${url("core/issues/5")}, outside the repositories of the plan.`,
-    );
   });
 
   it("throws when the registered repositories cannot be listed", async () => {

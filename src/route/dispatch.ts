@@ -1,41 +1,13 @@
-import {
-  type ActingClient,
-  type Actor,
-  dispatchWorkflow,
-  nibfinRunTitle,
-  nibfinWorkflowPrefix,
-  type QueuedRun,
-  readNotStartedRuns,
-  readRunners,
-  type Repo,
-  type RunnerLabels,
-  runnerLabel,
-} from "../github/index.ts";
-import { askForConsent } from "./consent.ts";
+import type { ActingClient, Actor, Repo } from "../github/index.ts";
 import type { HostJob } from "../host/job.ts";
 import type { FixReason, RepairDispatcher } from "../stages/index.ts";
 import { type HostPost, postHost, refusalOf } from "../stages/host-socket.ts";
-import type { RouteTarget } from "./event-issues.ts";
 import type { IssueRoute } from "./route.ts";
 
-/** The execution repository's workflow that runs every route and stage Job. */
-export const sharedRunnerWorkflow = "nibfin-shared-runner.yml";
-
-/** What a route or post-stage run of the Actions route dispatches with. */
-export interface ActionsScope {
-  kind?: "actions";
-  client: ActingClient;
-  /** The execution repository (`NIBFIN_RUN_REPO`). */
-  runRepo: Repo;
-  /** This run's id (`NIBFIN_RUN_ID`); never counted as a waiting duplicate. */
-  runId: number | undefined;
-  log: (line: string) => void;
-}
-
 /**
- * What a Worker-route job dispatches with: every wake goes to the Worker through the
- * job socket (Proposal R4.32), which serializes each Issue and merges duplicate wakes
- * (R4.36). `job` is the running job; `post` replaces the socket call in tests.
+ * What a route or post-stage job dispatches with: every wake goes to the Worker through
+ * the job socket (Proposal R4.32), which serializes each Issue and merges duplicate
+ * wakes (R4.36). `job` is the running job; `post` replaces the socket call in tests.
  */
 export interface WorkerScope {
   kind: "worker";
@@ -46,24 +18,7 @@ export interface WorkerScope {
   post?: HostPost;
 }
 
-/** What a route or post-stage run dispatches with, under either route. */
-export type DispatchScope = ActionsScope | WorkerScope;
-
 const repoName = (repo: Repo) => `${repo.owner}/${repo.repo}`;
-
-async function dispatch(
-  scope: ActionsScope,
-  title: string,
-  inputs: Record<string, string>,
-): Promise<void> {
-  const url = await dispatchWorkflow(
-    scope.client,
-    scope.runRepo,
-    sharedRunnerWorkflow,
-    inputs,
-  );
-  scope.log(`Dispatched ${title}${url === undefined ? "" : `: ${url}`}`);
-}
 
 /** A wake `POST /jobs` sends to the Worker. */
 interface JobWake {
@@ -125,62 +80,16 @@ export function routeForAssignee(
 }
 
 /**
- * Dispatches a route run for the target; never deduplicated, so no wake is lost. An
- * Issue is sent as `issue`; a commit as `sha` and a branch as `branch`, each also as
- * `ref`, which names the run `Nibfin · <owner>/<repo>@<ref> · route` as the shared
- * runner does. Under the Worker route only an Issue is woken, with `reason` when given
- * (the commit signal of `runRoute`); a commit or branch is mapped to its Issues first.
+ * Wakes the route of an Issue, with `reason` when given (the commit signal of
+ * `runRoute`). Core sends every such wake; the Worker merges duplicates.
  */
 export async function dispatchRoute(
-  scope: DispatchScope,
+  scope: WorkerScope,
   repo: Repo,
-  target: RouteTarget,
+  target: { issue: number },
   reason?: string,
 ): Promise<void> {
-  if (scope.kind === "worker") {
-    if (!("issue" in target)) {
-      throw new TypeError("The Worker route wakes only Issues");
-    }
-    await postWake(scope, { repo, issue: target.issue, stage: "route", reason });
-    return;
-  }
-  const inputs = { stage: "route", repo: repoName(repo) };
-  if ("issue" in target) {
-    const title = nibfinRunTitle(repo, target.issue, "route");
-    await dispatch(scope, title, { ...inputs, issue: String(target.issue) });
-    return;
-  }
-  const [name, ref] = "sha" in target ? ["sha", target.sha] : ["branch", target.branch];
-  const title = `${nibfinWorkflowPrefix} ${repoName(repo)}@${ref} · route`;
-  await dispatch(scope, title, { ...inputs, [name]: ref, ref });
-}
-
-/** The Assignee a stage is dispatched to, and whether one of its runners is online. */
-export interface ChosenAssignee {
-  assignee: number;
-  online: boolean;
-}
-
-/**
- * Chooses the Assignee to dispatch to (#739, Proposal R4.20–R4.22): going through
- * `assignees` in order, the first with an online runner labelled `nibfin-<user id>`
- * (exact match on the lowercased label); otherwise the first with any such runner;
- * otherwise `undefined`, an ordinary assignment.
- */
-export function chooseAssignee(
-  assignees: readonly number[],
-  runners: readonly RunnerLabels[],
-): ChosenAssignee | undefined {
-  const runnersOf = (assignee: number) =>
-    runners.filter((runner) => runner.labels.has(runnerLabel(assignee)));
-  const online = assignees.find((assignee) =>
-    runnersOf(assignee).some((runner) => runner.online),
-  );
-  if (online !== undefined) {
-    return { assignee: online, online: true };
-  }
-  const any = assignees.find((assignee) => runnersOf(assignee).length > 0);
-  return any === undefined ? undefined : { assignee: any, online: false };
+  await postWake(scope, { repo, issue: target.issue, stage: "route", reason });
 }
 
 /** What `planDispatch` plans for: a route's stage, or the repair agent (#778). */
@@ -191,99 +100,35 @@ export interface DispatchTarget {
 }
 
 /**
- * What `planDispatch` found: `none` (no runner of any Assignee, an ordinary
- * assignment), `waiting` (a run with the title has not started yet), `consent`
- * (`pause` and the consent comments were just written) or `ready` (dispatch to
+ * What `planDispatch` found: `none` (no Assignee) or `ready` (dispatch to
  * `assignee`).
  */
-export type DispatchPlan =
-  | { kind: "none" }
-  | { kind: "waiting"; runId: number }
-  | { kind: "consent" }
-  | { kind: "ready"; assignee: number };
-
-/** A run of the execution repository with `title` that has not started, not this run. */
-export async function findWaitingRun(
-  scope: ActionsScope,
-  title: string,
-): Promise<QueuedRun | undefined> {
-  return (await readNotStartedRuns(scope.client, scope.runRepo)).find(
-    (run) => run.id !== scope.runId && run.title === title,
-  );
-}
+export type DispatchPlan = { kind: "none" } | { kind: "ready"; assignee: number };
 
 /**
- * Plans the dispatch of `target`'s stage for the Issue (#739): it lists the execution
- * repository's self-hosted runners and, in GitHub's Assignee order, takes the first
- * Assignee with an online runner labelled `nibfin-<user id>` (case-insensitive, busy
- * or not), else the first with any such runner (the Job queues until one is online).
- * Without one the Issue is an ordinary assignment (`none`): nothing more is read and
- * nothing is written. It is `waiting` when a run of the execution repository that has
- * not started (`requested`, `waiting`, `pending`, `queued`) already has its title,
- * even if another Assignee would now be chosen; a waiting run keeps its runner label
- * and reads GitHub when it starts. Running runs never count. Then it asks for consent
- * (#721): when an Assignee other than the execution repository's owner has no Nibfin
- * comment `consent-<user id>` on the Issue yet, it adds `pause` and writes those
- * comments (`consent`); removing `pause` is the go-ahead. The check comes after the
- * waiting-run check so a queued run is never paused under itself. Otherwise `ready`.
- * Under the Worker route the plan is `planWorker`'s.
+ * Plans the dispatch of `target`'s stage for the Issue (Proposal R4.20): only the
+ * first Assignee counts, and without one nothing is dispatched (the route reports
+ * `no-assignee`). Nothing is read: the Worker merges duplicates, and the job asks for
+ * consent when it starts on the Assignee's own host.
  */
-export async function planDispatch(
-  scope: DispatchScope,
+export function planDispatch(
+  scope: WorkerScope,
   repo: Repo,
   issue: number,
   target: DispatchTarget,
-): Promise<DispatchPlan> {
-  const name = `${repoName(repo)}#${issue}`;
-  if (scope.kind === "worker") {
-    return planWorker(scope, name, target);
-  }
-  const ids = target.assignees.map((assignee) => assignee.id);
-  const chosen = chooseAssignee(ids, await readRunners(scope.client, scope.runRepo));
-  if (chosen === undefined) {
-    scope.log(
-      `${name}: no runner of the execution repository has the label nibfin-<id> ` +
-        `of any Assignee (${ids.join(", ")}); an ordinary assignment, nothing dispatched`,
-    );
-    return { kind: "none" };
-  }
-  scope.log(
-    chosen.online
-      ? `${name}: Assignee ${chosen.assignee} has an online runner`
-      : `${name}: Assignee ${chosen.assignee} has only offline runners; ` +
-          "the Job queues until one is online",
-  );
-  const title = nibfinRunTitle(repo, issue, target.stage);
-  const waiting = await findWaitingRun(scope, title);
-  if (waiting !== undefined) {
-    scope.log(`Not dispatching ${title}: run ${waiting.id} is waiting to start`);
-    return { kind: "waiting", runId: waiting.id };
-  }
-  if (await askForConsent(scope, { ...repo, number: issue }, target.assignees)) {
-    return { kind: "consent" };
-  }
-  return { kind: "ready", assignee: chosen.assignee };
-}
-
-/**
- * The Worker-route plan (Proposal R4.20): only the first Assignee counts, and without
- * one nothing is dispatched (the route reports `no-assignee`). Runners, waiting runs
- * and consent are not read: the Worker merges duplicates, and the job asks for
- * consent when it starts on the Assignee's own host.
- */
-function planWorker(scope: WorkerScope, name: string, target: DispatchTarget) {
+): DispatchPlan {
   const first = target.assignees.at(0);
   if (first === undefined) {
-    scope.log(`${name}: no Assignee; nothing dispatched`);
-    return { kind: "none" } as const;
+    scope.log(`${repoName(repo)}#${issue}: no Assignee; nothing dispatched`);
+    return { kind: "none" };
   }
-  return { kind: "ready", assignee: first.id } as const;
+  return { kind: "ready", assignee: first.id };
 }
 
 /**
- * The reason a Worker-route stage is sent with: the stage's own, and for `finish` of
- * the Issue whose job carries the commit signal `commit:<sha>`, that signal, so the
- * finish job knows the merge's push runs.
+ * The reason a stage is sent with: the stage's own, and for `finish` of the Issue
+ * whose job carries the commit signal `commit:<sha>`, that signal, so the finish job
+ * knows the merge's push runs.
  */
 function workerReason(
   scope: WorkerScope,
@@ -313,58 +158,30 @@ function postStage(
   return postWake(scope, { repo, issue, stage: target.stage, reason, assignee });
 }
 
-/** Dispatches `target`'s stage for the Issue to `assignee`, as `planDispatch` chose. */
-export async function dispatchPlanned(
-  scope: DispatchScope,
-  repo: Repo,
-  issue: number,
-  target: DispatchTarget,
-  assignee: number,
-): Promise<void> {
-  if (scope.kind === "worker") {
-    await postStage(scope, repo, issue, target, assignee);
-    return;
-  }
-  await dispatch(scope, nibfinRunTitle(repo, issue, target.stage), {
-    stage: target.stage,
-    repo: repoName(repo),
-    issue: String(issue),
-    reason: target.reason ?? "",
-    assignee: String(assignee),
-  });
-}
-
 /**
- * Dispatches the stage of `route` for the Issue to one of its Assignees (#739): it
- * plans the dispatch (`planDispatch`) and dispatches only when the plan is `ready`.
- * Returns whether it dispatched; under the Worker route, whether the Worker queued
- * the job (a new or merged one).
+ * Dispatches the stage of `route` for the Issue to its first Assignee (`planDispatch`).
+ * Returns whether the Worker queued the job (a new or merged one).
  */
 export async function dispatchStage(
-  scope: DispatchScope,
+  scope: WorkerScope,
   repo: Repo,
   issue: number,
   route: IssueRoute,
 ): Promise<boolean> {
-  const plan = await planDispatch(scope, repo, issue, route);
+  const plan = planDispatch(scope, repo, issue, route);
   if (plan.kind !== "ready") {
     return false;
   }
-  if (scope.kind === "worker") {
-    return postStage(scope, repo, issue, route, plan.assignee);
-  }
-  await dispatchPlanned(scope, repo, issue, route, plan.assignee);
-  return true;
+  return postStage(scope, repo, issue, route, plan.assignee);
 }
 
 /**
  * The repair stage's dispatcher for the Issue (#778): plans and dispatches the
- * `repair` stage to one of `assignees`, and finds a repair run of the Issue that has
- * not started. Under the Worker route there is no such run to find: the Worker merges
- * a repeated repair job into the queued one (Proposal R4.36).
+ * `repair` stage to one of `assignees`. The Worker merges a repeated repair job into
+ * the queued one (Proposal R4.36).
  */
 export function repairDispatcher(
-  scope: DispatchScope,
+  scope: WorkerScope,
   repo: Repo,
   issue: number,
   assignees: readonly Actor[],
@@ -372,10 +189,8 @@ export function repairDispatcher(
   const target: DispatchTarget = { stage: "repair", reason: null, assignees };
   return {
     plan: () => planDispatch(scope, repo, issue, target),
-    dispatch: (assignee) => dispatchPlanned(scope, repo, issue, target, assignee),
-    waitingRun: async () =>
-      scope.kind === "worker"
-        ? undefined
-        : (await findWaitingRun(scope, nibfinRunTitle(repo, issue, "repair")))?.id,
+    dispatch: async (assignee) => {
+      await postStage(scope, repo, issue, target, assignee);
+    },
   };
 }

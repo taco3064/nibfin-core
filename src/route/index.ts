@@ -3,7 +3,6 @@ export { askForConsent } from "./consent.ts";
 export { continueAfterStage } from "./after-stage.ts";
 export { deleteIssueBranches } from "./delete-branches.ts";
 export {
-  type DispatchScope,
   dispatchRoute,
   dispatchStage,
   repairDispatcher,
