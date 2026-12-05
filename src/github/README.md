@@ -10,31 +10,29 @@ answer or a `GitHubError`, and every write is safe to repeat after an interrupti
 
 `buildOctokit(token, options, log)` returns an `@octokit/rest` instance with the
 official `@octokit/plugin-throttling`, and `withActor(octokit, actor)` adds `actor`
-(`{ id, login }`), the account Nibfin writes as. `connectClient(token,
-options?, log?)` reads that actor once with `GET /user` (`readActor`) through the same
-instance and returns the client (#674): Nibfin's token is a user's gh login token, for
-which `GET /user` works (it does not for installation tokens or `GITHUB_TOKEN`). The
-token is used only here; Octokit sends it as the `authorization` header and redacts it
-from request errors. No timeout is added. The other modules take
-`Pick<Octokit, "request" | "paginate">`. `connectAs(token, login, options?, log?)`
-reads the actor of a token `GET /user` cannot read, such as a job's `GITHUB_TOKEN`,
-by its account (`readUser`, `GET /users/{login}`).
+(`{ id, login }`), the account Nibfin writes as. A job connects with
+`connectBot(tokens, { bot, seenCommit? }, options?, log?)`, which writes as the Nibfin
+App bot the job socket's token answer names (Proposal R4.34, R4.60). Each request
+takes its `authorization` from `tokens.current()`, which renews the installation
+token when due; Octokit redacts it from request errors. No timeout is added. The other
+modules take `Pick<Octokit, "request" | "paginate">`. It reads `GET /apps/{slug}`
+once: the client's `ownAuthors` are the bot and, for an App owned by a user account,
+that owner (R4.61). A client without `ownAuthors` counts only its actor. The
+marked-comment reads take the actor's oldest marked comment, else the oldest by
+another own author; `upsertMarkedComment` never edits such an owner comment: an
+unchanged one is kept, a changed one gets the bot's own comment once, which later
+reads find first (R3.42). Comments of any other account never count.
+`findCreatedIssue` lists a bot's Issues by author id instead of `creator`. The client
+also carries `cd`, the job's CD source: `readCdRuns` counts a merge's push runs as
+known once it has a push run or is `seenCommit` (the commit whose push woke the job,
+R3.35). `isWriteSource` counts an App bot (`<slug>[bot]`) as a write-capable source
+(R3.56).
 
-Under the Worker route, `connectBot(tokens, { bot, seenCommit? }, options?, log?)`
-writes as the Nibfin App bot the job socket's token answer names (Proposal R4.34,
-R4.60). Each request takes its `authorization` from `tokens.current()`, which renews
-the installation token when due. It reads `GET /apps/{slug}` once: the client's
-`ownAuthors` are the bot and, for an App owned by a user account, that owner (R4.61).
-A client without `ownAuthors` counts only its actor. The marked-comment reads take the
-actor's oldest marked comment, else the oldest by another own author;
-`upsertMarkedComment` never edits such an owner comment: an unchanged one is kept, a
-changed one gets the bot's own comment once, which later reads find first (R3.42).
-Comments of any other account never count. `findCreatedIssue` lists a bot's Issues
-by author id instead of `creator`. The client also carries `cd`, the Worker-route CD
-source: `readCdRuns` counts a merge's push runs as known once it has a push run or is
-`seenCommit` (the commit whose push woke the job), and `readBaseHeads` reads the
-repository's activity list instead of Nibfin's push workflow runs (R3.35).
-`isWriteSource` counts an App bot (`<slug>[bot]`) as a write-capable source (R3.56).
+Outside a job, `client.ts` also has `connectClient(token, options?, log?)`, which
+reads the actor of a user's token once with `GET /user` (`readActor`), and
+`connectAs(token, login, options?, log?)`, which reads the actor of a token
+`GET /user` cannot read, such as an installation token, by its account (`readUser`,
+`GET /users/{login}`).
 
 Retries (#748, Proposal R4.37–R4.39): every GitHub API call is retried on any error up
 to 3 times (`maxRetries`) after its first attempt, whatever the error is: no
@@ -201,32 +199,27 @@ the review stage re-derives the stage when it starts, after the reviewer and rig
 before merging, and the CI completion events wake the Issue.
 
 CD is the push runs of the merge commit on the base branch, newest per workflow `path`,
-without Nibfin's own workflows. Nibfin's own push run for that commit is the signal that
-the set is complete. `readCdRuns` also keeps that run's `workflow_id` as
-`nibfinWorkflowId` (the run at `.github/workflows/nibfin-issue.yml` when several Nibfin
-workflows ran on the push, else the lowest id).
+without Nibfin's own workflows. The set is known (`pushRunsKnown`) once the commit has
+a push run, or the job was woken by its push (`seenCommit`, Proposal R3.35).
 
 ### The base branch around a red merge (#772)
 
-Nibfin's push workflow runs once on every push to the base branch (Proposal R3.35), and
-merges are rebase merges, so its push runs list the push heads of `main`, each newer
-head containing the older ones. `readBaseHeads(client, repo, base, workflowId)` reads
-one page (100) of `GET …/actions/workflows/{workflow_id}/runs?event=push&branch=<base>`
-(only that workflow, so other workflows take no slot), keeps push runs of the base, and
-sorts them by run id, newest first, one SHA per run. The listing has no documented
-order; sorting by id is the same assumption `readCdRuns` makes for "newest".
+Merges are rebase merges, so each newer push head of `main` contains the older ones.
+`readBaseHeads(client, repo, base)` reads one page (100) of the repository's activity
+list for the branch (`GET /repos/{owner}/{repo}/activity`, newest first) and keeps the
+`after` commit of each push, force push or merge, one SHA each.
 
-`readBaseCd(client, repo, base, ownCd, n)` (null without `ownCd.nibfinWorkflowId`)
-returns `heads`; when the Issue's merge `M` is on the page: `newest`, the CD of the
-newest head when it is not `M`; `previous`, the CD of the head just older than `M`;
-and only when `previous` has a failed run, `previousIssue`: the Issue of that push
-(`issueOfCommit`: the first Issue of `GET /commits/{sha}/pulls`, the pull
-request that introduced the push; `issuesOfCommit` adds every Issue merged to it, the
-rule `routeEvent` uses, #771) with its open state, and unless it is
-Issue `n` itself, its newest merge (`newestMergeOf`, by pull request number across its
-branches) when that is not the red push: `fix` with its pull request, whether it is a
-head on the page newer than `M`, and its CD. The fix is read whether the Issue is open
-or closed. A merge older than the page gets nothing around it.
+`readBaseCd(client, repo, base, ownCd, n)` returns `heads`; when the Issue's merge `M`
+is on the page: `newest`, the CD of the newest head when it is not `M` and contains
+`M` (`containsCommit`); `previous`, the CD of the head just older than `M`; and only
+when `previous` has a failed run, `previousIssue`: the Issue of that push
+(`issueOfCommit`: the first Issue of `GET /commits/{sha}/pulls`, the pull request that
+introduced the push; `issuesOfCommit` adds every Issue merged to it, the rule
+`routeEvent` uses, #771) with its open state, and unless it is Issue `n` itself, its
+newest merge (`newestMergeOf`, by pull request number across its branches) when that
+is not the red push: `fix` with its pull request, whether it is a head on the page
+newer than `M`, whether it contains `M`, and its CD. The fix is read whether the Issue
+is open or closed. A merge older than the page gets nothing around it.
 
 `deriveStage(snapshot)` checks, in order: `ineligible` (`closed`, `no-scope`, `paused`,
 `pending` (#674: Nibfin needs a person; removing the label resumes), `blocked` by an
@@ -248,28 +241,29 @@ The delivery outcome on the current branch:
 | Open PR, none required, a check not    | `awaiting-ci`                              |
 | done                                   |                                            |
 | Open PR, none required, all succeeded  | `review`                                   |
-| Merged, no Nibfin push run yet         | `awaiting-cd` (`nibfin-push-run-missing`)  |
+| Merged, its push runs not known yet    | `awaiting-cd` (`push-pending`)             |
 | Merged, a CD run failed                | `cd-failed` (wins over pending), unless    |
 |                                        | the red-merge rule below says otherwise    |
 | Merged, a CD run not done              | `awaiting-cd` (`cd-runs-pending`)          |
 | Merged, all CD runs succeeded or none  | `done`                                     |
 
 A red merge `M` (#772) is fixed only by the Issue whose merge made the base red. A
-newer head _passes for M_ when Nibfin's run is present, none of its CD runs is pending
+newer head _passes for M_ when its push runs are known, none of its CD runs is pending
 or failed, and every workflow `path` that failed on M has a successful run on it (a
 `paths:`-filtered workflow that did not run again does not pass). In order:
 
-1. `newest` passes for M → `done` with `passedOn` (that head's CD).
+1. `newest` (a head that contains M) passes for M → `done` with `passedOn` (that head's CD).
 2. No `previous` (or no `baseCd`), `previous` green, `previous` red of no Issue, or of
    this Issue → `cd-failed` with M's runs.
 3. `previous` still pending → `awaiting-cd` (`previous-cd-pending`).
 4. `previous` red and its Issue merged nothing since: open → `awaiting-cd`
    (`previous-cd-red`, `waitingOn` that Issue); closed → `cd-failed` with M's runs.
-5. That Issue's newer merge `F`, open or closed: not a newer head on the page, or no
-   Nibfin run yet → `awaiting-cd` (`previous-fix-cd-pending`); a failed run →
+5. That Issue's newer merge `F`, open or closed: not a newer head on the page, or its
+   push runs not known yet → `awaiting-cd` (`previous-fix-cd-pending`); a failed run →
    `cd-failed` with F's runs and `failedOn` (F and its pull request); still pending →
-   `previous-fix-cd-pending`; passes for M → `done` with `passedOn` F; green but missing a
-   path that failed on M → `cd-failed` with M's failed runs on those paths.
+   `previous-fix-cd-pending`; not containing M → `cd-failed` with M's runs; passes for
+   M → `done` with `passedOn` F; green but missing a path that failed on M →
+   `cd-failed` with M's failed runs on those paths.
 
 The result depends only on what GitHub holds, not on when the previous Issue closes.
 
@@ -394,33 +388,18 @@ The Scope stage publishes a request's plan with these (`issue-writes.ts`, #736):
   silently ignores an Assignee it cannot add, so every login must read back, else
   `GITHUB_WRITE_UNCONFIRMED`.
 
-`dispatchWorkflow` and `dispatchRepository` (Workflow runs) go through `write()` with
-a `confirm` that never confirms: a dispatch has no run to re-read, and a repeated
-wake (R4.35) or retest is harmless, so it is re-sent on any error without a pre-read.
+`dispatchRepository` (see Repository owner and events) goes through `write()` with a
+`confirm` that never confirms: a dispatch has nothing to re-read, and a repeated
+retest is harmless, so it is re-sent on any error without a pre-read.
 
-## Workflow runs (#674)
+## Repository owner and events
 
-- `nibfinRunTitle(repo, n, stage)`: `Nibfin · <owner>/<repo>#<n> · <stage>`, the run
-  name of an Issue's route and stage runs.
-- `readNotStartedRuns(client, repo)`: the runs with status `requested`, `waiting`,
-  `pending` or `queued`, one list request (all pages) per status, with their
-  `display_title`.
-- `readRunners(client, repo)` (#739): every self-hosted runner of the repository
-  (`GET …/actions/runners`, all pages; needs admin access) as `{ online, labels }`:
-  `online` when its `status` is `online` (case-insensitive; anything else is
-  offline, and `busy` is not read), and its label names lowercased since runner
-  labels are case-insensitive. `runnerLabel(id)` forms an Assignee's label
-  `nibfin-<user id>`.
-- `dispatchWorkflow(client, repo, workflow, inputs)`: dispatches `workflow` on the
-  repository's default branch (`readDefaultBranch`) with `return_run_details` and
-  returns the run URL when GitHub reports it. Any failure is re-sent up to 3 times
-  without a pre-read (see Writes); then no response or a 5xx is
-  `GITHUB_WRITE_UNCONFIRMED` (a dispatch cannot be confirmed by a re-read), any
-  other failure `GITHUB_WRITE_REJECTED`.
 - `dispatchRepository(client, repo, eventType, payload)` (#776): sends the
   `repository_dispatch` event `eventType` to `repo` with `payload` as its
-  `client_payload` (`POST /repos/{owner}/{repo}/dispatches`), re-sent and reported
-  like `dispatchWorkflow`. The JavaScript Action's `repository-dispatch` command uses it.
+  `client_payload` (`POST /repos/{owner}/{repo}/dispatches`). Any failure is re-sent
+  up to 3 times without a pre-read (see Writes); then no response or a 5xx is
+  `GITHUB_WRITE_UNCONFIRMED`, any other failure `GITHUB_WRITE_REJECTED`. The
+  JavaScript Action's `repository-dispatch` command uses it.
 - `readRepoOwnerId(client, repo)` (#721): the repository's `owner.id` (an
   organisation's id when it owns it), from the same `GET /repos/{owner}/{repo}`
   read as `readDefaultBranch`, so within a run it costs no extra request.
@@ -499,34 +478,28 @@ and then `GITHUB_READ_FAILED`.
   `absentProbe`. 204 is `true`; 404 is `false`, an answer that is not retried
   (R4.39); any other failure is retried and then `GITHUB_READ_FAILED`.
 - `readInstallationRepositories(client)`: the lowercase `owner/repo` of every
-  repository `GET /installation/repositories` lists, 100 per page. Publication uses it
-  under the Worker route, where the job's token is minted for the registered
-  repositories of the installation (R4.33); a user token cannot call it. A failure is
+  repository `GET /installation/repositories` lists, 100 per page. Publication uses it:
+  the job's token is minted for the registered repositories of the installation
+  (R4.33). A user token cannot call it. A failure is
   `GITHUB_READ_FAILED`.
 
 ## Permissions
 
-Metadata, Actions, Checks and Commit statuses read; Issues and Pull requests write.
-No Administration. The Deliver stage (#672) also pushes with the same token, so it
-needs Contents write, plus the workflows permission when a change touches
-`.github/workflows/`, and Actions read on the execution repository (`NIBFIN_RUN_REPO`)
-for the Writer check. The review stage (#673) merges, which needs Contents write and
-Pull requests write, plus the workflows permission when the pull request changes
-`.github/workflows/`. The GitHub client itself only reads Contents. Dispatching a
-workflow needs Actions write (classic: `repo`); Nibfin's own token is a gh login
-token with `repo` and `workflow` (#674). Reading Issues in
-other repositories needs a credential that covers them (#674); without it the read
-fails with `GITHUB_READ_FAILED`.
+A job's installation token needs Metadata, Actions, Checks and Commit statuses read,
+and Issues and Pull requests write. No Administration. The Deliver stage (#672) also
+pushes with the same token, so it needs Contents write, plus the workflows permission
+when a change touches `.github/workflows/`. The review stage (#673) merges, which needs
+Contents write and Pull requests write, plus the workflows permission when the pull
+request changes `.github/workflows/`. The repair stage's re-run of failed CI jobs needs
+Actions write. The GitHub client itself only reads Contents. Reading Issues in other
+repositories needs a credential that covers them (#674); without it the read fails
+with `GITHUB_READ_FAILED`.
 
 ## Interfaces with other Issues
 
-- #674 installs Nibfin's push workflow (`nibfin-issue.yml`, `Nibfin · Issue events`).
-  It must run on every push to the base branch (no `branches`/`paths` filter that
-  excludes it) and its name must start with `Nibfin ·`; otherwise merged work stays
-  `awaiting-cd` (`nibfin-push-run-missing`).
 - #673 reads the snapshot again right before closing, so a run that appears late is
   still waited for. A merge commit message containing `[skip ci]` suppresses all push
-  runs, Nibfin's included.
+  runs; such a merge's runs count as known only in a job its push woke.
 
 Tests use a fake GitHub API behind a real Octokit (`fake-github.test.ts`), so
 pagination, errors and request encoding are Octokit's own.
