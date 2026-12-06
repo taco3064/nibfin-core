@@ -9,8 +9,8 @@
 // so that job is acked without it. When the host cannot finish a job for a passing
 // reason (no token, GitHub or the Worker unavailable), the job is held: it stays
 // unacked, so the Worker keeps it as its subject's running job, and it shows as held
-// in the status feed. It continues on the next host event (a `hello`, a job message,
-// a job ending), its replay or a restart; no timer retries it.
+// in the status feed with its cause. It continues on the next host event (a `hello`,
+// a job message, a job ending), its replay or a restart; no timer retries it.
 //
 // The Worker takes a job back from a host that was offline too long and tells it to
 // stop that job (R4.62). The job's container and directory are removed, nothing of the
@@ -83,6 +83,8 @@ interface Entry {
   job: HostJob;
   state: "running" | "held";
   code?: string;
+  /** Why the job is held: the original cause, masked, and the next step. */
+  reason?: string;
   startedAt: number;
   token?: JobToken;
   outcome?: Outcome;
@@ -144,7 +146,7 @@ export class Host {
   jobs(): StatusJob[] {
     const { dir } = this.#deps.settings;
     const listed = [...this.#jobs.values()].filter(({ freed }) => freed !== true);
-    return listed.map(({ job, state, code, startedAt }) => ({
+    return listed.map(({ job, state, code, reason, startedAt }) => ({
       id: job.id,
       repo: job.repo,
       ...(job.issue === undefined ? { sha: job.sha } : { issue: job.issue }),
@@ -152,6 +154,7 @@ export class Host {
       ...(job.provider === undefined ? {} : { provider: job.provider }),
       state,
       ...(code === undefined ? {} : { code }),
+      ...(reason === undefined ? {} : { reason }),
       startedAt: new Date(startedAt).toISOString(),
       log: logPath(dir, job.id),
     }));
@@ -252,6 +255,8 @@ export class Host {
   #keep(entry: Entry, code: string): void {
     entry.state = "held";
     entry.code = code;
+    // The cause of an earlier hold no longer says why the job waits.
+    delete entry.reason;
     delete entry.freed;
     this.#deps.onChange();
   }
@@ -322,6 +327,7 @@ export class Host {
     const entry = this.#jobs.get(id)!;
     entry.state = "running";
     delete entry.code;
+    delete entry.reason;
     this.#deps.onChange();
     const run = this.#execute(entry).finally(() => {
       this.#running.delete(run);
@@ -613,7 +619,8 @@ export class Host {
       unlessStopped(entry);
       log.line(describeFailure(error));
       if (client === undefined || !(await this.#issueDeleted(client, issue, log))) {
-        this.#hold(entry, codeOf(error) ?? "GITHUB_UNAVAILABLE", log);
+        const code = codeOf(error) ?? "GITHUB_UNAVAILABLE";
+        this.#hold(entry, code, log, error, reportNext(job.repo));
         throw new Stop();
       }
       log.line(
@@ -676,22 +683,50 @@ export class Host {
    * Holds the job; `log` is absent when the job log could not be opened. A stopped job
    * is never held. The kept token is forgotten, so that a continued job asks the Worker
    * again before it writes a report, and learns if the job was taken back meanwhile.
+   * With `error`, the entry keeps it as its `reason` for the status feed, masked as
+   * the job log masks it and followed by the next step. `reportStep` is that step for
+   * a failed report, whose cause the caller has already logged.
    */
-  #hold(entry: Entry, code: string, log: JobLog | undefined, error?: unknown): void {
+  #hold(
+    entry: Entry,
+    code: string,
+    log: JobLog | undefined,
+    error?: unknown,
+    reportStep?: string,
+  ): void {
     if (isStopped(entry)) {
       return;
     }
     delete entry.token;
     const line = (text: string) =>
       log === undefined ? this.#deps.log(`job ${entry.job.id}: ${text}`) : log.line(text);
+    const next = reportStep ?? "it continues on the next host event";
     if (error !== undefined) {
-      line(describeFailure(error));
+      const cause = describeFailure(error);
+      if (reportStep === undefined) {
+        line(cause);
+      }
+      // Without a log there is no job token yet, so nothing to mask.
+      const masked = log === undefined ? cause : log.redact(cause);
+      entry.reason = `${masked.replace(/\s+/g, " ").trim()}; ${next}`;
     }
     entry.state = "held";
     entry.code = code;
-    line(`Held with ${code}; it continues on the next host event`);
+    line(`Held with ${code}; ${next}`);
     this.#deps.log(`job ${entry.job.id}: held with ${code}`);
   }
+}
+
+/**
+ * The next step of a job held because its failure report failed: no timer retries the
+ * report (Proposal R1.15), a host event does.
+ */
+function reportNext(repo: string): string {
+  return (
+    "pending could not be added or confirmed: fix the Nibfin App's access to " +
+    `GitHub for ${repo}. The report is retried on this host's next event (a ` +
+    "reconnect, a new job, another job leaving the host) or when nibfin-host restarts"
+  );
 }
 
 /** The `podman run` arguments for the job's stage, after `run --detach`. */
