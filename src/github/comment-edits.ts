@@ -1,5 +1,5 @@
 import type { GitHubClient } from "./client.ts";
-import { GitHubError, incompleteRead, read } from "./errors.ts";
+import { graphqlFailure, incompleteRead, read } from "./errors.ts";
 import type { Repo } from "./repo.ts";
 import { retryIncomplete } from "./retry.ts";
 
@@ -55,8 +55,7 @@ async function queryComment(
 function versionsOf(operation: string, response: CommentNodeResponse): number {
   const total = response.data?.node?.userContentEdits?.totalCount;
   if (response.errors !== undefined) {
-    const cause = new Error("GraphQL returned no edit count");
-    throw new GitHubError("GITHUB_READ_FAILED", operation, cause);
+    throw graphqlFailure(operation, response.errors);
   }
   if (typeof total !== "number") {
     throw incompleteRead(operation, "GraphQL returned no edit count");

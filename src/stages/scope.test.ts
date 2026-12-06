@@ -780,7 +780,7 @@ describe("runScopeStage failed runs the request names", () => {
     const [{ prompt }] = t.fake.runs;
     const expected = [
       "### https://github.com/acme/secret/actions/runs/3\n\nRepository: acme/secret\n\n" +
-        "Unreadable: read jobs of acme/secret run 3: read failed (HTTP 404): Not Found",
+        "Unreadable: read jobs of acme/secret run 3: read failed (HTTP 404: Not Found)",
       "#### Job verify\n\nThe job log is unreadable: " +
         "read log of acme/app job 12: read failed (HTTP 410)\n\n###",
       "- verify (success): https://github.com/acme/app/actions/runs/77/job/13\n\n" +

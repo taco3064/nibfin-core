@@ -110,10 +110,13 @@ A client built over another (`trackProgress`) shares its cache through
 
 ## Errors
 
-`GitHubError { code, operation, cause }`. The message names only the operation and the
-HTTP status; `cause` keeps the original error (the last attempt's). A rate limit that outlasted its retries
-is named: `(HTTP 403, rate limited (secondary))`, or `(GraphQL, rate limited
-(primary))` for a GraphQL one. `rateLimitOf(cause)` gives `primary`, `secondary` or
+`GitHubError { code, operation, cause }`. The message names the operation, then the HTTP
+status or GraphQL error type and the message GitHub answered with: `(HTTP 403: Resource
+not accessible by integration)`, `(GraphQL FORBIDDEN: …)`, or `(GraphQL: …)` without
+a type. GitHub's text is put on one line, cut after 200 characters and taken only from
+the response body. `cause` keeps the original error (the last attempt's). A rate limit
+that outlasted its retries is named: `(HTTP 403, rate limited (secondary): …)`, or
+`(GraphQL, rate limited (primary): …)` for a GraphQL one. `rateLimitOf(cause)` gives `primary`, `secondary` or
 `undefined`; the `pending` comment marks a rate limit temporary whatever its code.
 
 `rate-limit.ts` tells whether the Nibfin account's limit stopped a Job that Core did

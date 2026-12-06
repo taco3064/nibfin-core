@@ -10,7 +10,6 @@ import {
   readRepositoryInventory,
   readRunJobs,
   type RepositoryInventory,
-  responseMessage,
   type RunState,
   statusOf,
 } from "../github/index.ts";
@@ -121,8 +120,7 @@ export function unreadableReason(
   if (!answered4xx || rateLimitOf(cause) !== undefined) {
     return undefined;
   }
-  const message = responseMessage(cause);
-  return redact(message === undefined ? error.message : `${error.message}: ${message}`);
+  return redact(error.message);
 }
 
 /** Runs `read`; a 4xx answer becomes its reason, any other failure is thrown. */

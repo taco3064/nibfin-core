@@ -7,7 +7,7 @@ import {
 } from "./branches.ts";
 import type { Actor, GitHubClient } from "./client.ts";
 import type { DependencyIssue } from "./dependencies.ts";
-import { GitHubError, incompleteRead, read } from "./errors.ts";
+import { GitHubError, graphqlFailure, incompleteRead, read } from "./errors.ts";
 import { formatIssue, type IssueRef } from "./repo.ts";
 import { retryIncomplete } from "./retry.ts";
 
@@ -28,9 +28,7 @@ export async function queryGraphql<T>(
   const { data, errors } = answer.data as { data?: T | null; errors?: unknown[] };
   if (errors !== undefined) {
     // The request hook already retried this answer (R4.37); it is not retried again.
-    const first = (errors[0] as { message?: unknown } | undefined)?.message;
-    const reason = typeof first === "string" ? first : "GraphQL returned no data";
-    throw new GitHubError("GITHUB_READ_FAILED", operation, new Error(reason));
+    throw graphqlFailure(operation, errors);
   }
   if (data === undefined || data === null) {
     throw incompleteRead(operation, "GraphQL returned no data");
