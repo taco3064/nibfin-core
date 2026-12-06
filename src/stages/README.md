@@ -100,6 +100,8 @@ it" for `GITHUB_READ_FAILED`, `GITHUB_WRITE_UNCONFIRMED`, `STAGE_GIT_FAILED`,
 `TOOL_INSTALL_FAILED`, `AGENT_RUN_FAILED`, `STAGE_RESULT_INVALID` and
 `GITHUB_RATE_LIMITED`, for `AGENT_USAGE_LIMIT` the note that the provider's usage limit was reached, when it
 resets (or that the CLI did not report it) and to remove `pending` after that time,
+for `CONFIG_SKILL_PATH_INVALID` the next step to fix or remove the `.nibfin.json` skill
+entry the message names on the default branch and then remove `pending`,
 and "Remove the `pending` label to continue") and adds `pending`, confirmed by the
 read-back labels. When GitHub rejects that comment (`GITHUB_WRITE_REJECTED`, e.g. a
 message listing thousands of paths), it writes it once more as the same body with only
