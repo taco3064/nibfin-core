@@ -155,6 +155,56 @@ describe("nibfin route --issue", () => {
   });
 });
 
+describe("nibfin route when the writer check cannot read GitHub", () => {
+  const permission = "GET /repos/acme/app/collaborators/ann/permission";
+  const refusedRead = failure(403, "Resource not accessible by integration");
+  const byWriter = (job: Record<string, unknown> = {}) => {
+    const t = routeDeps({ labels: ["scope"] });
+    t.deps.env = jobEnv({ unconditional: false, writers: ["ann"], ...job });
+    t.issues.github.routes.set(permission, refusedRead);
+    return t;
+  };
+
+  it("adds pending with the original cause on the Issue", async () => {
+    const t = byWriter();
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 1);
+    assert.match(result.stdout, /Added pending to acme\/app#1/);
+    assert.ok(t.issues.main.labels.includes("pending"));
+    const [comment] = t.issues.marked("pending");
+    assert.match(comment.body, /- Code: `GITHUB_READ_FAILED`/);
+    assert.match(
+      comment.body,
+      /ann.*read failed \(HTTP 403: Resource not accessible by integration\)/,
+    );
+    assert.match(comment.body, /This looks temporary/);
+    assert.match(comment.body, /Remove the `pending` label to continue\./);
+    assert.deepEqual(t.host.wakes, []);
+  });
+
+  it("shows both causes when pending cannot be written either", async () => {
+    const t = byWriter();
+    t.issues.github.routes.set(
+      "POST /repos/acme/app/issues/1/comments",
+      failure(502, "Bad Gateway"),
+    );
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /HTTP 403: Resource not accessible by integration/);
+    assert.match(result.stderr, /could not add pending: .*HTTP 502: Bad Gateway/);
+    assert.ok(!t.issues.main.labels.includes("pending"));
+  });
+
+  it("writes nothing for a commit, which names no Issue", async () => {
+    const sha = "a".repeat(40);
+    const t = byWriter({ issue: undefined, sha });
+    const result = await capture([...route, "--sha", sha], t.deps);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /HTTP 403: Resource not accessible by integration/);
+    assert.deepEqual(t.issues.github.writes(), []);
+  });
+});
+
 describe("nibfin route --issue deletes a closed Issue's branches", () => {
   const branches = ["nibfin/issue-1", "nibfin/issue-1-cd-1"];
 

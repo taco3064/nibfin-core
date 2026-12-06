@@ -139,9 +139,10 @@ export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${
  * wait on that push head (`cdWaiters`, #772). A failure once an Issue is known sets
  * `pending` on that Issue only (for the `--sha` waiter walk, on the commit's first
  * Issue); the other Issues are still dispatched, and the command exits 1 when any
- * failed. For `--issue`, an Issue with `pending` and nothing to route runs the
- * repair stage (#777, `runRepair`); when it removes `pending`, the Issue is routed
- * and dispatched once more; a stop the code cannot decide goes to the repair agent
+ * failed. A `--issue` job whose writer check fails after connecting sets `pending`
+ * too, with that cause. For `--issue`, an Issue with `pending` and nothing to route
+ * runs the repair stage (#777, `runRepair`); when it removes `pending`, the Issue is
+ * routed and dispatched once more; a stop the code cannot decide goes to the repair agent
  * in a `repair` stage Job (#778). A failure of the repair stage itself sets
  * `pending` with the line `- Stage: \`repair\`` (Proposal R4.50). An Issue blocked by
  * an Issue closed without `delivered` gets `pending` (`stopUndelivered`), and an Issue
@@ -162,18 +163,27 @@ export async function runRoute(
   const log = lineLog(io);
   try {
     input = readRouteInput(args, env);
-    const { route } = input;
-    client = (await connect(route, input.token, log)).client;
-    if (!(await hasWriteSource(route, client, input.repo))) {
-      log("No writer of this job has write access; not routed");
-      return 0;
-    }
-    issues = await routeEvent(client, input.repo, input.target);
+    client = (await connect(input.route, input.token, log)).client;
   } catch (error) {
     printFailure(io, error);
     return 1;
   }
   const { repo, target, route } = input;
+  try {
+    if (!(await hasWriteSource(route, client, repo))) {
+      log("No writer of this job has write access; not routed");
+      return 0;
+    }
+    issues = await routeEvent(client, repo, target);
+  } catch (error) {
+    printFailure(io, error);
+    // A `--sha` job names no Issue yet, so there is nowhere to ask a person.
+    if ("issue" in target) {
+      const ref = { ...repo, number: target.issue };
+      await askPerson(io, client, ref, error, runReference(input));
+    }
+    return 1;
+  }
   const scope = workerScope(route, client, log, worker.post);
   const name = `${repo.owner}/${repo.repo}`;
   if (issues.length === 0) {
