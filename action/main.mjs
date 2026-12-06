@@ -6177,7 +6177,9 @@ const Octokit = Octokit$1.plugin(requestLog, legacyRestEndpointMethods, paginate
 /**
  * A GitHub read or write that did not give a usable result. `cause` keeps the original
  * error (for an Octokit `RequestError`: its `status` and response headers, so rate limits
- * stay identifiable). The message names only the operation and the HTTP status.
+ * stay identifiable). The message names the operation, the HTTP status or the GraphQL
+ * error type, and the message GitHub answered with (Proposal R1.14); nothing from the
+ * request or its headers.
  */
 class GitHubError extends Error {
     code;
@@ -6200,6 +6202,23 @@ class IncompleteAnswer extends Error {
         this.name = "IncompleteAnswer";
     }
 }
+/**
+ * The cause of a read GitHub answered with GraphQL `errors`: the first error's message
+ * and, when it has one, its type, plus how many errors there were. It has no
+ * `response`, so it is classified like any failure without an HTTP answer.
+ */
+class GraphqlAnswerError extends Error {
+    type;
+    count;
+    constructor(errors) {
+        const first = errors[0];
+        const message = first?.message;
+        super(typeof message === "string" ? message : "GraphQL returned no data");
+        this.name = "GraphqlAnswerError";
+        this.type = typeof first?.type === "string" ? first.type : undefined;
+        this.count = errors.length;
+    }
+}
 function describe(code) {
     switch (code) {
         case "GITHUB_READ_FAILED":
@@ -6214,13 +6233,35 @@ function describeCause(cause) {
     if (cause instanceof IncompleteAnswer) {
         return "incomplete answer";
     }
+    if (cause instanceof GraphqlAnswerError) {
+        const kind = cause.type === undefined ? "GraphQL" : `GraphQL ${oneLine(cause.type)}`;
+        const more = cause.count > 1 ? ` (first of ${cause.count} errors)` : "";
+        return `${kind}: ${oneLine(cause.message)}${more}`;
+    }
     if (!hasResponse(cause)) {
         return "no response";
     }
     const status = statusOf(cause);
     const limit = rateLimitOf(cause);
-    const answer = status === undefined ? "GraphQL" : `HTTP ${status}`;
-    return limit === undefined ? answer : `${answer}, ${rateLimitedText(limit)}`;
+    const kind = status === undefined ? "GraphQL" : `HTTP ${status}`;
+    const answer = limit === undefined ? kind : `${kind}, ${rateLimitedText(limit)}`;
+    const message = responseMessage(cause) ?? graphqlMessage(cause);
+    return message === undefined ? answer : `${answer}: ${oneLine(message)}`;
+}
+/** The message of the first GraphQL error in the response body of `error`, if any. */
+function graphqlMessage(error) {
+    const { response } = error;
+    const errors = response.data?.errors;
+    const first = Array.isArray(errors) ? errors[0] : undefined;
+    const message = first?.message;
+    return typeof message === "string" ? message : undefined;
+}
+/** How many characters of GitHub's own text a failure's message keeps. */
+const answerLimit = 200;
+/** GitHub's text on one line, cut after `answerLimit` characters. */
+function oneLine(text) {
+    const line = text.replace(/\s+/g, " ").trim();
+    return line.length > answerLimit ? `${line.slice(0, answerLimit)}…` : line;
 }
 /** How a failure's message names the rate limit GitHub answered with. */
 function rateLimitedText(limit) {
@@ -6286,6 +6327,15 @@ function asReadError(operation, error) {
         return error;
     }
     return new GitHubError("GITHUB_READ_FAILED", operation, error);
+}
+/** The `message` GitHub answered with, if the error carries a response that has one. */
+function responseMessage(error) {
+    if (!hasResponse(error)) {
+        return undefined;
+    }
+    const { response } = error;
+    const data = response.data;
+    return typeof data?.message === "string" ? data.message : undefined;
 }
 
 /**
