@@ -368,6 +368,32 @@ describe("Host: a failed job of a deleted Issue", () => {
     assert.equal(h.issueReads.length, 1);
   });
 
+  it("keeps a held job's original cause until a later report succeeds", async () => {
+    const h = await harness();
+    h.world.exitCode = 1;
+    const cause = "read octo/app#7: read failed (HTTP 403: No access\nfor ghs_one)";
+    h.reportFailures.push(new HostError("GITHUB_READ_FAILED", cause));
+    h.host.handle(agentJob);
+    await h.host.idle();
+    const [held] = h.host.jobs();
+    assert.equal(held.code, "GITHUB_READ_FAILED");
+    assert.match(held.reason!, new RegExp(
+      "^GITHUB_READ_FAILED: read octo/app#7: read failed " +
+        "\\(HTTP 403: No access for \\*\\*\\*\\); " +
+        "pending could not be added or confirmed: fix .* for octo/app\\. " +
+        "The report is retried on this host's next event",
+    ));
+    const log = await h.log(jobId);
+    assert.equal(log.match(/GITHUB_READ_FAILED: read octo\/app#7/g)?.length, 1);
+    assert.match(log, /Held with GITHUB_READ_FAILED; pending could not be added/);
+    assert.doesNotMatch(log, /ghs_one/);
+    h.host.continueHeld();
+    assert.equal(h.host.jobs()[0].reason, undefined);
+    await h.host.idle();
+    assert.deepEqual(h.done, [[jobId, "JOB_FAILED"]]);
+    assert.deepEqual(h.host.jobs(), []);
+  });
+
   const kept: Array<[string, Error | { status: number; data: unknown }]> = [
     ["no response", new Error("socket hang up")],
     ["a rate limit", answered(403, "API rate limit exceeded",

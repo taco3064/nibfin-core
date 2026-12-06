@@ -145,7 +145,12 @@ unless GitHub confirms that the Issue is deleted (step 7). No response, a rate l
 5xx, a 403, a 404 (also GitHub's answer to a reader without access), a 301 (a
 transferred Issue or a moved repository, not followed), a 410 that does not say the
 Issue was deleted (such as disabled Issues) and an Issue that exists, open or closed,
-confirm nothing. It shows as `held` with its code in `status.json`. It
+confirm nothing. It shows as `held` with its code in `status.json`, plus a `reason`:
+one line with the original cause (for a GitHub read, the call and GitHub's HTTP status
+or GraphQL error type, with its message), the job token masked, and the next step. The
+job log has the same. A job held for a token the Worker did not give, or because a
+stopped job's container could not be removed, carries only the code; the job log or the
+service log has the cause. It
 continues on the next host event (a `hello`, a job message, another job leaving the
 host), on its own replay, or after a restart. A held job keeps the result it already
 has, so it is reported and acked without running again. It asks the Worker for a new
@@ -257,13 +262,14 @@ logged in the job log as `{code, path, status}`, never with its body.
   "slots": { "claude": { "total": 2, "busy": 1 } },
   "jobs": [
     { "id": "…", "repo": "o/r", "issue": 7, "stage": "deliver", "provider": "claude",
-      "state": "running | held", "code": "…", "startedAt": "…", "log": "…/logs/<id>.log" }
+      "state": "running | held", "code": "…", "reason": "…", "startedAt": "…", "log": "…/logs/<id>.log" }
   ],
   "updatedAt": "…"
 }
 ```
 
-Agent jobs, running or held, count as busy slots of their provider. The Worker's queue
+`code` and `reason` are present only for a held job; `reason` is absent when the hold
+has only a code. Agent jobs, running or held, count as busy slots of their provider. The Worker's queue
 and its 24 h records stay a Worker read (`GET /status`).
 
 ## Job logs

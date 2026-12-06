@@ -33,14 +33,15 @@ export class JobLog {
     this.#secrets.push(secret);
   }
 
-  #redact(text: string): string {
+  /** `text` with every masked secret removed, as the log writes it. */
+  redact(text: string): string {
     return this.#secrets.reduce((result, secret) => redactToken(result, secret), text);
   }
 
   /** Writes `text` masked; a write after `close` (a late child chunk) is dropped. */
   #write(text: string): void {
     if (!this.#closed) {
-      writeSync(this.#fd, this.#redact(text));
+      writeSync(this.#fd, this.redact(text));
     }
   }
 

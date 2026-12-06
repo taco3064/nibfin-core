@@ -17,6 +17,8 @@ export interface StatusJob {
   provider?: string;
   state: "running" | "held";
   code?: string;
+  /** Why a held job waits: the original cause and the next step (R1.14, R5.43). */
+  reason?: string;
   startedAt: string;
   log: string;
 }

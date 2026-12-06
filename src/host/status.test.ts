@@ -31,4 +31,20 @@ describe("the status feed", () => {
     const written = await readFile(statusPath(dir), "utf8");
     assert.equal(written, `${JSON.stringify(status, null, 2)}\n`);
   });
+
+  it("writes why a held job waits", async () => {
+    const dir = await makeTempDir("host-status-");
+    const settings = parseSettings(dir, JSON.stringify(settingsJson));
+    const held = {
+      id: "j", repo: "o/r", issue: 1, stage: "route", state: "held" as const,
+      code: "GITHUB_READ_FAILED", reason: "the cause; the next step", startedAt: "t",
+      log: "l",
+    };
+    const worker = { state: "connected" as const, since: "s" };
+    writeStatus(statusPath(dir), buildStatus(settings, worker, [held], 0));
+    const written = JSON.parse(await readFile(statusPath(dir), "utf8")) as {
+      jobs: unknown[];
+    };
+    assert.deepEqual(written.jobs, [held]);
+  });
 });
