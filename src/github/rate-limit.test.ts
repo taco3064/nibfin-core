@@ -53,7 +53,8 @@ describe("readExhaustedLimit", () => {
     );
     assert.equal(github.calls.length, 4);
     assert.deepEqual(lines, [
-      "Could not read the rate limit (read the rate limit: read failed (HTTP 500)); " +
+      "Could not read the rate limit (read the rate limit: read failed " +
+      "(HTTP 500: Failure)); " +
         "taken as not exhausted",
     ]);
   });

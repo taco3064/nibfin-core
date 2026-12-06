@@ -256,7 +256,7 @@ describe("readIssueRecord", () => {
     const github = world();
     github.routes.set(ref("nibfin/issue-1"), { status: 403, data: { message: "No" } });
     const error = await expectReadFailure(readIssueRecord(github.client, target), /No/);
-    assert.match(error.message, /^read acme\/app#1: read failed \(HTTP 403\)$/);
+    assert.match(error.message, /^read acme\/app#1: read failed \(HTTP 403: No\)$/);
   });
 });
 
@@ -489,6 +489,15 @@ describe("queryGraphql", () => {
     const github = fakeGitHub({ "POST /graphql": { data: { data: { viewer: 1 } } } });
     assert.deepEqual(await queryGraphql(github.client, "probe", query, {}), {
       viewer: 1,
+    });
+  });
+
+  it("names GitHub's GraphQL error in the failure", async () => {
+    const errors = [{ type: "NOT_FOUND", message: "Gone" }];
+    const github = fakeGitHub({ "POST /graphql": { data: { errors } } });
+    await assert.rejects(queryGraphql(github.client, "probe", query, {}), {
+      code: "GITHUB_READ_FAILED",
+      message: "probe: read failed (GraphQL NOT_FOUND: Gone)",
     });
   });
 

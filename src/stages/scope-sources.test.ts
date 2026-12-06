@@ -45,7 +45,7 @@ describe("unreadableReason", () => {
     const error = new GitHubError("GITHUB_READ_FAILED", "read jobs", cause);
     assert.equal(
       unreadableReason(error, (text) => text.replace("ghs_x", "***")),
-      "read jobs: read failed (HTTP 404): No *** here",
+      "read jobs: read failed (HTTP 404: No *** here)",
     );
   });
 });

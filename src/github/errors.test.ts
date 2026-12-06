@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   GitHubError,
+  graphqlFailure,
   hasResponse,
   isUnknownOutcome,
+  rateLimitOf,
   read,
   readOptional,
   statusOf,
@@ -36,6 +38,42 @@ describe("GitHubError", () => {
     assert.equal(unconfirmed.message, "op: write outcome unconfirmed (no response)");
     const rejected = new GitHubError("GITHUB_WRITE_REJECTED", "op", answered(422));
     assert.equal(rejected.message, "op: write rejected (HTTP 422)");
+  });
+
+  it("keeps GitHub's own message beside the status", () => {
+    const response = { status: 403, data: { message: "Resource not\n accessible" } };
+    const cause = Object.assign(new Error("x"), { status: 403, response });
+    const error = new GitHubError("GITHUB_READ_FAILED", "read acme/app#1", cause);
+    assert.equal(
+      error.message,
+      "read acme/app#1: read failed (HTTP 403: Resource not accessible)",
+    );
+  });
+
+  it("cuts a long message of GitHub's", () => {
+    const response = { status: 500, data: { message: "a".repeat(300) } };
+    const cause = Object.assign(new Error("x"), { status: 500, response });
+    const error = new GitHubError("GITHUB_READ_FAILED", "op", cause);
+    assert.equal(error.message, `op: read failed (HTTP 500: ${"a".repeat(200)}…)`);
+  });
+
+  it("names the type and message of a GraphQL errors answer", () => {
+    const typed = graphqlFailure("read acme/app#1", [
+      { type: "FORBIDDEN", message: "Resource not accessible by integration" },
+      { message: "second" },
+    ]);
+    assert.equal(typed.code, "GITHUB_READ_FAILED");
+    assert.equal(
+      typed.message,
+      "read acme/app#1: read failed (GraphQL FORBIDDEN: Resource not accessible " +
+        "by integration (first of 2 errors))",
+    );
+    const untyped = graphqlFailure("op", [{ type: 7, message: "Bad field" }]);
+    assert.equal(untyped.message, "op: read failed (GraphQL: Bad field)");
+    // It classifies like any failure without an HTTP answer.
+    assert.equal(hasResponse(untyped.cause), false);
+    assert.equal(isUnknownOutcome(untyped.cause), true);
+    assert.equal(rateLimitOf(untyped.cause), undefined);
   });
 
   it("never puts the token or headers in the message", async () => {

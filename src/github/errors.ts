@@ -4,7 +4,9 @@ export type GitHubErrorCode =
 /**
  * A GitHub read or write that did not give a usable result. `cause` keeps the original
  * error (for an Octokit `RequestError`: its `status` and response headers, so rate limits
- * stay identifiable). The message names only the operation and the HTTP status.
+ * stay identifiable). The message names the operation, the HTTP status or the GraphQL
+ * error type, and the message GitHub answered with (Proposal R1.14); nothing from the
+ * request or its headers.
  */
 export class GitHubError extends Error {
   readonly code: GitHubErrorCode;
@@ -35,6 +37,34 @@ export function incompleteRead(operation: string, what: string): GitHubError {
   return new GitHubError("GITHUB_READ_FAILED", operation, new IncompleteAnswer(what));
 }
 
+/**
+ * The cause of a read GitHub answered with GraphQL `errors`: the first error's message
+ * and, when it has one, its type, plus how many errors there were. It has no
+ * `response`, so it is classified like any failure without an HTTP answer.
+ */
+class GraphqlAnswerError extends Error {
+  readonly type: string | undefined;
+  readonly count: number;
+
+  constructor(errors: readonly unknown[]) {
+    const first = errors[0] as { type?: unknown; message?: unknown } | undefined;
+    const message = first?.message;
+    super(typeof message === "string" ? message : "GraphQL returned no data");
+    this.name = "GraphqlAnswerError";
+    this.type = typeof first?.type === "string" ? first.type : undefined;
+    this.count = errors.length;
+  }
+}
+
+/** `GITHUB_READ_FAILED` of `operation` that GitHub answered with GraphQL `errors`. */
+export function graphqlFailure(
+  operation: string,
+  errors: readonly unknown[],
+): GitHubError {
+  const cause = new GraphqlAnswerError(errors);
+  return new GitHubError("GITHUB_READ_FAILED", operation, cause);
+}
+
 /** True for a `GitHubError` whose cause is an `IncompleteAnswer`. */
 export function isIncompleteRead(error: unknown): error is GitHubError {
   return error instanceof GitHubError && error.cause instanceof IncompleteAnswer;
@@ -55,13 +85,38 @@ function describeCause(cause: unknown): string {
   if (cause instanceof IncompleteAnswer) {
     return "incomplete answer";
   }
+  if (cause instanceof GraphqlAnswerError) {
+    const kind = cause.type === undefined ? "GraphQL" : `GraphQL ${oneLine(cause.type)}`;
+    const more = cause.count > 1 ? ` (first of ${cause.count} errors)` : "";
+    return `${kind}: ${oneLine(cause.message)}${more}`;
+  }
   if (!hasResponse(cause)) {
     return "no response";
   }
   const status = statusOf(cause);
   const limit = rateLimitOf(cause);
-  const answer = status === undefined ? "GraphQL" : `HTTP ${status}`;
-  return limit === undefined ? answer : `${answer}, ${rateLimitedText(limit)}`;
+  const kind = status === undefined ? "GraphQL" : `HTTP ${status}`;
+  const answer = limit === undefined ? kind : `${kind}, ${rateLimitedText(limit)}`;
+  const message = responseMessage(cause) ?? graphqlMessage(cause);
+  return message === undefined ? answer : `${answer}: ${oneLine(message)}`;
+}
+
+/** The message of the first GraphQL error in the response body of `error`, if any. */
+function graphqlMessage(error: unknown): string | undefined {
+  const { response } = error as { response: { data?: unknown } };
+  const errors = (response.data as { errors?: unknown } | undefined)?.errors;
+  const first: unknown = Array.isArray(errors) ? errors[0] : undefined;
+  const message = (first as { message?: unknown } | undefined)?.message;
+  return typeof message === "string" ? message : undefined;
+}
+
+/** How many characters of GitHub's own text a failure's message keeps. */
+const answerLimit = 200;
+
+/** GitHub's text on one line, cut after `answerLimit` characters. */
+function oneLine(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > answerLimit ? `${line.slice(0, answerLimit)}…` : line;
 }
 
 /** How a failure's message names the rate limit GitHub answered with. */

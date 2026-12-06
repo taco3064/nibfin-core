@@ -2,7 +2,7 @@ import { type PullRequestSummary, summarizePullRequest } from "./branches.ts";
 import type { GitHubClient } from "./client.ts";
 import {
   absentProbe,
-  GitHubError,
+  graphqlFailure,
   incompleteRead,
   read,
   readOptional,
@@ -304,10 +304,10 @@ async function forcePushedHeads(
     );
     const page = (answer.data as ForcePushPage).data?.repository?.pullRequest;
     const items = page?.timelineItems;
-    if ((answer.data as ForcePushPage).errors !== undefined) {
+    const { errors } = answer.data as ForcePushPage;
+    if (errors !== undefined) {
       // The request hook already retried this answer (R4.37); it is not retried again.
-      const cause = new Error("GraphQL returned no timeline");
-      throw new GitHubError("GITHUB_READ_FAILED", operation, cause);
+      throw graphqlFailure(operation, errors);
     }
     if (items === undefined) {
       throw incompleteRead(operation, "GraphQL returned no timeline");

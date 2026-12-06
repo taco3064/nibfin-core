@@ -71,7 +71,7 @@ describe("retries of reads", () => {
     const error = await rejection(readRepo(github.client));
     assert.ok(error instanceof GitHubError);
     assert.equal(error.code, "GITHUB_READ_FAILED");
-    assert.equal(error.message, "read acme/app: read failed (HTTP 503)");
+    assert.equal(error.message, "read acme/app: read failed (HTTP 503: Failure)");
     assert.equal(github.calls.length, 4);
     assert.equal(
       github.log.at(-1),
@@ -204,7 +204,8 @@ describe("rate limits", () => {
     assert.ok(error instanceof GitHubError);
     assert.equal(
       error.message,
-      "read acme/app: read failed (HTTP 403, rate limited (primary))",
+      "read acme/app: read failed (HTTP 403, rate limited (primary): " +
+        "API rate limit exceeded for user ID 42.)",
     );
     assert.equal(rateLimitOf(error.cause), "primary");
     assert.equal(github.calls.length, 4);
@@ -240,7 +241,7 @@ describe("rate limits", () => {
     );
     assert.equal(
       (error as GitHubError).message,
-      "query: read failed (GraphQL, rate limited (primary))",
+      "query: read failed (GraphQL, rate limited (primary): API rate limit)",
     );
     assert.equal(limited.calls.length, 4);
   });
