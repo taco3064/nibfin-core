@@ -51,6 +51,14 @@ export const temporaryCodes: ReadonlySet<string> = new Set([
  */
 export const configInvalidCode: ConfigErrorCode = "CONFIG_INVALID";
 
+/** A `.nibfin.json` skill entry names a path Core will not read (Proposal R7.7). */
+const skillPathInvalidCode: ConfigErrorCode = "CONFIG_SKILL_PATH_INVALID";
+
+/** The next step after a rejected skill path (Proposal R1.14). */
+const skillPathStep =
+  "Fix or remove the `.nibfin.json` skill entry the message names on the default " +
+  "branch, then remove the `pending` label.";
+
 /** GitHub answered and refused a write, e.g. a body it will not take. */
 const rejectedCode = "GITHUB_WRITE_REJECTED";
 
@@ -321,6 +329,9 @@ export function pendingBody(
   if (code === usageLimitCode) {
     lines.push(usageLimitNote(reset), "");
   }
+  if (code === skillPathInvalidCode) {
+    lines.push(skillPathStep, "");
+  }
   if (temporary) {
     lines.push(temporarySentence, "");
   }
@@ -409,7 +420,10 @@ export interface CauseComment extends IssueComment {
   key: string;
 }
 
-/** The reader rule's inputs (R9.52) with the chosen cause comment as REST reads it. */
+/**
+ * What decides whether a `pending` Issue is being repaired, for the Dashboard among
+ * other readers (R9.52), with the chosen cause comment as REST reads it.
+ */
 export interface RepairInput extends RepairStatusInput {
   pendingComment: CauseComment | null;
   record: RepairState | null;

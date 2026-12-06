@@ -328,6 +328,42 @@ describe("readPendingCause", () => {
   });
 });
 
+describe("the next step for a rejected skill path", () => {
+  const message = '$.skills.deliver.path "x.md" does not exist';
+  const error = new ConfigError("CONFIG_SKILL_PATH_INVALID", message);
+  const step =
+    "Fix or remove the `.nibfin.json` skill entry the message names on the default " +
+    "branch, then remove the `pending` label.";
+  const ending = `\n\n${step}\n\nRemove the \`pending\` label to continue.`;
+
+  it("follows the quoted diagnostic and leaves what Core reads unchanged", () => {
+    const body = pendingBody(error, url);
+    assert.ok(body.endsWith(`\`\`\`text\n${message}\n\`\`\`${ending}`));
+    assert.equal(readPendingMessage(body), message);
+    assert.deepEqual(readPendingCause(body), {
+      code: "CONFIG_SKILL_PATH_INVALID",
+      run: url,
+      temporary: false,
+      reset: undefined,
+      fromRepair: false,
+    });
+  });
+
+  it("stays in the run-log form", () => {
+    const body = pendingBody(error, url, false);
+    assert.ok(body.endsWith(`The full message is in the run log.${ending}`));
+  });
+
+  it("is not added for any other code", () => {
+    for (const other of failures) {
+      if (codeOf(other) !== "CONFIG_SKILL_PATH_INVALID") {
+        assert.ok(!pendingBody(other, url).includes(step), codeOf(other));
+        assert.ok(!pendingBody(other, url, false).includes(step), codeOf(other));
+      }
+    }
+  });
+});
+
 describe("readPendingMessage", () => {
   const invalid = (message: string) => new ConfigError("CONFIG_INVALID", message);
 
