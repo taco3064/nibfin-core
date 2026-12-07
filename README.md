@@ -4,7 +4,7 @@
 
 <h1 align="center">Nibfin Core</h1>
 
-<p align="center">The delivery engine of Nibfin: roles, stages, workflows and the Job image.</p>
+<p align="center">The delivery engine of Nibfin: roles, stages and the Job image.</p>
 
 <p align="center">
   <a href="https://github.com/taco3064/nibfin-core"><b>Core</b></a> ·
@@ -22,7 +22,7 @@ end to end against the Proposal. All state lives in Git and GitHub.
 
 | Repository | Role |
 | --- | --- |
-| [nibfin-core](https://github.com/taco3064/nibfin-core) | Delivery engine: the Scope, Shape, Deliver and Accept roles, the stages, the workflows and the Job image |
+| [nibfin-core](https://github.com/taco3064/nibfin-core) | Delivery engine: the Scope, Shape, Deliver and Accept roles, the stages and the Job image |
 | [gh-nibfin](https://github.com/taco3064/gh-nibfin) | `gh nibfin`, the GitHub CLI extension: runners, repository setup, status and the Dashboard |
 | [nibfin-e2e](https://github.com/taco3064/nibfin-e2e) | End-to-end acceptance of Core and gh nibfin against the Proposal |
 
@@ -30,7 +30,7 @@ end to end against the Proposal. All state lives in Git and GitHub.
 
 Core is the engine behind Nibfin. It holds the `nibfin` CLI that runs inside every
 Job (routing and the Scope, Shape, Deliver, Accept and repair stages), the role skills,
-the e2e notify workflow template, and the Job image published as `ghcr.io/taco3064/nibfin`.
+and the Job image published as `ghcr.io/taco3064/nibfin`.
 Nobody installs Core directly: `gh nibfin` sets a repository up and its Jobs pull
 this image.
 
