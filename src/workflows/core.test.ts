@@ -12,10 +12,14 @@ const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const entry = fileURLToPath(new URL("./regenerate.ts", import.meta.url));
 
 describe("Core's committed workflow files", () => {
-  it("equal their render", async () => {
-    for (const [path, content] of Object.entries(renderWorkflows())) {
-      assert.equal(await readFile(join(repoRoot, path), "utf8"), content, path);
-    }
+  // Nibfin Plus starts the e2e retest after a delivery (core #912), so Core no
+  // longer commits the rendered e2e notify workflow. A later cleanup removes the
+  // renderer.
+  it("include none of the rendered workflows", async () => {
+    const names = await readdir(join(repoRoot, ".github/workflows"));
+    const rendered = Object.keys(renderWorkflows())
+      .map((path) => path.split("/").at(-1));
+    assert.deepEqual(names.filter((name) => rendered.includes(name)), []);
   });
 });
 
