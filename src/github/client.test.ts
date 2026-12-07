@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { connectClient } from "./client.ts";
+import { connectAs } from "./client.ts";
 import { absentProbe, GitHubError, read, rateLimitOf, readOptional } from "./errors.ts";
 import {
   failure,
@@ -180,7 +180,7 @@ describe("retries of reads", () => {
           : calls === 2 ? primary : { status: 200, data: {} };
       return Promise.resolve(Response.json(data, { status, headers }));
     };
-    const client = await connectClient(fakeToken, testClientOptions(fetch));
+    const client = await connectAs(fakeToken, "bot", testClientOptions(fetch));
     await client.request("GET /rate_limit");
     assert.equal(calls, 3);
   });

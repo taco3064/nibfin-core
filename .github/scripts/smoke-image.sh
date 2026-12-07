@@ -1,7 +1,6 @@
 #!/bin/sh
 # Smoke-checks a built Nibfin image: every tool runs as the non-root uid 1000,
-# the system libraries and fonts for Playwright's Chromium are present, and the
-# workflow template ships in the image (nibfin render-workflows renders it),
+# the system libraries and fonts for Playwright's Chromium are present,
 # the Nibfin Worker bundle ships with its config, its build commit and the wrangler
 # package.json pins, and nibfin-host has its podman client and its nibfin host command.
 # Usage: smoke-image.sh <image>
@@ -27,8 +26,6 @@ docker run --rm "$image" sh -euc '
   printf "%s" "$build" | grep -Eqx "[0-9a-f]{40}"
   grep -F "\"$build\"" /opt/nibfin/worker/index.js > /dev/null
   echo "worker: bundle, config and build $build present, wrangler $pinned"
-  nibfin render-workflows | grep -F "command: repository-dispatch" > /dev/null
-  echo "render-workflows: rendered the e2e notify workflow"
   nibfin host --help | grep -F "nibfin host run" > /dev/null
   echo "host: nibfin host is present"
 '

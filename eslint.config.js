@@ -3,7 +3,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["dist/", "coverage/", "skills/", "action/main.mjs"]),
+  globalIgnores(["dist/", "coverage/", "skills/"]),
   tseslint.configs.recommendedTypeChecked,
   // Formatting is checked here, with options that match the layout the code already
   // has: double quotes, semicolons, 2-space indent and trailing commas on multi-line
@@ -35,7 +35,7 @@ export default defineConfig(
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ["eslint.config.js", "action/rollup.config.mjs"],
+          allowDefaultProject: ["eslint.config.js"],
         },
         tsconfigRootDir: import.meta.dirname,
       },

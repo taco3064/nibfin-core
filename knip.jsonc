@@ -5,15 +5,10 @@
   "entry": [
     // The `nibfin` bin; the image builds and links the same file.
     "src/cli/main.ts!",
-    // The JS Action, bundled by action/rollup.config.mjs into action/main.mjs.
-    "src/action/main.ts!",
-    // The workflow renderer, run by `npm run render:workflows`.
-    "src/workflows/regenerate.ts!",
     // The Nibfin Worker, bundled by wrangler from src/worker/wrangler.jsonc.
     "src/worker/index.ts!"
   ],
-  // Only the TypeScript sources; generated files (action/main.mjs, dist/,
-  // rendered workflows) and templates are never checked.
+  // Only the TypeScript sources; generated files such as dist/ are never checked.
   "project": ["src/**/*.ts!"],
   // An export also used inside its own module is kept; the export only lets
   // tests reach a helper that production code calls.
