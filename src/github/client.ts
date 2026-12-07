@@ -6,7 +6,7 @@ import { installReadRetries, type LogLine, realWait, type Wait } from "./retry.t
 
 export { type LogLine, type Wait } from "./retry.ts";
 
-/** The GitHub account Nibfin acts as: the owner of the token (`GET /user`). */
+/** The GitHub account Nibfin acts as. */
 export interface Actor {
   id: number;
   login: string;
@@ -112,26 +112,6 @@ export function withActor(
   return Object.assign(octokit, {
     actor: Object.freeze({ id: actor.id, login: actor.login }),
   });
-}
-
-/** The account a token belongs to, read with `GET /user` (#674). */
-export async function readActor(client: GitHubClient): Promise<Actor> {
-  const { data } = await read("read the token's user", () => client.request("GET /user"));
-  return { id: Number(data.id), login: data.login };
-}
-
-/**
- * A client for `token` that writes as the token's own account, read once with
- * `GET /user` through the same instance; valid for a user's gh login token, not for
- * `GITHUB_TOKEN`.
- */
-export async function connectClient(
-  token: string,
-  options: ClientOptions = {},
-  log: LogLine = noLog,
-): Promise<NibfinOctokit & ActingClient> {
-  const octokit = buildOctokit(token, options, log);
-  return withActor(octokit, await readActor(octokit));
 }
 
 /** The account `login`, read with `GET /users/{login}`. */

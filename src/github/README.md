@@ -28,11 +28,9 @@ known once it has a push run or is `seenCommit` (the commit whose push woke the 
 R3.35). `isWriteSource` counts an App bot (`<slug>[bot]`) as a write-capable source
 (R3.56).
 
-Outside a job, `client.ts` also has `connectClient(token, options?, log?)`, which
-reads the actor of a user's token once with `GET /user` (`readActor`), and
-`connectAs(token, login, options?, log?)`, which reads the actor of a token
-`GET /user` cannot read, such as an installation token, by its account (`readUser`,
-`GET /users/{login}`).
+Outside a job, `client.ts` also has `connectAs(token, login, options?, log?)`, which
+reads the actor of a token `GET /user` cannot read, such as an installation token, by
+its account (`readUser`, `GET /users/{login}`).
 
 Retries (#748, Proposal R4.37–R4.39): every GitHub API call is retried on any error up
 to 3 times (`maxRetries`) after its first attempt, whatever the error is: no
@@ -391,18 +389,8 @@ The Scope stage publishes a request's plan with these (`issue-writes.ts`, #736):
   silently ignores an Assignee it cannot add, so every login must read back, else
   `GITHUB_WRITE_UNCONFIRMED`.
 
-`dispatchRepository` (see Repository owner and events) goes through `write()` with a
-`confirm` that never confirms: a dispatch has nothing to re-read, and a repeated
-retest is harmless, so it is re-sent on any error without a pre-read.
+## Repository owner
 
-## Repository owner and events
-
-- `dispatchRepository(client, repo, eventType, payload)` (#776): sends the
-  `repository_dispatch` event `eventType` to `repo` with `payload` as its
-  `client_payload` (`POST /repos/{owner}/{repo}/dispatches`). Any failure is re-sent
-  up to 3 times without a pre-read (see Writes); then no response or a 5xx is
-  `GITHUB_WRITE_UNCONFIRMED`, any other failure `GITHUB_WRITE_REJECTED`. The
-  JavaScript Action's `repository-dispatch` command uses it.
 - `readRepoOwnerId(client, repo)` (#721): the repository's `owner.id` (an
   organisation's id when it owns it), from the same `GET /repos/{owner}/{repo}`
   read as `readDefaultBranch`, so within a run it costs no extra request.

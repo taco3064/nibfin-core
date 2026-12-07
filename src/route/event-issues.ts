@@ -1,5 +1,5 @@
-// The Issues an event names (#776: kept apart from `route.ts`, which reaches the
-// stages barrel, so the Action can import it).
+// The Issues an event names. Kept apart from `route.ts`, which reaches the stages
+// barrel, so that importing this module brings in only `src/github` (#776).
 import {
   type ActingClient,
   issueOfBranch,

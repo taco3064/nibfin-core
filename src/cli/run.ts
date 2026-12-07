@@ -23,7 +23,6 @@ import {
 } from "../stages/job-route.ts";
 import { runHost } from "../host/cli.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
-import { renderWorkflowsCommand } from "./render-workflows.ts";
 import { lineLog, routeAfterStage, runRoute } from "./route.ts";
 import { readVersion } from "./version.ts";
 import {
@@ -51,16 +50,14 @@ export const usage = `Usage: nibfin <option>
        nibfin host run
        nibfin host status [--follow]
        nibfin host log <job id>
-       nibfin render-workflows
 
 Options:
   --help     Show this help
   --version  Print the nibfin version
 
 The run and route commands read the rest of their context from the environment;
-see src/stages/README.md and src/route/README.md. render-workflows prints the
-rendered workflow files as JSON; see src/workflows/README.md. host runs
-nibfin-host on a user host; see src/host/README.md.
+see src/stages/README.md and src/route/README.md. host runs nibfin-host on a user
+host; see src/host/README.md.
 `;
 
 type StageName = "scope" | "shape" | "deliver" | "review" | "repair" | "finish";
@@ -217,9 +214,6 @@ export async function run(
   }
   if (args[0] === "host") {
     return runHost(args.slice(1), io);
-  }
-  if (args[0] === "render-workflows") {
-    return renderWorkflowsCommand(args.slice(1), io);
   }
   const option = args.length === 1 ? args[0] : undefined;
   if (option === "--version") {

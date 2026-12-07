@@ -3,13 +3,11 @@ import { describe, it } from "node:test";
 import {
   buildOctokit,
   connectAs,
-  connectClient,
-  readActor,
   readUser,
   withActor,
 } from "./client.ts";
 import { GitHubError } from "./errors.ts";
-import { failure, fakeGitHub, rejection } from "./fake-github.test.ts";
+import { fakeGitHub, rejection } from "./fake-github.test.ts";
 import { nibfinLabels } from "./labels.ts";
 import { isNibfinWorkflow } from "./nibfin-workflows.ts";
 import { formatIssue } from "./repo.ts";
@@ -35,31 +33,6 @@ describe("buildOctokit and withActor", () => {
     }
     assert.equal(headers.get("authorization"), "token secret-token");
     assert.match(headers.get("user-agent") ?? "", /^nibfin-core/);
-  });
-});
-
-describe("readActor and connectClient", () => {
-  it("reads the token's own account with GET /user", async () => {
-    const github = fakeGitHub({ "GET /user": { data: { id: 7, login: "owner" } } });
-    assert.deepEqual(await readActor(github.client), { id: 7, login: "owner" });
-  });
-
-  it("fails as a read when GET /user fails", async () => {
-    const github = fakeGitHub({ "GET /user": failure(403) });
-    const error = await rejection(readActor(github.client));
-    assert.ok(error instanceof GitHubError);
-    assert.equal(error.code, "GITHUB_READ_FAILED");
-  });
-
-  it("connects a client that writes as the token's account", async () => {
-    const seen: string[] = [];
-    const fetch = (input: string | URL) => {
-      seen.push(new URL(input).pathname);
-      return Promise.resolve(Response.json({ id: 9, login: "taco" }));
-    };
-    const client = await connectClient("secret-token", { request: { fetch } });
-    assert.deepEqual(client.actor, { id: 9, login: "taco" });
-    assert.deepEqual(seen, ["/user"]);
   });
 });
 
