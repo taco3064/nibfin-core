@@ -39,3 +39,9 @@ this image.
 Usage, setup and how Nibfin works are on the [website](https://taco3064.github.io/gh-nibfin/).
 Details for contributors, such as the layout, checks and the Job image, are in
 [docs/development.md](docs/development.md).
+
+## License
+
+[FSL-1.1-ALv2](LICENSE.md): free to use, change and share for any purpose except
+offering a competing commercial product or service. Each version becomes Apache 2.0
+two years after its release.
