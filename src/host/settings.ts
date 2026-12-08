@@ -1,5 +1,5 @@
-// The settings and the host key nibfin-host reads once when it starts (gh-nibfin
-// writes both; a change needs a restart, Proposal R6.26). Every file nibfin-host
+// The settings and the host keys nibfin-host reads once when it starts (gh-nibfin
+// writes them; a change needs a restart, Proposal R6.26). Every file nibfin-host
 // keeps lives under `NIBFIN_HOST_DIR`, an absolute host path mounted into its
 // container at the same path, so the paths it hands to Podman are valid on the host.
 import { readFile } from "node:fs/promises";
@@ -27,11 +27,27 @@ export interface Limits {
   cpus: string;
 }
 
+/**
+ * One Worker this host serves. The default connection (the top-level `worker` and
+ * `user`) has no `id`. A named one, an entry of `connections`, is a hosting
+ * connection: it takes only verification stages and keeps its own files (R5.100,
+ * R5.102).
+ */
+export interface ConnectionSettings {
+  id?: string;
+  /** The Worker's origin, always `https:`. */
+  worker: string;
+  /** The GitHub user id the host's registration at that Worker belongs to. */
+  user: number;
+  /** How many slots, of any kind, its jobs may hold at once (R5.98). */
+  slotLimit?: number;
+}
+
 export interface HostSettings {
   /** `NIBFIN_HOST_DIR`. */
   dir: string;
-  /** The Worker's origin, always `https:`. */
-  worker: string;
+  /** The default connection first, when there is one, then the named ones. */
+  connections: ConnectionSettings[];
   /** The GitHub user id this instance runs for (R5.75). */
   user: number;
   /**
@@ -85,18 +101,80 @@ function text(value: unknown, field: string, pattern: RegExp): string {
   return value;
 }
 
-function workerOrigin(value: unknown): string {
+function workerOrigin(value: unknown, field: string): string {
   let url: URL;
   try {
-    url = new URL(text(value, "worker", /^https:\/\//));
+    url = new URL(text(value, field, /^https:\/\//));
   } catch {
-    throw invalid("worker", "is not an https URL");
+    throw invalid(field, "is not an https URL");
   }
   if (url.username !== "" || url.password !== "" || url.pathname !== "/" ||
     url.search !== "" || url.hash !== "") {
-    throw invalid("worker", "must be the Worker's https origin only");
+    throw invalid(field, "must be the Worker's https origin only");
   }
   return url.origin;
+}
+
+function userId(value: unknown, field: string): number {
+  if (!Number.isSafeInteger(value) || (value as number) < 1) {
+    throw invalid(field, "is not a GitHub user id");
+  }
+  return value as number;
+}
+
+function slotLimitOf(value: unknown, field: string): { slotLimit?: number } {
+  if (value === undefined) {
+    return {};
+  }
+  if (!Number.isInteger(value) || (value as number) < 1 ||
+    (value as number) > maxSlots) {
+    throw invalid(field, `is not an integer from 1 to ${maxSlots}`);
+  }
+  return { slotLimit: value as number };
+}
+
+function namedConnection(value: unknown, index: number): ConnectionSettings {
+  const field = `connections[${index}]`;
+  if (!isObject(value)) {
+    throw invalid(field, "is not an object");
+  }
+  return {
+    id: text(value.id, `${field}.id`, namePattern),
+    worker: workerOrigin(value.worker, `${field}.worker`),
+    user: userId(value.user, `${field}.user`),
+    ...slotLimitOf(value.slotLimit, `${field}.slotLimit`),
+  };
+}
+
+/**
+ * The default connection, if the file names a `worker` or no other connection, then
+ * the entries of `connections`. Ids differ even without case, as they name
+ * directories, and no two connections share a Worker.
+ */
+function connectionList(
+  value: Record<string, unknown>,
+  user: number,
+): ConnectionSettings[] {
+  const entries = value.connections ?? [];
+  if (!Array.isArray(entries)) {
+    throw invalid("connections", "is not a list");
+  }
+  const named = entries.map(namedConnection);
+  const limit = slotLimitOf(value.slotLimit, "slotLimit");
+  const list = value.worker === undefined && named.length > 0
+    ? named
+    : [
+        { worker: workerOrigin(value.worker, "worker"), user, ...limit },
+        ...named,
+      ];
+  const ids = named.map(({ id }) => id!.toLowerCase());
+  if (new Set(ids).size !== ids.length) {
+    throw invalid("connections", "uses an id twice");
+  }
+  if (new Set(list.map(({ worker }) => worker)).size !== list.length) {
+    throw invalid("connections", "names a Worker twice");
+  }
+  return list;
 }
 
 function providerList(value: unknown): ProviderSettings[] {
@@ -172,14 +250,11 @@ export function parseSettings(dir: string, json: string): HostSettings {
   if (!isObject(value)) {
     throw invalid("the file", "is not a JSON object");
   }
-  const { user } = value;
-  if (!Number.isSafeInteger(user) || (user as number) < 1) {
-    throw invalid("user", "is not a GitHub user id");
-  }
+  const user = userId(value.user, "user");
   const settings: HostSettings = {
     dir,
-    worker: workerOrigin(value.worker),
-    user: user as number,
+    connections: connectionList(value, user),
+    user,
     name: text(value.name, "name", namePattern),
     image: text(value.image, "image", imagePattern),
     providers: providerList(value.providers),
@@ -220,21 +295,30 @@ export async function readSettings(dir: string): Promise<HostSettings> {
 }
 
 /**
- * Reads the host key (`host-key`, written by `runner add`) into memory. It never
- * enters an environment, an argument or a log; a missing or empty file is
- * `HOST_KEY_INVALID`.
+ * Where a connection's job directories, logs and tool cache live: `dir` itself for
+ * the default connection, `connections/<id>` under it for a named one (R5.100).
  */
-export async function readHostKey(dir: string): Promise<string> {
+export function connectionDir(dir: string, id?: string): string {
+  return id === undefined ? dir : join(dir, "connections", id);
+}
+
+/**
+ * Reads a connection's host key into memory: `host-key` for the default connection,
+ * `host-keys/<id>` for a named one. It never enters an environment, an argument or a
+ * log; a missing or empty file is `HOST_KEY_INVALID`.
+ */
+export async function readHostKey(dir: string, id?: string): Promise<string> {
+  const file = id === undefined ? "host-key" : `host-keys/${id}`;
   let key = "";
   try {
-    key = (await readFile(join(dir, "host-key"), "utf8")).trim();
+    key = (await readFile(join(dir, file), "utf8")).trim();
   } catch {
     // Reported below like an empty key.
   }
   if (!/^[\x21-\x7e]+$/.test(key)) {
     throw new HostError(
       "HOST_KEY_INVALID",
-      "host-key is missing or malformed; register the host again with " +
+      `${file} is missing or malformed; register the host again with ` +
         "gh nibfin runner add",
     );
   }

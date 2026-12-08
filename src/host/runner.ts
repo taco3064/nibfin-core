@@ -1,11 +1,16 @@
 // How nibfin-host runs the jobs the Worker pushes: each one in its own rootless Podman
 // container from the Nibfin image (check out, pull, `podman run`, clean up), then a
 // failure report on the Issue and the job's `done`.
-// Light jobs (`route`, `finish`) and agent jobs start at once: the Worker sends an
-// agent job only when a slot of its provider is free (R5.70, R5.79), and a job that
-// runs one verification stage only when a verification slot is free (R5.94). Such a
-// job's container gets a checkout of the commit to verify and no token or job socket;
-// the host writes its result on that commit.
+// Light jobs (`route`, `finish`) start at once (R5.70). An agent job takes a slot of
+// its provider (R5.79) and a job that runs one verification stage a verification slot
+// (R5.94), from the pool all connections of the host share (`slots.ts`); when that has
+// none free the job waits. A verification stage's container gets a checkout of the
+// commit to verify and no token or job socket; the host writes its result on that
+// commit.
+//
+// A host serves each Worker it is connected to with one `Host` of its own. A named
+// connection runs only verification stages, with job directories, logs, a tool cache
+// and container labels of its own (R5.100, R5.102).
 //
 // A job leaves the host after `done` (R4.56), or when the Worker no longer runs it
 // here. A failed report on an Issue that GitHub confirms as deleted can never succeed,
@@ -32,17 +37,30 @@ import { codeOf, describeFailure, reportJobFailed } from "../stages/pending.ts";
 import { describeResult } from "../verify/round.ts";
 import { HostError } from "./errors.ts";
 import { removeTree } from "./files.ts";
-import { type HostJob, type InvalidJob, isLight, jobReference } from "./job.ts";
+import { type HostJob, InvalidJob, isLight, jobReference } from "./job.ts";
 import { JobLog, logPath, pruneLogs } from "./job-log.ts";
 import { containerSocketPath, type JobSocket, type JobSocketDeps, socketName }
   from "./job-socket.ts";
-import { containerName, hostLabel, labelPrefix, type Podman } from "./podman.ts";
-import type { HostSettings } from "./settings.ts";
+import {
+  containerName,
+  type ContainerRun,
+  hostLabel,
+  kindOf,
+  labelPrefix,
+  type Podman,
+} from "./podman.ts";
+import { connectionDir, type HostSettings } from "./settings.ts";
+import { type SlotPool, verificationKind } from "./slots.ts";
 import type { StatusJob } from "./status.ts";
+import { appendUsage } from "./usage.ts";
 import type { JobToken, WorkerAnswer } from "./worker-api.ts";
 
 export interface HostDeps {
   settings: HostSettings;
+  /** The named connection this serves; absent for the default connection. */
+  connection?: string;
+  /** The slots shared with the host's other connections. */
+  pool: SlotPool;
   worker: {
     token(id: string): Promise<JobToken>;
     done(id: string, result: string): Promise<void>;
@@ -90,7 +108,11 @@ interface Outcome {
 
 interface Entry {
   job: HostJob;
-  state: "running" | "held";
+  state: "running" | "held" | "waiting";
+  /** Set once Podman said that a waiting job has no container. */
+  absent?: boolean;
+  /** The job's usage record is written. */
+  recorded?: boolean;
   code?: string;
   /** Why the job is held: the original cause, masked, and the next step. */
   reason?: string;
@@ -138,6 +160,15 @@ class Stop extends Error {}
 /** The result that acks a stop notice. */
 const stoppedResult = "JOB_STOPPED";
 
+/** The slot a job takes: its provider's, a verification slot, or none. */
+function slotKind(job: HostJob): string | undefined {
+  const kind = kindOf(job);
+  if (kind === undefined) {
+    return undefined;
+  }
+  return kind === "verification" ? verificationKind : job.provider;
+}
+
 function isStopped(entry: Entry): boolean {
   return entry.stop.signal.aborted;
 }
@@ -160,12 +191,23 @@ export class Host {
     this.#deps = deps;
   }
 
-  /** The running and held jobs, for the status feed. */
+  /** Where this connection's job directories, logs and tool cache live. */
+  get #dir(): string {
+    return connectionDir(this.#deps.settings.dir, this.#deps.connection);
+  }
+
+  /** This connection's name in the pool. */
+  get #owner(): string {
+    return this.#deps.connection ?? "";
+  }
+
+  /** The running, waiting and held jobs, for the status feed. */
   jobs(): StatusJob[] {
-    const { dir } = this.#deps.settings;
+    const { connection } = this.#deps;
     const listed = [...this.#jobs.values()].filter(({ freed }) => freed !== true);
     return listed.map(({ job, state, code, reason, startedAt }) => ({
       id: job.id,
+      ...(connection === undefined ? {} : { connection }),
       repo: job.repo,
       ...(job.issue === undefined ? {} : { issue: job.issue }),
       ...(job.sha === undefined ? {} : { sha: job.sha }),
@@ -176,7 +218,7 @@ export class Host {
       ...(code === undefined ? {} : { code }),
       ...(reason === undefined ? {} : { reason }),
       startedAt: new Date(startedAt).toISOString(),
-      log: logPath(dir, job.id),
+      log: logPath(this.#dir, job.id),
     }));
   }
 
@@ -188,20 +230,70 @@ export class Host {
   }
 
   /**
-   * A job from the Worker. A job still running is a replay and is ignored, as is one
-   * being stopped; a held job continues; any other starts now.
+   * A job from the Worker. A job still running or waiting is a replay and is ignored,
+   * keeping its place, as is one being stopped; a held job continues in the slot it
+   * kept. A new job starts now, or waits for a slot of its kind. One that has already
+   * `started`, as an exited container found on start, takes its slot at once. A named
+   * connection takes only verification stages.
    */
-  handle(job: HostJob): void {
-    const entry = this.#jobs.get(job.id);
-    if (entry !== undefined && (entry.state === "running" || isStopped(entry))) {
+  handle(job: HostJob, started = false): void {
+    if (this.#deps.connection !== undefined && job.verifyStage === undefined) {
+      const why = "a hosting connection takes only verification stages";
+      void this.rejectInvalid(new InvalidJob(job.id, why));
       return;
     }
-    if (entry === undefined) {
-      const startedAt = this.#deps.now();
-      const stop = new AbortController();
-      this.#jobs.set(job.id, { job, state: "running", startedAt, stop });
+    const known = this.#jobs.get(job.id);
+    if (known !== undefined) {
+      if (known.state === "held" && !isStopped(known)) {
+        this.#start(job.id);
+      }
+      return;
+    }
+    const entry: Entry = {
+      job,
+      state: "waiting",
+      startedAt: this.#deps.now(),
+      stop: new AbortController(),
+    };
+    this.#jobs.set(job.id, entry);
+    const kind = slotKind(job);
+    const { pool } = this.#deps;
+    if (kind !== undefined && started) {
+      pool.claim(this.#owner, job.id, kind);
+    } else if (kind !== undefined &&
+      !pool.request(this.#owner, job.id, kind, () => this.#start(job.id))) {
+      this.#deps.log(`job ${job.id}: waiting for a free slot`);
+      this.#deps.onChange();
+      this.#track(this.#findContainer(entry, kind));
+      return;
     }
     this.#start(job.id);
+  }
+
+  /**
+   * A job that has to wait may have started before a restart. When its container
+   * exists, it takes its slot at once.
+   */
+  async #findContainer(entry: Entry, kind: string): Promise<void> {
+    const { id } = entry.job;
+    let found;
+    try {
+      found = await this.#deps.podman.state(containerName(id));
+    } catch (error) {
+      // It keeps waiting; its run reads the container again.
+      this.#deps.log(`job ${id}: ${describeFailure(error)}`);
+      return;
+    }
+    // Meanwhile a slot may have freed, or a stop may have taken the job out.
+    if (this.#jobs.get(id) !== entry || entry.state !== "waiting") {
+      return;
+    }
+    if (found === undefined) {
+      entry.absent = true;
+      return;
+    }
+    this.#deps.pool.claim(this.#owner, id, kind);
+    this.#start(id);
   }
 
   /** A host event: every held job continues, except one being stopped. */
@@ -224,6 +316,19 @@ export class Host {
    */
   async stop(id: string): Promise<void> {
     const entry = this.#jobs.get(id);
+    if (entry?.state === "waiting") {
+      // Out of the wait first, so that no freed slot starts it. It has no run.
+      entry.state = "held";
+      entry.freed = true;
+      this.#deps.pool.release(this.#owner, id);
+      if (entry.absent === true) {
+        entry.stop.abort();
+        this.#deps.log(`job ${id}: stopped, as the Worker took it back`);
+        await this.#acknowledge(id);
+        this.continueHeld();
+        return;
+      }
+    }
     const running = entry?.state === "running";
     // Both happen before the first `await`: the job takes no step unmarked after this
     // call, and a job that arrives next sees the removal under way.
@@ -257,10 +362,20 @@ export class Host {
     return removal;
   }
 
-  /** Removes a stopped job's container; returns the failure's code if it cannot. */
+  /**
+   * Removes a stopped job's container; returns the failure's code if it cannot. The
+   * usage of a container that goes this way is recorded, as no run will end it.
+   */
   async #removeStopped(id: string): Promise<string | undefined> {
+    const entry = this.#jobs.get(id);
     try {
+      const ran = entry?.recorded === true
+        ? undefined
+        : await this.#deps.podman.ran(containerName(id));
       await this.#deps.podman.remove(containerName(id));
+      if (ran !== undefined) {
+        this.#record(id, entry, ran);
+      }
       return undefined;
     } catch (error) {
       this.#deps.log(`job ${id}: kept the container: ${describeFailure(error)}`);
@@ -278,6 +393,10 @@ export class Host {
     // The cause of an earlier hold no longer says why the job waits.
     delete entry.reason;
     delete entry.freed;
+    const kind = slotKind(entry.job);
+    if (kind !== undefined) {
+      this.#deps.pool.claim(this.#owner, entry.job.id, kind);
+    }
     this.#deps.onChange();
   }
 
@@ -287,14 +406,21 @@ export class Host {
       entry.freed = true;
       this.#deps.onChange();
     }
+    this.#deps.pool.release(this.#owner, id);
     await removeTree(this.#jobDir(id)).catch((error: unknown) => {
       this.#deps.log(`job ${id}: kept the job directory: ${describeFailure(error)}`);
     });
   }
 
+  /** The job leaves the host, and its slot goes to the next job waiting for it. */
+  #forget(id: string): void {
+    this.#jobs.delete(id);
+    this.#deps.pool.release(this.#owner, id);
+  }
+
   /** Forgets a stopped job and acks its stop; after a lost ack the stop comes again. */
   async #acknowledge(id: string): Promise<void> {
-    this.#jobs.delete(id);
+    this.#forget(id);
     this.#deps.onChange();
     try {
       await this.#deps.worker.done(id, stoppedResult);
@@ -335,33 +461,38 @@ export class Host {
     }
   }
 
-  /** On start: every exited job container of this host is reported and acked. */
+  /** On start: every exited job container of this connection is reported and acked. */
   async sweep(): Promise<void> {
-    const jobs = await this.#deps.podman.exitedJobs(this.#deps.settings);
-    for (const job of jobs) {
-      this.handle(job);
+    const { podman, settings, connection } = this.#deps;
+    for (const job of await podman.exitedJobs(settings, connection)) {
+      this.handle(job, true);
     }
   }
 
   #start(id: string): void {
     const entry = this.#jobs.get(id)!;
+    if (entry.state === "waiting") {
+      entry.startedAt = this.#deps.now();
+    }
     entry.state = "running";
     delete entry.code;
     delete entry.reason;
     this.#deps.onChange();
-    const run = this.#execute(entry).finally(() => {
-      this.#running.delete(run);
-      this.#deps.onChange();
-    });
-    this.#running.add(run);
+    this.#track(this.#execute(entry).finally(() => this.#deps.onChange()));
+  }
+
+  /** Keeps `work` among what `idle` waits for. */
+  #track(work: Promise<void>): void {
+    const tracked: Promise<void> = work.finally(() => this.#running.delete(tracked));
+    this.#running.add(tracked);
   }
 
   #jobDir(id: string): string {
-    return join(this.#deps.settings.dir, "jobs", id);
+    return join(this.#dir, "jobs", id);
   }
 
   async #execute(entry: Entry): Promise<void> {
-    const { dir } = this.#deps.settings;
+    const dir = this.#dir;
     const { id } = entry.job;
     let log: JobLog;
     try {
@@ -397,7 +528,14 @@ export class Host {
   /** Steps 1 to 8 of a job; a run that ends early throws `Stop`. */
   async #run(entry: Entry, log: JobLog): Promise<void> {
     const { job } = entry;
-    entry.outcome ??= await this.#outcome(entry, log);
+    if (entry.outcome === undefined) {
+      entry.outcome = await this.#outcome(entry, log);
+      // Before the report and `done`, so that a crash after either leaves the record.
+      const ran = entry.recorded === true || kindOf(job) === undefined
+        ? undefined
+        : await this.#deps.podman.ran(containerName(job.id));
+      this.#record(job.id, entry, ran);
+    }
     unlessStopped(entry);
     const { outcome } = entry;
     if (entry.reported !== true) {
@@ -410,6 +548,35 @@ export class Host {
       }
     }
     await this.#ack(entry, outcome.result, log);
+  }
+
+  /**
+   * Appends the usage record of an agent or verification job, once. The container's
+   * own times come first, so that a restart does not move them; without a container the
+   * host's do. A stopped container of a job the host no longer knows is recorded from
+   * its labels. A record that cannot be written is logged and holds nothing.
+   */
+  #record(id: string, entry: Entry | undefined, ran: ContainerRun | undefined): void {
+    const kind = entry === undefined ? ran?.kind : kindOf(entry.job);
+    if (kind === undefined || entry?.recorded === true) {
+      return;
+    }
+    const { settings, connection, now } = this.#deps;
+    const startedAt = ran?.startedAt ?? entry?.startedAt ?? now();
+    try {
+      appendUsage(settings.dir, {
+        ...(connection === undefined ? {} : { connection }),
+        job: id,
+        kind,
+        startedAt: new Date(startedAt).toISOString(),
+        endedAt: new Date(ran?.finishedAt ?? now()).toISOString(),
+      });
+    } catch (error) {
+      this.#deps.log(`job ${id}: no usage record: ${describeFailure(error)}`);
+    }
+    if (entry !== undefined) {
+      entry.recorded = true;
+    }
   }
 
   /** Runs or re-attaches the job's container and returns how it ended. */
@@ -495,10 +662,12 @@ export class Host {
   }
 
   /**
-   * The job's token (step 2), kept on the entry. `JOB_NOT_YOURS` drops the job,
-   * `HOST_KEY_INVALID` stops the link, `APP_NOT_INSTALLED` acks it with `noApp`, and
-   * any other failure holds it; each ends the run with `Stop`. So does any answer for
-   * a job stopped meanwhile, of which only a refused host key still counts.
+   * The job's token (step 2), kept on the entry. `JOB_NOT_YOURS` drops the job, as
+   * does `HOST_NOT_ALLOWED`, which a Worker answers a host registered with a code for
+   * any job but a verification stage running on it. `HOST_KEY_INVALID` stops the link,
+   * `APP_NOT_INSTALLED` acks the job with `noApp`, and any other failure holds it;
+   * each ends the run with `Stop`. So does any answer for a job stopped meanwhile, of
+   * which only a refused host key still counts.
    */
   async #token(entry: Entry, log: JobLog, noApp: string): Promise<JobToken> {
     const { id } = entry.job;
@@ -511,11 +680,11 @@ export class Host {
       if (code !== "HOST_KEY_INVALID") {
         unlessStopped(entry);
       }
-      if (code === "JOB_NOT_YOURS") {
+      if (code === "JOB_NOT_YOURS" || code === "HOST_NOT_ALLOWED") {
         log.line("The Worker no longer runs this job on this host; nothing is reported");
         await this.#cleanUp(entry, log);
       } else if (code === "HOST_KEY_INVALID") {
-        this.#jobs.delete(id);
+        this.#forget(id);
         this.#deps.onKeyRefused();
       } else if (code === "APP_NOT_INSTALLED") {
         log.line("Install the Nibfin App on the repository; the next event wakes it");
@@ -551,6 +720,10 @@ export class Host {
     const jobDir = this.#jobDir(job.id);
     await removeTree(jobDir);
     await mkdir(join(jobDir, "out"), { recursive: true });
+    if (this.#deps.connection !== undefined) {
+      // The source of a bind mount must exist.
+      await mkdir(join(this.#dir, "tools"), { recursive: true });
+    }
     unlessStopped(entry);
     if (provider !== undefined) {
       await this.#clone(job, token.token, jobDir, log);
@@ -582,7 +755,8 @@ export class Host {
     const socket = await this.#openSocket(entry, log);
     try {
       unlessStopped(entry);
-      const args = runArgs(job, settings, jobDir, ref, provider?.model);
+      const { connection } = this.#deps;
+      const args = runArgs(job, settings, jobDir, ref, provider?.model, connection);
       const env: Record<string, string> = {};
       if (job.verifyStage === undefined) {
         env.NIBFIN_GITHUB_TOKEN = token.token;
@@ -787,7 +961,7 @@ export class Host {
     await removeTree(this.#jobDir(id)).catch((error: unknown) => {
       log.line(`Kept the job directory: ${describeFailure(error)}`);
     });
-    this.#jobs.delete(id);
+    this.#forget(id);
   }
 
   /**
@@ -857,6 +1031,7 @@ export function runArgs(
   jobDir: string,
   ref: string,
   model: string | undefined,
+  connection?: string,
 ): string[] {
   const labels = [
     ["repo", job.repo],
@@ -869,7 +1044,7 @@ export function runArgs(
     ["verify-target", job.verifyStage?.target],
   ].flatMap(([name, value]) =>
     value === undefined ? [] : ["--label", `${labelPrefix}.${name}=${value}`]);
-  labels.push("--label", hostLabel(settings));
+  labels.push("--label", hostLabel(settings, connection));
   const { limits } = settings;
   const limitArgs = limits.enabled
     ? ["--pids-limit", String(limits.pids), "--memory", limits.memory,
@@ -881,7 +1056,12 @@ export function runArgs(
     ...labels,
   ];
   const workspace = ["--volume", `${join(jobDir, "workspace")}:/workspace:Z`];
-  const tools = ["--volume", "nibfin-tools:/nibfin/tools"];
+  // A named connection has a tool cache of its own, shared by its jobs only, so no
+  // customer's command can change what another's runs (R5.100).
+  const cache = connection === undefined
+    ? "nibfin-tools:/nibfin/tools"
+    : `${join(connectionDir(settings.dir, connection), "tools")}:/nibfin/tools:z`;
+  const tools = ["--volume", cache];
   const toolEnv = [
     "--env", "NIBFIN_WORKSPACE=/workspace",
     "--env", "NIBFIN_TOOL_CACHE=/nibfin/tools",

@@ -27,7 +27,7 @@ describe("parseSettings", () => {
     const settings = parseSettings("/h", JSON.stringify(settingsJson));
     assert.deepEqual(settings, {
       dir: "/h",
-      worker: "https://nibfin.example.workers.dev",
+      connections: [{ worker: "https://nibfin.example.workers.dev", user: 42 }],
       user: 42,
       name: "desk",
       image: digestImage,
@@ -55,7 +55,7 @@ describe("parseSettings", () => {
       image: "ghcr.io/taco3064/nibfin:main",
       limits: { enabled: false, memory: "4g" },
     }));
-    assert.equal(settings.worker, "https://w.example");
+    assert.equal(settings.connections[0].worker, "https://w.example");
     assert.equal(settings.image, "ghcr.io/taco3064/nibfin:main");
     assert.deepEqual(settings.limits, { ...defaultLimits, enabled: false, memory: "4g" });
     const full = parseSettings("/h", JSON.stringify({

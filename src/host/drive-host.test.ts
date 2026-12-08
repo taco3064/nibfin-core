@@ -18,6 +18,7 @@ import type { JobSocketDeps } from "./job-socket.ts";
 import { Podman } from "./podman.ts";
 import { Host } from "./runner.ts";
 import { parseSettings } from "./settings.ts";
+import { SlotPool, verificationKind } from "./slots.ts";
 import type { JobToken } from "./worker-api.ts";
 
 export const sha = "c".repeat(40);
@@ -57,6 +58,8 @@ export async function harness(options: { settings?: object } = {}) {
     removeFails: false,
     removeRejects: false,
     exited: [] as unknown[],
+    /** What `podman container inspect` says of a container, for its usage record. */
+    inspected: {} as object,
   };
   // Calls a test keeps unfinished: the next call of that name waits for its release.
   const gates = new Map<string, { enter: () => void; released: Promise<void> }>();
@@ -85,6 +88,11 @@ export async function harness(options: { settings?: object } = {}) {
         }
         if (args[1] === "exists") {
           return { exitCode: world.containers.has(name) ? 0 : 1 };
+        }
+        if (!args.includes("--format")) {
+          return world.containers.has(name)
+            ? { exitCode: 0, stdout: JSON.stringify([world.inspected]) }
+            : { exitCode: 125, stderr: "no such container\n" };
         }
         {
           const c = world.containers.get(name)!;
@@ -166,8 +174,16 @@ export async function harness(options: { settings?: object } = {}) {
   const lines: string[] = [];
   let keyRefused = 0;
   let changes = 0;
+  const pool = new SlotPool(
+    new Map<string, number>([
+      ...settings.providers.map(({ name, slots }) => [name, slots] as const),
+      [verificationKind, settings.verificationSlots],
+    ]),
+    new Map(),
+  );
   const host = new Host({
     settings,
+    pool,
     worker: {
       token: async (id) => {
         tokenCalls.push(id);

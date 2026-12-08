@@ -191,10 +191,11 @@ describe("Host: a job the Worker takes back", () => {
     const second = h.host.stop(jobId);
     h.host.handle({ ...agentJob, id: otherJobId });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(h.podman.calls.length, 0);
+    // Only the stop's own read of the container's usage went before its removal.
+    assert.deepEqual(h.podman.calls.map((c) => c.args[1]), ["inspect"]);
     held.release();
     await Promise.all([first, second, h.host.idle()]);
-    assert.deepEqual(h.podman.calls.slice(0, 2).map((c) => c.args[0]),
+    assert.deepEqual(h.podman.calls.slice(1, 3).map((c) => c.args[0]),
       ["rm", "container"]);
     assert.deepEqual(h.done.filter(([id]) => id === jobId), [stopped, stopped]);
   });
