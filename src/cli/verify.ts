@@ -1,0 +1,46 @@
+import { readRepo, required, StageError } from "../stages/index.ts";
+import { checkJobSubject, readJobRoute } from "../stages/job-route.ts";
+import { runVerification } from "../verify/run.ts";
+import { type CliIo, printFailure } from "./failure.ts";
+import { lineLog, type WorkerDeps } from "./route.ts";
+import { connectJob } from "./worker.ts";
+
+/**
+ * The `nibfin verify --repo <owner>/<repo>` options and environment, which must name a
+ * verify job of that repository.
+ */
+function readVerifyInput(args: readonly string[], env: NodeJS.ProcessEnv) {
+  const [flag, value] = args;
+  if (args.length !== 2 || flag !== "--repo") {
+    throw new StageError("STAGE_INPUT_INVALID", "only --repo <owner>/<repo> is taken");
+  }
+  const route = readJobRoute(env);
+  const repo = readRepo(value, "--repo");
+  const token = required(env.NIBFIN_GITHUB_TOKEN, "NIBFIN_GITHUB_TOKEN");
+  checkJobSubject(route, { repo, stage: "verify" });
+  return { repo, token, route };
+}
+
+/**
+ * `nibfin verify`: one pass of the repository's verification line, as the App bot. A
+ * round belongs to no Issue, so a failure of the job itself is only its exit code and
+ * its log.
+ */
+export async function runVerify(
+  args: readonly string[],
+  io: CliIo,
+  env: NodeJS.ProcessEnv,
+  worker: WorkerDeps = {},
+): Promise<number> {
+  const connect = worker.connectJob ?? connectJob;
+  const log = lineLog(io);
+  try {
+    const { repo, token, route } = readVerifyInput(args, env);
+    const { client } = await connect(route, token, log);
+    await runVerification(client, repo, log);
+    return 0;
+  } catch (error) {
+    printFailure(io, error);
+    return 1;
+  }
+}
