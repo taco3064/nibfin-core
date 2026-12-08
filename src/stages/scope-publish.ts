@@ -13,8 +13,10 @@ import {
   readIssueId,
   readBlocking,
   readIssueRecord,
+  readIssueSummary,
   readOriginIssues,
   readRepositoryInventory,
+  removeAssignees,
   removeBlockedBy,
   type RepositoryInventory,
   setLabels,
@@ -29,6 +31,7 @@ import {
   type PlannedNewIssue,
   type RequestPlan,
 } from "./scope-roles.ts";
+import { readOrReason } from "./scope-sources.ts";
 
 /**
  * The marked comment the Scope stage keeps on the request (Proposal R3.42). Its key
@@ -46,6 +49,8 @@ export interface PublishScope {
   issue: IssueRef;
   /** The request's Assignee logins, from the stage's last re-read. */
   assignees: readonly string[];
+  /** Removes Core's token from the reason of a failed read before it is logged. */
+  redact: (text: string) => string;
   log: (line: string) => void;
   /** Re-reads the snapshot and the request text, like the stage before it acts. */
   recheck: () => Promise<Recheck>;
@@ -107,6 +112,16 @@ interface PlannedEdges {
 type Blocker = { urls: string[] } | { refused: string[] };
 
 /**
+ * Whom publication assigns. `reassign` is set when the plan's root-cause Issue names
+ * the person: `logins` is then that one login, who becomes the only Assignee of the
+ * request and of every open published Issue (Proposal R3.70).
+ */
+interface Assignment {
+  logins: readonly string[];
+  reassign?: { login: string; rootCause: string };
+}
+
+/**
  * What the refresh found: the slots, their Blocked by with the handles of the URLs
  * among them, and the open Issues the request blocks, which move onto the open
  * published Issues, with the request's handle when there are any.
@@ -117,6 +132,7 @@ interface Prepared {
   blockers: Map<string, IssueHandle>;
   moved: DependencyIssue[];
   request?: IssueHandle;
+  assignment: Assignment;
 }
 
 type Refresh =
@@ -287,8 +303,9 @@ async function refresh(scope: PublishScope, plan: RequestPlan): Promise<Refresh>
     return { kind: "person", verdict: "REPLAN_REQUIRED", reasons: replan, slots };
   }
   const moved = await movedIssues(scope, slots);
+  const assignment = await assignmentOf(scope, plan, slots);
   const blocked = [
-    ...(await assigneeReasons(scope, slots)),
+    ...(await assigneeReasons(scope, assignment.logins, slots)),
     ...edges.reasons,
     ...(await moveReasons(scope, slots, edges, known, moved)),
   ];
@@ -304,7 +321,7 @@ async function refresh(scope: PublishScope, plan: RequestPlan): Promise<Refresh>
   const request = moved.length === 0 ? undefined : await readIssueId(client, scope.issue);
   return {
     kind: "ready",
-    prepared: { slots, edges: edges.bySlot, blockers, moved, request },
+    prepared: { slots, edges: edges.bySlot, blockers, moved, request, assignment },
   };
 }
 
@@ -576,17 +593,84 @@ function openRepositories(slots: readonly Slot[]): string[] {
   return [...new Set(names)];
 }
 
-/** Why the new Issues cannot get the request's Assignees. */
+/**
+ * The first Assignee of the root-cause Issue, or why the request cannot move to them:
+ * the Issue must be readable and `delivered`, and its first Assignee assignable in the
+ * request's repository (else the write on the request would be silently ignored) and in
+ * every open published Issue's. Other read failures are thrown.
+ */
+async function rootCauseLogin(
+  scope: PublishScope,
+  url: string,
+  slots: readonly Slot[],
+): Promise<{ login: string } | { why: string }> {
+  const found = await readOrReason(
+    () => readIssueSummary(scope.client, parseIssueUrl(url)),
+    scope.redact,
+  );
+  if ("reason" in found) {
+    return { why: `it could not be read: ${found.reason}` };
+  }
+  if (found.value === "not-an-issue") {
+    return { why: "it is a pull request, not an Issue" };
+  }
+  const { labels, firstAssignee: login } = found.value;
+  if (!labels.includes(nibfinLabels.delivered)) {
+    return { why: "it is not delivered" };
+  }
+  if (login === null) {
+    return { why: "it has no Assignee" };
+  }
+  const repositories = new Map(
+    [repositoryOf(scope.issue), ...openRepositories(slots)].map((name) => [
+      lower(name),
+      name,
+    ]),
+  );
+  for (const repository of repositories.values()) {
+    if (!(await checkAssignable(scope.client, splitRepository(repository), login))) {
+      return { why: `${login} cannot be assigned in ${repository}` };
+    }
+  }
+  return { login };
+}
+
+/**
+ * The root-cause Issue's first Assignee when the plan names a usable one, else the
+ * request's current Assignees, with a log line saying why; never blocks publication.
+ */
+async function assignmentOf(
+  scope: PublishScope,
+  plan: RequestPlan,
+  slots: readonly Slot[],
+): Promise<Assignment> {
+  const { rootCause } = plan;
+  if (rootCause === null) {
+    return { logins: scope.assignees };
+  }
+  const found = await rootCauseLogin(scope, rootCause, slots);
+  if ("why" in found) {
+    scope.log(
+      `Keeping the request's Assignees: root-cause Issue ${rootCause}: ${found.why}`,
+    );
+    return { logins: scope.assignees };
+  }
+  const { login } = found;
+  return { logins: [login], reassign: { login, rootCause } };
+}
+
+/** Why the new Issues cannot get the Assignees publication would give them. */
 async function assigneeReasons(
   scope: PublishScope,
+  logins: readonly string[],
   slots: readonly Slot[],
 ): Promise<string[]> {
   const reasons: string[] = [];
-  if (scope.assignees.length === 0) {
+  if (logins.length === 0) {
     reasons.push("The request has no Assignee for the new Issues.");
   }
   for (const repository of openRepositories(slots)) {
-    for (const login of scope.assignees) {
+    for (const login of logins) {
       if (!(await checkAssignable(scope.client, splitRepository(repository), login))) {
         reasons.push(`${login} cannot be assigned in ${repository}.`);
       }
@@ -603,6 +687,30 @@ interface Writing {
 
 function unconfirmed(operation: string, reason: string): GitHubError {
   return new GitHubError("GITHUB_WRITE_UNCONFIRMED", operation, new Error(reason));
+}
+
+/** True when `login` is the one and only entry of `assignees`. */
+function isOnly(assignees: readonly string[], login: string): boolean {
+  return assignees.length === 1 && lower(assignees[0]) === lower(login);
+}
+
+/**
+ * Makes `login` the only Assignee of `issue`: adds it first, so the Issue is never
+ * without an Assignee, then removes every other one.
+ */
+async function assignOnly(
+  { client, before: mark }: Writing,
+  issue: IssueRef,
+  login: string,
+): Promise<void> {
+  mark();
+  await addAssignees(client, issue, [login]);
+  const { assignees } = await readIssueRecord(client, issue);
+  const others = assignees
+    .map((assignee) => assignee.login)
+    .filter((other) => lower(other) !== lower(login));
+  mark();
+  await removeAssignees(client, issue, others);
 }
 
 /** Planned Issues by key and URL, one per line, or "None.". */
@@ -625,12 +733,14 @@ function publishedBody(
 }
 
 /**
- * The writes, in order: create the new Issues and read each back; add every native
+ * The writes, in order: when the root-cause Issue names another person, make them the
+ * request's only Assignee; create the new Issues and read each back; add every native
  * Blocked by edge and read both directions back; re-check; give each open Issue the
- * request's Assignees and then `scope`; re-check; make each Issue the request blocks
- * Blocked by every open published Issue, then remove the request from its Blocked by
- * (both directions read back); comment the URLs on the request and close it as
- * completed, so it closes only after every move read back.
+ * request's Assignees (after a reassignment, that person only) and then `scope`;
+ * re-check; make each Issue the request blocks Blocked by every open published Issue,
+ * then remove the request from its Blocked by (both directions read back); comment the
+ * URLs on the request and close it as completed, so it closes only after every move
+ * read back.
  */
 async function write(
   scope: PublishScope,
@@ -638,7 +748,15 @@ async function write(
   prepared: Prepared,
 ): Promise<PublishOutcome> {
   const { client, before: mark } = writing;
-  const { slots, edges, blockers, moved } = prepared;
+  const { slots, edges, blockers, moved, assignment } = prepared;
+  const { reassign } = assignment;
+  if (reassign !== undefined && !isOnly(scope.assignees, reassign.login)) {
+    await assignOnly(writing, scope.issue, reassign.login);
+    scope.log(
+      `Reassigned the request to ${reassign.login}, the first Assignee of root-cause ` +
+        `Issue ${reassign.rootCause}`,
+    );
+  }
   for (const slot of slots) {
     const { entry } = slot;
     if (slot.handle !== undefined || !isNew(entry)) {
@@ -676,8 +794,14 @@ async function write(
   }
   for (const slot of slots.filter((candidate) => candidate.open)) {
     const handle = slot.handle as IssueHandle;
-    mark();
-    await addAssignees(client, handle.ref, scope.assignees);
+    if (reassign === undefined) {
+      mark();
+      await addAssignees(client, handle.ref, assignment.logins);
+    } else {
+      // A reused Issue may keep an earlier Assignee, who would still be dispatched
+      // if listed first.
+      await assignOnly(writing, handle.ref, reassign.login);
+    }
     mark();
     const labels = await setLabels(client, handle.ref, { add: [nibfinLabels.scope] });
     if (!labels.includes(nibfinLabels.scope)) {
