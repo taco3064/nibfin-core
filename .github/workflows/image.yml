@@ -1,21 +1,6 @@
 name: Image
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - Containerfile
-      - .dockerignore
-      - .npmrc
-      - package.json
-      - package-lock.json
-      - tsconfig*.json
-      - src/**
-      - skills/**
-      - templates/**
-      - action/**
-      - .github/workflows/image.yml
-      - .github/scripts/smoke-image.sh
   workflow_dispatch:
 
 permissions:
