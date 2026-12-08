@@ -1,7 +1,7 @@
 // `nibfin host …`: nibfin-host's service and the two reads gh-nibfin and the
 // Dashboard use through `podman exec` (src/host/README.md).
 import { watch } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type RunPodman, realPodman } from "./pull-image.ts";
 import { type ActingClient, connectAs } from "../github/client.ts";
@@ -13,12 +13,21 @@ import { HostError } from "./errors.ts";
 import { isJobId } from "./job.ts";
 import { logPath } from "./job-log.ts";
 import { type JobSocket, type JobSocketDeps, openJobSocket } from "./job-socket.ts";
-import { type After, type Dial, dialWebSocket, type LinkState, realAfter, WorkerLink }
+import { type After, type Declared, type Dial, dialWebSocket, realAfter, WorkerLink }
   from "./link.ts";
 import { Podman } from "./podman.ts";
 import { Host } from "./runner.ts";
-import { hostDir, readHostKey, readSettings } from "./settings.ts";
-import { buildStatus, statusPath, writeStatus } from "./status.ts";
+import {
+  connectionDir,
+  type ConnectionSettings,
+  hostDir,
+  type HostSettings,
+  readHostKey,
+  readSettings,
+} from "./settings.ts";
+import { SlotPool, verificationKind } from "./slots.ts";
+import { buildStatus, type LinkStatus, statusPath, writeStatus } from "./status.ts";
+import { readUsage } from "./usage.ts";
 import { WorkerApi } from "./worker-api.ts";
 
 export interface HostIo {
@@ -77,88 +86,161 @@ export const defaultHostCliDeps: HostCliDeps = {
 };
 
 export const hostUsage = `Usage: nibfin host run
-       nibfin host status [--follow]
+       nibfin host status [--follow | --usage]
        nibfin host log <job id>
 
 run     The nibfin-host service (the quadlet's command); reads NIBFIN_HOST_DIR
-status  Prints status.json; --follow prints it again on every change
+status  Prints status.json; --follow prints it again on every change; --usage
+        prints when each connection's jobs ran
 log     Prints one job's log
 `;
 
+/** The slots of the host, shared by every connection, and the connections' limits. */
+function slotPool(settings: HostSettings): SlotPool {
+  const totals = new Map<string, number>(
+    settings.providers.map(({ name, slots }) => [name, slots]));
+  totals.set(verificationKind, settings.verificationSlots);
+  const limits = new Map(settings.connections.flatMap(({ id, slotLimit }) =>
+    slotLimit === undefined ? [] : [[id ?? "", slotLimit] as const]));
+  return new SlotPool(totals, limits);
+}
+
+/** What `connection`'s Worker is told now; a named connection gets no Runners. */
+function declaredTo(
+  settings: HostSettings,
+  pool: SlotPool,
+  { id }: ConnectionSettings,
+): Declared {
+  const owner = id ?? "";
+  const providers = id === undefined
+    ? settings.providers.map((provider) =>
+        ({ ...provider, slots: pool.declared(owner, provider.name) }))
+    : [];
+  return { providers, verificationSlots: pool.declared(owner, verificationKind) };
+}
+
+/** One connection the service runs. */
+interface Served {
+  connection: ConnectionSettings;
+  host: Host;
+  link: WorkerLink;
+  status: LinkStatus;
+}
+
+/** Writes `status.json` for all of `served`. */
+function writeHostStatus(
+  settings: HostSettings,
+  served: readonly Served[],
+  now: number,
+): void {
+  const named = served.flatMap(({ connection: { id, slotLimit }, status }) =>
+    id === undefined
+      ? []
+      : [{ id, ...(slotLimit === undefined ? {} : { slotLimit }), worker: status }]);
+  const status = buildStatus(
+    settings,
+    served.find(({ connection }) => connection.id === undefined)?.status,
+    served.flatMap(({ host }) => host.jobs()),
+    now,
+    named,
+  );
+  writeStatus(statusPath(settings.dir), status);
+}
+
 /**
- * The service: connects to the Worker, runs the jobs it sends and keeps
- * `status.json` current. It finishes every exited job container first. On SIGTERM it
- * closes the link and returns; job containers keep running and the next start
- * re-attaches to them.
+ * The service: connects to each connection's Worker, runs the jobs they send in the
+ * host's shared slots and keeps `status.json` current. It finishes every exited job
+ * container first. On SIGTERM it closes the links and returns; job containers keep
+ * running and the next start re-attaches to them.
  */
 export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<number> {
   const dir = hostDir(deps.env);
   const settings = await readSettings(dir);
-  const key = await readHostKey(dir);
-  await mkdir(join(dir, "jobs"), { recursive: true });
-  await mkdir(join(dir, "logs"), { recursive: true });
+  // Every key is read before anything is written or dialled.
+  const keyed = [];
+  for (const connection of settings.connections) {
+    keyed.push({ connection, key: await readHostKey(dir, connection.id) });
+  }
   const log: LogLine = (line) => void io.stdout.write(`${line}\n`);
-  const worker = new WorkerApi({
-    origin: settings.worker,
-    key,
-    fetch: deps.fetch,
-    wait: deps.wait,
-    log,
-  });
-  let state: LinkState = "connecting";
-  let since = deps.now();
-  const write = () => {
-    const status = buildStatus(
+  const pool = slotPool(settings);
+  const podman = new Podman(deps.podman, deps.env);
+  const served: Served[] = [];
+  const write = () => writeHostStatus(settings, served, deps.now());
+  for (const { connection, key } of keyed) {
+    const { id, worker: origin } = connection;
+    await mkdir(join(connectionDir(dir, id), "jobs"), { recursive: true });
+    await mkdir(join(connectionDir(dir, id), "logs"), { recursive: true });
+    const say: LogLine = id === undefined ? log : (line) => log(`[${id}] ${line}`);
+    const worker = new WorkerApi({
+      origin,
+      key,
+      fetch: deps.fetch,
+      wait: deps.wait,
+      log: say,
+    });
+    const status: LinkStatus = {
+      state: "connecting",
+      since: new Date(deps.now()).toISOString(),
+    };
+    const host: Host = new Host({
       settings,
-      { state, since: new Date(since).toISOString() },
-      host.jobs(),
-      deps.now(),
-    );
-    writeStatus(statusPath(dir), status);
+      connection: id,
+      pool,
+      worker,
+      podman,
+      git: deps.git,
+      connect: deps.connect,
+      report: deps.report,
+      writeStatus: deps.writeStatus,
+      openSocket: deps.openSocket,
+      wait: deps.wait,
+      now: deps.now,
+      log: say,
+      onKeyRefused: () => link.refuse(),
+      onChange: write,
+    });
+    const link: WorkerLink = new WorkerLink({
+      origin,
+      key,
+      ...declaredTo(settings, pool, connection),
+      ...(id === undefined ? {} : { verifyOnly: true as const }),
+      dial: deps.dial,
+      after: deps.after,
+      log: say,
+      onState: (state) => {
+        status.state = state;
+        status.since = new Date(deps.now()).toISOString();
+        write();
+      },
+      onJob: (job) => host.handle(job),
+      onInvalidJob: (error) => void host.rejectInvalid(error),
+      onStop: (jobId) => void host.stop(jobId),
+      onHostEvent: () => host.continueHeld(),
+    });
+    served.push({ connection, host, link, status });
+  }
+  pool.onChange = () => {
+    for (const { connection, link } of served) {
+      link.redeclare(declaredTo(settings, pool, connection));
+    }
   };
-  const host: Host = new Host({
-    settings,
-    worker,
-    podman: new Podman(deps.podman, deps.env),
-    git: deps.git,
-    connect: deps.connect,
-    report: deps.report,
-    writeStatus: deps.writeStatus,
-    openSocket: deps.openSocket,
-    wait: deps.wait,
-    now: deps.now,
-    log,
-    onKeyRefused: () => link.refuse(),
-    onChange: write,
-  });
-  const link: WorkerLink = new WorkerLink({
-    origin: settings.worker,
-    key,
-    providers: settings.providers,
-    verificationSlots: settings.verificationSlots,
-    dial: deps.dial,
-    after: deps.after,
-    log,
-    onState: (next) => {
-      state = next;
-      since = deps.now();
-      write();
-    },
-    onJob: (job) => host.handle(job),
-    onInvalidJob: (error) => void host.rejectInvalid(error),
-    onStop: (id) => void host.stop(id),
-    onHostEvent: () => host.continueHeld(),
-  });
   write();
   log(`nibfin-host ${settings.name} for user ${settings.user} starting`);
-  try {
-    await host.sweep();
-  } catch (error) {
-    log(`Could not list exited job containers: ${describeFailure(error)}`);
+  for (const { host } of served) {
+    try {
+      await host.sweep();
+    } catch (error) {
+      log(`Could not list exited job containers: ${describeFailure(error)}`);
+    }
   }
-  link.start();
+  for (const { link } of served) {
+    // What the swept jobs hold is declared from the first `hello`.
+    link.start();
+  }
   await new Promise<void>((resolve) => deps.onSignal(resolve));
-  link.stop();
+  for (const { link } of served) {
+    link.stop();
+  }
   log("Stopped; running job containers keep running");
   return 0;
 }
@@ -172,10 +254,17 @@ async function printStatus(io: HostIo, path: string): Promise<void> {
   }
 }
 
-/** `status [--follow]`: `status.json`, and with `--follow` each new version. */
+/**
+ * `status`: `status.json`, with `--follow` also each new version of it, and with
+ * `--usage` the usage records instead.
+ */
 async function status(args: readonly string[], io: HostIo, deps: HostCliDeps) {
   const dir = hostDir(deps.env);
   const path = statusPath(dir);
+  if (args[0] === "--usage") {
+    io.stdout.write(`${JSON.stringify(await readUsage(dir), null, 2)}\n`);
+    return 0;
+  }
   if (args[0] !== "--follow") {
     io.stdout.write(await readFile(path, "utf8"));
     return 0;
@@ -194,24 +283,34 @@ async function status(args: readonly string[], io: HostIo, deps: HostCliDeps) {
   return 0;
 }
 
-/** `log <id>`: the job's log. */
-async function jobLog(args: readonly string[], io: HostIo, deps: HostCliDeps) {
-  const id = args[0];
-  if (!isJobId(id)) {
-    throw new HostError("JOB_INVALID", "The job id must be a UUID");
-  }
-  const path = logPath(hostDir(deps.env), id);
-  let text: string;
+/** The job's log, from the default connection's logs or a named connection's. */
+async function readLog(dir: string, id: string): Promise<string> {
   try {
-    text = await readFile(path, "utf8");
+    return await readFile(logPath(dir, id), "utf8");
   } catch (error) {
+    const named = await readdir(join(dir, "connections")).catch(() => []);
+    for (const connection of named) {
+      const path = logPath(connectionDir(dir, connection), id);
+      const text = await readFile(path, "utf8").catch(() => undefined);
+      if (text !== undefined) {
+        return text;
+      }
+    }
     throw new HostError(
       "HOST_LOG_MISSING",
       `No log for job ${id} on this host (logs are kept 7 days)`,
       error,
     );
   }
-  io.stdout.write(text);
+}
+
+/** `log <id>`: the job's log. */
+async function jobLog(args: readonly string[], io: HostIo, deps: HostCliDeps) {
+  const id = args[0];
+  if (!isJobId(id)) {
+    throw new HostError("JOB_INVALID", "The job id must be a UUID");
+  }
+  io.stdout.write(await readLog(hostDir(deps.env), id));
   return 0;
 }
 
@@ -229,7 +328,7 @@ export async function runHost(
       return code;
     }
     if (command === "status" && (rest.length === 0 ||
-      (rest.length === 1 && rest[0] === "--follow"))) {
+      (rest.length === 1 && ["--follow", "--usage"].includes(rest[0])))) {
       return await status(rest, io, deps);
     }
     if (command === "log" && rest.length === 1) {

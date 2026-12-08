@@ -1,5 +1,6 @@
-// The host's one outbound WebSocket to its owner's Nibfin Worker (Proposal R6.33):
-// `hello` with the host's slots, then the jobs the Worker pushes. A protocol ping
+// The host's outbound WebSocket to one Nibfin Worker, one per connection (Proposal
+// R5.97, R6.33): `hello` with the slots the host declares to it, sent again when they
+// change, then the jobs the Worker pushes. A protocol ping
 // every 25 s and a 75 s silence check only notice a dead socket, which is then
 // dropped and dialled again with backoff; they never start, re-run or retry a job.
 // Cloudflare answers those pings without telling the Worker, so a sign of life goes
@@ -45,8 +46,11 @@ export interface LinkDeps {
   /** The Worker's https origin. */
   origin: string;
   key: string;
+  /** The slots declared until `redeclare` says otherwise. */
   providers: readonly ProviderSettings[];
   verificationSlots: number;
+  /** Set for a named connection, which takes only verification stages. */
+  verifyOnly?: true;
   dial: Dial;
   after: After;
   log: LogLine;
@@ -99,18 +103,27 @@ export const dialWebSocket: Dial = (url, key, events) => {
   };
 };
 
+/** What a `hello` declares: the slots per provider and the verification slots. */
+export interface Declared {
+  providers: readonly ProviderSettings[];
+  verificationSlots: number;
+}
+
 /**
  * The `hello` message: every provider with slots, in the settings' order (R4.19), the
- * number of verification slots (R5.94), and that this host can send signs of life.
+ * number of verification slots (R5.94), that this host can send signs of life and, for
+ * a connection that takes only verification stages, `verifyOnly` (R5.102).
  */
 export function helloMessage(
   providers: readonly ProviderSettings[],
   verification: number,
+  verifyOnly?: true,
 ): string {
   const slots = Object.fromEntries(
     providers.filter((p) => p.slots > 0).map((p) => [p.name, p.slots]),
   );
-  return JSON.stringify({ type: "hello", slots, verification, alive: true });
+  return JSON.stringify(
+    { type: "hello", slots, verification, alive: true, verifyOnly });
 }
 
 export class WorkerLink {
@@ -126,9 +139,34 @@ export class WorkerLink {
   #cancelSilence: () => void = () => undefined;
   #cancelRedial: () => void = () => undefined;
   #stopped = false;
+  #declared: Declared;
+  /** The `hello` last sent. */
+  #sent = "";
 
   constructor(deps: LinkDeps) {
     this.#deps = deps;
+    this.#declared = deps;
+  }
+
+  /**
+   * Takes what to declare from now on. A connected link sends a fresh `hello` when that
+   * differs from the last one; any other sends it when it opens.
+   */
+  redeclare(declared: Declared): void {
+    this.#declared = declared;
+    if (this.#state === "connected" && this.#hello() !== this.#sent) {
+      this.#sendHello();
+    }
+  }
+
+  #hello(): string {
+    const { providers, verificationSlots } = this.#declared;
+    return helloMessage(providers, verificationSlots, this.#deps.verifyOnly);
+  }
+
+  #sendHello(): void {
+    this.#sent = this.#hello();
+    this.#connection!.send(this.#sent);
   }
 
   get state(): LinkState {
@@ -197,8 +235,7 @@ export class WorkerLink {
     this.#setState("connected");
     this.#alive();
     this.#schedulePing();
-    const { providers, verificationSlots } = this.#deps;
-    this.#connection!.send(helloMessage(providers, verificationSlots));
+    this.#sendHello();
     this.#deps.log("Connected to the Worker; sent hello");
     this.#deps.onHostEvent();
   }

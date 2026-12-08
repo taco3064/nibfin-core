@@ -7,7 +7,7 @@ import { childEnvironment } from "../agent/environment.ts";
 import { PodmanExit, type RunPodman } from "./pull-image.ts";
 import { redactToken } from "../stages/git.ts";
 import { HostError } from "./errors.ts";
-import { type HostJob, parseJob } from "./job.ts";
+import { type HostJob, isLight, isStage, parseJob } from "./job.ts";
 import type { HostSettings } from "./settings.ts";
 
 /** The prefix of every label nibfin-host puts on its job containers. */
@@ -20,8 +20,17 @@ type HostIdentity = Pick<HostSettings, "user" | "instance">;
  * The one label that marks a host's job containers, as `key=value`. A named instance's
  * containers carry `instance` instead of `user`, so a reader that filters by `user`
  * alone never selects them. The user id is all digits, so the first `.` ends it.
+ * The containers of a named connection carry `connection` instead of either, so no
+ * filter of the host or of another connection selects them; an id holds no `/`.
  */
-export function hostLabel({ user, instance }: HostIdentity): string {
+export function hostLabel(
+  { user, instance }: HostIdentity,
+  connection?: string,
+): string {
+  if (connection !== undefined) {
+    const host = instance === undefined ? `${user}` : `${user}.${instance}`;
+    return `${labelPrefix}.connection=${host}/${connection}`;
+  }
   return instance === undefined
     ? `${labelPrefix}.user=${user}`
     : `${labelPrefix}.instance=${user}.${instance}`;
@@ -35,6 +44,44 @@ export function containerName(id: string): string {
 export interface ContainerState {
   running: boolean;
   exitCode: number;
+}
+
+/** The kind of work a job's usage record counts; light jobs have none (R5.101). */
+export type JobKind = "agent" | "verification";
+
+/** The kind of `job`, or `undefined` for a light job. */
+export function kindOf(
+  job: Pick<HostJob, "stage" | "provider" | "verifyStage">,
+): JobKind | undefined {
+  if (job.verifyStage !== undefined) {
+    return "verification";
+  }
+  return !isLight(job.stage) && job.provider !== undefined ? "agent" : undefined;
+}
+
+/** When a container ran and the kind of its job, as far as Podman can tell. */
+export interface ContainerRun {
+  startedAt?: number;
+  finishedAt?: number;
+  kind?: JobKind;
+}
+
+/** A Podman time; the zero time of a container that never got there is none. */
+function timeOf(value: unknown): number | undefined {
+  const time = typeof value === "string" ? Date.parse(value) : NaN;
+  return time > 0 ? time : undefined;
+}
+
+/** The kind of the job a container's labels name. */
+function labelledKind(
+  labels: Record<string, string> | null | undefined,
+): JobKind | undefined {
+  if (labels?.[`${labelPrefix}.verify-stage`] !== undefined) {
+    return "verification";
+  }
+  const stage = labels?.[`${labelPrefix}.stage`];
+  const provider = labels?.[`${labelPrefix}.provider`];
+  return isStage(stage) ? kindOf({ stage, provider }) : undefined;
 }
 
 export interface Captured {
@@ -129,6 +176,27 @@ export class Podman {
     return { running: running === "true", exitCode: Number(code) };
   }
 
+  /**
+   * The times and job kind of the container `name`, or `undefined` when there is none
+   * or Podman does not say.
+   */
+  async ran(name: string): Promise<ContainerRun | undefined> {
+    try {
+      const out = await this.required(["container", "inspect", name]);
+      const [{ State: state, Config: config }] = JSON.parse(out) as [{
+        State?: { StartedAt?: unknown; FinishedAt?: unknown };
+        Config?: { Labels?: Record<string, string> | null };
+      }];
+      return {
+        startedAt: timeOf(state?.StartedAt),
+        finishedAt: timeOf(state?.FinishedAt),
+        kind: labelledKind(config?.Labels),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Streams the container's output into `sink` until it exits. */
   async follow(name: string, sink: ByteSink): Promise<void> {
     const options = { stdout: sink, stderr: sink };
@@ -220,15 +288,16 @@ export class Podman {
   }
 
   /**
-   * The jobs of this host's exited containers (selected by `hostLabel`), rebuilt from
-   * their labels; a container whose labels are not a valid job is left alone.
+   * The jobs of the exited containers of this host, or of its named `connection`
+   * (selected by `hostLabel`), rebuilt from their labels; a container whose labels are
+   * not a valid job is left alone.
    */
-  async exitedJobs(host: HostIdentity): Promise<HostJob[]> {
+  async exitedJobs(host: HostIdentity, connection?: string): Promise<HostJob[]> {
     const out = await this.required([
       "ps",
       "--all",
       "--filter",
-      `label=${hostLabel(host)}`,
+      `label=${hostLabel(host, connection)}`,
       "--filter",
       "status=exited",
       "--format",
