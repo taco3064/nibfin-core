@@ -164,9 +164,9 @@ and writes at most once per stop:
 `GITHUB_RATE_LIMITED` (`RateLimitedJobError`) is temporary: the comment carries the
 temporary note, so the repair stage removes `pending` and dispatches the stage again
 (R4.42) without a person. Its message names the resource (`core` or `graphql`) and its
-reset ("… was exhausted; it resets at `<ISO 8601 UTC>`"). A second stop with this code
-on the same Issue is not handled automatically (R4.47): it gets options or a follow-up
-advice. A Core-side rate-limit failure keeps its own `GITHUB_READ_FAILED` or
+reset ("… was exhausted; it resets at `<ISO 8601 UTC>`"). A repeated stop with this code
+on the same Issue is rerun until 3 reruns are used (R4.42); the next one gets options or
+a follow-up advice (R4.47). A Core-side rate-limit failure keeps its own `GITHUB_READ_FAILED` or
 `GITHUB_WRITE_UNCONFIRMED` code and is temporary already. Registry throttling of the
 image pull and secondary rate limits are not shown by `GET /rate_limit` and stay
 `JOB_FAILED`. `readRepairInput` reads the reader rule's inputs for both the repair
@@ -244,10 +244,13 @@ A new stop is decided in this order:
    started: `wait`, category `external temporary problem (provider usage limit)`;
    otherwise advice with the reset as reported, or that none was reported (R4.43,
    R4.46). Codex's free-text resets are not exact times and get advice;
-6. the temporary sentence, for a code not in `handled` → `retry`, category
-   `external temporary problem` (R4.42);
-7. anything else (a second stop for another handled code, R4.47, or a code no rule
-   decides) → the repair agent (see Repair agent).
+6. the temporary sentence, for a code with fewer than 3 (`maxAutomaticReruns`, the
+   count of R4.37) entries in `handled` → `retry`, category `external temporary
+   problem` (R4.42). The failed step of such a stop is Nibfin's own stage Job, so the
+   dispatch reruns it; the record says "automatic rerun N of 3";
+7. anything else (a temporary code that used its reruns, a second stop for another
+   handled code, R4.47, or a code no rule decides) → the repair agent (see Repair
+   agent).
 
 Writes: W1 upserts the record; when it replaces an `options` record, `keepChoice`
 first stores a decision on it that is not stored yet as `chosen` (see Chosen option
@@ -285,13 +288,14 @@ Its next line is the state line:
 - `status`: `repairing`, `needs-person`, or `waiting-for-choice` (the repair agent's
   options).
 - `action`: `retry`, `wait` (with `reset`), `advice`, and for the repair agent (#778)
-  `agent` (dispatched, working), `rerun` (failed CI jobs re-run), `amend` (the Issue
+  `agent` (dispatched, working), `rerun` (failed CI jobs or CD runs re-run), `amend` (the Issue
   was changed and read back, and `pending` is being removed) and `options`.
   **Contract change:** `agent`, `rerun`, `amend` and `options` are new to gh-nibfin;
   a reader that rejects an unknown action shows `needs-person` until it accepts them.
-- `handled`: comma-separated codes already handled automatically on this Issue,
-  carried over from the previous record (possibly empty). A stop without a code is
-  `NONE`.
+- `handled`: comma-separated codes, one entry per automatic step on this Issue, in
+  order, carried over from the previous record (possibly empty). A code may repeat; its
+  count of automatic steps is its number of entries (`automaticSteps`). A stop without a
+  code is `NONE`.
 
 No value contains `--`. Then the visible lines (R4.49): `- Category:`, `- Reason:`
 (one line), `- Evidence:` (the code, a link to the cause comment named by its key,
@@ -334,7 +338,8 @@ jobs and has no post-stage route:
    comment, the open pull request
    (head, the head's CI (required checks, or all checks when the base requires none,
    R3.57), failed Actions checks' log tails, changed files), the
-   current record (with the R4.47 line when the stop's key is in `handled`), the
+   current record (followed by a line with the stop key's number of automatic steps and
+   what it still accepts), the
    repository's open Issues without bodies, where the product authority is, the scope
    skill's `### Small amendments` section and the visibility. Every section is
    redacted of the token.
@@ -349,21 +354,28 @@ jobs and has no post-stage route:
    - `FOLLOW_UP`: any class; `steps`, each `text` with an https `link` or a
      `command`; `bugReport {title, body}` for B, and only for B.
 
-   With the R4.47 guard, `RERUN` and `AMEND` are invalid.
+   `RERUN` is invalid once the stop's key has 3 automatic steps (R4.42); `AMEND` is
+   invalid once it has one (R4.44, R4.47).
 
 4. It reads the Issue again. `pending` removed, or a new stop → no write. Paused or
    closed → a `needs-person` record with the agent's class, summary and proposal, not
    applied. `AMEND` with a body that changed meanwhile → a `needs-person` record.
-5. It acts. The record is written first (W1) for every outcome but `AMEND`, and
-   `handled` gains the stop's key only for `RERUN` and `AMEND`:
-   - `RERUN` class C with failed checks of the head's CI (required checks, or all
-     checks when the base requires none, R3.57) that GitHub Actions created on the
-     open pull request's head → record `repairing rerun`, then
-     `POST …/actions/jobs/{id}/rerun` for each (`rerunJob`). `pending` stays; the CI
-     completion wake resumes the record, which removes `pending` once no such check
-     is pending (or no pull request is open) and routes the Issue;
-   - any other `RERUN` → record `repairing retry`, remove `pending`, route once
-     (`rerouteIssue`);
+5. It acts. `handled` gains the stop's key only for `RERUN` and `AMEND`. The record is
+   written first (W1) except for `AMEND` and a `RERUN` that reruns runs:
+   - `RERUN` (class A, B or C) reruns the failed runs behind the stop, taken only from
+     Core's own read of the Issue: the failed checks of the head's CI (required checks,
+     or all checks when the base requires none, R3.57) that GitHub Actions created on
+     the open pull request (`POST …/actions/jobs/{id}/rerun`, `rerunJob`), and the
+     failed CD runs of the current branch's merged pull request
+     (`POST …/actions/runs/{id}/rerun-failed-jobs`, `rerunFailedJobs`). The requests go
+     first; only when GitHub accepted all of them is the record `repairing rerun`
+     written, naming each run and "automatic rerun N of 3". A refused request fails the
+     stage (R4.50) and counts nothing. `pending` stays and no stage is dispatched; the
+     completion wake of the CI or the push run resumes the record, which removes
+     `pending` once no check of an open pull request and no CD run of the merged one is
+     pending, and routes the Issue;
+   - a `RERUN` with no such run → record `repairing retry` ("automatic rerun N of 3"),
+     remove `pending`, route once (`rerouteIssue`);
    - `AMEND` → the Issue changes first (R4.44): `updateIssueBody` (read back exactly)
      when the body differs, then `addBlockedBy` per URL (read back on both sides).
      Only then the record `repairing amend` says in the past tense what changed: the
@@ -659,7 +671,7 @@ Without a script entry, each role takes a fixed action that completes the Issue:
 | `deliver-writer`      | `done`, after committing `scripted/issue-<n>.md`, one fixed line   |
 | `deliver-acceptor`    | `pass`                                                            |
 | `pr-review`           | `clean` at the pinned head                                        |
-| `repair`              | `RERUN`, class A; once the cause had an automatic step (R4.47),   |
+| `repair`              | `RERUN`, class A; once the cause had 3 automatic steps (R4.42),  |
 |                       | `FOLLOW_UP`, class C, with one step linking the Issue             |
 
 A `delay` holds the role like a slow agent: a close or Issue edit meanwhile is seen by

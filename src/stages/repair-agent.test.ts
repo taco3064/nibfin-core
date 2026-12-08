@@ -3,13 +3,14 @@ import { describe, it } from "node:test";
 import {
   fakeToken,
   paged,
+  failure,
   rejection,
   verifyAfterMerge,
 } from "../github/fake-github.test.ts";
 import { checkRun, issue as issueJson } from "../github/fixtures.test.ts";
-import { freshReads } from "../github/index.ts";
+import { freshReads, upsertMarkedComment } from "../github/index.ts";
 import { StageError } from "./errors.ts";
-import { failedActionsCheck } from "./fake-delivery.test.ts";
+import { failedActionsCheck, failedCd } from "./fake-delivery.test.ts";
 import {
   inventoryIssue,
   openPull,
@@ -28,7 +29,7 @@ import {
 import { requestPerson } from "./pending.ts";
 import { readRepairNeed, runRepair, systemClock } from "./repair.ts";
 import { bugReportUrl, runRepairStage, smallAmendments } from "./repair-agent.ts";
-import { parseRepairRecord } from "./repair-record.ts";
+import { formatRepairRecord, parseRepairRecord } from "./repair-record.ts";
 
 const issue = { owner: "acme", repo: "app", number: 1 };
 const blocked = () => new StageError("STAGE_BLOCKED", "Shape is blocked");
@@ -126,7 +127,12 @@ describe("runRepairStage", () => {
       assert.ok(prompt.includes(part), part);
     }
     assert.ok(!prompt.includes("Hidden body"));
-    assert.ok(!prompt.includes("already received an automatic step (Proposal R4.47)"));
+    assert.ok(
+      prompt.includes(
+        "This cause had 0 automatic step(s) (Proposal R4.42, R4.47): Amend is " +
+          "accepted; Rerun is accepted 3 more time(s).",
+      ),
+    );
     const { body, state } = record(world);
     assert.equal(state.status, "repairing");
     assert.equal(state.action, "rerun");
@@ -137,11 +143,19 @@ describe("runRepairStage", () => {
       body,
       /\n {2}- log line 3 of job verify\n {2}- Inferred: an unrelated race\n/,
     );
-    assert.match(body, /Re-ran the failed CI jobs `verify`\. `pending` stays/);
+    assert.ok(
+      body.includes(
+        "- Done: Re-ran the failed jobs of [`verify`]" +
+          "(https://github.com/acme/app/runs/55) (automatic rerun 1 of 3). " +
+          "`pending` stays",
+      ),
+      body,
+    );
+    // The request goes first: the record counts it only once GitHub accepted it.
     const after = writes(world).slice(before);
     assert.equal(after.length, 2);
-    assert.match(after[0], /^PATCH \/repos\/acme\/app\/issues\/comments\/\d+$/);
-    assert.equal(after[1], "POST /repos/acme/app/actions/jobs/55/rerun");
+    assert.equal(after[0], "POST /repos/acme/app/actions/jobs/55/rerun");
+    assert.match(after[1], /^PATCH \/repos\/acme\/app\/issues\/comments\/\d+$/);
     assert.ok(world.issues.main.labels.includes("pending"));
     assert.equal(world.reroutes, 0);
   });
@@ -157,6 +171,67 @@ describe("runRepairStage", () => {
     assert.match(body, /- Category: B, Nibfin flow error\n/);
     assert.ok(!world.issues.main.labels.includes("pending"));
     assert.equal(world.reroutes, 1);
+  });
+
+  for (const kind of ["A", "B"]) {
+    it(`reruns failed PR checks for class ${kind}`, async () => {
+      const world = await stoppedWorld([
+        agentResult({ ...base, class: kind, outcome: "RERUN" }),
+      ]);
+      openPull(world, [failedActionsCheck(55, "verify")]);
+      const { routes } = world.issues.github;
+      routes.set("GET /repos/acme/app/actions/jobs/55/logs", { data: "failed\n" });
+      routes.set("POST /repos/acme/app/actions/jobs/55/rerun", { status: 201 });
+      assert.equal(await run(world), 0);
+      assert.equal(record(world).state.action, "rerun");
+      assert.ok(writes(world).includes("POST /repos/acme/app/actions/jobs/55/rerun"));
+      assert.ok(world.issues.main.labels.includes("pending"));
+      assert.equal(world.reroutes, 0);
+    });
+  }
+
+  const cdRerun = "POST /repos/acme/app/actions/runs/2/rerun-failed-jobs";
+
+  it("reruns the failed CD run of the merged pull request (class A)", async () => {
+    const world = await stoppedWorld([
+      agentResult({ ...base, class: "A", outcome: "RERUN" }),
+    ]);
+    failedCd(world);
+    world.issues.github.routes.set(cdRerun, { status: 201 });
+    const before = world.issues.github.writes().length;
+    assert.equal(await run(world), 0);
+    const { state, body } = record(world);
+    assert.equal(state.status, "repairing");
+    assert.equal(state.action, "rerun");
+    assert.deepEqual(state.handled, ["STAGE_BLOCKED"]);
+    assert.ok(
+      body.includes(
+        "- Done: Re-ran the failed jobs of [`CD`]" +
+          "(https://github.com/acme/app/actions/runs/2) (automatic rerun 1 of 3).",
+      ),
+      body,
+    );
+    const after = writes(world).slice(before);
+    assert.equal(after.length, 2);
+    assert.equal(after[0], cdRerun);
+    assert.match(after[1], /^PATCH \/repos\/acme\/app\/issues\/comments\/\d+$/);
+    assert.ok(world.issues.main.labels.includes("pending"));
+    assert.equal(world.reroutes, 0);
+  });
+
+  it("counts nothing when GitHub refuses a rerun (R4.50)", async () => {
+    const world = await stoppedWorld([
+      agentResult({ ...base, class: "A", outcome: "RERUN" }),
+    ]);
+    failedCd(world);
+    world.issues.github.routes.set(cdRerun, failure(403));
+    const error = await rejection(run(world));
+    assert.equal((error as { code?: string }).code, "GITHUB_WRITE_REJECTED");
+    const { state } = record(world);
+    assert.equal(state.action, "agent");
+    assert.deepEqual(state.handled, []);
+    assert.ok(world.issues.main.labels.includes("pending"));
+    assert.equal(world.reroutes, 0);
   });
 
   it("re-dispatches class C without a failed Actions check on the PR", async () => {
@@ -413,24 +488,39 @@ describe("runRepairStage", () => {
     assert.ok(!body.includes("Bug report"));
   });
 
-  it("rejects Rerun and Amend for a cause already handled (R4.47)", async () => {
+  it("rejects Rerun for a cause that used its 3 reruns (R4.42)", async () => {
     const rerun = agentResult({ ...base, class: "A", outcome: "RERUN" });
     const world = await repairWorld([rerun, rerun]);
-    const git = new StageError("STAGE_GIT_FAILED", "git failed");
-    await stopIssue(world, git);
-    const { client } = world.issues.github;
-    const need = await readRepairNeed(client, issue);
-    await runRepair(client, issue, need!, systemClock, () => {}, unusedDispatcher);
-    // The same code stops the Issue again: the agent gets it with the guard.
-    await stopIssue(world, git, 801);
-    await handOff(world);
+    await useReruns(world);
     const error = await rejection(run(world));
     assert.ok(error instanceof StageError);
     assert.equal(error.code, "STAGE_RESULT_INVALID");
-    assert.match(error.message, /already received an automatic step/);
+    assert.match(error.message, /used its 3 automatic reruns/);
     const { prompt } = world.agent.runs[0];
-    assert.ok(prompt.includes("already received an automatic step (Proposal R4.47)"));
+    assert.ok(
+      prompt.includes(
+        "This cause had 3 automatic step(s) (Proposal R4.42, R4.47): Amend is not " +
+          "accepted; Rerun is no longer accepted.",
+      ),
+    );
     assert.equal(record(world).state.action, "agent");
+  });
+
+  it("reruns again after one step and counts it", async () => {
+    const world = await repairWorld([
+      agentResult({ ...base, class: "A", outcome: "RERUN" }),
+    ]);
+    await useReruns(world, 1);
+    assert.equal(await run(world), 0);
+    const { state, body } = record(world);
+    assert.deepEqual(state.handled, ["STAGE_GIT_FAILED", "STAGE_GIT_FAILED"]);
+    assert.ok(body.includes("(automatic rerun 2 of 3)"));
+    assert.ok(
+      world.agent.runs[0].prompt.includes(
+        "Amend is not accepted; Rerun is accepted 2 more time(s).",
+      ),
+    );
+    assert.equal(world.reroutes, 1);
   });
 
   it("reads no workflow run for the run a pending comment names", async () => {
@@ -700,6 +790,41 @@ describe("smallAmendments", () => {
   });
 });
 
+/**
+ * Stops the Issue on `STAGE_GIT_FAILED`, has the code rerun it `steps` times, then
+ * stops it once more and hands that stop to the agent.
+ */
+async function useReruns(world: RepairWorld, steps = 3) {
+  const git = new StageError("STAGE_GIT_FAILED", "git failed");
+  const { client } = world.issues.github;
+  for (let step = 0; step < steps; step += 1) {
+    await stopIssue(world, git, 800 + step);
+    freshReads(client);
+    const need = await readRepairNeed(client, issue);
+    await runRepair(client, issue, need!, systemClock, () => {}, unusedDispatcher);
+  }
+  await stopIssue(world, git, 800 + steps);
+  if (steps < 3) {
+    // Below the limit the code would retry the temporary stop itself, so the record
+    // that hands it to the agent is written here.
+    freshReads(client);
+    const need = await readRepairNeed(client, issue);
+    const { pending, record: previous } = need!;
+    const state = {
+      for: pending!.digest,
+      status: "repairing",
+      action: "agent",
+      handled: previous!.handled,
+    } as const;
+    const text = { category: "c", reason: "r", evidence: "e", done: "d", advice: "a" };
+    const body = formatRepairRecord(state, text);
+    await upsertMarkedComment(client, issue, "repair", body);
+    freshReads(client);
+    return;
+  }
+  await handOff(world);
+}
+
 const unusedDispatcher = {
   plan: (): never => {
     throw new Error("not planned");
@@ -765,16 +890,10 @@ describe("runRepairStage with the scripted provider", () => {
     assert.equal(world.reroutes, 1);
   });
 
-  it("advises a follow-up by default once the cause had an automatic step", async () => {
+  it("advises a follow-up by default once the cause used its reruns", async () => {
     const world = await repairWorld([]);
     world.context = { ...world.context, provider: "scripted" };
-    const git = new StageError("STAGE_GIT_FAILED", "git failed");
-    await stopIssue(world, git);
-    const { client } = world.issues.github;
-    const need = await readRepairNeed(client, issue);
-    await runRepair(client, issue, need!, systemClock, () => {}, unusedDispatcher);
-    await stopIssue(world, git, 801);
-    await handOff(world);
+    await useReruns(world);
     assert.equal(await run(world), 0);
     const { state, body } = record(world);
     assert.equal(state.status, "needs-person");

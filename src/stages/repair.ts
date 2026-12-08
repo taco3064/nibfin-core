@@ -7,10 +7,12 @@ import {
   deriveStage,
   freshReads,
   type IssueRef,
+  type IssueSnapshot,
   nibfinLabels,
   readIssueSnapshot,
   setLabels,
   upsertMarkedComment,
+  type WorkflowRunSummary,
 } from "../github/index.ts";
 import {
   configInvalidCode,
@@ -22,8 +24,10 @@ import {
   usageLimitCode,
 } from "./pending.ts";
 import {
+  automaticSteps,
   formatRepairRecord,
   isPendingCurrent,
+  maxAutomaticReruns,
   pendingDigest,
   recordApplies,
   type RepairAction,
@@ -115,7 +119,8 @@ export const systemClock: RepairClock = {
  * What `runRepair` ended with: `released` (`pending` removed, the route dispatches
  * once more), `advised` (the record holds advice, `pending` stays), `agent` (the
  * repair agent has its record and runs in a repair Job) or `stopped` (nothing more
- * to write now: the state changed during the wait, or a CI rerun is still running).
+ * to write now: the state changed during the wait, or a CI or CD rerun is still
+ * running).
  */
 export type RepairOutcome = "released" | "advised" | "agent" | "stopped";
 
@@ -251,6 +256,15 @@ function usageLimit(
   );
 }
 
+/** Which automatic rerun of its cause a step is, as a record says it. */
+export const rerunCount = (step: number) =>
+  `(automatic rerun ${step} of ${maxAutomaticReruns})`;
+
+/** The `- Done:` line of a `retry` record: the stage is dispatched again. */
+export const redispatchDone = (step: number) =>
+  "Nibfin removes `pending` and dispatches the stage GitHub's current state calls " +
+  `for ${rerunCount(step)}.`;
+
 /** The stop goes to the repair agent (#778). */
 const toAgent = "agent";
 
@@ -296,23 +310,23 @@ function decide(
   if (code === usageLimitCode) {
     return usageLimit(cause, handled, clock);
   }
-  // A second stop for a handled code: the agent writes options or advice (R4.47).
-  if (cause.temporary && !handled.includes(code)) {
+  // Once a temporary code used its reruns, the agent writes options or advice
+  // (R4.42, R4.47). Its failed step is Nibfin's own stage Job, so a dispatch reruns it.
+  if (cause.temporary && automaticSteps(handled, code) < maxAutomaticReruns) {
+    const next = [...handled, code];
     return {
       status: "repairing",
       action: "retry",
-      handled: [...handled, code],
+      handled: next,
       text: {
         category: temporaryCategory,
         reason:
           `The stop for \`${code}\` looks temporary (network, GitHub or a ` +
           "single agent run).",
-        done:
-          "Nibfin removes `pending` and dispatches the stage GitHub's current state " +
-          "calls for, once.",
+        done: redispatchDone(automaticSteps(next, code)),
         advice:
-          `None needed. If it stops for \`${code}\` again, \`pending\` stays ` +
-          "for a person.",
+          `None needed. Further stops for \`${code}\` are rerun automatically until ` +
+          `${maxAutomaticReruns} reruns are used; then \`pending\` stays for a person.`,
       },
     };
   }
@@ -468,9 +482,19 @@ function resumeAgent(): never {
 }
 
 /**
+ * The CD runs of the current branch's merged pull request: the newest push run per
+ * workflow of its merge commit, Nibfin's own excluded. None under after-merge
+ * verification, which reads no CD.
+ */
+export function mergedCdRuns(snapshot: IssueSnapshot): WorkflowRunSummary[] {
+  const merged = snapshot.branches.current.pullRequests.find((pull) => pull.merged);
+  return merged?.cd?.runs ?? [];
+}
+
+/**
  * Resumes a record `repairing rerun`: while a required check of the Issue's open pull
- * request is still pending, the CI completion wake resumes it; otherwise (no open pull
- * request, or CI completed) `pending` is removed.
+ * request or a CD run of its merged one is still pending, the completion wake of that
+ * run resumes it again; otherwise `pending` is removed.
  */
 async function resumeRerun(
   client: ActingClient,
@@ -485,6 +509,11 @@ async function resumeRerun(
     log(`${name}: repair: the re-run CI of ${open!.url} is still running`);
     return "stopped";
   }
+  const deploying = mergedCdRuns(snapshot).find((run) => run.state === "pending");
+  if (deploying !== undefined) {
+    log(`${name}: repair: the re-run CD run ${deploying.url} is still running`);
+    return "stopped";
+  }
   return release(client, issue);
 }
 
@@ -495,13 +524,14 @@ async function resumeRerun(
  * (`configInvalid`); a second `AGENT_USAGE_LIMIT` →
  * advice (R4.47); `AGENT_USAGE_LIMIT` → wait when its reset is ISO 8601 UTC and one
  * minute after it lies within `jobLimitMinutes` of the Job's start, else advice
- * (R4.43); the temporary sentence for a code not handled yet → retry (R4.42);
- * anything else (no code, a second stop for a handled code, any other code) → the
- * repair agent (#778, `handToAgent`). It writes the record (W1), then for `retry`
- * removes `pending` (W2) and for `wait` sleeps, re-reads and removes it. `resume`
+ * (R4.43); the temporary sentence for a code with fewer than `maxAutomaticReruns`
+ * automatic steps → retry (R4.42); anything else (no code, a temporary code that used
+ * its reruns, any other code) → the repair agent (#778, `handToAgent`). It writes the
+ * record (W1), then for `retry` removes `pending` (W2) and for `wait` sleeps,
+ * re-reads and removes it. `resume`
  * skips W1: `retry` and `amend` (the Issue change is already applied and read back)
- * release, `wait` waits for the time left, `rerun` releases once CI completed, and
- * `agent` fails with `STAGE_REPAIR_ENDED`.
+ * release, `wait` waits for the time left, `rerun` releases once CI and CD completed,
+ * and `agent` fails with `STAGE_REPAIR_ENDED`.
  */
 export async function runRepair(
   client: ActingClient,

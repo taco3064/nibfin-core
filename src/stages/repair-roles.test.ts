@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ResultCheckError, resultInstructions } from "./result.ts";
 import {
+  defaultRepairResult,
   parseIssueAmendment,
   parseRepairResult,
   repairClasses,
@@ -10,7 +11,7 @@ import {
 
 const context = {
   body: "Body.\nOrigin: https://github.com/acme/app/issues/3",
-  guard: false,
+  steps: 0,
 };
 const base = { summary: "The cause; next step.", evidence: ["a fact (job log)"] };
 const options = [
@@ -156,18 +157,37 @@ describe("parseRepairResult", () => {
     rejects({ ...base, class: "D", outcome: "DECIDE", options }, /DECIDE does not take/);
   });
 
-  it("rejects Rerun and Amend under the guard (R4.47)", () => {
-    const guarded = { ...context, guard: true };
-    rejects({ ...base, class: "A", outcome: "RERUN" }, /already received/, guarded);
-    rejects(
-      { ...base, class: "D", outcome: "AMEND", body: "x", changeSummary: "s" },
-      /already received/,
-      guarded,
-    );
+  it("accepts Rerun below 3 automatic steps and rejects it at 3 (R4.42)", () => {
+    const rerun = { ...base, class: "A", outcome: "RERUN" };
+    for (const steps of [0, 1, 2]) {
+      assert.equal(parse(rerun, { ...context, steps }).outcome, "RERUN");
+    }
+    const used = { ...context, steps: 3 };
+    rejects(rerun, /used its 3 automatic reruns/, used);
     assert.equal(
-      parse({ ...base, class: "E", outcome: "DECIDE", options }, guarded).outcome,
+      parse({ ...base, class: "E", outcome: "DECIDE", options }, used).outcome,
       "DECIDE",
     );
+  });
+
+  it("rejects Amend after one automatic step (R4.47)", () => {
+    const amend = {
+      ...base,
+      class: "D",
+      outcome: "AMEND",
+      blockedBy: ["https://github.com/acme/app/issues/9"],
+      changeSummary: "s",
+    };
+    assert.equal(parse(amend).outcome, "AMEND");
+    rejects(amend, /already received/, { ...context, steps: 1 });
+  });
+
+  it("scripts a rerun until the cause used its reruns, then a follow-up", () => {
+    const url = "https://github.com/acme/app/issues/1";
+    for (const steps of [0, 2]) {
+      assert.equal(defaultRepairResult(steps, url).outcome, "RERUN");
+    }
+    assert.equal(defaultRepairResult(3, url).outcome, "FOLLOW_UP");
   });
 
   it("rejects an amendment that is empty, malformed or drops the origin line", () => {

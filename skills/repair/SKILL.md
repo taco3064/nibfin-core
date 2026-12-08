@@ -77,8 +77,8 @@ cause.
 Return one outcome:
 
 - **Rerun** for A, for C, and for B when the failure was transient by nature (a read-back
-  or a parse that a new run can pass) and this cause has not been rerun yet. Core picks
-  what runs again: the failed CI jobs, or the stage.
+  or a parse that a new run can pass). Core picks what runs again: the failed CI jobs, the
+  merged pull request's failed CD runs, or the stage.
 - **Amend** for D. Return the full new Issue body, changed only where the amendment
   requires and identical elsewhere, or no body when only an edge is added; any
   `Blocked by` to add; and a change summary that states what changed, why, and the
@@ -87,9 +87,10 @@ Return one outcome:
 - **Follow-up** for F, for B that a rerun cannot fix, and for a cause you cannot
   establish. Write the steps; see Follow-up.
 
-The earlier repair comments say which causes Core already handled automatically. Never
-return Rerun or Amend again for a cause that already received it. Return Follow-up, or
-Decide when the repeated stop shows a product question.
+The repair record section says how many automatic steps this cause already had. Rerun is
+accepted until 3 automatic reruns of the cause were used. Amend is accepted only for a
+cause with no automatic step. When the step you would return is not accepted, return
+Follow-up, or Decide when the repeated stop shows a product question.
 
 ## Summary and evidence
 

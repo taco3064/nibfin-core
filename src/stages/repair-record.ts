@@ -1,6 +1,7 @@
 // The repair record and decision comment: the contract gh-nibfin parses (Proposal
 // R4.49, R4.51, R9.52). See "Repair stage" in README.md.
 import { createHash } from "node:crypto";
+import { maxRetries } from "../github/index.ts";
 import type { RepairOption } from "./repair-roles.ts";
 
 /** The comment key of the note that asks a person to act (`requestPerson`). */
@@ -26,13 +27,27 @@ export type RepairStatus = "repairing" | "waiting-for-choice" | "needs-person";
 export type RepairAction =
   "retry" | "wait" | "advice" | "agent" | "rerun" | "amend" | "options";
 
+/**
+ * How often one cause code of one Issue is rerun automatically, not counting the
+ * original failure (Proposal R4.42): as often as a GitHub API call is retried.
+ */
+export const maxAutomaticReruns = maxRetries;
+
+/** The automatic steps the cause `key` already had: its entries in `handled`. */
+export function automaticSteps(handled: readonly string[], key: string): number {
+  return handled.filter((code) => code === key).length;
+}
+
 /** The state line of a repair record. */
 export interface RepairState {
   /** `pendingDigest` of the cause comment body the record covers. */
   for: string;
   status: RepairStatus;
   action: RepairAction;
-  /** Every code already handled automatically on this Issue, in order. */
+  /**
+   * One code per automatic step taken on this Issue, in order: a repeated code is a
+   * repeated step.
+   */
   handled: readonly string[];
   /** The usage-limit reset the stage waits for (`action=wait`), ISO 8601 UTC. */
   reset?: string;
