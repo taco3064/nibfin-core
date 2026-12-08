@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { GitHubError } from "./errors.ts";
 import { failure, fakeGitHub, paged, rejection, repo } from "./fake-github.test.ts";
-import { readJobLog, readRunJobs, rerunJob } from "./job-logs.ts";
+import { readJobLog, readRunJobs, rerunFailedJobs, rerunJob } from "./job-logs.ts";
 
 const jobs = "GET /repos/acme/app/actions/runs/7/jobs";
 const log = "GET /repos/acme/app/actions/jobs/11/logs";
@@ -61,6 +61,27 @@ describe("readJobLog", () => {
     const error = await rejection(readJobLog(github.client, repo, 11));
     assert.ok(error instanceof GitHubError);
     assert.equal(error.code, "GITHUB_READ_FAILED");
+  });
+});
+
+describe("rerunFailedJobs", () => {
+  const rerun = "POST /repos/acme/app/actions/runs/7/rerun-failed-jobs";
+
+  it("re-runs the failed jobs of the run", async () => {
+    const github = fakeGitHub({ [rerun]: { status: 201 } });
+    await rerunFailedJobs(github.client, repo, 7);
+    assert.deepEqual(
+      github.writes().map((call) => call.path),
+      ["/repos/acme/app/actions/runs/7/rerun-failed-jobs"],
+    );
+  });
+
+  it("fails rejected after its retries", async () => {
+    const github = fakeGitHub({ [rerun]: failure(403) });
+    const error = await rejection(rerunFailedJobs(github.client, repo, 7));
+    assert.ok(error instanceof GitHubError);
+    assert.equal(error.code, "GITHUB_WRITE_REJECTED");
+    assert.equal(github.writes().length, 4);
   });
 });
 

@@ -64,6 +64,30 @@ export async function readJobLog(
 }
 
 /**
+ * Re-runs the failed jobs of workflow run `runId` and the jobs that depend on them
+ * (`POST …/actions/runs/{run_id}/rerun-failed-jobs`, 201). Like `rerunJob`, it is
+ * re-sent without a pre-read up to `maxRetries` times.
+ */
+export async function rerunFailedJobs(
+  client: GitHubClient,
+  repo: Repo,
+  runId: number,
+): Promise<void> {
+  await write(
+    client,
+    `re-run failed jobs of ${repo.owner}/${repo.repo} run ${runId}`,
+    async () => {
+      await client.request(
+        "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs",
+        { ...repo, run_id: runId },
+      );
+      return true;
+    },
+    { confirm: () => Promise.resolve(undefined) },
+  );
+}
+
+/**
  * Re-runs GitHub Actions job `jobId` and the jobs that depend on it
  * (`POST …/actions/jobs/{job_id}/rerun`, 201). A re-run cannot be confirmed by a
  * re-read before GitHub starts it, so a failure is re-sent without a pre-read up to

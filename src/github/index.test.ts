@@ -77,6 +77,7 @@ test("the github module exports its public API", () => {
     "readRunJobs",
     "readWorkflowRun",
     "removeBlockedBy",
+    "rerunFailedJobs",
     "rerunJob",
     "responseMessage",
     "retryCause",
