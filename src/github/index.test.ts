@@ -9,6 +9,7 @@ test("the github module exports its public API", () => {
     "addAssignees",
     "addBlockedBy",
     "allowedMergeMethods",
+    "cancelWorkflowRun",
     "checkAssignable",
     "closeDelivered",
     "closeIssueAs",
