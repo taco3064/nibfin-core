@@ -18,7 +18,8 @@ not pick its own role.
   including whether a request is feasible.
 - Shape Author: investigates one Issue and proposes its Shape.
 - Shape Validator: independently approves, corrects or blocks the proposed Shape.
-- PR review: reviews the delivered PR against the approved Shape after PR CI.
+- PR review: reviews the delivered PR against the approved Shape (after PR CI in
+  traditional mode).
 
 Sharing this instruction text does not make two roles one identity. The Author never
 counts its own review as validation, and the Validator never derives its verdict from the
@@ -44,10 +45,11 @@ never a reason to block.
 The Shape Author, the Shape Validator and PR review run in the Job's workspace, and the
 stage fails such a run if it changes the workspace, ignored files included. Do not run
 what the repository's CI or CD runs (tests, type checks, lint, formatting, builds); judge
-by reading code, and in PR review by the CI results the stage supplies. A small targeted
-check that is still needed writes its output to `/tmp`, which is inside the Job container
-and is removed with it. A check whose output you cannot place outside the workspace, such
-as a repository test whose fixtures write under the repository, is not run.
+by reading code, and in traditional-mode PR review by the CI results the stage supplies. A
+small targeted check that is still needed writes its output to `/tmp`, which is inside the
+Job container and is removed with it. A check whose output you cannot place outside the
+workspace, such as a repository test whose fixtures write under the repository, is not
+run.
 
 ## Authority and input
 
@@ -403,16 +405,19 @@ another.
 
 ## PR review
 
-PR review runs after PR CI for the current PR head has completed, or when the repository
-has no CI.
+When PR review runs and what it relies on depend on the delivery mode the stage names:
 
-- CI that has not run is not a pass. Green CI from another source does not count for this
-  PR.
-- Failed PR CI is not a review problem; it goes back to Deliver as a `ci-failure` fix.
+- Traditional mode: review runs after PR CI for the current PR head has completed, or when
+  the repository has no CI. CI that has not run is not a pass, and green CI from another
+  source does not count for this PR. Failed PR CI is not a review problem; it goes back to
+  Deliver as a `ci-failure` fix. The CI results the stage supplies for the current head
+  decide those checks; do not re-run what CI ran.
+- After-merge verification mode: review runs as soon as Deliver opens the PR. PR CI is not
+  evidence, and pending or failed PR CI is never a reason to hold back the merge; the fast
+  checks already ran before the PR, and the full verification runs after the merge.
 
-The reviewer reads the current Issue, the approved Shape, the product authority, the PR
-diff and the CI results for the current head. It reads code without changing it and does
-not re-run what CI ran; the CI results it is given decide those checks. It checks:
+The reviewer reads the current Issue, the approved Shape, the product authority and the PR
+diff, and reads code without changing it. It checks:
 
 - the PR solves the shaped problem and keeps the Shape's binding decisions and exclusions;
 - the change stays inside the repository, interface and protected-path boundaries;
