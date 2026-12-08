@@ -241,6 +241,8 @@ export class Podman {
     for (const { Labels: labels } of list) {
       const label = (name: string) => labels?.[`${labelPrefix}.${name}`];
       const issue = label("issue");
+      const stage = label("verify-stage");
+      const target = label("verify-target");
       try {
         jobs.push(parseJob({
           id: label("job"),
@@ -248,6 +250,7 @@ export class Podman {
           ...(issue === undefined ? { sha: label("sha") } : { issue: Number(issue) }),
           stage: label("stage"),
           provider: label("provider"),
+          ...(stage === undefined ? {} : { verifyStage: { stage, target } }),
           writers: [],
           unconditional: false,
         }));

@@ -170,7 +170,7 @@ describe("nibfin host run", () => {
     assert.equal((await status()).worker.state, "connecting");
     events!.open();
     assert.deepEqual(sent, [
-      '{"type":"hello","slots":{"codex":1,"claude":2},"alive":true}',
+      '{"type":"hello","slots":{"codex":1,"claude":2},"verification":1,"alive":true}',
     ]);
     assert.equal((await status()).worker.state, "connected");
     assert.deepEqual((await status()).slots, {

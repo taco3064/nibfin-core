@@ -5,6 +5,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type RunPodman, realPodman } from "./pull-image.ts";
 import { type ActingClient, connectAs } from "../github/client.ts";
+import { writeVerifyStatus } from "../github/verification.ts";
 import { type LogLine, realWait, type Wait } from "../github/retry.ts";
 import { type GitRunner, runGitProcess } from "../stages/git.ts";
 import { describeFailure, reportJobFailed } from "../stages/pending.ts";
@@ -41,6 +42,8 @@ export interface HostCliDeps {
     signal: AbortSignal,
   ) => Promise<ActingClient>;
   report: typeof reportJobFailed;
+  /** As `HostDeps.writeStatus`. */
+  writeStatus: typeof writeVerifyStatus;
   openSocket: (path: string, deps: JobSocketDeps) => Promise<JobSocket>;
   wait: Wait;
   now: () => number;
@@ -62,6 +65,7 @@ export const defaultHostCliDeps: HostCliDeps = {
   connect: (token, login, log, signal) =>
     connectAs(token, login, { request: { signal } }, log),
   report: reportJobFailed,
+  writeStatus: writeVerifyStatus,
   openSocket: openJobSocket,
   wait: realWait,
   now: () => Date.now(),
@@ -119,6 +123,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
     git: deps.git,
     connect: deps.connect,
     report: deps.report,
+    writeStatus: deps.writeStatus,
     openSocket: deps.openSocket,
     wait: deps.wait,
     now: deps.now,
@@ -130,6 +135,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
     origin: settings.worker,
     key,
     providers: settings.providers,
+    verificationSlots: settings.verificationSlots,
     dial: deps.dial,
     after: deps.after,
     log,
