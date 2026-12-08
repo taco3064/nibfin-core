@@ -43,6 +43,7 @@ function setup() {
     client: world.github.client,
     issue: { owner: "acme", repo: "app", number: 1 },
     assignees: ["taco"],
+    redact: (text) => text,
     log: (line) => logs.push(line),
     recheck: () => Promise.resolve("scope"),
     registeredRepositories: () => Promise.resolve([]),
@@ -52,6 +53,7 @@ function setup() {
       request: requestUrl,
       investigation: "Feasible.",
       report: "r",
+      rootCause: null,
       issues,
     };
     return publishRequestPlan(scope, plan);

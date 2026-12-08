@@ -705,20 +705,27 @@ credential (`scope-sources.ts`, `src/github` "Request sources"):
    failure (no response, 5xx, rate limit) is thrown like the other source reads. Both
    roles get a "Failed runs the request names" section only when the request names a
    run; it says that log text from a repository not listed as public in Visibility is
-   private material for disclosure. Then it runs the Investigation
+   private material for disclosure. It also reads the Issues the request's title or body
+   names (`namedIssueRefs`: full Issue URLs and `#<n>` in the request repository, once
+   each, without the request itself, at most `maxNamedIssues` (30)). Both roles get an
+   "Issues the request names" section with each one's delivery, state and first
+   Assignee, or why it was not read (a pull request, a `NOT_FOUND` or 4xx answer, past
+   the bound); titles and bodies are not copied. Then it runs the Investigation
    (`scope-investigation`, skill `shape`, "Feasibility of a request"): `feasible` (with
    the `repositories` the work touches), `already-covered` (with `covering`, an Issue
    URL or null), `not-feasible` or `needs-person`. No Validator checks it (R3.11).
 4. Only when feasible: reads the inventory of every named repository, checks whether
    each Assignee can be assigned in each of them (a 404 is "not assignable", not
    retried), and runs the Plan (`scope-plan`, skill `scope`, `## Requests`). It returns
-   `PLAN_READY` with `deduplication`, `report` and `issues` (new `{key, repository,
-title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED` /
+   `PLAN_READY` with `deduplication`, `report`, `issues` (new `{key, repository,
+title, body, blockedBy}` or reused `{key, reuse, blockedBy}`) and an optional
+   `rootCause` (the URL of the delivered Issue that caused the failure), or `PLAN_BLOCKED` /
    `AUTHORITY_UPDATE_REQUIRED` with `reason`. The parser rejects an empty list,
    missing or duplicated keys, a repository without an inventory, an empty title or
    body, a body without the line `Origin: <request URL>`, a `reuse` that is not one of
    the request's own Issues (or is reused twice), and a `blockedBy` entry that is
-   neither a key nor an Issue URL, a self-edge or a cycle (`STAGE_RESULT_INVALID`).
+   neither a key nor an Issue URL, a self-edge or a cycle, and a `rootCause` that is not
+   an Issue URL (`STAGE_RESULT_INVALID`).
 5. Re-reads the snapshot and the request text: not at `scope` any more (`pause`,
    `pending`, closed, `scope`, no Assignee) ends without writing (R4.12, R4.13); a
    changed title or body starts again at step 3, without a limit.
@@ -734,7 +741,7 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
      `GITHUB_WRITE_UNCONFIRMED`). The Job exits 0, so the
      generic `pending` comment is not added (R3.9, R3.10, R4.3);
    - a verified `PLAN_READY`: `deps.publish(scope, plan)` gets the `RequestPlan`
-     (request URL, Investigation reason, report, Issues) in memory, never from Issue
+     (request URL, Investigation reason, report, Issues, `rootCause`) in memory, never from Issue
      text (R3.7), with the request's Assignees from step 5 and a `recheck` that
      repeats step 5 on fresh reads. Publication follows below.
 7. Publication (`publishRequestPlan`, `scope-publish.ts`; #736, R3.3–R3.6, R3.42)
@@ -783,6 +790,12 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
       blocker either clears (`delivered`) or stops what it blocks with `pending`
       (see `src/route`). The reason names the moved Issue and the target it is
       upstream of.
+      With a `rootCause`, the refresh also picks whom to assign (R3.70): that Issue's
+      first Assignee when it is readable, `delivered` and has one who can be assigned in
+      the request's repository and in every open new or reused Issue's. Otherwise the
+      request's Assignees stay, the log says why, and publication goes on. When the
+      person is picked, the first write makes them the request's only Assignee (added,
+      then the others removed), unless they already are.
    2. Creates each remaining new Issue in plan order with title and body only (no
       labels or Assignees, so it is not eligible for Shape) and reads back its title,
       exact body and open state (`createIssue`, `src/github` "Writes").
@@ -791,7 +804,8 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`), or `PLAN_BLOCKED`
    4. `recheck`: no longer at `scope` (`pause`, `pending`, closed, …) stops; an
       edited request starts the next round at step 3, without a limit.
    5. Only now, for each open new, reused or adopted Issue: the request's Assignees
-      (`addAssignees`, read back), then `scope` (read back). Adding `scope` fires
+      (`addAssignees`, read back; after a reassignment the picked person becomes the only
+      Assignee, `removeAssignees` included), then `scope` (read back). Adding `scope` fires
       that Issue's own `labeled` route for Shape. Closed reused Issues are listed but
       never written; reused bodies are never changed.
    6. `recheck` again. Then each moved Issue is made Blocked by every target

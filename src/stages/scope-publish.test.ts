@@ -31,8 +31,13 @@ function reuse(key: string, url: string, blockedBy: string[] = []): PlannedIssue
   return { key, reuse: url, blockedBy };
 }
 
-function planOf(issues: PlannedIssue[]): RequestPlan {
-  return { request: requestUrl, investigation: "Feasible.", report: "r", issues };
+function planOf(
+  issues: PlannedIssue[],
+  rootCause: string | null = null,
+): RequestPlan {
+  const investigation = "Feasible.";
+  const rest = { report: "r", rootCause };
+  return { request: requestUrl, investigation, issues, ...rest };
 }
 
 interface Setup {
@@ -65,6 +70,7 @@ function setup(assignees: string[] = ["taco"]): Setup {
     client: world.github.client,
     issue: { owner: "acme", repo: "app", number: 1 },
     assignees,
+    redact: (text) => text,
     log: (line) => logs.push(line),
     recheck: () => Promise.resolve(rechecks.shift() ?? "scope"),
     registeredRepositories: () => Promise.resolve([]),
@@ -736,6 +742,145 @@ describe("publishRequestPlan moves the request's Blocked by", () => {
       "PATCH /repos/acme/app/issues/1",
     ]);
     assert.match(t.request.comments[0].body, /Moved Blocked by:\n- .*issues\/20$/);
+  });
+});
+
+describe("publishRequestPlan with a root-cause Issue", () => {
+  const rootUrl = "https://github.com/acme/lib/issues/40";
+
+  /** A request of taco's, and a delivered Issue of mika's that caused the failure. */
+  function failed(fields: Partial<WorldIssue> = {}) {
+    const t = setup();
+    const root = t.world.add({
+      repo: "lib",
+      number: 40,
+      title: "Broke it",
+      state: "closed",
+      stateReason: "completed",
+      labels: ["delivered"],
+      assignees: ["mika", "taco"],
+      ...fields,
+    });
+    const own = t.world.add({
+      repo: "app",
+      number: 7,
+      title: "Earlier fix",
+      body: bodyOf("E"),
+      assignees: ["taco"],
+    });
+    const issues = [reuse("own", t.world.url(own)), fresh("p", "acme/lib", "Fix X")];
+    return {
+      ...t,
+      root,
+      own,
+      run: (url: string | null = rootUrl) =>
+        publishRequestPlan(t.scope, planOf(issues, url)),
+      assigneeWrites: () => t.writes().filter((write) => write.endsWith("/assignees")),
+    };
+  }
+
+  it("moves the request and every published Issue to its first Assignee", async () => {
+    const t = failed();
+    assert.equal((await t.run()).kind, "published");
+    assert.deepEqual(t.request.assignees, ["mika"]);
+    assert.deepEqual(t.own.assignees, ["mika"]);
+    assert.deepEqual(t.world.get("acme/lib#51").assignees, ["mika"]);
+    assert.deepEqual(t.root.assignees, ["mika", "taco"]);
+    assert.deepEqual(t.writes().slice(0, 3), [
+      "POST /repos/acme/app/issues/1/assignees",
+      "DELETE /repos/acme/app/issues/1/assignees",
+      "POST /repos/acme/lib/issues",
+    ]);
+    assert.ok(
+      t.logs.includes(
+        "Reassigned the request to mika, the first Assignee of root-cause Issue " +
+          rootUrl,
+      ),
+    );
+  });
+
+  it("leaves a request that already has only that Assignee", async () => {
+    const t = failed({ assignees: ["taco"] });
+    assert.equal((await t.run()).kind, "published");
+    assert.deepEqual(t.request.assignees, ["taco"]);
+    assert.ok(!t.writes().some((write) => write.includes("issues/1/assignees")));
+    assert.ok(!t.logs.some((line) => line.startsWith("Reassigned")));
+  });
+
+  const kept: Array<[string, Partial<WorldIssue>, string]> = [
+    ["has no Assignee", { assignees: [] }, "it has no Assignee"],
+    ["is not delivered", { labels: [] }, "it is not delivered"],
+    ["is a pull request", { pullRequest: true }, "it is a pull request, not an Issue"],
+  ];
+  for (const [name, fields, why] of kept) {
+    it(`keeps the Assignees when the root-cause Issue ${name}`, async () => {
+      const t = failed(fields);
+      assert.equal((await t.run()).kind, "published");
+      assert.deepEqual(t.request.assignees, ["taco"]);
+      assert.deepEqual(t.world.get("acme/lib#51").assignees, ["taco"]);
+      assert.deepEqual(t.assigneeWrites(), [
+        "POST /repos/acme/lib/issues/51/assignees",
+      ]);
+      assert.ok(
+        t.logs.includes(
+          `Keeping the request's Assignees: root-cause Issue ${rootUrl}: ${why}`,
+        ),
+      );
+    });
+  }
+
+  it("keeps the Assignees when the root-cause Issue cannot be read", async () => {
+    const t = failed();
+    const missing = "https://github.com/acme/lib/issues/999";
+    assert.equal((await t.run(missing)).kind, "published");
+    assert.deepEqual(t.request.assignees, ["taco"]);
+    assert.ok(t.logs.some((line) => line.includes(`${missing}: it could not be read`)));
+  });
+
+  for (const repository of ["acme/app", "acme/lib"]) {
+    it(`keeps the Assignees when mika is unassignable in ${repository}`, async () => {
+      const t = failed();
+      t.world.unassignable.add(`${repository}:mika`);
+      assert.equal((await t.run()).kind, "published");
+      assert.deepEqual(t.request.assignees, ["taco"]);
+      assert.deepEqual(t.world.get("acme/lib#51").assignees, ["taco"]);
+      assert.ok(
+        t.logs.some((line) => line.endsWith(`mika cannot be assigned in ${repository}`)),
+      );
+    });
+  }
+
+  it("writes no removal and reads no root cause without one", async () => {
+    const t = failed();
+    assert.equal((await t.run(null)).kind, "published");
+    assert.deepEqual(t.request.assignees, ["taco"]);
+    assert.deepEqual(t.assigneeWrites(), ["POST /repos/acme/lib/issues/51/assignees"]);
+    assert.ok(!t.world.github.calls.some((call) => call.path.includes("issues/40")));
+    assert.ok(!t.logs.some((line) => line.includes("root-cause")));
+  });
+
+  it("converges on a redo after stopping before the first create", async () => {
+    const t = failed();
+    failWhen(t.world, isPost("/repos/acme/lib/issues"));
+    assert.equal(person(await t.run()).verdict, "PARTIAL_PUBLICATION");
+    assert.deepEqual(t.request.assignees, ["mika"]);
+    t.world.hook = (_request, apply) => apply();
+    t.scope.assignees = ["mika"];
+    const before = t.writes().length;
+    assert.equal((await t.run()).kind, "published");
+    assert.ok(!t.writes().slice(before).some((write) => write.includes("issues/1/ass")));
+    assert.deepEqual(t.world.get("acme/lib#51").assignees, ["mika"]);
+  });
+
+  it("is partial when an earlier Assignee cannot be removed", async () => {
+    const t = failed();
+    t.world.hook = (request, apply) =>
+      request.method === "DELETE" ? { data: {} } : apply();
+    const outcome = person(await t.run());
+    assert.equal(outcome.verdict, "PARTIAL_PUBLICATION");
+    assert.equal(codeOf(outcome.error), "GITHUB_WRITE_UNCONFIRMED");
+    assert.deepEqual(t.request.assignees, ["taco", "mika"]);
+    assert.equal(t.request.state, "open");
   });
 });
 

@@ -324,11 +324,12 @@ function planDecision(
     const verdict = "PLAN_READY without verified deduplication";
     return { kind: "person", verdict, reason: plan.report };
   }
-  const { report, issues } = plan;
+  const { report, issues, rootCause } = plan;
   const request = sources.request.url;
+  const investigation = judgment.reason;
   return {
     kind: "publish",
-    plan: { request, investigation: judgment.reason, report, issues },
+    plan: { request, investigation, report, issues, rootCause },
   };
 }
 
@@ -390,6 +391,7 @@ async function publish(acting: Acting, plan: RequestPlan): Promise<ScopeEnd> {
     client,
     issue,
     assignees: acting.request.assignees,
+    redact: (text) => job.context.tokens.redact(text),
     log: deps.log,
     recheck,
     registeredRepositories: () => readInstallationRepositories(client),

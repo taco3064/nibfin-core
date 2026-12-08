@@ -148,6 +148,7 @@ describe("parsePlanResult", () => {
       deduplication: "verified",
       report: "## Plan",
       issues,
+      rootCause: null,
     });
     const unverified = parsePlanResult(
       ready([fresh("a")], { deduplication: "unverified" }),
@@ -158,6 +159,24 @@ describe("parsePlanResult", () => {
       unverified.outcome === "PLAN_READY" && unverified.deduplication,
       "unverified",
     );
+  });
+
+  it("reads rootCause: empty as none, an Issue URL as written", () => {
+    const url = "https://github.com/acme/app/issues/9";
+    for (const [written, expected] of [["", null], [null, null], [url, url]]) {
+      const value = ready([fresh("a")], { rootCause: written });
+      const plan = parsePlanResult(value, context);
+      assert.equal(plan.outcome === "PLAN_READY" && plan.rootCause, expected);
+    }
+  });
+
+  it("rejects a rootCause that is not an Issue URL", () => {
+    for (const rootCause of ["#9", "https://github.com/acme/app/pull/9"]) {
+      invalid(
+        () => parsePlanResult(ready([fresh("a")], { rootCause }), context),
+        /rootCause must be an Issue URL or empty/,
+      );
+    }
   });
 
   it("reads PLAN_BLOCKED and AUTHORITY_UPDATE_REQUIRED", () => {
@@ -282,6 +301,7 @@ describe("parsePlanResult", () => {
         fresh("d"),
         fresh("c", ["a", "b"]),
       ],
+      rootCause: null,
     });
     invalid(
       () => parsePlanResult(ready([bare, fresh("c", ["z"])]), context),

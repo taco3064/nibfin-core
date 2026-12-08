@@ -64,7 +64,10 @@ type PlanOutcome = "PLAN_READY" | "PLAN_BLOCKED" | "AUTHORITY_UPDATE_REQUIRED";
 
 const planResult: ResultDefinition<PlanOutcome> = {
   outcomes: {
-    PLAN_READY: { required: ["deduplication", "report", "issues"] },
+    PLAN_READY: {
+      required: ["deduplication", "report", "issues"],
+      optional: ["rootCause"],
+    },
     PLAN_BLOCKED: { required: ["reason"] },
     AUTHORITY_UPDATE_REQUIRED: { required: ["reason"] },
   },
@@ -86,6 +89,10 @@ const planResult: ResultDefinition<PlanOutcome> = {
       },
       "Each planned Issue: a new Issue (repository, title, body) or a kept one " +
         "(reuse).",
+    ),
+    rootCause: text(
+      "For a request opened by the verification line or e2e: the URL of the delivered " +
+        "Issue whose change caused the failure; empty when none was found.",
     ),
     reason: text(
       "PLAN_BLOCKED: the gap and evidence; AUTHORITY_UPDATE_REQUIRED: the decision " +
@@ -143,6 +150,8 @@ export type PlanResult =
       deduplication: "verified" | "unverified";
       report: string;
       issues: PlannedIssue[];
+      /** The delivered Issue that caused the failure the request reports. */
+      rootCause: string | null;
     }
   | { outcome: "PLAN_BLOCKED" | "AUTHORITY_UPDATE_REQUIRED"; reason: string };
 
@@ -158,6 +167,11 @@ export interface RequestPlan {
   investigation: string;
   report: string;
   issues: PlannedIssue[];
+  /**
+   * The URL of the delivered Issue that caused the failure the request reports, whose
+   * first Assignee publication moves the request to (Proposal R3.70).
+   */
+  rootCause: string | null;
 }
 
 const repositoryPattern = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
@@ -309,7 +323,11 @@ export function parsePlanResult(value: unknown, context: PlanContext): PlanResul
     }
   }
   checkEdges(parsed);
-  return { outcome: "PLAN_READY", deduplication, report, issues: parsed };
+  const rootCause = isAbsent(result.rootCause) ? null : (result.rootCause as string);
+  if (rootCause !== null && !isIssueUrl(rootCause)) {
+    throw invalidResult("rootCause must be an Issue URL or empty");
+  }
+  return { outcome: "PLAN_READY", deduplication, report, issues: parsed, rootCause };
 }
 
 /** The scripted Investigation's result when the request's script sets none. */

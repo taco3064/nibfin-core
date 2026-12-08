@@ -417,11 +417,13 @@ describe("runScopeStage Plan", () => {
     assert.equal(t.published.length, 1);
     const [{ scope, plan }] = t.published;
     assert.deepEqual(scope.issue, { owner: "acme", repo: "app", number: 1 });
+    assert.ok(!scope.redact(`token ${fakeToken}`).includes(fakeToken));
     assert.deepEqual(plan, {
       request: requestUrl,
       investigation: "Feasible in acme/lib's parser.",
       report: "## Plan\nOne Issue.",
       issues: [newIssue],
+      rootCause: null,
     });
     const [, planRun] = t.fake.runs;
     assert.equal(roleOf(planRun.prompt), "Plan");
@@ -890,6 +892,7 @@ describe("runScopeStage with the scripted provider", () => {
           blockedBy: [],
         },
       ],
+      rootCause: null,
     });
   });
 
