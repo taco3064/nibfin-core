@@ -7,7 +7,8 @@ import { write } from "./write.ts";
 
 /**
  * The writes the Scope stage publishes a request's plan with (#736): Issues, native
- * Blocked by edges (added, and moved off the request) and Assignees. Each goes through
+ * Blocked by edges (added, and moved off the request) and Assignees (added, and removed
+ * when a failure request moves to another person). Each goes through
  * `write()` with a `confirm` that re-reads GitHub before any re-send (Proposal R4.37,
  * R4.38) and is read back.
  */
@@ -265,6 +266,51 @@ export async function addAssignees(
   const left = await missing();
   if (left.length > 0) {
     throw unconfirmed(operation, `GitHub did not assign ${left.join(", ")}`);
+  }
+  return true;
+}
+
+/**
+ * Removes every login in `logins` that is still an Assignee of `issue`
+ * (`DELETE …/assignees`). GitHub silently ignores a removal it does not allow, so no
+ * login may read back, else `GITHUB_WRITE_UNCONFIRMED`. Returns whether it wrote.
+ */
+export async function removeAssignees(
+  client: ActingClient,
+  issue: IssueRef,
+  logins: readonly string[],
+): Promise<boolean> {
+  const operation = `remove Assignees from ${formatIssue(issue)}`;
+  const present = async () => {
+    const { assignees } = await readIssueRecord(client, issue);
+    return logins.filter((login) =>
+      assignees.some((assignee) => sameText(assignee.login, login)),
+    );
+  };
+  const found = await present();
+  if (found.length === 0) {
+    return false;
+  }
+  await write(
+    client,
+    operation,
+    async () => {
+      await client.request(
+        "DELETE /repos/{owner}/{repo}/issues/{issue_number}/assignees",
+        {
+          owner: issue.owner,
+          repo: issue.repo,
+          issue_number: issue.number,
+          assignees: found,
+        },
+      );
+      return true;
+    },
+    { confirm: async () => ((await present()).length === 0 ? true : undefined) },
+  );
+  const left = await present();
+  if (left.length > 0) {
+    throw unconfirmed(operation, `GitHub did not remove ${left.join(", ")}`);
   }
   return true;
 }

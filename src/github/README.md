@@ -401,6 +401,9 @@ The Scope stage publishes a request's plan with these (`issue-writes.ts`, #736):
   logins that are not yet Assignees (compared without case); others stay. GitHub
   silently ignores an Assignee it cannot add, so every login must read back, else
   `GITHUB_WRITE_UNCONFIRMED`.
+- `removeAssignees(client, issue, logins)`: `DELETE …/issues/{n}/assignees` with only the
+  logins that are still Assignees (compared without case). Every one must read back as
+  gone, else `GITHUB_WRITE_UNCONFIRMED`.
 
 ## Repository owner
 
@@ -481,6 +484,9 @@ and then `GITHUB_READ_FAILED`.
 - `checkAssignable(client, repo, login)`: `GET …/assignees/{login}` sent with
   `absentProbe`. 204 is `true`; 404 is `false`, an answer that is not retried
   (R4.39); any other failure is retried and then `GITHUB_READ_FAILED`.
+- `readIssueSummary(client, issue)`: one Issue's URL, state, state reason, labels and
+  first Assignee, without comments or branches; a pull request is `"not-an-issue"`. A
+  number GitHub does not know is `GITHUB_READ_FAILED` with its `NOT_FOUND` answer.
 - `readInstallationRepositories(client)`: the lowercase `owner/repo` of every
   repository `GET /installation/repositories` lists, 100 per page. Publication uses it:
   the job's token is minted for the registered repositories of the installation

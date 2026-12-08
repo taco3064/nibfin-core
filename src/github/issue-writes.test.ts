@@ -10,6 +10,7 @@ import {
   createIssue,
   findCreatedIssue,
   readIssueId,
+  removeAssignees,
   removeBlockedBy,
   updateIssueBody,
 } from "./issue-writes.ts";
@@ -339,6 +340,47 @@ describe("removeBlockedBy", () => {
       "GITHUB_WRITE_UNCONFIRMED",
     );
     assert.match(error.message, /remove https:\/\/github.com\/acme\/app\/issues\/9/);
+  });
+});
+
+describe("removeAssignees", () => {
+  it("removes only the logins still assigned and reads them back", async () => {
+    const world = fakeWorld();
+    world.add({ repo: "lib", number: 1, assignees: ["taco", "mika"] });
+    const { client } = world.github;
+    const issue = { ...lib, number: 1 };
+    assert.equal(await removeAssignees(client, issue, ["mika", "gone"]), true);
+    assert.deepEqual(world.get("acme/lib#1").assignees, ["taco"]);
+    const [call] = world.github.writes();
+    assert.deepEqual(call.body, { assignees: ["mika"] });
+    assert.equal(await removeAssignees(client, issue, ["mika"]), false);
+    assert.equal(world.github.writes().length, 1);
+  });
+
+  it("confirms a removal whose answer was a 502 without re-sending", async () => {
+    const world = fakeWorld();
+    world.add({ repo: "lib", number: 1, assignees: ["taco"] });
+    world.hook = (request, apply) => {
+      if (request.method === "DELETE") {
+        void apply();
+        return failure(502, "Bad Gateway");
+      }
+      return apply();
+    };
+    const issue = { ...lib, number: 1 };
+    assert.equal(await removeAssignees(world.github.client, issue, ["taco"]), true);
+    assert.equal(world.github.writes().length, 1);
+    assert.deepEqual(world.get("acme/lib#1").assignees, []);
+  });
+
+  it("is unconfirmed when GitHub silently ignores the removal", async () => {
+    const world = fakeWorld();
+    world.add({ repo: "lib", number: 1, assignees: ["taco"] });
+    world.hook = (request, apply) =>
+      request.method === "DELETE" ? { data: {} } : apply();
+    const issue = { ...lib, number: 1 };
+    const removal = removeAssignees(world.github.client, issue, ["taco"]);
+    await expectCode(removal, "GITHUB_WRITE_UNCONFIRMED");
   });
 });
 
