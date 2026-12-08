@@ -156,8 +156,18 @@ export interface HostView {
   slots: ReadonlyArray<readonly [string, number]>;
   /** Absent for a host that declares none, which runs no verification stage. */
   verification?: number;
-  /** Set for a host registered with a one-time code; no job is started on it. */
+  /**
+   * Set for a host registered with a one-time code; only verification stages are
+   * started on it.
+   */
   hosted?: true;
+  /** Set for a host whose `hello` said that it takes only verification stages. */
+  verifyOnly?: true;
+}
+
+/** Whether `host` takes only verification stages, by its record or its `hello`. */
+export function stagesOnly({ hosted, verifyOnly }: HostView): boolean {
+  return hosted === true || verifyOnly === true;
 }
 
 /** A job the plan starts on `host`, with the provider whose slot it takes. */
@@ -168,15 +178,15 @@ export interface Start {
 }
 
 /**
- * Whether `host` may run `job`. A hosted host (registered with a one-time code) runs
- * none: it takes only verification work (R5.102), which this queue does not hold. Of the
- * other hosts, a job whose first Assignee is known runs only on that
+ * Whether `host` may run `job`, which is not a verification stage. A host that takes
+ * only stages, as every hosted one does (R5.102), runs none. Of the other hosts, a job
+ * whose first Assignee is known runs only on that
  * user's hosts, and a job taken back without one only on the hosts of the member whose
  * host ran it. Any other job runs on any of them; they all belong to the Worker's owner
  * (a user Worker) or to members (an organization Worker).
  */
 function eligible(job: Job, host: HostView): boolean {
-  if (host.hosted === true) {
+  if (stagesOnly(host)) {
     return false;
   }
   const user = typeof job.assignee === "number" ? job.assignee : job.member;
@@ -214,8 +224,8 @@ interface Decision {
  * jobs of the same subject never pass it. Across subjects jobs pass each other: a light
  * job takes any eligible host and no slot, and an agent job takes the first provider, in
  * the host's declared order, that has more slots than running agent jobs. A job that
- * runs a verification stage takes a verification slot of any host that is not hosted,
- * whoever it belongs to (R5.96), and never a provider's slot.
+ * runs a verification stage takes a verification slot of any host, hosted ones
+ * included, whoever it belongs to (R5.96), and never a provider's slot.
  */
 export function decide(jobs: readonly Job[], hosts: readonly HostView[]): Decision[] {
   const ordered = [...jobs].sort((a, b) => a.seq - b.seq);
@@ -247,8 +257,9 @@ export function decide(jobs: readonly Job[], hosts: readonly HostView[]): Decisi
     }
     seen.add(subject);
     const hostStage = job.verifyStage !== undefined;
-    const candidates = hosts.filter((host) =>
-      hostStage ? host.hosted !== true : eligible(job, host));
+    const candidates = hostStage
+      ? hosts
+      : hosts.filter((host) => eligible(job, host));
     if (candidates.length === 0) {
       return { job, waiting: "NO_HOST" };
     }

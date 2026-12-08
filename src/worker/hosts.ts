@@ -22,8 +22,8 @@ export interface HostRecord {
   createdAt: number;
   /**
    * Set when the host was registered with a one-time code, by someone who need not be
-   * the owner or a member: it gets no job and counts for no user. `userId` and `login`
-   * are then those of the code's creator.
+   * the owner or a member: it gets only verification stages and counts for no user.
+   * `userId` and `login` are then those of the code's creator.
    */
   code?: true;
 }

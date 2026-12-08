@@ -313,7 +313,7 @@ const perPage = 100;
 /** What narrows a minted token, and how long each attempt to mint it may take. */
 interface MintOptions {
   repositories?: string[];
-  permissions?: Record<string, "read">;
+  permissions?: Record<string, "read" | "write">;
   timeoutMs?: number;
 }
 
@@ -392,25 +392,10 @@ async function installedRepos(
 }
 
 /**
- * An installation token of the App for `repo` (`owner/name`) and every repository in
- * `registered` (the Worker's registered `owner/name` values) that the same
- * installation covers, and for no other repository (R4.33). `repo` itself is always
- * included, even when it is no longer registered. A repository the App is not
- * installed on is `409 APP_NOT_INSTALLED`. The App's slug comes from the same
- * installation answer, since only a JWT may read `GET /app`.
- *
- * The installation's repositories are learnt by listing them with a token of the
- * whole installation, which never leaves this function. When the listing is longer
- * than `maxListPages` pages, or more than `maxTokenRepos` repositories match, the
- * rest is left out and `limited` says so. Any failure fails the whole token, so no
- * token silently misses a registered repository.
+ * The App's installation on `repo`, with the JWT that read it and the repository's
+ * name. A repository the App is not installed on is `409 APP_NOT_INSTALLED`.
  */
-export async function installationToken(
-  deps: GitHubDeps,
-  config: Config,
-  repo: string,
-  registered: string[],
-): Promise<InstallationToken> {
+async function installationOf(deps: GitHubDeps, config: Config, repo: string) {
   const [owner, name] = repo.split("/");
   const jwt = await appJwt(config, deps.now());
   const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
@@ -432,6 +417,30 @@ export async function installationToken(
   if (typeof slug !== "string") {
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App slug");
   }
+  return { name, jwt, id, slug };
+}
+
+/**
+ * An installation token of the App for `repo` (`owner/name`) and every repository in
+ * `registered` (the Worker's registered `owner/name` values) that the same
+ * installation covers, and for no other repository (R4.33). `repo` itself is always
+ * included, even when it is no longer registered. A repository the App is not
+ * installed on is `409 APP_NOT_INSTALLED`. The App's slug comes from the same
+ * installation answer, since only a JWT may read `GET /app`.
+ *
+ * The installation's repositories are learnt by listing them with a token of the
+ * whole installation, which never leaves this function. When the listing is longer
+ * than `maxListPages` pages, or more than `maxTokenRepos` repositories match, the
+ * rest is left out and `limited` says so. Any failure fails the whole token, so no
+ * token silently misses a registered repository.
+ */
+export async function installationToken(
+  deps: GitHubDeps,
+  config: Config,
+  repo: string,
+  registered: string[],
+): Promise<InstallationToken> {
+  const { name, jwt, id, slug } = await installationOf(deps, config, repo);
   const listing = await mint(deps, jwt, id);
   const { total, seen, repos } = await installedRepos(deps, listing.token);
   const wanted = new Set(registered.map((value) => value.toLowerCase()));
@@ -456,6 +465,22 @@ export async function installationToken(
     repos: names.length,
     ...(cut ? { limited: { installed: total, checked: seen, kept: names.length } } : {}),
   };
+}
+
+/**
+ * The token of a verification stage's job on a host registered with a code, whose
+ * operator need not be the owner: it covers the job's repository only, and may only
+ * read its contents and write commit statuses, which is all such a job does.
+ */
+export async function stageToken(
+  deps: GitHubDeps,
+  config: Config,
+  repo: string,
+): Promise<InstallationToken> {
+  const { name, jwt, id, slug } = await installationOf(deps, config, repo);
+  const permissions = { contents: "read", statuses: "write" } as const;
+  const minted = await mint(deps, jwt, id, { repositories: [name], permissions });
+  return { ...minted, slug, repos: 1 };
 }
 
 /** How long one attempt of a read of a repository's settings may take. */
