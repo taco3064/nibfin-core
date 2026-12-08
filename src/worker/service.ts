@@ -3,8 +3,9 @@
 // records and answers the requests and host messages. The hosts' sockets
 // (`host-sockets.ts`), pushing and taking back jobs (`dispatch.ts`), the `/live` and
 // `/status` answers (`answers.ts`), the checks of a job's request (`job-body.ts`) and
-// of the caller (`identify.ts`), the App's bot account (`bot.ts`) and the owner's App
-// maintenance requests (`app-maintenance.ts`) have their own modules.
+// of the caller (`identify.ts`), the job a host asks about and the token it may get
+// (`job-token.ts`), the App's bot account (`bot.ts`) and the owner's App maintenance
+// requests (`app-maintenance.ts`) have their own modules.
 import type { DurableObjectState, HostSocket } from "cloudflare:workers";
 import { aliveMessage } from "./alive.ts";
 import { keptRecords, liveAnswer, type Sources, statusAnswer } from "./answers.ts";
