@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import type { GitHubClient } from "../github/client.ts";
+import { GitHubError } from "../github/errors.ts";
+import { deliveryOf, readDeliveryAt } from "./delivery.ts";
+import { ConfigError } from "./errors.ts";
+import { makeTempDir } from "./fixtures.test.ts";
+import { parseNibfinConfig, readNibfinConfig } from "./schema.ts";
+
+const repo = { owner: "o", repo: "r" };
+const sha = "0123456789abcdef0123456789abcdef01234567";
+
+let root: string;
+let builtInDir: string;
+before(async () => {
+  root = await makeTempDir("config-delivery-");
+  builtInDir = join(root, "skills");
+  await mkdir(join(builtInDir, "deliver"), { recursive: true });
+  await writeFile(join(builtInDir, "deliver", "SKILL.md"), "# Deliver\n");
+});
+after(() => rm(root, { recursive: true, force: true }));
+
+function parse(value: unknown) {
+  return parseNibfinConfig(JSON.stringify(value), ["deliver"]);
+}
+
+function problemsOf(value: unknown): string[] {
+  try {
+    parse(value);
+  } catch (error) {
+    assert.ok(error instanceof ConfigError);
+    assert.equal(error.code, "CONFIG_INVALID");
+    const [heading, ...lines] = error.message.split("\n");
+    assert.equal(heading, ".nibfin.json is invalid:");
+    return lines.map((line) => line.replace(/^- /, ""));
+  }
+  assert.fail("expected CONFIG_INVALID");
+}
+
+describe("waitForCi and verify", () => {
+  it("accepts both values of waitForCi", () => {
+    assert.equal(parse({ waitForCi: true }).waitForCi, true);
+    assert.equal(parse({ waitForCi: false }).waitForCi, false);
+  });
+
+  it("accepts each stage alone, all together and both forms", () => {
+    const lines = [
+      { test: { run: "npm test" } },
+      { test: { workflow: "ci.yml" } },
+      { deploy: { workflow: "deploy.yml" } },
+      { e2e: { run: " ./e2e.sh --all " } },
+      { e2e: { workflow: "e2e.yaml" } },
+      {
+        test: { run: "npm test" },
+        deploy: { workflow: "deploy.yml" },
+        e2e: { workflow: "e2e.yaml" },
+      },
+    ];
+    for (const verify of lines) {
+      assert.deepEqual(parse({ verify }).verify, verify);
+    }
+  });
+
+  it("rejects a waitForCi that is not a boolean", () => {
+    assert.deepEqual(problemsOf({ waitForCi: "true" }), [
+      "$.waitForCi: expected true or false, got a string",
+    ]);
+    assert.deepEqual(problemsOf({ waitForCi: null }), [
+      "$.waitForCi: expected true or false, got null",
+    ]);
+  });
+
+  it("rejects a verify that is empty, not an object or names another stage", () => {
+    assert.deepEqual(problemsOf({ verify: [] }), [
+      "$.verify: expected an object, got an array",
+    ]);
+    assert.deepEqual(problemsOf({ verify: {} }), [
+      "$.verify: expected at least one of test, deploy, e2e",
+    ]);
+    assert.deepEqual(problemsOf({ verify: { lint: { run: "x" } } }), [
+      "$.verify.lint: unknown key",
+    ]);
+  });
+
+  it("rejects a stage that does not have exactly one known form", () => {
+    const one = "expected exactly one of workflow or run";
+    assert.deepEqual(problemsOf({ verify: { test: "npm test" } }), [
+      "$.verify.test: expected an object, got a string",
+    ]);
+    assert.deepEqual(problemsOf({ verify: { test: {} } }), [`$.verify.test: ${one}`]);
+    assert.deepEqual(
+      problemsOf({ verify: { e2e: { workflow: "e2e.yml", run: "x" } } }),
+      [`$.verify.e2e: ${one}`],
+    );
+    assert.deepEqual(problemsOf({ verify: { test: { run: "x", shell: "sh" } } }), [
+      "$.verify.test.shell: unknown key",
+    ]);
+    assert.deepEqual(problemsOf({ verify: { deploy: { run: "make deploy" } } }), [
+      "$.verify.deploy.run: deploy accepts only workflow",
+    ]);
+  });
+
+  it("rejects a value that is not a non-empty string", () => {
+    const verify = { test: { run: "" }, deploy: { workflow: 1 }, e2e: { run: [] } };
+    assert.deepEqual(problemsOf({ verify }), [
+      "$.verify.test.run: expected a non-empty string",
+      "$.verify.deploy.workflow: expected a non-empty string",
+      "$.verify.e2e.run: expected a non-empty string",
+    ]);
+    assert.deepEqual(problemsOf({ verify: { test: { workflow: "" } } }), [
+      "$.verify.test.workflow: expected a non-empty string",
+    ]);
+  });
+
+  it("rejects a workflow that is not a bare workflow file name", () => {
+    const names = [
+      ".github/workflows/ci.yml",
+      "../ci.yml",
+      "dir\\ci.yml",
+      "ci\0.yml",
+      "ci",
+      "ci.json",
+    ];
+    for (const workflow of names) {
+      assert.deepEqual(problemsOf({ verify: { test: { workflow } } }), [
+        "$.verify.test.workflow: expected a workflow file name in " +
+          ".github/workflows/, such as ci.yml",
+      ]);
+    }
+  });
+
+  it("checks verify with waitForCi on, and lists every problem", () => {
+    assert.deepEqual(problemsOf({ waitForCi: true, verify: {}, extra: 1 }), [
+      "$.extra: unknown key",
+      "$.verify: expected at least one of test, deploy, e2e",
+    ]);
+  });
+});
+
+describe("deliveryOf", () => {
+  it("verifies after merge without stages when nothing is set", async () => {
+    const config = await readNibfinConfig(root, { builtInDir });
+    assert.deepEqual(deliveryOf(config), { mode: "verify-after-merge" });
+    assert.deepEqual(deliveryOf(parse({})), { mode: "verify-after-merge" });
+    assert.deepEqual(deliveryOf(parse({ waitForCi: false })), {
+      mode: "verify-after-merge",
+    });
+  });
+
+  it("gives the declared stages", () => {
+    const verify = { test: { run: "npm test" } };
+    assert.deepEqual(deliveryOf(parse({ verify })), {
+      mode: "verify-after-merge",
+      stages: verify,
+    });
+  });
+
+  it("gives no stages in traditional mode", () => {
+    const verify = { test: { run: "npm test" } };
+    assert.deepEqual(deliveryOf(parse({ waitForCi: true, verify })), {
+      mode: "traditional",
+    });
+  });
+});
+
+describe("readDeliveryAt", () => {
+  function answering(answer: () => unknown) {
+    const requests: unknown[][] = [];
+    const client = {
+      request: (...request: unknown[]) => {
+        requests.push(request);
+        return Promise.resolve().then(() => ({ data: answer() }));
+      },
+    } as unknown as GitHubClient;
+    return { client, requests };
+  }
+
+  function failing(status: number) {
+    return answering(() => {
+      throw Object.assign(new Error("failed"), { status, response: { data: {} } });
+    });
+  }
+
+  function fileOf(text: string) {
+    const content = Buffer.from(text).toString("base64");
+    return () => ({ type: "file", encoding: "base64", content });
+  }
+
+  const delivery = (client: GitHubClient) =>
+    readDeliveryAt(client, repo, sha, { builtInDir });
+
+  function rejectsConfig(client: GitHubClient, message: RegExp) {
+    return assert.rejects(delivery(client), (error: unknown) => {
+      assert.ok(error instanceof ConfigError);
+      assert.equal(error.code, "CONFIG_INVALID");
+      assert.match(error.message, message);
+      return true;
+    });
+  }
+
+  it("reads the file at the commit", async () => {
+    const verify = { deploy: { workflow: "deploy.yml" } };
+    const skills = { deliver: { mode: "extend", path: "deliver.md" } };
+    const { client, requests } = answering(fileOf(JSON.stringify({ skills, verify })));
+    assert.deepEqual(await delivery(client), {
+      mode: "verify-after-merge",
+      stages: verify,
+    });
+    assert.deepEqual(requests, [
+      [
+        "GET /repos/{owner}/{repo}/contents/{path}",
+        { ...repo, path: ".nibfin.json", ref: sha, request: { absent404: true } },
+      ],
+    ]);
+  });
+
+  it("accepts the built-in skills of Core by default", async () => {
+    const { client } = answering(fileOf('{"waitForCi": true}'));
+    assert.deepEqual(await readDeliveryAt(client, repo, sha), { mode: "traditional" });
+  });
+
+  it("gives the defaults when there is no file", async () => {
+    assert.deepEqual(await delivery(failing(404).client), {
+      mode: "verify-after-merge",
+    });
+  });
+
+  it("rejects what is not a regular file", async () => {
+    for (const data of [[], { type: "symlink" }, { type: "submodule" }]) {
+      await rejectsConfig(answering(() => data).client, /is not a regular file$/);
+    }
+  });
+
+  it("rejects a file too large to read", async () => {
+    const data = { type: "file", encoding: "none", content: "" };
+    await rejectsConfig(answering(() => data).client, /is too large to read$/);
+  });
+
+  it("rejects a file a Job would reject", async () => {
+    const { client } = answering(fileOf('{"waitForCi": true, "verify": {}}'));
+    await rejectsConfig(client, /\$\.verify: expected at least one of/);
+  });
+
+  it("never takes a failed read for a setting", async () => {
+    await assert.rejects(delivery(failing(500).client), (error: unknown) => {
+      assert.ok(error instanceof GitHubError);
+      assert.equal(error.code, "GITHUB_READ_FAILED");
+      return true;
+    });
+  });
+});

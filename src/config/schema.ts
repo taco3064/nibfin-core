@@ -1,9 +1,10 @@
 import { readFile, realpath } from "node:fs/promises";
-import { isRecord } from "../agent/json.ts";
 import { type CliProvider, modelPattern, providers } from "../agent/provider.ts";
+import { readDeliverySettings, type VerifyStages } from "./delivery.ts";
 import { ConfigError, messageOf } from "./errors.ts";
 import { offlineRequeueKey } from "./offline-requeue.ts";
 import { resolveWorkspaceFile } from "./paths.ts";
+import { checkKeys, childPath, objectAt, type Problems } from "./problems.ts";
 import { readBuiltInSkillNames } from "./skills.ts";
 
 export const configFileName = ".nibfin.json";
@@ -38,49 +39,14 @@ export interface NibfinConfig {
   skills: Partial<Record<RoleName, SkillSetting>>;
   /** Only the entries of the Runner's provider are used; none selects a provider. */
   models: Partial<Record<CliProvider, ModelNames>>;
+  /** Set only when the file has the key; `deliveryOf` gives what it means. */
+  waitForCi?: boolean;
+  /** The verification stages, set only when the file has the key. */
+  verify?: VerifyStages;
 }
 
-/** Settings that were removed from the product and now make the file invalid. */
-const removedKeys = new Set(["allowedDomains", "writerBackend"]);
 const release = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const minorRelease = /^(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-
-type Problems = string[];
-
-function childPath(path: string, key: string): string {
-  return /^[A-Za-z_$][\w$]*$/.test(key)
-    ? `${path}.${key}`
-    : `${path}[${JSON.stringify(key)}]`;
-}
-
-function describe(value: unknown): string {
-  if (Array.isArray(value)) {
-    return "an array";
-  }
-  return value === null ? "null" : `a ${typeof value}`;
-}
-
-function objectAt(value: unknown, path: string, problems: Problems) {
-  if (isRecord(value)) {
-    return value;
-  }
-  problems.push(`${path}: expected an object, got ${describe(value)}`);
-  return undefined;
-}
-
-function checkKeys(
-  object: Record<string, unknown>,
-  path: string,
-  allowed: readonly string[],
-  problems: Problems,
-): void {
-  for (const key of Object.keys(object)) {
-    if (!allowed.includes(key)) {
-      const note = path === "$" && removedKeys.has(key) ? " (removed from Nibfin)" : "";
-      problems.push(`${childPath(path, key)}: unknown key${note}`);
-    }
-  }
-}
 
 /** An exact `x.y.z` release; Go also takes `x.y`. */
 export function isVersion(tool: ToolName, value: unknown): value is string {
@@ -189,7 +155,14 @@ function readModels(value: unknown, problems: Problems): NibfinConfig["models"] 
 }
 
 /** The keys the top level may have. */
-const topKeys = ["tools", "skills", "models", offlineRequeueKey];
+const topKeys = [
+  "tools",
+  "skills",
+  "models",
+  "waitForCi",
+  "verify",
+  offlineRequeueKey,
+];
 
 /**
  * Validates `.nibfin.json` text; every problem is listed with its JSON path. The
@@ -223,6 +196,7 @@ export function parseNibfinConfig(
     if (Object.hasOwn(root, "models")) {
       config.models = readModels(root.models, problems);
     }
+    Object.assign(config, readDeliverySettings(root, problems));
   }
   if (problems.length > 0) {
     const list = problems.map((problem) => `- ${problem}`).join("\n");

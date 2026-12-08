@@ -26,6 +26,12 @@ one is invalid, not missing.
 ```json
 {
   "offlineRequeueMinutes": 90,
+  "waitForCi": false,
+  "verify": {
+    "test": { "run": "npm test" },
+    "deploy": { "workflow": "deploy.yml" },
+    "e2e": { "workflow": "e2e.yaml" }
+  },
   "tools": { "node": "22.15.0", "python": "3.13.7", "go": "1.24.2" },
   "skills": { "deliver": { "mode": "extend", "path": "docs/deliver.md" } },
   "models": {
@@ -36,7 +42,19 @@ one is invalid, not missing.
 ```
 
 - Top level: only `tools`, `skills` and `models`, all optional objects, and the
-  optional `offlineRequeueMinutes`.
+  optional `offlineRequeueMinutes`, `waitForCi` and `verify`.
+- `waitForCi` (Proposal R7.16, R3.58): a boolean, `false` by default. `true` selects the
+  traditional delivery mode, where the merge waits for the pull request's CI and
+  delivery waits for CD; `false` selects verify-after-merge.
+- `verify` (Proposal R7.15, R7.16): an object with at least one of the stages `test`,
+  `deploy` and `e2e`. Each is exactly one of `{ "workflow": "<file name>" }` or
+  `{ "run": "<command>" }`, with a non-empty string; `deploy` takes only `workflow`. A
+  workflow is a bare file name in `.github/workflows/` that ends in `.yml` or `.yaml`.
+  It has no effect with `waitForCi: true`, but is still checked. It is the one place
+  where the file may name commands and workflows (Proposal R7.1); nothing in Core runs
+  them yet, and whether the workflow exists is not checked here.
+- A Nibfin image from before `waitForCi` and `verify` rejects them as unknown keys, so
+  upgrade the hosts before a repository uses them.
 - `offlineRequeueMinutes` (Proposal R7.14): a whole number of minutes, 1 or more, 60 by
   default. It is how long a host may stay offline before the Nibfin Worker takes back a
   job of this repository. The Worker reads it from the default branch (see "Offline limit"
@@ -63,6 +81,21 @@ one is invalid, not missing.
   are used (see Harness in `src/stages/README.md`). `models` never selects a provider.
 - Any other key at any level is invalid, including the removed `allowedDomains` and
   `writerBackend`.
+
+## Delivery
+
+`delivery.ts` is the one definition of `waitForCi` and `verify`, and answers "which
+mode, and which stages" as a `Delivery`: `{ mode: "traditional" }`, or
+`{ mode: "verify-after-merge", stages? }`, where no `stages` means no verification line.
+
+- `deliveryOf(config)` is for a caller that holds the parsed config, such as a stage
+  with its base checkout's.
+- `readDeliveryAt(client, repo, sha, { builtInDir? })` is for a caller without a
+  checkout, such as the route. It reads `.nibfin.json` at `sha` through the GitHub API
+  and validates the whole file as a Job does. The caller passes a commit of the default
+  branch; this is not checked. A 404 gives the defaults. An answer that is not a
+  regular file, or a file too large for GitHub to return, is `CONFIG_INVALID`. Any
+  other failed read is `GITHUB_READ_FAILED`, never the defaults.
 
 ## Role skills
 
