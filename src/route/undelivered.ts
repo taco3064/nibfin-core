@@ -100,10 +100,11 @@ function namesFirstAssignee(
 }
 
 /**
- * After an Issue closed without a delivery: dispatches a route run for every open
- * Issue it blocks, in that Issue's repository (Proposal R4.30). Each route then decides
- * in that Issue's own job, which stops it with `pending` when this Issue can no longer
- * clear it (`stopUndelivered`).
+ * After an Issue closed with no stage to run: dispatches a route run for every open
+ * Issue it blocks, in that Issue's repository (Proposal R4.29, R4.30). Each route then
+ * decides in that Issue's own job: it starts when its blockers are all delivered, and
+ * stops with `pending` when one closed without `delivered` can never clear it
+ * (`stopUndelivered`).
  */
 export async function wakeBlocked(scope: WorkerScope, issue: IssueRef): Promise<void> {
   const downstream = await readBlocking(scope.client, issue);

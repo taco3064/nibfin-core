@@ -354,6 +354,19 @@ describe("readRoute: the route", () => {
     );
   });
 
+  it("routes no stage for a delivered Issue without scope or request", async () => {
+    const client = await plain({ state: "closed", labels: ["delivered"] })();
+    assert.equal((await readRoute(client, repo, 1, log)).route, null);
+  });
+
+  it("routes a closed, delivered request to the finish stage's wake", async () => {
+    const client = await plain({ state: "closed", labels: ["request", "delivered"] })();
+    assert.deepEqual(
+      (await readRoute(client, repo, 1, log)).route,
+      route("finish", null),
+    );
+  });
+
   it("does not route a closed Issue without delivered", async () => {
     const issues = fakeIssues(fakeIssue({ state: "closed", labels: ["scope"] }));
     assert.equal((await readRoute(issues.github.client, repo, 1, log)).route, null);

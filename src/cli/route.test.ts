@@ -757,6 +757,20 @@ describe("nibfin route --issue for an Issue closed without delivery", () => {
     ]);
   });
 
+  it("wakes them for a manual Issue delivered by hand, writing nothing", async () => {
+    for (const assignees of [[{ id: 5, login: "taco" }], []]) {
+      const t = closedBlocking(["delivered"]);
+      t.issues.main.assignees = assignees;
+      const result = await capture([...route, "--issue", "1"], t.deps);
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual(t.host.wakes, [
+        wake(2, "route"),
+        { repo: "other/lib", issue: 4, stage: "route" },
+      ]);
+      assert.deepEqual(t.issues.github.writes(), []);
+    }
+  });
+
   it("sets pending on it when the blocking list cannot be read", async () => {
     const t = closedBlocking(["request"]);
     t.issues.github.routes.set(

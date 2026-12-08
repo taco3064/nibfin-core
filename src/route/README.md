@@ -24,10 +24,12 @@ true`; a stale one falls to rule 4) → `deliver review`; `review` whose PR has 
 4. any other delivery stage → `shapeNextAction(stage, issue)` (`done` → `finish`,
    `conflict` → `deliver conflict`, `awaiting-*` → `null`);
 5. closed as delivered (`closedAsDelivered`: Closed + `delivered`, whoever closed
-   it, also by hand without Nibfin's closing comment, R4.11) → `finish` (wake-only
-   redo, R4.29, R5.74);
+   it, also by hand without Nibfin's closing comment, R4.11) with `scope` or
+   `request` → `finish` (wake-only redo, R4.29, R5.74);
 6. anything else (paused, `pending`, neither `scope` nor `request`, blocked, no
-   Assignee) → `null`.
+   Assignee) → `null`. This includes a closed, `delivered` Issue with neither `scope`
+   nor `request`, a person's own step: no stage runs and nothing is written on it, and
+   its route job wakes the Issues it blocks (see "Commands").
 
 `readRoute` also gives `repair`: for an Issue that derives `ineligible (pending)`,
 its repair need (`readRepairNeed`, see "Repair stage" in `src/stages`), else `null`.
@@ -74,13 +76,14 @@ imports no Node or GitHub client code, so the Nibfin Worker (`src/worker`) can u
 It gives a target and, where one is named below, the writer who must have admin or
 write permission before the target is woken:
 
-1. `issues`: the Issue needs `scope` or `request`; a `labeled` or `unlabeled`
-   `shaped` or `delivered` wakes nothing (any other label change, such as re-adding a
-   flow label or removing `pause`, and `assigned`/`unassigned` wake), except a
-   `labeled delivered` on an Issue whose payload state is not `open`: a person closed
-   it and marked it delivered afterwards. Nibfin adds `delivered` while the Issue is
-   still open, so its own label add stays filtered; target `{ issue }`, writer the
-   sender;
+1. `issues`: a delivery by hand wakes the Issue whatever its other labels: a
+   `labeled delivered` on an Issue whose payload state is not `open` (a person closed
+   it and marked it delivered afterwards), or a `closed` on an Issue that already has
+   `delivered` (marked first). Any other event needs `scope` or `request`, and a
+   `labeled` or `unlabeled` `shaped` or `delivered` wakes nothing (any other label
+   change, such as re-adding a flow label or removing `pause`, and
+   `assigned`/`unassigned` wake). Nibfin adds `delivered` while the Issue is still
+   open, so its own label add stays filtered; target `{ issue }`, writer the sender;
 2. `pull_request_review`: a `nibfin/issue-*` head of the same repository, target
    `{ branch }`, writer the sender;
 3. `workflow_run`: from `pull_request`, a `nibfin/issue-*` head branch of the same
@@ -158,12 +161,14 @@ acting through its installation) or has admin or write permission; otherwise it 
   Assignee, which the Worker ignores when it does not serve them (R4.22). An Issue that already has `pending` derives `pending`, not `blocked`, so the stop
   is written once; removing `pending` without a fix stops it again on its next route.
   A write failure takes the usual `askPerson` path.
-- A close without delivery: when a closed Issue's route is `null` (not closed as
-  delivered), `wakeBlocked` reads the Issues it blocks (`readBlocking`) and wakes the
-  route of each open one, in its own repository (R4.30). Each then decides in its own
-  job, which is where `stopUndelivered` runs. Only a close that gets a route job (an
-  Issue with `scope` or `request`) wakes them; the
-  Issues blocked by any other Issue get `pending` at their next route, or when another
+- A close without delivery, or a delivery by hand with no stage to run: when a closed
+  Issue's route is `null`, `wakeBlocked` reads the Issues it blocks (`readBlocking`)
+  and wakes the route of each open one, in its own repository (R4.29, R4.30). Each then
+  decides in its own job: a hand-delivered Issue with neither `scope` nor `request`
+  releases them, and after a close without delivery `stopUndelivered` runs there. Only
+  a close that gets a route job (an Issue with `scope` or `request`, or one delivered
+  by hand) wakes them; the Issues blocked by any other Issue closed without delivery
+  get `pending` at their next route, or when another
   of their blockers is delivered (the stages' `wakeDownstream` also wakes an Issue
   whose remaining blockers include one closed without `delivered`). A failed read sets
   `pending` on the closed Issue.

@@ -4,6 +4,7 @@ import {
   deriveStage,
   type IssueRef,
   type IssueSnapshot,
+  nibfinLabels,
   readIssueSnapshot,
   type Repo,
   type Stage,
@@ -55,6 +56,12 @@ export interface RouteState {
 
 const nothing: NextAction = { stage: null, reason: null };
 
+/** Whether the Issue has `scope` or `request`, which put it in Nibfin's flow. */
+function inDelivery(snapshot: IssueSnapshot): boolean {
+  const { labels } = snapshot.issue;
+  return labels.includes(nibfinLabels.scope) || labels.includes(nibfinLabels.request);
+}
+
 /**
  * The next action GitHub state asks for, composed from the stages' own rules:
  * `scope` → Scope (#734); `shape` → Shape; a delivery stage with a choice on a
@@ -65,8 +72,11 @@ const nothing: NextAction = { stage: null, reason: null };
  * submitted review wakes it); `review` whose current `approval-wait` comment has its
  * approvals or a writer's request for changes on the head → finish (the Shape review
  * already passed, so no agent runs); any other delivery stage → `shapeNextAction`
- * (`done` → finish); closed with `delivered`, by Nibfin or by hand → finish (wake
- * only); anything else → none.
+ * (`done` → finish); closed with `delivered`, by Nibfin or by hand, and with `scope`
+ * or `request` → finish (wake only); anything else → none. A closed, delivered Issue
+ * with neither label is a person's own step: no stage runs on it, since a finish job
+ * could ask its Assignee for consent on it, and the route job of a closed Issue with
+ * no route wakes the Issues it blocks.
  */
 async function nextFor(
   client: ActingClient,
@@ -104,7 +114,7 @@ async function nextFor(
     return shapeNextAction(stage, issue.number);
   }
   const closed = stage.stage === "ineligible" && stage.reason === "closed";
-  if (closed && closedAsDelivered(snapshot)) {
+  if (closed && closedAsDelivered(snapshot) && inDelivery(snapshot)) {
     return { stage: "finish", reason: null };
   }
   return nothing;
