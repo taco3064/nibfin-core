@@ -18,6 +18,7 @@ import {
 import { HostError } from "./errors.ts";
 import { digestImage, jobId, otherJobId } from "./fixtures.test.ts";
 import { type HostJob, InvalidJob } from "./job.ts";
+import { runArgs } from "./runner.ts";
 import { buildStatus } from "./status.ts";
 import { WorkerCallError } from "./worker-api.ts";
 
@@ -271,6 +272,37 @@ describe("Host: failures", () => {
       await h.host.idle();
       assert.equal(h.tokenCalls.length, 2);
       assert.equal((h.reports[0][0] as { token: string }).token, "ghs_new");
+    });
+});
+
+describe("Host: a verify job", () => {
+  const verifyJob: HostJob = {
+    id: jobId, repo: "octo/app", stage: "verify", writers: [], unconditional: true,
+  };
+
+  it("runs nibfin verify with no workspace, Provider home or tools", async () => {
+    const h = await harness();
+    const args = runArgs(verifyJob, h.settings, "/jobs/x", "ref", undefined);
+    assert.deepEqual(args.slice(args.indexOf("ref")),
+      ["ref", "nibfin", "verify", "--repo", "octo/app"]);
+    const volumes = args.filter((_, index) => args[index - 1] === "--volume");
+    assert.deepEqual(volumes, ["/jobs/x/out:/nibfin/out:Z"]);
+    assert.doesNotMatch(args.join(" "), /\.(issue|sha|provider)=|NIBFIN_NEXT_FILE/);
+  });
+
+  it("lists it without an Issue or commit and acks a failure unreported",
+    async () => {
+      const h = await harness();
+      h.world.exitCode = 1;
+      h.host.handle(verifyJob);
+      assert.deepEqual(h.host.jobs(), [
+        { id: jobId, repo: "octo/app", stage: "verify", state: "running",
+          startedAt: "2026-11-30T12:00:00.000Z",
+          log: join(h.dir, "logs", `${jobId}.log`) },
+      ]);
+      await h.host.idle();
+      assert.deepEqual(h.done, [[jobId, "JOB_FAILED"]]);
+      assert.deepEqual(h.reports, []);
     });
 });
 

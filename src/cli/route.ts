@@ -1,9 +1,11 @@
-import { readDeliveryMode } from "../config/delivery.ts";
+import { readDeliveryAt } from "../config/delivery.ts";
 import {
   type ActingClient,
   freshReads,
   type IssueRef,
   newestMergeOf,
+  readBranchHead,
+  readDefaultBranch,
   type Repo,
 } from "../github/index.ts";
 import {
@@ -12,6 +14,7 @@ import {
   deleteIssueBranches,
   dispatchRoute,
   dispatchStage,
+  dispatchVerify,
   readRoute,
   repairDispatcher,
   rerouteIssue,
@@ -42,6 +45,7 @@ import {
   runReference,
   type WorkerRoute,
 } from "../stages/job-route.ts";
+import { workflowLine } from "../verify/line.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
 import {
   type ConnectJob,
@@ -151,7 +155,8 @@ export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${
  * closed without delivery, so they do not wait silently (Proposal R4.6), or one
  * delivered by hand that has no stage to run (neither `scope` nor `request`, or no
  * Assignee), so they can start (Proposal R4.29). Under after-merge verification `--sha`
- * maps and wakes nothing (Proposal R3.31).
+ * maps to no Issue (Proposal R3.31): it only wakes the repository's verification job
+ * when the commit is the default branch head and a line is declared (R3.61).
  */
 export async function runRoute(
   args: readonly string[],
@@ -179,10 +184,18 @@ export async function runRoute(
       return 0;
     }
     if ("sha" in target) {
-      // The merge itself delivers, so no push or workflow run continues anything.
-      if ((await readDeliveryMode(client, repo)) === "verify-after-merge") {
+      // The merge itself delivers, so no push or workflow run continues any Issue.
+      const branch = await readDefaultBranch(client, repo);
+      const delivery = await readDeliveryAt(client, repo, branch);
+      if (delivery.mode === "verify-after-merge") {
         const name = `${repo.owner}/${repo.repo}@${target.sha}`;
-        log(`${name}: commits wake nothing under after-merge verification`);
+        // The head check keeps out statuses and runs on pull request heads.
+        if ("steps" in workflowLine(delivery) &&
+          (await readBranchHead(client, repo, branch)) === target.sha) {
+          await dispatchVerify(workerScope(route, client, log, worker.post), repo);
+        } else {
+          log(`${name}: commits wake nothing under after-merge verification`);
+        }
         return 0;
       }
     }

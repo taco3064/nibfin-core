@@ -65,6 +65,21 @@ describe("parseJob", () => {
     );
   });
 
+  it("takes a verify job that names neither an Issue nor a commit", () => {
+    const verify = {
+      ...base, issue: undefined, provider: undefined, stage: "verify",
+    };
+    assert.deepEqual(parseJob(verify), {
+      id: jobId,
+      repo: "octo/app",
+      stage: "verify",
+      writers: ["octo", "nibfin-app[bot]"],
+      unconditional: false,
+    });
+    invalid({ ...verify, issue: 7 }, /verify job names no/, jobId);
+    invalid({ ...verify, sha }, /verify job names no/, jobId);
+  });
+
   it("refuses malformed fields, naming the id once it is valid", () => {
     invalid({ ...base, id: "../x" }, /not a UUID/);
     invalid({ ...base, repo: "octo" }, /repo/, jobId);

@@ -5,6 +5,7 @@ export { deleteIssueBranches } from "./delete-branches.ts";
 export {
   dispatchRoute,
   dispatchStage,
+  dispatchVerify,
   repairDispatcher,
   type WorkerScope,
 } from "./dispatch.ts";

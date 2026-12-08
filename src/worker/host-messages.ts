@@ -1,7 +1,7 @@
 // What passes between the Nibfin Worker and a host's WebSocket: what a socket keeps,
 // what a `hello` declares and the message that hands over a job.
 import type { HostSocket } from "cloudflare:workers";
-import type { Job } from "./queue.ts";
+import { type Job, subjectFields } from "./queue.ts";
 
 /** What a socket keeps across hibernation: its host and what its `hello` said. */
 export interface Attachment {
@@ -56,7 +56,7 @@ export function jobMessage(job: Job): string {
     type: "job",
     id: job.id,
     repo: job.repo,
-    ...job.subject,
+    ...subjectFields(job.subject),
     stage: job.stage,
     reason: job.reason,
     provider: job.provider,

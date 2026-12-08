@@ -553,7 +553,8 @@ export class Service {
   }
 
   /**
-   * `POST /jobs`: Core's wake of an Issue after a stage (R4.32). The repository must be
+   * `POST /jobs`: Core's wake of an Issue after a stage (R4.32), or of a
+   * repository's verification job. The repository must be
    * registered; an agent job needs a first Assignee this Worker serves, and a job
    * with any other known first Assignee is ignored (R4.20, R4.22).
    */
@@ -574,7 +575,12 @@ export class Service {
     }
     const repo = repoName(parts[0], parts[1]);
     const { issue, stage, reason, assignee } = body;
-    if (typeof issue !== "number" || !Number.isSafeInteger(issue) || issue < 1) {
+    // A verify wake is of the repository, so it names nothing else.
+    const verify = stage === "verify";
+    if (verify && [issue, reason, assignee].some((value) => value !== undefined)) {
+      throw invalidJob("a verify wake takes only repo and stage");
+    }
+    if (!verify && !(Number.isSafeInteger(issue) && (issue as number) > 0)) {
       throw invalidJob("issue is not a positive integer");
     }
     if (!isStage(stage)) {
@@ -601,7 +607,7 @@ export class Service {
     }
     const wake: Wake = {
       repo,
-      subject: { issue },
+      subject: verify ? { verify } : { issue: issue as number },
       stage,
       writers: [],
       unconditional: true,

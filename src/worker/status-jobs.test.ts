@@ -264,3 +264,44 @@ describe("status jobs", () => {
     ]);
   });
 });
+
+describe("worker verify jobs", () => {
+  const verify = { repo: "acme/app", stage: "verify" };
+
+  it("queues one per repository and lists it without an Issue or commit", async () => {
+    const w = worker();
+    await registerRepo(w);
+    const key = await checkIn(w);
+    const socket = await connect(w, key);
+    const first = await addJob(w, key, verify);
+    assert.equal(first.status, 202);
+    const queued = await addJob(w, key, verify);
+    const merged = await addJob(w, key, verify);
+    assert.equal(merged.body.id, queued.body.id);
+    assert.deepEqual(jobIds(socket), [first.body.id]);
+    const [message] = socket.messages().filter(({ type }) => type === "job");
+    assert.deepEqual(
+      [message.stage, "issue" in message, "sha" in message, "verify" in message],
+      ["verify", false, false, false],
+    );
+    const status = await call(w, "/status", { token: key });
+    const items = status.body.jobs as Array<Record<string, unknown>>;
+    assert.deepEqual(items.map((item) => Object.keys(item).slice(0, 2)), [
+      ["repo", "stage"],
+      ["repo", "stage"],
+    ]);
+  });
+
+  it("takes only the repository and the stage, of a registered repository",
+    async () => {
+      const w = worker();
+      await registerRepo(w);
+      const key = await checkIn(w);
+      for (const extra of [{ issue: 1 }, { reason: "x" }, { assignee: null }]) {
+        const answer = await addJob(w, key, { ...verify, ...extra });
+        assert.deepEqual([answer.status, answer.body.code], [400, "JOB_INVALID"]);
+      }
+      const other = await addJob(w, key, { ...verify, repo: "acme/lib" });
+      assert.deepEqual([other.status, other.body.code], [404, "REPO_NOT_REGISTERED"]);
+    });
+});

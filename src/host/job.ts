@@ -11,7 +11,7 @@ export interface HostJob {
   id: string;
   /** `owner/name`. */
   repo: string;
-  /** The Issue, absent for a commit job. */
+  /** The Issue, absent for a commit job and a verify job. */
   issue?: number;
   /** The commit of a commit job (route only). */
   sha?: string;
@@ -79,6 +79,12 @@ export class InvalidJob extends Error {
 
 function subjectOf(message: Record<string, unknown>, id: string, stage: Stage) {
   const { issue, sha } = message;
+  if (stage === "verify") {
+    if (issue !== undefined || sha !== undefined) {
+      throw new InvalidJob(id, "a verify job names no Issue and no commit");
+    }
+    return {};
+  }
   if (issue !== undefined && sha === undefined && isIssueNumber(issue)) {
     return { issue };
   }

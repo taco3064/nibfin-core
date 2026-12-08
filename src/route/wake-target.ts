@@ -34,12 +34,18 @@ export interface WakePayload {
 }
 
 /**
+ * What a wake names: a target the route maps to Issues, or the repository's
+ * verification line, which belongs to no Issue.
+ */
+export type EventTarget = RouteTarget | { verify: true };
+
+/**
  * What an event names: nothing (`skip`, with the log line saying why), or `target`,
  * to be woken after `writer` (when set) is found to have admin or write permission.
  */
 export type WakeTarget =
   | { kind: "skip"; reason: string }
-  | { kind: "wake"; target: RouteTarget; writer: string | undefined };
+  | { kind: "wake"; target: EventTarget; writer: string | undefined };
 
 const issueBranchPrefix = "nibfin/issue-";
 /**
@@ -141,8 +147,14 @@ function reviewTarget(payload: WakePayload, name: string): WakeTarget {
   return { kind: "wake", target: found, writer: reviewWriter(payload) };
 }
 
-function workflowRunTarget(payload: WakePayload, name: string): RouteTarget | string {
+function workflowRunTarget(payload: WakePayload, name: string): EventTarget | string {
   const run = payload.workflow_run;
+  const branch = payload.repository?.default_branch;
+  // A verification stage is such a run; the verify job reads the mode itself.
+  if (run?.event === "workflow_dispatch" && branch !== undefined &&
+    run.head_branch === branch) {
+    return { verify: true };
+  }
   if (run?.event === "pull_request") {
     const branch = run.head_branch;
     if (typeof branch !== "string" || !branch.startsWith(issueBranchPrefix)) {
@@ -186,7 +198,7 @@ function unconditionalTarget(
   eventName: string,
   payload: WakePayload,
   name: string,
-): RouteTarget | string {
+): EventTarget | string {
   switch (eventName) {
     case "workflow_run":
       return workflowRunTarget(payload, name);
@@ -214,8 +226,9 @@ function unconditionalTarget(
  *   sender writes;
  * - `pull_request_review`: a `nibfin/issue-*` head of the same repository,
  *   `{ branch }`, if the sender writes;
- * - `workflow_run`: of a `pull_request`, a `nibfin/issue-*` head of the same
- *   repository, `{ branch }` (a failed check is never routed by commit); any other,
+ * - `workflow_run`: of a `workflow_dispatch` on the default branch, `{ verify }`;
+ *   of a `pull_request`, a `nibfin/issue-*` head of the same repository,
+ *   `{ branch }` (a failed check is never routed by commit); any other,
  *   `{ sha: head_sha }`;
  * - `check_suite`: not of the `github-actions` app and with a head branch,
  *   `{ branch }`;
