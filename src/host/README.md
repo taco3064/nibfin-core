@@ -103,7 +103,7 @@ connection** for a customer who has their own App and Worker (R5.98). It runs on
 verification stages (R5.102): it declares no Runners and sends `"verifyOnly": true`,
 and any other job it is sent is acked with `JOB_INVALID` and never run. What each
 connection's jobs leave behind is kept apart (R5.100): job directories, logs, the tool
-cache and the container label are its own. A container sees only its own job directory
+cache, the container names and the container label are its own. A container sees only its own job directory
 and its connection's tool cache. Stage containers mount no login, so no named
 connection's job ever mounts or reads one. All connections still run as the host's OS
 user, in its rootless Podman and network.
@@ -168,8 +168,9 @@ when they hold a slot (see "Shared slots"); "Verification stage jobs" says how a
 differs. The paths below are the default connection's; a named connection has them
 under `connections/<id>/`.
 
-1. A container `nibfin-job-<id>` that still exists is re-attached: a running one is
-   followed, an exited one gives its exit code. Then step 7.
+1. A container of the job (`nibfin-job-<id>`, or a named connection's name; see Job
+   containers) that still exists is re-attached: a running one is followed, an exited one
+   gives its exit code. Then step 7.
 2. `POST /jobs/{id}/token` gives the token and the App bot (R4.33, R4.60).
    `JOB_NOT_YOURS`, or `HOST_NOT_ALLOWED` for a host registered with a code, drops the
    job without an ack; `HOST_KEY_INVALID` stops the link;
@@ -259,7 +260,7 @@ waiting for the old run:
    no wake for it: a failure report or a relayed call under way is cut off, including
    its retries, and only a single request already sent may still take effect. The job
    is not held, reported or acked with its own result;
-2. removes the container `nibfin-job-<id>`, running or not;
+2. removes the job's container, running or not;
 3. takes the job out of `status.json`, which frees its slot;
 4. removes `jobs/<id>`; a failure is logged. The job log stays.
 
@@ -292,7 +293,11 @@ Each job container is created through the user's Podman socket with a fixed argu
 list. It never gets the Podman socket, the host key, the host settings,
 `--privileged` or `CONTAINER_HOST`.
 
-- `--name nibfin-job-<id> --userns=keep-id:uid=1000,gid=1000`.
+- `--name nibfin-job-<id> --userns=keep-id:uid=1000,gid=1000`. A named connection's
+  containers are named `nibfin-job-<scope>-<id>`, where `<scope>` is the first 16 hex
+  digits of the SHA-256 of its `connection` label below. The host finds, follows and
+  removes a job's container by this name, so a job id one Worker sends, also in a
+  `stop`, never reaches another connection's container.
 - Labels `io.github.taco3064.nibfin.{repo,issue,sha,job,stage,provider,verify-stage,
   verify-target}`, as far as the job has the value, and one label that marks the host:
 

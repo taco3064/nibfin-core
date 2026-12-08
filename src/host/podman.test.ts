@@ -36,7 +36,7 @@ describe("Podman", () => {
     assert.deepEqual(await podman.state("a"), { running: true, exitCode: 0 });
     assert.deepEqual(await podman.state("b"), { running: false, exitCode: 3 });
     assert.equal(await podman.state("c"), undefined);
-    assert.equal(containerName(jobId), `nibfin-job-${jobId}`);
+    assert.equal(containerName(jobId, { user: 42 }), `nibfin-job-${jobId}`);
     await assert.rejects(podman.state("d"),
       /HOST_PODMAN_FAILED|podman container exists failed: exit code 125: boom/);
   });

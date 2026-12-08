@@ -8,7 +8,7 @@ import { agentJob, harness, now, routeJob, sha } from "./drive-host.test.ts";
 import { HostError } from "./errors.ts";
 import { digestImage, jobId, otherJobId } from "./fixtures.test.ts";
 import { type HostJob } from "./job.ts";
-import { hostLabel, Podman } from "./podman.ts";
+import { containerName, hostLabel, Podman } from "./podman.ts";
 import { runArgs } from "./run-args.ts";
 import { SlotPool, verificationKind } from "./slots.ts";
 import { buildStatus } from "./status.ts";
@@ -83,7 +83,8 @@ describe("Hosts sharing their slots", () => {
   it("admits a replayed job whose container exists past the total", async () => {
     const { own, customer } = await pair();
     const gate = await running(own);
-    customer.world.containers.set(`nibfin-job-${otherJobId}`,
+    customer.world.containers.set(
+      containerName(otherJobId, customer.settings, "acme"),
       { running: false, exitCode: 0 });
     customer.host.handle(secondStage);
     await customer.host.idle();
@@ -212,6 +213,47 @@ describe("a named connection's isolation", () => {
     assert.ok(args.includes(`${base}/tools:/nibfin/tools:z`));
     assert.doesNotMatch(args.join(" "), /nibfin-tools|nibfin-home|nibfin\.user=/);
     assert.match(await readFile(listed.log, "utf8"), /Reported success/);
+  });
+
+  it("names its containers apart from every other connection's", () => {
+    const names = [
+      containerName(jobId, { user: 42 }),
+      containerName(jobId, { user: 42 }, "acme"),
+      containerName(jobId, { user: 42 }, "Acme"),
+      containerName(jobId, { user: 42 }, "beta"),
+      containerName(jobId, { user: 42, instance: "a" }, "b.c"),
+      containerName(jobId, { user: 42, instance: "a.b" }, "c"),
+    ];
+    assert.equal(new Set(names).size, names.length);
+    for (const name of names.slice(1)) {
+      assert.match(name, new RegExp(`^nibfin-job-[0-9a-f]{16}-${jobId}$`));
+    }
+  });
+
+  it("never touches another connection's container with the same job id", async () => {
+    const h = await harness({ connection: "acme" });
+    const others = [
+      containerName(jobId, h.settings),
+      containerName(jobId, h.settings, "beta"),
+    ];
+    for (const name of others) {
+      h.world.containers.set(name, { running: true, exitCode: 0 });
+    }
+    // A stop of an id this connection does not know is acked, and removes nothing else.
+    await h.host.stop(jobId);
+    assert.deepEqual(h.done, [[jobId, "JOB_STOPPED"]]);
+    // A job with that id starts a container of its own instead of re-attaching.
+    h.host.handle(stageJob);
+    await h.host.idle();
+    const own = containerName(jobId, h.settings, "acme");
+    const [run] = h.runs();
+    assert.equal(run.args[run.args.indexOf("--name") + 1], own);
+    assert.deepEqual([...h.world.containers.keys()], others);
+    for (const { args } of h.podman.calls) {
+      assert.ok(others.every((name) => !args.includes(name)), args.join(" "));
+    }
+    assert.deepEqual(await readUsage(h.dir).then((usage) =>
+      usage.connections.map(({ id, jobs }) => [id, jobs.length])), [["acme", 1]]);
   });
 
   it("runs no job but a verification stage", async () => {

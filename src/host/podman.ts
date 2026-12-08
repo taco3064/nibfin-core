@@ -1,7 +1,8 @@
 // The Podman calls nibfin-host makes through the image's podman-remote client, which
 // reaches the user's rootless Podman service at `CONTAINER_HOST`. Job containers are
-// named `nibfin-job-<id>` and labelled, so a restarted or reconnected host finds them
+// named after their job and labelled, so a restarted or reconnected host finds them
 // again instead of starting a second one.
+import { createHash } from "node:crypto";
 import type { ByteSink } from "../agent/process.ts";
 import { childEnvironment } from "../agent/environment.ts";
 import { PodmanExit, type RunPodman } from "./pull-image.ts";
@@ -36,8 +37,22 @@ export function hostLabel(
     : `${labelPrefix}.instance=${user}.${instance}`;
 }
 
-export function containerName(id: string): string {
-  return `nibfin-job-${id}`;
+/**
+ * The name of the job `id`'s container: `nibfin-job-<id>`. A named connection's names
+ * also hold a digest of its label, so a job id its Worker sends, whoever's it is, never
+ * names a container of the host's own or of another connection (Proposal R5.100).
+ */
+export function containerName(
+  id: string,
+  host: HostIdentity,
+  connection?: string,
+): string {
+  if (connection === undefined) {
+    return `nibfin-job-${id}`;
+  }
+  const label = hostLabel(host, connection);
+  const scope = createHash("sha256").update(label).digest("hex").slice(0, 16);
+  return `nibfin-job-${scope}-${id}`;
 }
 
 /** A job container's state: running, or exited with its code. */
