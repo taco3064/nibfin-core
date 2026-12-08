@@ -187,7 +187,7 @@ describe("a failed verification round", () => {
       assert.ok(t.github.writes().every((c) => !/issues\/(7|3)\b/.test(c.path)));
     });
 
-  it("assigns an organisation's request to the newest merged Issue's Assignee",
+  it("assigns an organisation's request to the last merged Issue's Assignee",
     async () => {
       const t = world();
       t.world.owner = { login: "acme", type: "Organization" };
@@ -200,6 +200,119 @@ describe("a failed verification round", () => {
       assert.deepEqual(request.assignees.map((a) => a.login), ["taco"]);
       assert.match(request.body, /No verified commit was found in the 3 commits/);
     });
+
+  /** A merged Issue branch; `hour` orders the merges. */
+  const merged = (t: World, ref: string, hour: number, number = 20 + hour) =>
+    t.world.pulls.push({
+      number,
+      ref: `nibfin/${ref}`,
+      mergeSha: head,
+      mergedAt: `2026-12-07T0${hour}:00:00Z`,
+    });
+  const delivered = (t: World, number: number, ...logins: string[]) =>
+    t.addIssue({
+      number,
+      state: "closed",
+      assignees: logins.map((login) => ({ id: login.length, login })),
+    });
+  const loginsOf = (issue: { assignees: Array<{ login: string }> }) =>
+    issue.assignees.map((a) => a.login);
+
+  for (const type of ["User", "Organization"]) {
+    it(`assigns by merge time, not Issue number (${type} owner)`, async () => {
+      const t = world();
+      t.world.owner = { login: "acme", type };
+      merged(t, "issue-9", 1);
+      merged(t, "issue-7", 2);
+      delivered(t, 9, "early");
+      delivered(t, 7, "collaborator", "second");
+      await failedRound(t);
+      assert.deepEqual(loginsOf(t.world.issues.at(-1)!), ["collaborator"]);
+      assert.match(t.world.issues.at(-1)!.body, /range:\n- #7\n- #9$/);
+    });
+  }
+
+  it("counts an Issue from its latest merge, a CD fix included", async () => {
+    const t = world();
+    merged(t, "issue-7", 1);
+    merged(t, "issue-9", 2);
+    merged(t, "issue-7-cd-1", 3);
+    delivered(t, 7, "fixer");
+    delivered(t, 9, "other");
+    await failedRound(t);
+    assert.deepEqual(loginsOf(t.world.issues.at(-1)!), ["fixer"]);
+  });
+
+  it("takes the larger pull request of two merged at once", async () => {
+    const t = world();
+    merged(t, "issue-9", 1, 40);
+    merged(t, "issue-7", 1, 41);
+    delivered(t, 9, "lower");
+    delivered(t, 7, "higher");
+    await failedRound(t);
+    assert.deepEqual(loginsOf(t.world.issues.at(-1)!), ["higher"]);
+  });
+
+  it("assigns the owner when only manual pull requests were merged", async () => {
+    const t = world();
+    t.world.pulls.push({ number: 11, ref: "feature", mergeSha: head });
+    await failedRound(t);
+    assert.deepEqual(loginsOf(t.world.issues.at(-1)!), ["acme"]);
+  });
+
+  it("goes back a merge when the last merged Issue has no Assignee", async () => {
+    const t = world();
+    merged(t, "issue-7", 1);
+    merged(t, "issue-9", 2);
+    delivered(t, 7, "previous");
+    delivered(t, 9);
+    await failedRound(t);
+    assert.deepEqual(loginsOf(t.world.issues.at(-1)!), ["previous"]);
+  });
+
+  for (const [name, logins, expected] of [
+    ["the previous Issue's Assignee", ["previous"], "previous"],
+    ["the owner", [], "acme"],
+  ] as const) {
+    it(`skips a last merged number with no Issue, for ${name}`, async () => {
+      const t = world();
+      merged(t, "issue-7", 1);
+      merged(t, "issue-9", 2);
+      delivered(t, 7, ...logins);
+      await failedRound(t);
+      const request = t.world.issues.at(-1)!;
+      assert.equal(request.title, title);
+      assert.deepEqual(loginsOf(request), [expected]);
+      assert.deepEqual(request.labels, [{ name: "request" }]);
+    });
+  }
+
+  it("files no request while an Issue cannot be read", async () => {
+    const t = world();
+    merged(t, "issue-7", 1);
+    merged(t, "issue-9", 2);
+    delivered(t, 7, "previous");
+    t.github.routes.set(`GET ${base}/issues/9`, failure(500));
+    await t.run();
+    t.finish("failure");
+    await assert.rejects(t.run(), { code: "GITHUB_READ_FAILED" });
+    assert.equal(t.world.issues.length, 1);
+    assert.equal(t.status()![0], "pending");
+  });
+
+  it("makes the same choice for a request left without its Assignee", async () => {
+    const t = world();
+    merged(t, "issue-9", 1);
+    merged(t, "issue-7", 2);
+    delivered(t, 9, "early");
+    delivered(t, 7, "collaborator");
+    await t.run();
+    t.finish("failure");
+    const half = t.addIssue({ number: 1, title, body: `${marker}\nfailed` });
+    await t.run();
+    assert.deepEqual(loginsOf(half), ["collaborator"]);
+    assert.deepEqual(half.labels, [{ name: "request" }]);
+  });
 
   it("says a member must assign a request nobody can be chosen for", async () => {
     const t = world();

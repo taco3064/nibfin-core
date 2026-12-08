@@ -10,6 +10,8 @@ import {
   type IssueRef,
   listCommits,
   listOpenIssuesTitled,
+  type MergedPullRequest,
+  namesNoIssue,
   nibfinLabels,
   readIssueRecord,
   readMergedPullRequests,
@@ -55,7 +57,10 @@ interface Range {
   previous: string | undefined;
   commits: number;
   pulls: number[];
+  /** By number, as the request lists them. */
   issues: number[];
+  /** The same Issues, the one merged last first. */
+  byMerge: number[];
 }
 
 /** The longest failure message a request quotes. */
@@ -63,6 +68,19 @@ const messageLimit = 2000;
 
 export const requestTitle = (step: LineStep) =>
   `Verification failed: ${step.stage} (${step.workflow ?? "run"})`;
+
+/**
+ * The Issues of the merged pull requests' branches, the one merged last first. An Issue
+ * with several of them, such as a later CD fix, counts from its latest; of two merged
+ * at the same time, the larger pull request number comes first.
+ */
+function issuesByMerge(merged: readonly MergedPullRequest[]): number[] {
+  const latestFirst = merged.toSorted(
+    (a, b) => b.mergedAt - a.mergedAt || b.number - a.number,
+  );
+  const issues = latestFirst.flatMap(({ headRef }) => issueOfBranch(headRef) ?? []);
+  return [...new Set(issues)];
+}
 
 /**
  * The commits after the previous verified commit up to `target`, within the first page
@@ -89,12 +107,13 @@ async function readRange(
     new Set(commits.map(({ sha }) => sha)),
     Math.min(...commits.map(({ committedAt }) => committedAt)),
   );
-  const issues = merged.flatMap(({ headRef }) => issueOfBranch(headRef) ?? []);
+  const byMerge = issuesByMerge(merged);
   return {
     previous: listed.at(end)?.sha,
     commits: commits.length,
     pulls: merged.map(({ number }) => number).toSorted((a, b) => a - b),
-    issues: [...new Set(issues)].toSorted((a, b) => a - b),
+    issues: byMerge.toSorted((a, b) => a - b),
+    byMerge,
   };
 }
 
@@ -202,26 +221,43 @@ function bodyOf(
   ].join("\n");
 }
 
+/** The Issue's first Assignee; a number that names no Issue has none. */
+async function firstAssignee(
+  client: ActingClient,
+  issue: IssueRef,
+): Promise<string | undefined> {
+  try {
+    const record = await readIssueRecord(client, issue);
+    return record.assignees.at(0)?.login;
+  } catch (error) {
+    // A branch can be named for a number that is no Issue; that must not stop the
+    // request. Any other failure fails the job, so a redo chooses again.
+    if (namesNoIssue(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /**
- * Who a new request is assigned to, as the Scope stage needs a first Assignee: the
- * repository's owner when that is a user, else the first Assignee of the newest Issue
- * merged in the range.
+ * Who the round's request is assigned to, as the Scope stage needs a first Assignee
+ * (Proposal R3.66): the first Assignee of the Issue merged last in the range, else of
+ * the one merged before it, and so on. When no Issue gives one, or the range is unread,
+ * it is the repository's owner if that is a user; an organisation cannot be assigned.
  */
 async function assigneeOf(
   client: ActingClient,
   repo: Repo,
   range: Range | { error: unknown },
 ): Promise<string | undefined> {
+  for (const number of "error" in range ? [] : range.byMerge) {
+    const login = await firstAssignee(client, { ...repo, number });
+    if (login !== undefined) {
+      return login;
+    }
+  }
   const owner = await readRepoOwner(client, repo);
-  if (owner.isUser) {
-    return owner.login;
-  }
-  const newest = "error" in range ? undefined : range.issues.at(-1);
-  if (newest === undefined) {
-    return undefined;
-  }
-  const record = await readIssueRecord(client, { ...repo, number: newest });
-  return record.assignees.at(0)?.login;
+  return owner.isUser ? owner.login : undefined;
 }
 
 /** Gives a created request its Assignee, then `request`, which sends it to Scope. */

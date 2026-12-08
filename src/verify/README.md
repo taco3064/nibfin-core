@@ -120,6 +120,10 @@ marker
 3. Else a new Issue is created, assigned, then labelled `request`. An Issue with that
    title but without the label is left alone.
 
-The Assignee is the repository owner when that is a user, else the first Assignee of the
-newest merged Issue in the range, else nobody (the body says so). Delivered Issues are
-only linked (R3.67).
+The Assignee is the first Assignee of the Issue merged last in the range, by merge time
+(a later CD fix counts); when it has none, that of the Issue merged before it, and so
+on. An Issue here is one whose `nibfin/issue-<n>` branch, or its CD fix, was merged. A
+number that is a pull request, or that GitHub says does not exist, is skipped; any other
+failure to read an Issue fails the job. When no Issue gives an Assignee, or the range
+could not be read, it is the repository owner when that is a user, else nobody (the body
+says so). Delivered Issues are only linked (R3.67).
