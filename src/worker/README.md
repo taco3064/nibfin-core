@@ -362,7 +362,8 @@ A wake without a sender (a commit or a check) is `unconditional`.
   repository's verification line, so a repository runs one `verify` job at a time
   (R5.94).
 - A wake merges into the queued (not started) job with the same subject and stage
-  (R4.36): writers are unioned, `unconditional` is ORed, the later `reason` wins, and
+  (R4.36), and only when both or neither run a verification stage on a host (see
+  "Stopped verification stages"): writers are unioned, `unconditional` is ORed, the later `reason` wins, and
   the later known `assignee` (a user or `null`) wins; a wake that does not know it
   keeps the job's. The job keeps its place.
 - Only the oldest queued job of a subject starts, and only while none of the subject
@@ -386,6 +387,25 @@ A wake without a sender (a commit or a check) is `unconditional`.
   key stay, and its started jobs stay with it until they are taken back.
 - `done` keeps a record (repository, Issue or commit, stage, host, start, end,
   result) for 24 hours (R4.58); older records are removed on the next write or read.
+
+## Stopped verification stages
+
+A `verify` job that runs one stage of the verification line on a host carries
+`verifyStage: {stage, target}`. A job without it is a pass over the line and is never
+stopped. No wake sets the field yet.
+
+A push to the default branch of a registered repository stops each of its started jobs
+whose `verifyStage` is not `deploy` and whose `target` is not the push's `after`
+(R3.64). This happens before the take-back, in one storage write for all of them:
+
+- the job leaves the queue, and its record has the result `JOB_STOPPED` (R4.58);
+- a stop notice waits for its host, and `{"type":"stop","id"}` goes to it now if it is
+  connected, otherwise with its next `hello`; the host's `done` clears the notice;
+- one `verify` pass for the repository is queued, or merged into the queued one.
+
+The Worker cannot order pushes, so an older push that arrives late can stop a stage of
+the newest head. `route --sha` wakes nothing for that older commit; the pass queued
+with the stop reads the head from GitHub and goes on from there.
 
 ## Offline hosts
 

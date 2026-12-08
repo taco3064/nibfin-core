@@ -163,7 +163,10 @@ token before it writes a report, so a job taken back meanwhile is dropped
 The Worker takes a job back from a host that was offline longer than the limit of the
 job's repository (60 minutes unless it sets another) and runs it again under a new id
 (R4.62, `src/worker/README.md`, "Offline hosts"). It tells the old host to stop the old
-id after the host's next `hello`. nibfin-host then, without waiting for the old run:
+id after the host's next `hello`. It also stops a job that runs a verification stage
+when a new merge interrupts it (R3.64, `src/worker/README.md`, "Stopped verification
+stages"), at once if the host is connected. For either stop, nibfin-host, without
+waiting for the old run:
 
 1. marks the job stopped. From then on nibfin-host sends no GitHub request and relays
    no wake for it: a failure report or a relayed call under way is cut off, including
