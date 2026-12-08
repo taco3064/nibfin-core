@@ -35,6 +35,7 @@ test("the github module exports its public API", () => {
     "logGiveUp",
     "maxRetries",
     "mergePullRequest",
+    "namesNoIssue",
     "newestMergeOf",
     "nibfinLabels",
     "rateLimitOf",

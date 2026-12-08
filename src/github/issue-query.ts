@@ -7,7 +7,14 @@ import {
 } from "./branches.ts";
 import type { Actor, GitHubClient } from "./client.ts";
 import type { DependencyIssue } from "./dependencies.ts";
-import { GitHubError, graphqlFailure, incompleteRead, read } from "./errors.ts";
+import {
+  GitHubError,
+  graphqlFailure,
+  IncompleteAnswer,
+  incompleteRead,
+  isGraphqlNotFound,
+  read,
+} from "./errors.ts";
 import { formatIssue, type IssueRef } from "./repo.ts";
 import { retryIncomplete } from "./retry.ts";
 
@@ -419,6 +426,30 @@ async function issueBranches(
   }
 }
 
+/** The cause of an Issue read whose number is a pull request's. */
+class NotAnIssue extends Error {}
+
+/** The cause of an Issue read GitHub answered with no Issue node and no errors. */
+class IssueNotFound extends IncompleteAnswer {}
+
+/**
+ * True when `readIssueRecord` failed because the number names no Issue: it is a pull
+ * request, or GitHub says there is no such Issue (a GraphQL `NOT_FOUND` answer, or
+ * still no Issue node after the retries). Any other failure, another GraphQL error
+ * included, says nothing about the Issue and is false.
+ */
+export function namesNoIssue(error: unknown): boolean {
+  if (!(error instanceof GitHubError) || error.code !== "GITHUB_READ_FAILED") {
+    return false;
+  }
+  const { cause } = error;
+  return (
+    cause instanceof NotAnIssue ||
+    cause instanceof IssueNotFound ||
+    isGraphqlNotFound(cause)
+  );
+}
+
 /**
  * Reads an Issue with one GraphQL query (follow-up queries only past 100 comments or
  * past the first fix branches): state, state reason, text, labels, Assignees, Blocked
@@ -455,11 +486,12 @@ async function issueRecord(
   if (node === null || node === undefined || node.__typename !== "Issue") {
     if (node?.__typename === "PullRequest") {
       // A definite answer, not an incomplete one: it is not retried.
-      const cause = new Error(`${formatIssue(ref)} is a pull request`);
+      const cause = new NotAnIssue(`${formatIssue(ref)} is a pull request`);
       throw new GitHubError("GITHUB_READ_FAILED", operation, cause);
     }
     // A just-created Issue can read as missing until GraphQL catches up: retried.
-    throw incompleteRead(operation, `${formatIssue(ref)} was not found`);
+    const cause = new IssueNotFound(`${formatIssue(ref)} was not found`);
+    throw new GitHubError("GITHUB_READ_FAILED", operation, cause);
   }
   const assignees = node.assignees;
   return {

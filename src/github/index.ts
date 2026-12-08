@@ -35,6 +35,7 @@ export {
 } from "./issue-events.ts";
 export {
   type IssueRecord,
+  namesNoIssue,
   readIssueRecord,
 } from "./issue-query.ts";
 export {
@@ -70,6 +71,7 @@ export {
 export {
   type CommitPullRequest,
   hasWritePermission,
+  type MergedPullRequest,
   type PullRequestDetail,
   readApprovalCount,
   readCommitPullRequests,

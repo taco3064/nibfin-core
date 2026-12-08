@@ -12,7 +12,11 @@ import {
   sequence,
 } from "./fake-github.test.ts";
 import { operationOf } from "./fake-issue-record.test.ts";
-import { readBlockingRecord, readIssueRecord } from "./issue-query.ts";
+import {
+  namesNoIssue,
+  readBlockingRecord,
+  readIssueRecord,
+} from "./issue-query.ts";
 import { readForcePushedHeads } from "./pull-request.ts";
 import { readOriginIssues, readRepositoryInventory } from "./request-sources.ts";
 import { giveUpLine, retryCause, retryIncomplete } from "./retry.ts";
@@ -144,6 +148,38 @@ describe("readIssueRecord retries", () => {
     assert.equal((error.cause as Error).message, "Bad");
     assert.equal(graphqlCalls(github).length, 4);
     assert.ok(!github.log.some((line) => line.includes("incomplete answer")));
+  });
+});
+
+describe("namesNoIssue", () => {
+  const errors = (first: object): FakeResponse => ({
+    data: { data: null, errors: [first] },
+  });
+  const miscounted = withIssueNode({
+    __typename: "Issue",
+    state: "OPEN",
+    stateReason: null,
+    labels: { totalCount: 1, nodes: [] },
+  });
+
+  for (const [name, answer, expected] of [
+    ["a pull request number", withIssueNode({ __typename: "PullRequest" }), true],
+    ["a NOT_FOUND answer", errors({ type: "NOT_FOUND", message: "Gone" }), true],
+    ["no Issue node after the retries", notFound, true],
+    ["another GraphQL error type", errors({ type: "FORBIDDEN", message: "No" }), false],
+    ["a GraphQL error with no type", errors({ message: "Bad" }), false],
+    ["another incomplete answer", miscounted, false],
+    ["no response", networkError(), false],
+  ] as const) {
+    it(`is ${expected} for ${name}`, async () => {
+      const github = record(answer);
+      const error = await readFailure(readIssueRecord(github.client, target));
+      assert.equal(namesNoIssue(error), expected);
+    });
+  }
+
+  it("is false for what is not a failed read", () => {
+    assert.equal(namesNoIssue(new Error("acme/app#1 is a pull request")), false);
   });
 });
 
