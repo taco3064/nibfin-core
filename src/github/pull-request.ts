@@ -386,7 +386,7 @@ export async function readPullRequestsMergedAt(
   client: GitHubClient,
   repo: Repo,
   sha: string,
-): Promise<PullRequestSummary[]> {
+): Promise<MergedPullRequest[]> {
   const name = `${repo.owner}/${repo.repo}`;
   const { data: commit } = await read(`read commit ${name}@${sha}`, () =>
     client.request("GET /repos/{owner}/{repo}/git/commits/{commit_sha}", {
@@ -396,6 +396,12 @@ export async function readPullRequestsMergedAt(
   );
   const since = Date.parse(commit.committer.date);
   return readMergedPullRequests(client, repo, new Set([sha]), since);
+}
+
+/** A merged pull request and when it was merged. */
+export interface MergedPullRequest extends PullRequestSummary {
+  /** In epoch milliseconds. */
+  mergedAt: number;
 }
 
 /**
@@ -408,7 +414,7 @@ export async function readMergedPullRequests(
   repo: Repo,
   shas: ReadonlySet<string>,
   since: number,
-): Promise<PullRequestSummary[]> {
+): Promise<MergedPullRequest[]> {
   const name = `${repo.owner}/${repo.repo}`;
   const pulls = await read(`list closed pull requests of ${name}`, () =>
     client.paginate(
@@ -430,7 +436,10 @@ export async function readMergedPullRequests(
   );
   return pulls
     .filter((pull) => pull.merged_at !== null && shas.has(pull.merge_commit_sha!))
-    .map(summarizePullRequest);
+    .map((pull) => ({
+      ...summarizePullRequest(pull),
+      mergedAt: Date.parse(pull.merged_at!),
+    }));
 }
 
 /**

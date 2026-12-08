@@ -65,6 +65,11 @@ export function graphqlFailure(
   return new GitHubError("GITHUB_READ_FAILED", operation, cause);
 }
 
+/** True for a GraphQL `errors` answer whose first error has type `NOT_FOUND`. */
+export function isGraphqlNotFound(error: unknown): boolean {
+  return error instanceof GraphqlAnswerError && error.type === "NOT_FOUND";
+}
+
 /** True for a `GitHubError` whose cause is an `IncompleteAnswer`. */
 export function isIncompleteRead(error: unknown): error is GitHubError {
   return error instanceof GitHubError && error.cause instanceof IncompleteAnswer;
