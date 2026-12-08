@@ -3,6 +3,7 @@
 import { isRecord, type JsonRecord } from "../agent/json.ts";
 import type { IssueRef } from "../github/index.ts";
 import type { StageRole } from "./prompt.ts";
+import { maxAutomaticReruns } from "./repair-record.ts";
 import {
   checkResult,
   choice,
@@ -155,8 +156,11 @@ export const repairRole: StageRole = {
 export interface RepairParseContext {
   /** The Issue body the agent was given (AMEND keeps its `Origin:` lines). */
   body: string;
-  /** This cause already received an automatic step: RERUN and AMEND are invalid. */
-  guard: boolean;
+  /**
+   * The automatic steps this cause already had: AMEND is invalid after one, RERUN
+   * after `maxAutomaticReruns`.
+   */
+  steps: number;
 }
 
 const issueUrlPattern =
@@ -276,8 +280,9 @@ function parseFollowUp(result: JsonRecord, kind: RepairClass) {
 
 /**
  * The repair agent's result: `class` A–F, a one-line `summary`, a non-empty
- * `evidence` list and one outcome with the classes it takes (`classesOf`). With the
- * guard (R4.47), RERUN and AMEND are invalid. Any violation is an invalid result.
+ * `evidence` list and one outcome with the classes it takes (`classesOf`). RERUN is
+ * invalid once the cause used its reruns (R4.42), AMEND once it had any automatic
+ * step (R4.44, R4.47). Any violation is an invalid result.
  */
 export function parseRepairResult(
   value: unknown,
@@ -288,9 +293,14 @@ export function parseRepairResult(
   if (!classesOf[result.outcome].includes(kind)) {
     throw invalidResult(`${result.outcome} does not take class ${kind}`);
   }
-  if (context.guard && (result.outcome === "RERUN" || result.outcome === "AMEND")) {
+  if (result.outcome === "RERUN" && context.steps >= maxAutomaticReruns) {
     throw invalidResult(
-      `${result.outcome} is not accepted: this cause already received an automatic step`,
+      `RERUN is not accepted: this cause used its ${maxAutomaticReruns} automatic reruns`,
+    );
+  }
+  if (result.outcome === "AMEND" && context.steps >= 1) {
+    throw invalidResult(
+      "AMEND is not accepted: this cause already received an automatic step",
     );
   }
   const summary = textField(result, "summary");
@@ -320,12 +330,12 @@ export function parseRepairResult(
 
 /**
  * The scripted repair agent's result when the Issue's script sets none: a rerun
- * (class A), or with `guard` set, where a rerun is not accepted, one follow-up step
- * that links the Issue `issueUrl` (class C).
+ * (class A), or once the cause had `maxAutomaticReruns` automatic `steps`, where a
+ * rerun is not accepted, one follow-up step that links the Issue `issueUrl` (class C).
  */
-export function defaultRepairResult(guard: boolean, issueUrl: string) {
+export function defaultRepairResult(steps: number, issueUrl: string) {
   const evidence = ["The scripted run read no evidence."];
-  if (!guard) {
+  if (steps < maxAutomaticReruns) {
     const summary = "The scripted run reruns the stopped stage.";
     return { outcome: "RERUN", class: "A", summary, evidence };
   }

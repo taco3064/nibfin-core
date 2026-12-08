@@ -4,9 +4,9 @@ import { AgentError } from "../agent/index.ts";
 import { ConfigError } from "../config/errors.ts";
 import { rejection } from "../github/fake-github.test.ts";
 import { freshReads, GitHubError, upsertMarkedComment } from "../github/index.ts";
-import { checkRun } from "../github/fixtures.test.ts";
+import { checkRun, workflowRun } from "../github/fixtures.test.ts";
 import { StageError } from "./errors.ts";
-import { deliveryWorld } from "./fake-delivery.test.ts";
+import { deliveryWorld, failedCd } from "./fake-delivery.test.ts";
 import { openPull } from "./fake-repair.test.ts";
 import {
   type FakeIssues,
@@ -184,7 +184,7 @@ describe("readRepairNeed", () => {
 });
 
 describe("runRepair", () => {
-  it("retries a temporary stop once and removes pending (R4.42)", async () => {
+  it("retries a temporary stop and removes pending (R4.42)", async () => {
     const issues = await stopped(gitFailed());
     const { clock, slept } = testClock();
     assert.equal(await repair(issues, clock), "released");
@@ -205,6 +205,8 @@ describe("runRepair", () => {
     );
     assert.ok(body.includes(`, run ${url}\n`));
     assert.ok(!body.includes("git failed"));
+    assert.ok(body.includes("calls for (automatic rerun 1 of 3)."));
+    assert.ok(body.includes("until 3 reruns are used; then `pending` stays"));
   });
 
   it("leaves the run out of the evidence when the stop has none", async () => {
@@ -217,10 +219,21 @@ describe("runRepair", () => {
     );
   });
 
-  it("hands a second stop for the same code to the agent (R4.47)", async () => {
+  it("retries a temporary code 3 times, then hands it to the agent", async () => {
     const issues = await stopped(gitFailed());
-    await repair(issues, testClock().clock);
-    await stopAgain(issues, gitFailed("again"), 901);
+    for (const step of [1, 2, 3]) {
+      if (step > 1) {
+        await stopAgain(issues, gitFailed(`again ${step}`), 900 + step);
+      }
+      freshReads(issues.github.client);
+      assert.equal(await repair(issues, testClock().clock), "released");
+      const { body, state } = record(issues);
+      assert.equal(state.action, "retry");
+      assert.deepEqual(state.handled, Array(step).fill("STAGE_GIT_FAILED"));
+      assert.ok(body.includes(`(automatic rerun ${step} of 3)`), body);
+    }
+    await stopAgain(issues, gitFailed("a fourth time"), 904);
+    freshReads(issues.github.client);
     const fake = fakeDispatcher();
     assert.equal(await repair(issues, testClock().clock, fake.dispatcher), "agent");
     assert.deepEqual(fake.calls, ["plan", "dispatch 5"]);
@@ -228,7 +241,7 @@ describe("runRepair", () => {
     const { body, state } = record(issues);
     assert.equal(state.status, "repairing");
     assert.equal(state.action, "agent");
-    assert.deepEqual(state.handled, ["STAGE_GIT_FAILED"]);
+    assert.deepEqual(state.handled, Array(3).fill("STAGE_GIT_FAILED"));
     assert.match(body, /- Category: being classified\n/);
     assert.match(body, /- Done: Dispatched the repair agent\./);
   });
@@ -496,6 +509,27 @@ describe("runRepair", () => {
     assert.equal(issues.github.writes().length, writes);
     assert.ok(issues.main.labels.includes("pending"));
     world.checkRuns.set(head, [checkRun(56, "verify", { conclusion: "failure" })]);
+    freshReads(issues.github.client);
+    assert.equal(await repair(issues, testClock().clock), "released");
+    assert.ok(!issues.main.labels.includes("pending"));
+  });
+
+  it("keeps a resumed rerun while a CD run of the merge is pending", async () => {
+    const world = await deliveryWorld({ noShape: true });
+    const { issues } = world;
+    await stopAgain(issues, new StageError("STAGE_BLOCKED", "x"), 900);
+    await seedRecord(issues, "rerun");
+    failedCd(world);
+    const cd = (options: { status?: string; conclusion: string | null }) => [
+      workflowRun(2, { name: "CD", sha: "merge-5", ...options }),
+    ];
+    world.pushRuns = cd({ status: "in_progress", conclusion: null });
+    freshReads(issues.github.client);
+    const writes = issues.github.writes().length;
+    assert.equal(await repair(issues, testClock().clock), "stopped");
+    assert.equal(issues.github.writes().length, writes);
+    assert.ok(issues.main.labels.includes("pending"));
+    world.pushRuns = cd({ conclusion: "success" });
     freshReads(issues.github.client);
     assert.equal(await repair(issues, testClock().clock), "released");
     assert.ok(!issues.main.labels.includes("pending"));

@@ -19,6 +19,7 @@ import {
   readRepositoryInventory,
   type RepositoryInventory,
   type RequiredCheckResult,
+  rerunFailedJobs,
   rerunJob,
   type Stage,
   updateIssueBody,
@@ -35,11 +36,21 @@ import type { JobContext } from "./context.ts";
 import { jobLogTail } from "./fix-context.ts";
 import { readCause } from "./pending.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
-import { pendingEvidence, readRepairNeed, release, type RepairNeed } from "./repair.ts";
 import {
+  mergedCdRuns,
+  pendingEvidence,
+  readRepairNeed,
+  redispatchDone,
+  release,
+  type RepairNeed,
+  rerunCount,
+} from "./repair.ts";
+import {
+  automaticSteps,
   formatOptions,
   formatRepairRecord,
   indent,
+  maxAutomaticReruns,
   type RepairAction,
   repairCommentKey,
   type RepairStatus,
@@ -191,9 +202,9 @@ export async function runRepairStage(
   const job = await prepareStageJob(context, client, deps, [repairRole.skill, "scope"]);
   const sources = await readRepairSources(job, before.snapshot, need);
   deps.log(`${name}: ${repairRole.title}`);
-  const defaults = defaultRepairResult(sources.guard, sources.issue.url);
+  const defaults = defaultRepairResult(sources.steps, sources.issue.url);
   const sections = repairSections(job, sources);
-  const parse = { body: sources.issue.body, guard: sources.guard };
+  const parse = { body: sources.issue.body, steps: sources.steps };
   const check = (value: unknown) => parseRepairResult(value, parse);
   const result = await runStageAgent(job, repairRole, sections, defaults, check);
   deps.log(`${name}: repair agent: class ${result.class}, ${result.outcome}`);
@@ -206,8 +217,8 @@ interface RepairSources {
   issue: IssueRecord;
   /** The `handled` key of this stop: its code, or `NONE`. */
   key: string;
-  /** The key already received an automatic step (R4.47). */
-  guard: boolean;
+  /** The automatic steps the key already had (R4.42, R4.47). */
+  steps: number;
   pendingBody: string;
   code: string;
   run: string | undefined;
@@ -301,7 +312,7 @@ async function readRepairSources(
     need,
     issue,
     key,
-    guard: need.record!.handled.includes(key),
+    steps: automaticSteps(need.record!.handled, key),
     pendingBody,
     code: cause.code ?? "none",
     run: cause.run,
@@ -337,6 +348,20 @@ export function smallAmendments(scopeSkill: string): string {
   return [lines[start], ...(end === -1 ? rest : rest.slice(0, end))].join("\n");
 }
 
+/** What the cause's earlier automatic steps still let the agent return. */
+function stepsLine(steps: number): string {
+  const left = maxAutomaticReruns - steps;
+  const rerun =
+    left > 0
+      ? `Rerun is accepted ${left} more time(s)`
+      : "Rerun is no longer accepted";
+  const amend = steps === 0 ? "accepted" : "not accepted";
+  return (
+    `This cause had ${steps} automatic step(s) (Proposal R4.42, R4.47): Amend is ` +
+    `${amend}; ${rerun}.`
+  );
+}
+
 function repairSections(job: StageJob, sources: RepairSources): PromptSection[] {
   const { issue, inventory } = sources;
   const assignees = issue.assignees.map((assignee) => assignee.login);
@@ -347,13 +372,6 @@ function repairSections(job: StageJob, sources: RepairSources): PromptSection[] 
       `- #${open.number} ${open.url}: ${oneLine(open.title)} [labels: ` +
       `${list(open.labels)}; Blocked by: ${list(open.blockedBy.map(urlOf))}]`,
   );
-  const guard = sources.guard
-    ? [
-        "",
-        "This cause already received an automatic step (Proposal R4.47): Rerun and " +
-          "Amend are not accepted.",
-      ]
-    : [];
   const sections: PromptSection[] = [
     { title: "Task", body: repairTask },
     {
@@ -383,7 +401,7 @@ function repairSections(job: StageJob, sources: RepairSources): PromptSection[] 
     },
     {
       title: "Repair record",
-      body: [fenced(sources.record), ...guard].join("\n"),
+      body: [fenced(sources.record), "", stepsLine(sources.steps)].join("\n"),
     },
     {
       title: `Open Issues of ${inventory.repository}`,
@@ -472,12 +490,18 @@ function amendedText(
   return parts.join(" ");
 }
 
+/** A rerun check or workflow as a record names it: its name, linked to its run. */
+const runName = (name: string, url: string | null) =>
+  url === null ? `\`${oneLine(name)}\`` : `[\`${oneLine(name)}\`](${url})`;
+
 /**
- * The post-agent recheck, then the one step (R4.48). For every outcome but
- * `AMEND` the record is written first (W1), so a crash leaves a record the route
- * resumes or ends (R4.50). For `AMEND` the Issue changes first and reads back, and
- * only then is the record that says what changed written (R4.44); a crash in
- * between leaves the earlier `agent` record, which the route ends as a stop.
+ * The post-agent recheck, then the one step (R4.48). A `RERUN` of failed CI or CD
+ * runs sends the rerun requests and only then writes its record; a crash in between
+ * leaves the earlier `agent` record, which the route ends as a stop. For `AMEND` the
+ * Issue changes first and reads back, and only then is the record that says what
+ * changed written (R4.44), with the same ending after a crash in between. Every other
+ * step writes the record first (W1), so a crash leaves a record the route resumes or
+ * ends (R4.50).
  */
 async function applyResult(
   job: StageJob,
@@ -534,10 +558,24 @@ async function applyResult(
   const handledNext = [...handled, sources.key];
   switch (result.outcome) {
     case "RERUN": {
-      const checks =
-        result.class === "C" ? failedActionsChecks(openPullRequest(after.snapshot)) : [];
-      if (checks.length > 0) {
-        const names = checks.map((check) => `\`${check.context}\``).join(", ");
+      // The runs behind the stop come only from Core's own read of the Issue, never
+      // from the agent's result or a link in a comment.
+      const checks = failedActionsChecks(openPullRequest(after.snapshot));
+      const runs = mergedCdRuns(after.snapshot).filter((run) => run.state === "failed");
+      const step = automaticSteps(handledNext, sources.key);
+      if (checks.length > 0 || runs.length > 0) {
+        // The requests go first: the rerun counts only once GitHub accepted all of
+        // them. A refused one throws and leaves the `agent` record (R4.50).
+        for (const check of checks) {
+          await rerunJob(client, context.repo, check.checkRunId!);
+        }
+        for (const run of runs) {
+          await rerunFailedJobs(client, context.repo, run.id);
+        }
+        const names = [
+          ...checks.map((check) => runName(check.context, check.url)),
+          ...runs.map((run) => runName(run.name, run.url)),
+        ].join(", ");
         await writeRecord(job, need, {
           status: "repairing",
           action: "rerun",
@@ -545,16 +583,15 @@ async function applyResult(
           text: {
             ...shared,
             done:
-              `Re-ran the failed CI jobs ${names}. \`pending\` stays until they ` +
-              "complete; then Nibfin removes it and the Issue continues.",
+              `Re-ran the failed jobs of ${names} ${rerunCount(step)}. \`pending\` ` +
+              "stays until they complete; then Nibfin removes it and the Issue " +
+              "continues.",
             advice: "None needed.",
           },
           evidence,
         });
-        for (const check of checks) {
-          await rerunJob(client, context.repo, check.checkRunId!);
-        }
-        deps.log(`${name}: re-ran ${checks.length} failed CI job(s)`);
+        const count = checks.length + runs.length;
+        deps.log(`${name}: re-ran ${count} failed job(s) or run(s)`);
         return 0;
       }
       await writeRecord(job, need, {
@@ -563,12 +600,11 @@ async function applyResult(
         handled: handledNext,
         text: {
           ...shared,
-          done:
-            "Nibfin removes `pending` and dispatches the stage GitHub's current " +
-            "state calls for, once.",
+          done: redispatchDone(step),
           advice:
-            "None needed. If it stops for the same cause again, `pending` stays " +
-            "for a person.",
+            "None needed. Further stops for the same cause are rerun automatically " +
+            `until ${maxAutomaticReruns} reruns are used; then \`pending\` stays for a ` +
+            "person.",
         },
         evidence,
       });
