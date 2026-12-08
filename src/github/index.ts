@@ -24,6 +24,7 @@ export {
   createIssue,
   type IssueHandle,
   readIssueId,
+  removeAssignees,
   removeBlockedBy,
   updateIssueBody,
 } from "./issue-writes.ts";
@@ -44,6 +45,7 @@ export {
 export {
   GitHubError,
   hasResponse,
+  isGraphqlNotFound,
   rateLimitOf,
   responseMessage,
   statusOf,
@@ -140,8 +142,10 @@ export {
 export {
   checkAssignable,
   hasOriginLine,
+  type IssueSummary,
   type OriginIssue,
   readInstallationRepositories,
+  readIssueSummary,
   readOriginIssues,
   readRepositoryInventory,
   type RepositoryInventory,

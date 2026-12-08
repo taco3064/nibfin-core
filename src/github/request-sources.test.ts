@@ -13,6 +13,7 @@ import {
 import { operationOf } from "./fake-issue-record.test.ts";
 import {
   checkAssignable,
+  readIssueSummary,
   hasOriginLine,
   readInstallationRepositories,
   readOriginIssues,
@@ -293,6 +294,18 @@ describe("checkAssignable", () => {
     assert.ok(error instanceof GitHubError);
     assert.equal(error.code, "GITHUB_READ_FAILED");
     assert.equal(broken.calls.length, 4);
+  });
+});
+
+describe("readIssueSummary", () => {
+  it("retries an answer without the Issue, then fails", async () => {
+    const data = { repository: { issueOrPullRequest: null } };
+    const github = fakeGitHub({ "POST /graphql": { data: { data } } });
+    const issue = { ...repo, number: 9 };
+    const error = await rejection(readIssueSummary(github.client, issue));
+    assert.ok(error instanceof GitHubError);
+    assert.equal(error.message, "read acme/app#9: read failed (incomplete answer)");
+    assert.ok(github.calls.length > 1);
   });
 });
 

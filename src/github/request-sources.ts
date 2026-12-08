@@ -434,6 +434,77 @@ export async function checkAssignable(
   return answer !== undefined;
 }
 
+const issueSummaryQuery = `query IssueSummary(
+  $owner: String!, $repo: String!, $number: Int!
+) {
+  repository(owner: $owner, name: $repo) {
+    issueOrPullRequest(number: $number) {
+      __typename
+      ... on Issue {
+        url state stateReason
+        ${labelsField}
+        assignees(first: 1) { nodes { login } }
+      }
+    }
+  }
+}`;
+
+/** The facts of one Issue that decide whom a failure request can move to. */
+export interface IssueSummary {
+  url: string;
+  state: "open" | "closed";
+  /** REST's lowercase values, such as `completed`. */
+  stateReason: string | null;
+  labels: string[];
+  /** The first Assignee in GitHub's order, the only one dispatch reads. */
+  firstAssignee: string | null;
+}
+
+interface SummaryNode {
+  __typename: string;
+  url: string;
+  state: string;
+  stateReason: string | null;
+  labels: Counted<{ name: string }>;
+  assignees: { nodes: Array<{ login: string } | null> };
+}
+
+/**
+ * One Issue's URL, state, labels and first Assignee, without the comments and branches
+ * the full Issue record reads. A pull request is `"not-an-issue"`. A number GitHub does
+ * not know is `GITHUB_READ_FAILED` with its `NOT_FOUND` answer.
+ */
+export async function readIssueSummary(
+  client: GitHubClient,
+  issue: IssueRef,
+): Promise<IssueSummary | "not-an-issue"> {
+  const operation = `read ${formatIssue(issue)}`;
+  return retryIncomplete(client, operation, async () => {
+    const data = await queryGraphql<{
+      repository: { issueOrPullRequest: SummaryNode | null } | null;
+    }>(client, operation, issueSummaryQuery, {
+      owner: issue.owner,
+      repo: issue.repo,
+      number: issue.number,
+    });
+    const node = data.repository?.issueOrPullRequest;
+    if (node === null || node === undefined) {
+      throw incompleteRead(operation, `${formatIssue(issue)} was not found`);
+    }
+    if (node.__typename !== "Issue") {
+      return "not-an-issue";
+    }
+    const labels = counted(operation, `labels of ${node.url}`, node.labels);
+    return {
+      url: node.url,
+      state: stateOf(node.state),
+      stateReason: reasonOf(node.stateReason),
+      labels: labels.map((label) => label.name),
+      firstAssignee: node.assignees.nodes[0]?.login ?? null,
+    };
+  });
+}
+
 /**
  * The lowercase `owner/repo` of every repository the client's App installation token
  * lists (`GET /installation/repositories`, every page). The Worker mints a job's token

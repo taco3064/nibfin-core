@@ -1,9 +1,9 @@
 // Test support: a stateful fake of several repositories' Issues behind the fake GitHub
 // API, for the Scope stage's publication (#736): Issues with REST ids, creation,
 // native Blocked by edges in both directions (added and removed), Assignees, labels,
-// comments, the repository Issue listing, assignability, the installation's repository
-// listing and the request reads (cross-references and inventories). It holds no tests
-// of its own.
+// comments, the one-Issue summary, the repository Issue listing, assignability, the
+// installation's repository listing and the request reads (cross-references and
+// inventories). It holds no tests of its own.
 import {
   type FakeGitHub,
   type FakeRequest,
@@ -236,6 +236,11 @@ export function fakeWorld(): FakeWorld {
       }
       return { status: 201, data: json(issue) };
     });
+    route(`DELETE ${base}/assignees`, (request) => {
+      const { assignees } = request.body as { assignees: string[] };
+      issue.assignees = issue.assignees.filter((login) => !assignees.includes(login));
+      return { data: json(issue) };
+    });
     route(`POST ${base}/labels`, (request) => {
       const { labels } = request.body as { labels: string[] };
       issue.labels.push(...labels.filter((label) => !issue.labels.includes(label)));
@@ -299,6 +304,29 @@ function answerGraphql(world: FakeWorld, request: FakeRequest): FakeResponse {
   const labels = (issue: WorldIssue) =>
     list(issue.labels.map((label) => ({ name: label })));
   switch (operationOf(request.body)) {
+    case "IssueSummary": {
+      const key = `${name}#${variables.number}`;
+      const issue = world.issues.get(key);
+      if (issue === undefined) {
+        const message = `Could not resolve to an issue numbered ${variables.number}.`;
+        const errors = [{ type: "NOT_FOUND", message }];
+        return { data: { data: { repository: null }, errors } };
+      }
+      return answer({
+        repository: {
+          issueOrPullRequest: {
+            __typename: issue.pullRequest ? "PullRequest" : "Issue",
+            url: world.url(issue),
+            state: issue.state.toUpperCase(),
+            stateReason: issue.stateReason?.toUpperCase() ?? null,
+            labels: labels(issue),
+            assignees: {
+              nodes: issue.assignees.slice(0, 1).map((login) => ({ login })),
+            },
+          },
+        },
+      });
+    }
     case "RequestOrigins": {
       const request = world.get(`${name}#${variables.number}`);
       const sources = [...world.issues.values()].filter(
