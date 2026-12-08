@@ -255,6 +255,7 @@ class DeliverRun {
     this.deps.log(`Round ${round}: ${writerRole.title}`);
     const sources = await this.sources();
     const sections = writerSections({
+      delivery: this.eligible.snapshot.delivery,
       sources,
       issue: this.context.issue,
       base: this.base,
@@ -347,9 +348,11 @@ class DeliverRun {
       return undefined;
     }
     const subjects = messages.map((message) => message.split("\n")[0]);
+    const { delivery } = this.eligible.snapshot;
+    const early = delivery === "traditional" ? "before CD" : "without delivering it";
     return [
       `Commit messages ahead of ${this.base} contain a closing keyword for ` +
-        `#${this.issue.number}, which would close the Issue before CD: ` +
+        `#${this.issue.number}, which would close the Issue ${early}: ` +
         `${subjects.join("; ")}. Reword them without a closing keyword.`,
     ];
   }
@@ -381,6 +384,7 @@ class DeliverRun {
   async accept(round: number) {
     this.deps.log(`Round ${round}: ${acceptorRole.title}`);
     const sections = acceptorSections({
+      delivery: this.eligible.snapshot.delivery,
       sources: await this.sources(),
       base: this.base,
       diff: await diffAgainstBase(this.git, this.base),

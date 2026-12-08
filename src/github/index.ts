@@ -91,6 +91,7 @@ export {
 } from "./required-checks.ts";
 export { type RunState } from "./run-state.ts";
 export {
+  type DeliveryMode,
   type IssueSnapshot,
   type PullRequestState,
   readIssueSnapshot,

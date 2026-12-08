@@ -228,7 +228,8 @@ async function shapeStage(
   const apply = pendingChoice(choice);
   if (read.stage.stage !== "shape" && !(apply && isDeliveryStage(read.stage))) {
     logNotAtShape(reader, read.stage);
-    return notAtShape({ client, issue, log: deps.log }, read.stage);
+    const scope = { client, issue, log: deps.log };
+    return notAtShape(scope, read.stage, read.snapshot.delivery);
   }
   const skills = [shapeAuthorRole.skill, shapeValidatorRole.skill];
   const job = await prepareStageJob(context, client, deps, skills);

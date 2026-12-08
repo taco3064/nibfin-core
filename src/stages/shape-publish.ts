@@ -1,6 +1,7 @@
 import {
   type ActingClient,
   commentMarker,
+  type DeliveryMode,
   deriveStage,
   findMarkedComment,
   type IssueRef,
@@ -102,11 +103,15 @@ export async function publishShape(
     return noNextAction;
   }
   const snapshot = await readIssueSnapshot(client, issue, issue.number);
-  return restartDelivery(scope, deriveStage(snapshot));
+  return restartDelivery(scope, deriveStage(snapshot), snapshot.delivery);
 }
 
-function restartDelivery(scope: PublishScope, stage: Stage): NextAction {
-  const next = shapeNextAction(stage, scope.issue.number);
+function restartDelivery(
+  scope: PublishScope,
+  stage: Stage,
+  delivery: DeliveryMode,
+): NextAction {
+  const next = shapeNextAction(stage, scope.issue.number, delivery);
   const what = JSON.stringify(next);
   scope.log(`After the rewrite the Issue is at ${stage.stage}; next action: ${what}`);
   return next;
@@ -119,7 +124,11 @@ function restartDelivery(scope: PublishScope, stage: Stage): NextAction {
  * removing `shaped`) asks for Deliver, whose start removes `shaped`; never a review
  * or fix under a Shape just reported wrong. Anything else: no next action.
  */
-export async function notAtShape(scope: PublishScope, stage: Stage): Promise<NextAction> {
+export async function notAtShape(
+  scope: PublishScope,
+  stage: Stage,
+  delivery: DeliveryMode,
+): Promise<NextAction> {
   if (!isDeliveryStage(stage)) {
     return noNextAction;
   }
@@ -131,7 +140,7 @@ export async function notAtShape(scope: PublishScope, stage: Stage): Promise<Nex
     return { stage: "deliver", reason: null };
   }
   if (report?.active === true && !report.unresolved) {
-    return restartDelivery(scope, stage);
+    return restartDelivery(scope, stage, delivery);
   }
   return noNextAction;
 }

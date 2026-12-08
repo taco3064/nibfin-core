@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { fakeActor, fakeToken, paged, rejection } from "../github/fake-github.test.ts";
+import {
+  fakeActor,
+  fakeToken,
+  paged,
+  rejection,
+  verifyAfterMerge,
+} from "../github/fake-github.test.ts";
 import { checkRun } from "../github/fixtures.test.ts";
 import { conflictDelayMs, conflictReads } from "./deliver-eligibility.ts";
 import { StageError } from "./errors.ts";
@@ -442,5 +448,69 @@ describe("runDeliverStage stops between rounds", () => {
     const error = await rejection(world.run());
     assert.equal((error as StageError).code, "STAGE_PUSH_REJECTED");
     assert.equal(world.pulls.length, 1);
+  });
+});
+
+describe("runDeliverStage under after-merge verification (#919)", () => {
+  const writer = (get: () => DeliveryWorld): AgentStep => () => {
+    commitFile(get().fixture.workspace, "a.txt", "a\n", "feat: a");
+    return done;
+  };
+
+  for (const [mode, intro, closes] of [
+    ["verify-after-merge", /uses after-merge verification: the Issue is/, "the merge"],
+    ["traditional", /uses the traditional delivery mode: pull request CI/, "CD"],
+  ] as const) {
+    it(`names the ${mode} mode to the Writer and the Acceptor`, async () => {
+      const world: DeliveryWorld = await deliveryWorld({
+        steps: [writer(() => world), pass],
+      });
+      if (mode === "verify-after-merge") {
+        verifyAfterMerge(world.issues.github);
+      }
+      assert.equal(await world.run(), 0);
+      const [writerRun, acceptorRun] = world.agent.runs;
+      for (const run of [writerRun, acceptorRun]) {
+        assert.match(run.prompt, /## Delivery mode\n\nThis repository/);
+        assert.match(run.prompt, intro);
+      }
+      assert.ok(writerRun.prompt.includes(`the Issue closes only after ${closes}.`));
+    });
+  }
+
+  it("asks the Writer to reword a closing keyword without naming CD", async () => {
+    const closing: AgentStep = () => {
+      commitFile(world.fixture.workspace, "a.txt", "a\n", "feat: a\n\nCloses #1");
+      return done;
+    };
+    const reword: AgentStep = (options) => {
+      assert.match(options.prompt, /would close the Issue without delivering it/);
+      git(world.fixture.workspace, "commit", "--amend", "--quiet", "-m", "feat: a");
+      return done;
+    };
+    const world: DeliveryWorld = await deliveryWorld({
+      steps: [closing, reword, pass],
+    });
+    verifyAfterMerge(world.issues.github);
+    assert.equal(await world.run(), 0);
+  });
+
+  it("runs no ci-failure fix", async () => {
+    const { world, head } = await openPullWorld({ reason: "ci-failure" });
+    verifyAfterMerge(world.issues.github);
+    world.checkRuns.set(head, [failedActionsCheck(55, "verify")]);
+    assert.equal(await world.run(), 0);
+    assert.deepEqual(world.agent.runs, []);
+    assert.match(world.agent.logs.join("\n"), /deliver stage: review \(ci-failure\)/);
+  });
+
+  it("runs no cd-failure fix on a fix branch left from before", async () => {
+    const world = await deliveryWorld({ reason: "cd-failure" });
+    verifyAfterMerge(world.issues.github);
+    failedCd(world);
+    git(world.fixture.other, "push", "--quiet", "origin", `main:${fixBranch}`);
+    assert.equal(await world.run(), 0);
+    assert.deepEqual(world.agent.runs, []);
+    assert.match(world.agent.logs.join("\n"), /deliver stage: deliver \(cd-failure\)/);
   });
 });

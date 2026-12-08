@@ -112,6 +112,7 @@ async function review(
       head,
       base: pull.baseRef,
       diff,
+      delivery: snapshot.delivery,
       results: stage.results,
     });
     deps.log(`Reviewing ${pull.url} at ${head}`);

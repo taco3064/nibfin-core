@@ -311,7 +311,11 @@ describe("readRoute: the route", () => {
     assert.deepEqual(state.route, route("shape", null));
     assert.deepEqual(
       issues.github.calls.map((call) => `${call.method} ${call.path}`),
-      ["POST /graphql"],
+      [
+        "GET /repos/acme/app",
+        "GET /repos/acme/app/contents/.nibfin.json",
+        "POST /graphql",
+      ],
     );
   });
 

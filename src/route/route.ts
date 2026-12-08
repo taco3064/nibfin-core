@@ -111,7 +111,7 @@ async function nextFor(
         return { stage: "finish", reason: null };
       }
     }
-    return shapeNextAction(stage, issue.number);
+    return shapeNextAction(stage, issue.number, snapshot.delivery);
   }
   const closed = stage.stage === "ineligible" && stage.reason === "closed";
   if (closed && closedAsDelivered(snapshot) && inDelivery(snapshot)) {

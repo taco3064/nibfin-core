@@ -2,6 +2,7 @@ import {
   type ActingClient,
   commentMarker,
   deliveryBranch,
+  type DeliveryMode,
   findMarkedComment,
   GitHubError,
   type IssueRef,
@@ -208,10 +209,16 @@ export function isDeliveryStage(stage: Stage): boolean {
  * a conflict fix, a review, the finish of a `done` Issue (its closure), or nothing
  * while CD events follow.
  */
-export function shapeNextAction(stage: Stage, issueNumber: number): NextAction {
+export function shapeNextAction(
+  stage: Stage,
+  issueNumber: number,
+  delivery: DeliveryMode,
+): NextAction {
   switch (stage.stage) {
     case "deliver":
-      return stage.branch === deliveryBranch(issueNumber)
+      // A fix branch left from the traditional mode has no CD to fix any more.
+      return delivery === "verify-after-merge" ||
+        stage.branch === deliveryBranch(issueNumber)
         ? { stage: "deliver", reason: null }
         : { stage: "deliver", reason: "cd-failure" };
     case "ci-failed":

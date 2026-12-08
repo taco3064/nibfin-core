@@ -186,7 +186,8 @@ async function reviewRounds(scope: ReviewScope, pulls: PullRequestState[]) {
 
 /**
  * The closing comment, built only from GitHub data: every pull request of the
- * Issue's branches with its merge commit, the CI of each merged head (its required
+ * Issue's branches with its merge commit. Only the traditional delivery mode adds
+ * (Proposal R3.31) the CI of each merged head (its required
  * checks, or every check on it when the base requires none),
  * the CD runs of each merge (and of the newer base head that passed for a red merge,
  * #772), and the fix and review counts.
@@ -196,6 +197,11 @@ export async function closingComment(
   snapshot: IssueSnapshot,
 ): Promise<string> {
   const pulls = snapshot.pullRequests.toSorted((a, b) => a.number - b.number);
+  const pullSection = ["### Pull requests", "", ...pulls.map(pullLine)];
+  if (snapshot.delivery === "verify-after-merge") {
+    const intro = "Delivered: the pull request merged under after-merge verification.";
+    return [intro, "", ...pullSection].join("\n");
+  }
   const merged = pulls.filter((pull) => pull.merged);
   const ci = new CiReader(scope);
   const ciSection: string[] = [];
@@ -211,9 +217,7 @@ export async function closingComment(
   return [
     "Delivered: the merged work passed CD.",
     "",
-    "### Pull requests",
-    "",
-    ...pulls.map(pullLine),
+    ...pullSection,
     "",
     "### CI of each merged head",
     "",
@@ -287,7 +291,8 @@ export type MergedStage = Extract<Stage, { stage: "awaiting-cd" | "cd-failed" | 
 
 /**
  * The one rule for an Issue whose pull request merged (Proposal R3.30, R3.31,
- * R4.11): `awaiting-cd` waits with no next action (a CD completion wakes it),
+ * R4.11). Under `verify-after-merge` it is always `done`; in the traditional mode
+ * `awaiting-cd` waits with no next action (a CD completion wakes it),
  * `cd-failed` asks for the CD-failure fix, and `done` writes the closing comment,
  * closes the Issue as delivered and names the downstream Issues to wake.
  */
@@ -309,9 +314,11 @@ export async function settleMerged(
 }
 
 /**
- * Right after a merge that left the base where it was (#771): no push follows, so
- * this run goes on with the Issue as GitHub shows it now (`settleMerged`); any other
- * stage (`pause`, a manual close, …) stops with no next action.
+ * Right after a merge that no later event would finish: one that left the base where
+ * it was, so no push follows (#771), or any merge under `verify-after-merge`, where a
+ * push wakes nothing. This run goes on with the Issue as GitHub shows it now
+ * (`settleMerged`); any other stage (`pause`, a manual close, …) stops with no next
+ * action.
  */
 export async function continueMerged(scope: ReviewScope): Promise<NextAction> {
   const { client, context, deps } = scope;

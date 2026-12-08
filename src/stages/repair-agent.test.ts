@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { fakeToken, paged, rejection } from "../github/fake-github.test.ts";
+import {
+  fakeToken,
+  paged,
+  rejection,
+  verifyAfterMerge,
+} from "../github/fake-github.test.ts";
 import { checkRun, issue as issueJson } from "../github/fixtures.test.ts";
 import { freshReads } from "../github/index.ts";
 import { StageError } from "./errors.ts";
@@ -467,6 +472,22 @@ describe("runRepairStage", () => {
     ]) {
       assert.ok(prompt.includes(part), part);
     }
+  });
+
+  it("says CI is not read under after-merge verification", async () => {
+    const world = await repairWorld([
+      agentResult({ ...base, class: "A", outcome: "RERUN" }),
+    ]);
+    verifyAfterMerge(world.issues.github);
+    await requestPerson(world.issues.github.client, issue, blocked(), undefined);
+    await handOff(world);
+    openPull(world, []);
+    world.issues.github.routes.set("GET /repos/acme/app/pulls/7/files", paged([]));
+    assert.equal(await run(world), 0);
+    const { prompt } = world.agent.runs[0];
+    const note = "Checks: not read; the repository uses after-merge verification.";
+    assert.ok(prompt.includes(note));
+    assert.ok(!prompt.includes("Required checks:"));
   });
 
   it("does nothing without an agent record for the current stop", async () => {

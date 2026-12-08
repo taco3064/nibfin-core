@@ -138,7 +138,11 @@ describe("runShapeStage publication", () => {
       approved,
     ]);
     assert.equal(await t.run(), 0);
-    assert.deepEqual(seen, ["POST /graphql"]);
+    assert.deepEqual(seen, [
+      "GET /repos/acme/app",
+      "GET /repos/acme/app/contents/.nibfin.json",
+      "POST /graphql",
+    ]);
   });
 
   it("does nothing when run again after publishing", async () => {

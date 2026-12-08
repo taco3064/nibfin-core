@@ -1,3 +1,4 @@
+import { readDeliveryMode } from "../config/delivery.ts";
 import {
   type ActingClient,
   freshReads,
@@ -149,7 +150,8 @@ export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${
  * that closed with nothing to run wakes the open Issues it blocks (`wakeBlocked`): one
  * closed without delivery, so they do not wait silently (Proposal R4.6), or one
  * delivered by hand that has no stage to run (neither `scope` nor `request`, or no
- * Assignee), so they can start (Proposal R4.29).
+ * Assignee), so they can start (Proposal R4.29). Under after-merge verification `--sha`
+ * maps and wakes nothing (Proposal R3.31).
  */
 export async function runRoute(
   args: readonly string[],
@@ -175,6 +177,14 @@ export async function runRoute(
     if (!(await hasWriteSource(route, client, repo))) {
       log("No writer of this job has write access; not routed");
       return 0;
+    }
+    if ("sha" in target) {
+      // The merge itself delivers, so no push or workflow run continues anything.
+      if ((await readDeliveryMode(client, repo)) === "verify-after-merge") {
+        const name = `${repo.owner}/${repo.repo}@${target.sha}`;
+        log(`${name}: commits wake nothing under after-merge verification`);
+        return 0;
+      }
     }
     issues = await routeEvent(client, repo, target);
   } catch (error) {

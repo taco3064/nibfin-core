@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { describe, it } from "node:test";
-import { fakeToken, rejection } from "../github/fake-github.test.ts";
+import { fakeToken, rejection, verifyAfterMerge } from "../github/fake-github.test.ts";
 import { checkRun } from "../github/fixtures.test.ts";
 import { StageError } from "./errors.ts";
 import { branch } from "./fake-delivery.test.ts";
@@ -500,5 +500,30 @@ describe("runFinishStage under the Worker route", () => {
       w.mergeRequests.map((request) => request.body),
       [{ sha: w.head, merge_method: "rebase" }],
     );
+  });
+});
+
+describe("runReviewStage under after-merge verification (#919)", () => {
+  it("reviews without CI, whatever the checks say, then merges and closes", async () => {
+    const w = await world((get) => [
+      (options) => {
+        assert.match(options.prompt, /## Delivery mode\n\nThis repository uses after/);
+        assert.match(options.prompt, /not a review problem or a reason to wait\./);
+        assert.doesNotMatch(options.prompt, /CI results for the pinned head/);
+        return verdict(get, { outcome: "clean" })();
+      },
+    ]);
+    verifyAfterMerge(w.issues.github);
+    w.required.push("build");
+    w.checkRuns.set(w.head, [checkRun(1, "build", { conclusion: "failure" })]);
+    assert.equal(await w.review(), 0);
+    assert.equal(w.mergeRequests.length, 1);
+    assert.equal(w.issues.main.state, "closed");
+    assert.deepEqual(w.next(), {
+      stage: null,
+      reason: null,
+      wake: [],
+      progressed: true,
+    });
   });
 });

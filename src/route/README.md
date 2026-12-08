@@ -172,6 +172,11 @@ acting through its installation) or has admin or write permission; otherwise it 
   of their blockers is delivered (the stages' `wakeDownstream` also wakes an Issue
   whose remaining blockers include one closed without `delivered`). A failed read sets
   `pending` on the closed Issue.
+- Under after-merge verification (`.nibfin.json` without `waitForCi: true`, Proposal
+  R3.31) the merge itself delivers: `--sha` logs that commits wake nothing and exits 0
+  without mapping the commit, and `cdWaiters` (below) wakes nobody. A failed mode read
+  fails the `--sha` run without `pending`, as a failed mapping does. A pull request a
+  person merged outside Nibfin is closed at the Issue's next routed event.
 - `--sha`: wakes one route job for each mapped Issue in turn, so every stage decision
   for an Issue happens in that Issue's own job, which the Worker serializes. The wake
   of an Issue whose newest merge is that commit carries the reason `commit:<sha>`; the

@@ -4,6 +4,7 @@
 import type { GitHubClient } from "../github/client.ts";
 import { absentProbe, readOptional } from "../github/errors.ts";
 import type { Repo } from "../github/repo.ts";
+import { readDefaultBranch } from "../github/workflow-dispatch.ts";
 import { ConfigError } from "./errors.ts";
 import { checkKeys, describe, objectAt, type Problems } from "./problems.ts";
 import { configFileName, type NibfinConfig, parseNibfinConfig } from "./schema.ts";
@@ -124,9 +125,6 @@ export function readDeliverySettings(
 /**
  * The delivery mode and verification stages a parsed config gives. With `waitForCi`
  * there is no verification line, whatever `verify` holds.
- *
- * @public For the stages, which hold the default branch's parsed config; the delivery
- * lifecycle and the verification line are its consumers.
  */
 export function deliveryOf(config: NibfinConfig): Delivery {
   if (config.waitForCi === true) {
@@ -138,14 +136,12 @@ export function deliveryOf(config: NibfinConfig): Delivery {
 }
 
 /**
- * The delivery of `.nibfin.json` at commit `sha`, read through the GitHub API and
- * validated as a Job validates it. The caller passes a commit it knows is on the
- * default branch; this does not check that. No file gives the defaults. A failed read
- * is `GITHUB_READ_FAILED`, never the defaults; a file a Job would reject is
+ * The delivery of `.nibfin.json` at `sha`, read through the GitHub API and validated
+ * as a Job validates it. `sha` is a commit or a branch name (the contents API's `ref`
+ * takes either; a branch gives its current file). The caller passes one it knows is
+ * on the default branch; this does not check that. No file gives the defaults. A
+ * failed read is `GITHUB_READ_FAILED`, never the defaults; a file a Job would reject is
  * `CONFIG_INVALID`.
- *
- * @public For the route, which has no checkout; the delivery lifecycle and the
- * verification line are its consumers.
  */
 export async function readDeliveryAt(
   client: GitHubClient,
@@ -180,4 +176,17 @@ export async function readDeliveryAt(
   const text = Buffer.from(file.content, "base64").toString("utf8");
   const skillNames = await readBuiltInSkillNames(options.builtInDir);
   return deliveryOf(parseNibfinConfig(text, skillNames));
+}
+
+/**
+ * The delivery mode of `repo`, from `.nibfin.json` on its default branch, for callers
+ * with or without a checkout. A Job client's read cache shares the two requests until
+ * its next write, so repeated calls in one Job do not read GitHub again.
+ */
+export async function readDeliveryMode(
+  client: GitHubClient,
+  repo: Repo,
+): Promise<Delivery["mode"]> {
+  const branch = await readDefaultBranch(client, repo);
+  return (await readDeliveryAt(client, repo, branch)).mode;
 }

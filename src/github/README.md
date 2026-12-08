@@ -157,7 +157,14 @@ before it fails with `GITHUB_READ_FAILED`. GraphQL has its own rate-limit budget
 separate from REST. `queryGraphql(client, operation, query, variables)` turns GraphQL
 `errors` into `GITHUB_READ_FAILED` and a missing `data` into an incomplete answer.
 
-`readIssueSnapshot(client, repo, n, deps?)` builds on the record:
+`readIssueSnapshot(client, repo, n, deps?)` first reads the repository's delivery mode
+(`snapshot.delivery`, Proposal R3.58) from `.nibfin.json` on the default branch
+(`readDeliveryMode` in `src/config`; the read cache shares it within a Job):
+`traditional` (`waitForCi: true`) or `verify-after-merge` (the default). An invalid
+file fails the snapshot with `CONFIG_INVALID` and a failed read with
+`GITHUB_READ_FAILED`, never with a default mode. Under `verify-after-merge` no CI, CD
+or base branch is read (`ci`, `cd` and `baseCd` are `null`); `mergeable` still is.
+It then builds on the record:
 
 - The Issue: state, `stateReason`, labels and Assignees.
 - Its Blocked by Issues, as above.
@@ -175,8 +182,8 @@ nibfin/` matching `issue-<n>-cd-`), three fix branches per query, until a `k` ha
   base branch around that red merge (`readBaseCd`, below; `null` otherwise, so a
   green `main` adds no reads).
 
-`deps` can replace the CI, CD, pull request and base readers (`readCi`, `readCdRuns`,
-`readPullRequest`, `readBaseCd`). CI and CD stay
+`deps` can replace the mode, CI, CD, pull request and base readers (`readDeliveryMode`,
+`readCi`, `readCdRuns`, `readPullRequest`, `readBaseCd`). CI and CD stay
 REST: no single GraphQL query keeps their required-check semantics; within a Job they
 are read once through the read cache.
 
@@ -231,7 +238,10 @@ can never clear (the route stops their Issue with `pending`, see `src/route`).
 `deriveRunningStage(snapshot)` applies the same checks without `paused` and
 `pending`. Only the checks of a dispatched Shape or Deliver run use it, so that run
 finishes its writes (Proposal R4.12, R4.13).
-The delivery outcome on the current branch:
+The delivery outcome on the current branch. Under `verify-after-merge` (Proposal R3.23,
+R3.31) only these occur: `deliver` without an open or merged PR, `conflict`, `review`
+for any other open PR whatever its checks say, and `done` for a merged one. The table
+and the red-merge rules below are the traditional mode:
 
 | Current branch                         | Stage                                      |
 | -------------------------------------- | ------------------------------------------ |

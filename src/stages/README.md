@@ -982,11 +982,11 @@ decision that was not stored yet before it replaces its record (see What decides
    PR whose `Reviewed head: <sha>` line equals the PR head and whose
    `Reviewed Shape: <v>` line equals the current Shape version; `cd-failure` →
    `cd-failed` (work on `nextFixBranch`), or `deliver` on a fix branch (a redo);
-   `conflict` → `conflict` (the open PR conflicts with its base). Otherwise it logs
-   the stage and exits 0. The stage is derived with `deriveRunningStage`, here and at
-   every later re-check: `pause` and `pending` do not stop a dispatched Deliver run,
-   which finishes its pushes, pull request or `shape-wrong` report (Proposal R4.12,
-   R4.13).
+   `conflict` → `conflict` (the open PR conflicts with its base). Under after-merge
+   verification `ci-failure` and `cd-failure` never fit. Otherwise it logs the stage
+   and exits 0. The stage is derived with `deriveRunningStage`, here and at every later
+   re-check: `pause` and `pending` do not stop a dispatched Deliver run, which finishes
+   its pushes, pull request or `shape-wrong` report (Proposal R4.12, R4.13).
 2. **One Writer.** Nothing is read or checked here: the Worker starts one job per
    Issue at a time, and a started job stays started until its host acks it after the
    container exited, or until the host has been offline past the Worker's limit and
@@ -1001,7 +1001,7 @@ decision that was not stored yet before it replaces its record (see What decides
    creates it from `origin/<base>`, and sets the local commit identity to the actor
    (`<id>+<login>@users.noreply.github.com`).
 4. **Writer** (writable, `deliver` skill) with the Issue, the approved Shape, the
-   branch rules and, for a fix run, the fix context. `blocked` writes the marked
+   delivery mode (which the Acceptor gets too, Proposal R3.59), the branch rules and, for a fix run, the fix context. `blocked` writes the marked
    `deliver-blocked` comment and stops with `STAGE_BLOCKED` (after the final push
    below). A `done` Writer must leave the branch checked out, no uncommitted changes
    and commits ahead of `origin/<base>`. `shape-wrong` (the Shape conflicts with the
@@ -1172,7 +1172,10 @@ Results:
 
 ## Review stage
 
-`runReviewStage(context, client, deps?)` acts on the derived stage:
+`runReviewStage(context, client, deps?)` acts on the derived stage. Under after-merge
+verification (Proposal R3.60) the reviewer gets a "Delivery mode" section instead of
+the head's CI (a missing or failed check is no problem and no reason to wait), and
+`awaiting-cd` and `cd-failed` never occur:
 
 | Derived stage                       | Action                                    |
 | ----------------------------------- | ----------------------------------------- |
@@ -1294,7 +1297,11 @@ waiting <s> s` (`<cause>` is the kind only: `HTTP 405`, `HTTP 409`, another
    `review-blocked` saying so, and any other state is `review-blocked` with GitHub's
    message. Any other error (`GITHUB_WRITE_REJECTED`, `GITHUB_WRITE_UNCONFIRMED`) is
    thrown and leads to `pending`.
-5. After the merge the next action is none: CD events continue the Issue. When
+5. Under after-merge verification every successful merge goes on in the same run to
+   `continueMerged`, which closes the Issue, since no push wake follows up; so does a
+   re-check that finds the PR merged meanwhile. A merge GitHub refuses is handled as
+   above in both modes. In the traditional mode,
+   after the merge the next action is none: CD events continue the Issue. When
    GitHub answers with a merge commit equal to the base head read right before the
    attempt, the base did not move (a same-content PR merged first, #771): no push,
    so no CD event, follows. The run logs it and goes on at once with a fresh
@@ -1307,7 +1314,8 @@ waiting <s> s` (`<cause>` is the kind only: `HTTP 405`, `HTTP 409`, another
 ### Closing
 
 At `done` the stage writes the marked `delivered` comment on the Issue, built only
-from GitHub data:
+from GitHub data. Under after-merge verification it holds only the first item; the CI,
+CD and counts are the traditional mode's (Proposal R3.31):
 
 - every pull request of the Issue's branches, with its merge commit;
 - for each merged PR, the CI of its head under the base's current required checks:
@@ -1416,7 +1424,8 @@ The next actions of this flow, all stages together:
 
 `shapeNextAction` maps the stage derived after `shaped` is back: `deliver` on the
 delivery branch → `{ "deliver", null }`; `deliver` on a CD fix branch →
-`{ "deliver", "cd-failure" }`; `ci-failed` → `{ "deliver", "ci-failure" }`;
+`{ "deliver", "cd-failure" }` (under after-merge verification `{ "deliver", null }`:
+a fix branch left from the traditional mode has no CD to fix); `ci-failed` → `{ "deliver", "ci-failure" }`;
 `conflict` → `{ "deliver", "conflict" }`;
 `review` → `{ "review", null }`; `cd-failed` → `{ "deliver", "cd-failure" }`; `done`
 → `{ "review", null }` (closure); `awaiting-cd` and anything else → `null` (CD

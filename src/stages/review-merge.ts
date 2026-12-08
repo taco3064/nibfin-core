@@ -1,5 +1,6 @@
 import {
   allowedMergeMethods,
+  type DeliveryMode,
   deriveStage,
   freshReads,
   GitHubError,
@@ -177,16 +178,22 @@ function attemptCause(attempt: Exclude<Attempt, { outcome: "merged" }>): string 
   }
 }
 
-/** The re-check before a merge attempt: a stop, or the pull request as read now. */
-type Recheck = { next: NextAction } | { detail: PullRequestDetail };
+/**
+ * The re-check before a merge attempt: a stop, or the pull request and the delivery
+ * mode as read now.
+ */
+type Recheck =
+  | { next: NextAction }
+  | { detail: PullRequestDetail; delivery: DeliveryMode };
 
 /**
  * The check that runs before the first merge attempt and before every re-send: the
  * Issue is still in review at the same pull request and head (`pause`, a closed Issue
  * or a changed stage stops with no next action: a pull request merged meanwhile is in
- * CD, one GitHub finds not mergeable is a `conflict` the route sends to Deliver), no
- * Shape-wrong report is pending (otherwise back to Shape), and the pull request, read
- * now, is open at `head`.
+ * CD, one GitHub finds not mergeable is a `conflict` the route sends to Deliver;
+ * under `verify-after-merge` a merged one is `done`, which no push wake finishes, so
+ * this run goes on to close it), no Shape-wrong report is pending (otherwise back to
+ * Shape), and the pull request, read now, is open at `head`.
  */
 async function recheckMerge(
   scope: ReviewScope,
@@ -196,7 +203,9 @@ async function recheckMerge(
   const { client, context, deps } = scope;
   // The merge cannot be undone: its re-check always reads GitHub's current state.
   freshReads(client);
-  const stage = deriveStage(await readIssueSnapshot(client, context.repo, context.issue));
+  const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
+  const stage = deriveStage(snapshot);
+  const { delivery } = snapshot;
   const samePull =
     stage.stage === "review" &&
     stage.pullRequest.number === pull.number &&
@@ -204,7 +213,8 @@ async function recheckMerge(
   if (!samePull) {
     scope.progress.mark();
     deps.log(`Not merging: the Issue is now ${describeStage(stage)}`);
-    return { next: noNextAction };
+    const unfinished = delivery === "verify-after-merge" && stage.stage === "done";
+    return { next: unfinished ? await continueMerged(scope) : noNextAction };
   }
   if (await readPendingReport(client, issueOf(context), deps.log)) {
     deps.log("Not merging: the Shape is reported wrong; asking Deliver to return it");
@@ -216,7 +226,7 @@ async function recheckMerge(
     deps.log(`Not merging: ${pull.url} is no longer open at ${head}`);
     return { next: noNextAction };
   }
-  return { detail };
+  return { detail, delivery };
 }
 
 /**
@@ -240,7 +250,9 @@ async function recheckMerge(
  * whose commit is the base head read right before the attempt left the base where it
  * was, so no push and no CD event follow; the run then goes on at once with the Issue
  * as GitHub shows it (`continueMerged`: CD green closes it, failed asks for the
- * CD-failure fix, pending waits for the CD completion; #771).
+ * CD-failure fix, pending waits for the CD completion; #771). Under
+ * `verify-after-merge` the merge is the delivery and no push wake follows up, so every
+ * successful merge goes on to `continueMerged`, which closes the Issue.
  * `shapeVersion` is the version of the Shape the review read; rebase requests
  * record it.
  */
@@ -279,6 +291,7 @@ export async function mergeReviewed(
     }
     return blockReview(scope, mergeTitle, await describeBlocked(scope, pull));
   }
+  let { delivery } = first;
   const method = await chooseMethod(scope, pull.baseRef);
   const what = `Merging ${pull.url}`;
   let last = await attemptMerge(scope, pull, head, method);
@@ -293,24 +306,33 @@ export async function mergeReviewed(
     if ("next" in again) {
       return again.next;
     }
+    ({ delivery } = again);
     if (again.detail.mergeableState === "dirty") {
       return rebase("GitHub reports `mergeable_state: dirty`.");
     }
     last = await attemptMerge(scope, pull, head, method);
   }
-  return routeLastAttempt(scope, pull, head, last, rebase);
+  return routeLastAttempt({ scope, pull, head, delivery, rebase }, last);
+}
+
+/** The merge whose last attempt is routed. */
+interface Merging {
+  scope: ReviewScope;
+  pull: PullRequestState;
+  head: string;
+  /** The delivery mode as the last re-check read it. */
+  delivery: DeliveryMode;
+  rebase: (message: string) => Promise<NextAction>;
 }
 
 /** Routes the outcome of the last merge attempt, once. */
-async function routeLastAttempt(
-  scope: ReviewScope,
-  pull: PullRequestState,
-  head: string,
-  last: Attempt,
-  rebase: (message: string) => Promise<NextAction>,
-): Promise<NextAction> {
+async function routeLastAttempt(merging: Merging, last: Attempt): Promise<NextAction> {
+  const { scope, pull, head, rebase } = merging;
   switch (last.outcome) {
     case "merged":
+      if (merging.delivery === "verify-after-merge") {
+        return continueMerged(scope);
+      }
       if (last.mergeCommitSha === null || last.mergeCommitSha !== last.baseBefore) {
         return noNextAction;
       }
