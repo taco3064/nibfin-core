@@ -112,6 +112,32 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@v4
+      # GHCR can answer "not found" for a tag it accepted a moment ago (Image run
+      # 48050958936), and the GitHub API can fail once. Later steps source this file.
+      - name: Define retry
+        run: |
+          cat > "$RUNNER_TEMP/retry.sh" <<'EOF'
+          # Runs a command again up to 3 times on any error (1, 2 and 4 s apart).
+          # Prints the output of the attempt that succeeds. The errors of the last
+          # attempt stay in $RUNNER_TEMP/retry.err.
+          retry() {
+            local attempt arg out what= err="$RUNNER_TEMP/retry.err"
+            for arg in "$@"; do
+              case "$arg" in */*) what=$arg && break ;; esac
+            done
+            for attempt in 1 2 3 4; do
+              if out=$("$@" 2> "$err"); then
+                cat "$err" >&2
+                [ -z "$out" ] || printf '%s\n' "$out"
+                return 0
+              fi
+              cat "$err" >&2
+              [ "$attempt" != 4 ] || return 1
+              echo "nibfin: $1 $what failed; retry $attempt of 3" >&2
+              sleep $((1 << (attempt - 1)))
+            done
+          }
+          EOF
       - name: Create manifest list
         working-directory: ${{ runner.temp }}/digests
         run: |
@@ -123,8 +149,11 @@ jobs:
       - name: Inspect digest
         id: inspect
         run: |
-          digest=$(docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" \
-            --format '{{json .Manifest}}' | jq -er .digest)
+          # shellcheck source=/dev/null
+          . "$RUNNER_TEMP/retry.sh"
+          manifest=$(retry docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" \
+            --format '{{json .Manifest}}')
+          digest=$(jq -er .digest <<< "$manifest")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/attest@v4
         with:
@@ -151,30 +180,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.inspect.outputs.digest }}
         run: |
-          # Sends one gh call again up to 3 times on any error (1, 2 and 4 s apart).
-          gh_retry() {
-            local attempt arg out what=
-            for arg in "$@"; do
-              case "$arg" in */*) what=$arg && break ;; esac
-            done
-            for attempt in 1 2 3 4; do
-              if out=$(gh "$@"); then
-                [ -z "$out" ] || printf '%s\n' "$out"
-                return 0
-              fi
-              [ "$attempt" != 4 ] || return 1
-              echo "nibfin: GitHub API $1 $what failed; retry $attempt of 3" >&2
-              sleep $((1 << (attempt - 1)))
-            done
-          }
-          errors="$RUNNER_TEMP/inspect-main.err"
-          if config=$(docker buildx imagetools inspect "$IMAGE:main" \
-            --format '{{json .Image}}' 2> "$errors"); then
+          # shellcheck source=/dev/null
+          . "$RUNNER_TEMP/retry.sh"
+          # "not found" counts as an absent :main only after every retry said so.
+          if config=$(retry docker buildx imagetools inspect "$IMAGE:main" \
+            --format '{{json .Image}}'); then
             revision=$(jq -er \
               '."linux/amd64".config.Labels["org.opencontainers.image.revision"]' \
               <<< "$config")
-            status=$(gh_retry api "repos/$GITHUB_REPOSITORY/compare/$revision...$GITHUB_SHA" \
-              --jq .status)
+            status=$(retry gh api \
+              "repos/$GITHUB_REPOSITORY/compare/$revision...$GITHUB_SHA" --jq .status)
             case "$status" in
               ahead | identical) ;;
               *)
@@ -182,10 +197,9 @@ jobs:
                 exit 0
                 ;;
             esac
-          elif grep -qi "not found" "$errors"; then
+          elif grep -qi "not found" "$RUNNER_TEMP/retry.err"; then
             echo ":main does not exist yet"
           else
-            cat "$errors" >&2
             exit 1
           fi
           docker buildx imagetools create --tag "$IMAGE:main" "$IMAGE@$DIGEST"
