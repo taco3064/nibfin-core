@@ -150,11 +150,12 @@ export class WorkerLink {
 
   /**
    * Takes what to declare from now on. A connected link sends a fresh `hello` when that
-   * differs from the last one; any other sends it when it opens.
+   * differs from the last one; any other sends it when it opens. A link stopped for good
+   * has no socket left and sends nothing, though a job may still free a slot after it.
    */
   redeclare(declared: Declared): void {
     this.#declared = declared;
-    if (this.#state === "connected" && this.#hello() !== this.#sent) {
+    if (!this.#stopped && this.#state === "connected" && this.#hello() !== this.#sent) {
       this.#sendHello();
     }
   }

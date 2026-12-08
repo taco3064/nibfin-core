@@ -271,6 +271,15 @@ describe("WorkerLink told to declare other slots", () => {
       ['{"type":"hello","slots":{"claude":1},"verification":1,"alive":true}']);
   });
 
+  it("sends nothing once it was stopped", () => {
+    const h = harness();
+    h.link.start();
+    h.last().events.open();
+    h.link.stop();
+    h.link.redeclare(one(0));
+    assert.equal(h.last().sent.length, 1);
+  });
+
   it("says verifyOnly for a connection that takes only stages", () => {
     assert.equal(helloMessage([], 2, true),
       '{"type":"hello","slots":{},"verification":2,"alive":true,"verifyOnly":true}');
