@@ -41,7 +41,13 @@ export const routeJob: HostJob = {
 type TokenReply = JobToken | Error;
 
 /** The Podman service, the Worker and GitHub as one fake world. */
-export async function harness(options: { settings?: object } = {}) {
+export async function harness(options: {
+  settings?: object;
+  /** The named connection the host serves. */
+  connection?: string;
+  /** The slots, when another harness's host shares them. */
+  pool?: SlotPool;
+} = {}) {
   const dir = await makeTempDir("host-runner-");
   const json = JSON.stringify({ ...settingsJson, ...options.settings });
   const settings = parseSettings(dir, json);
@@ -174,7 +180,7 @@ export async function harness(options: { settings?: object } = {}) {
   const lines: string[] = [];
   let keyRefused = 0;
   let changes = 0;
-  const pool = new SlotPool(
+  const pool = options.pool ?? new SlotPool(
     new Map<string, number>([
       ...settings.providers.map(({ name, slots }) => [name, slots] as const),
       [verificationKind, settings.verificationSlots],
@@ -183,6 +189,7 @@ export async function harness(options: { settings?: object } = {}) {
   );
   const host = new Host({
     settings,
+    connection: options.connection,
     pool,
     worker: {
       token: async (id) => {

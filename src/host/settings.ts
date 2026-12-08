@@ -155,7 +155,7 @@ function connectionList(
   value: Record<string, unknown>,
   user: number,
 ): ConnectionSettings[] {
-  const entries = value.connections ?? [];
+  const entries = value.connections === undefined ? [] : value.connections;
   if (!Array.isArray(entries)) {
     throw invalid("connections", "is not a list");
   }

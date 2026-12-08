@@ -247,6 +247,36 @@ describe("WorkerLink", () => {
   });
 });
 
+describe("WorkerLink told to declare other slots", () => {
+  const one = (claude: number) =>
+    ({ providers: [{ name: "claude" as const, slots: claude }], verificationSlots: 1 });
+
+  it("sends hello again only when connected and something changed", () => {
+    const h = harness();
+    h.link.start();
+    h.link.redeclare(one(2));
+    h.last().events.open();
+    assert.deepEqual(h.last().sent,
+      ['{"type":"hello","slots":{"claude":2},"verification":1,"alive":true}']);
+    h.link.redeclare(one(2));
+    assert.equal(h.last().sent.length, 1);
+    h.link.redeclare(one(0));
+    assert.equal(h.last().sent[1],
+      '{"type":"hello","slots":{},"verification":1,"alive":true}');
+    h.last().events.close(1006, undefined, undefined);
+    h.link.redeclare(one(1));
+    h.timers.advance(1_000);
+    h.last().events.open();
+    assert.deepEqual(h.last().sent,
+      ['{"type":"hello","slots":{"claude":1},"verification":1,"alive":true}']);
+  });
+
+  it("says verifyOnly for a connection that takes only stages", () => {
+    assert.equal(helloMessage([], 2, true),
+      '{"type":"hello","slots":{},"verification":2,"alive":true,"verifyOnly":true}');
+  });
+});
+
 describe("helloMessage", () => {
   it("sends empty slots when no provider has any", () => {
     assert.equal(helloMessage([{ name: "claude", slots: 0 }], 1),

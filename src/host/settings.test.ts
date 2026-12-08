@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
@@ -21,6 +21,52 @@ function refused(json: unknown, field: string) {
       error.message.includes(field),
   );
 }
+
+describe("parseSettings with connections", () => {
+  const acme = { id: "acme", worker: "https://acme.example/", user: 7 };
+  const parse = (extra: object) =>
+    parseSettings("/h", JSON.stringify({ ...settingsJson, ...extra }));
+  const own = { worker: "https://nibfin.example.workers.dev", user: 42 };
+  const named = { id: "acme", worker: "https://acme.example", user: 7 };
+
+  it("puts the default connection first, and does without one", () => {
+    const beta = { id: "beta", worker: "https://beta.example", user: 8, slotLimit: 64 };
+    assert.deepEqual(parse({ slotLimit: 1, connections: [acme, beta] }).connections,
+      [{ ...own, slotLimit: 1 }, named, beta]);
+    assert.deepEqual(parse({ worker: undefined, connections: [acme] }).connections,
+      [named]);
+    assert.deepEqual(parse({ connections: [] }).connections, [own]);
+  });
+
+  it("names a malformed field", () => {
+    const beta = { ...acme, id: "beta", worker: "https://beta.example" };
+    for (const [extra, field] of [
+      [{ connections: null }, "connections"],
+      [{ connections: {} }, "connections"],
+      [{ connections: [1] }, "connections[0]"],
+      [{ connections: [{ ...acme, id: "a/b" }] }, "connections[0].id"],
+      [{ connections: [{ ...acme, worker: "http://a" }] }, "connections[0].worker"],
+      [{ connections: [{ ...acme, user: 0 }] }, "connections[0].user"],
+      [{ connections: [{ ...acme, slotLimit: 0 }] }, "connections[0].slotLimit"],
+      [{ connections: [{ ...acme, slotLimit: 65 }] }, "connections[0].slotLimit"],
+      [{ slotLimit: 1.5 }, "slotLimit"],
+      [{ connections: [acme, { ...beta, id: "ACME" }] }, "uses an id twice"],
+      [{ connections: [acme, { ...beta, worker: acme.worker }] }, "a Worker twice"],
+      [{ connections: [{ ...acme, worker: own.worker }] }, "a Worker twice"],
+      [{ worker: undefined, connections: [] }, "worker"],
+    ] as const) {
+      refused({ ...settingsJson, ...extra }, field);
+    }
+  });
+
+  it("reads a named connection's key from its own file", async () => {
+    const dir = await makeTempDir("host-keys-");
+    await assert.rejects(readHostKey(dir, "acme"), /host-keys\/acme is missing/);
+    await mkdir(join(dir, "host-keys"));
+    await writeFile(join(dir, "host-keys", "acme"), "key-acme\n");
+    assert.equal(await readHostKey(dir, "acme"), "key-acme");
+  });
+});
 
 describe("parseSettings", () => {
   it("keeps the provider order and fills in the default limits", () => {

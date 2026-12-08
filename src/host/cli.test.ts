@@ -264,6 +264,162 @@ describe("nibfin host run with nothing to sweep", () => {
   });
 });
 
+describe("nibfin host run with a named connection", () => {
+  const sha = "c".repeat(40);
+  const stage = (id: string) => JSON.stringify({
+    type: "job", id, repo: "o/r", stage: "verify", writers: [], unconditional: true,
+    verifyStage: { stage: "test", target: sha },
+  });
+
+  it("shares the slots, redeclares them and keeps each key to its Worker", async () => {
+    const dir = await hostDirWith({
+      "settings.json": JSON.stringify({
+        ...settingsJson,
+        connections: [
+          { id: "acme", worker: "https://acme.example", user: 7, slotLimit: 3 },
+        ],
+      }),
+      "host-key": "key-own\n",
+      "host-keys/acme": "key-acme\n",
+    });
+    const links = new Map<string, { events: ConnectionEvents; sent: string[] }>();
+    const keys: string[] = [];
+    let stop: (() => void) | undefined;
+    // Every token request hangs, so each job keeps its slot.
+    const fetch = (() => new Promise<Response>(() => {})) as typeof globalThis.fetch;
+    const podman = fakePodman((args) =>
+      args[0] === "ps"
+        ? { exitCode: 0, stdout: "[]" }
+        : { exitCode: 1 });
+    const h = io();
+    const running = runHost(["run"], h.io, deps(dir, {
+      fetch,
+      podman: podman.run,
+      after: manualTimers().after,
+      dial: (url, key, events) => {
+        keys.push(`${key} ${url}`);
+        const sent: string[] = [];
+        links.set(key, { events, sent });
+        return { send: (text) => sent.push(text), ping: () => {}, terminate: () => {} };
+      },
+      onSignal: (resolve) => {
+        stop = resolve;
+      },
+      exit: () => undefined,
+    }));
+    for (let i = 0; i < 100 && links.size < 2; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.deepEqual(keys, [
+      "key-own wss://nibfin.example.workers.dev/hosts/connect",
+      "key-acme wss://acme.example/hosts/connect",
+    ]);
+    const own = links.get("key-own")!;
+    const acme = links.get("key-acme")!;
+    own.events.open();
+    acme.events.open();
+    const hello = (extra: string) =>
+      `{"type":"hello","slots":${extra},"alive":true`;
+    assert.deepEqual(own.sent,
+      [`${hello('{"codex":1,"claude":2},"verification":1')}}`]);
+    assert.deepEqual(acme.sent,
+      [`${hello('{},"verification":1')},"verifyOnly":true}`]);
+    own.events.message(stage(jobId));
+    // The only verification slot is taken: the other Worker is told it has none.
+    assert.equal(acme.sent[1], `${hello('{},"verification":0')},"verifyOnly":true}`);
+    assert.equal(own.sent.length, 1);
+    const other = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    acme.events.message(stage(other));
+    const status = JSON.parse(await readFile(join(dir, "status.json"), "utf8")) as {
+      worker: { state: string };
+      connections: Array<{ id: string; slotLimit: number; worker: { state: string } }>;
+      jobs: Array<{ id: string; connection?: string; state: string }>;
+      verification: { total: number; busy: number };
+    };
+    assert.equal(status.worker.state, "connected");
+    assert.deepEqual(
+      status.connections.map((c) => [c.id, c.slotLimit, c.worker.state]),
+      [["acme", 3, "connected"]]);
+    assert.deepEqual(status.jobs.map((j) => [j.id, j.connection, j.state]),
+      [[jobId, undefined, "running"], [other, "acme", "waiting"]]);
+    assert.deepEqual(status.verification, { total: 1, busy: 1 });
+    // A refused key stops that connection's link only.
+    acme.events.close(4001, undefined, undefined);
+    own.events.message(JSON.stringify({ type: "stop", id: "x" }));
+    const after = JSON.parse(await readFile(join(dir, "status.json"), "utf8")) as
+      typeof status;
+    assert.equal(after.worker.state, "connected");
+    assert.equal(after.connections[0].worker.state, "key-refused");
+    stop!();
+    assert.equal(await running, 0);
+    assert.match(h.out(), /\[acme\] HOST_KEY_INVALID/);
+    assert.doesNotMatch(h.out(), /key-own|key-acme/);
+  });
+
+  it("runs without a default connection, with or without a limit", async () => {
+    const dir = await hostDirWith({
+      "settings.json": JSON.stringify({
+        ...settingsJson,
+        worker: undefined,
+        connections: [{ id: "acme", worker: "https://acme.example", user: 7 }],
+      }),
+      "host-keys/acme": "key-acme\n",
+    });
+    const limited = await hostDirWith({
+      "settings.json": JSON.stringify({ ...settingsJson, slotLimit: 1 }),
+      "host-key": "key-own\n",
+    });
+    const podman = fakePodman(() => ({ exitCode: 0, stdout: "[]" }));
+    for (const [at, expected] of [[dir, 1], [limited, 0]] as const) {
+      const sent: string[] = [];
+      let open = () => {};
+      const code = await runHost(["run"], io().io, deps(at, {
+        podman: podman.run,
+        after: manualTimers().after,
+        dial: (_url, _key, events) => {
+          open = () => events.open();
+          return { send: (t) => sent.push(t), ping: () => {}, terminate: () => {} };
+        },
+        onSignal: (stop) => {
+          open();
+          stop();
+        },
+        exit: () => undefined,
+      }));
+      assert.equal(code, 0);
+      const status = JSON.parse(await readFile(join(at, "status.json"), "utf8")) as
+        { worker?: unknown; connections?: unknown[] };
+      assert.equal(status.connections?.length ?? 0, expected);
+      assert.equal(status.worker === undefined, expected === 1);
+      assert.equal(sent.length, 1);
+    }
+  });
+
+  it("prints a named connection's log and the usage records", async () => {
+    const line = {
+      connection: "acme", job: jobId, kind: "verification",
+      startedAt: "2026-11-30T10:00:00.000Z", endedAt: "2026-11-30T10:05:00.000Z",
+    };
+    const dir = await hostDirWith({
+      [`connections/acme/logs/${jobId}.log`]: "customer step\n",
+      "connections/empty/tools/x": "",
+      "usage.jsonl": `${JSON.stringify(line)}\n`,
+    });
+    const log = io();
+    assert.equal(await runHost(["log", jobId], log.io, deps(dir)), 0);
+    assert.equal(log.out(), "customer step\n");
+    const missing = io();
+    const other = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    assert.equal(await runHost(["log", other], missing.io, deps(dir)), 1);
+    assert.match(missing.err(), /HOST_LOG_MISSING/);
+    const usage = io();
+    assert.equal(await runHost(["status", "--usage"], usage.io, deps(dir)), 0);
+    const { connection, ...job } = line;
+    assert.deepEqual(JSON.parse(usage.out()),
+      { connections: [{ id: connection, jobs: [job] }] });
+  });
+});
+
 describe("defaultHostCliDeps", () => {
   it("uses the real clients, processes and timers", async () => {
     const d = defaultHostCliDeps;
