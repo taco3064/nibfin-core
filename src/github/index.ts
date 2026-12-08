@@ -124,6 +124,7 @@ export {
   readRepoOwnerId,
 } from "./workflow-dispatch.ts";
 export {
+  cancelWorkflowRun,
   dispatchWorkflow,
   findDispatchedRun,
   listCommits,

@@ -1,9 +1,11 @@
 // One pass of the verification job: it moves the repository's round as far as it can
-// without waiting, then ends. A completed run's event wakes the next job (Proposal
-// R1.15).
+// without waiting, then ends. A completed run's event or a new merge wakes the next job
+// (Proposal R1.15). A round whose commit is no longer the head gives way to a round on
+// the head (R3.64, R3.65).
 import { readDeliveryAt } from "../config/delivery.ts";
 import {
   type ActingClient,
+  cancelWorkflowRun,
   dispatchWorkflow,
   findDispatchedRun,
   GitHubError,
@@ -12,6 +14,7 @@ import {
   readOwnVerifyStatuses,
   readWorkflowRun,
   type Repo,
+  type VerifyStatus,
   writeVerifyStatus,
 } from "../github/index.ts";
 import { describeFailure } from "../stages/index.ts";
@@ -19,6 +22,7 @@ import { type LineStep, workflowLine } from "./line.ts";
 import { type Failure, fileFailure, type StageRun } from "./request.ts";
 import {
   describeProgress,
+  describeSuperseded,
   findRound,
   parseProgress,
   type Progress,
@@ -38,14 +42,18 @@ class StatusUnwritten extends Error {
   }
 }
 
-/** The round being moved: where, on what, and the stage it is at. */
-interface Pass {
+/** What every round of a pass shares. */
+interface Base {
   client: ActingClient;
   repo: Repo;
   branch: string;
   steps: readonly LineStep[];
-  target: string;
   log: Log;
+}
+
+/** The round being moved: where, on what, and the stage it is at. */
+interface Pass extends Base {
+  target: string;
   step: LineStep;
   /** The page of the current stage's run, once it has one. */
   runUrl: string | undefined;
@@ -150,7 +158,7 @@ async function advance(
     await launch(pass, since!);
     return undefined;
   }
-  if (progress === undefined) {
+  if (progress?.kind !== "run") {
     await begin(pass);
     return undefined;
   }
@@ -188,46 +196,179 @@ async function end(pass: Pass, failure: Failure): Promise<void> {
   log(`Verification of ${target} failed at ${step.stage}`);
 }
 
-/** The pass over `round`, at the stage its pending status names, else the first. */
-async function move(
-  base: Omit<Pass, "target" | "step" | "runUrl">,
-  round: Exclude<Round, { kind: "done" }>,
+/**
+ * Cancels run `runId` of a superseded round. A cancel that fails is only logged: the
+ * run's result no longer counts, so the round on the head starts anyway.
+ */
+async function cancel(base: Base, runId: number): Promise<void> {
+  try {
+    await cancelWorkflowRun(base.client, base.repo, runId);
+    base.log(`Cancelled run ${runId}, or it had already completed`);
+  } catch (error) {
+    base.log(`Run ${runId} was not cancelled: ${describeFailure(error)}`);
+  }
+}
+
+/**
+ * Cancels the run of a round recorded as superseded, in case the pass that recorded it
+ * stopped before its cancel. A deployment is never cancelled (R3.64).
+ */
+async function cancelSuperseded(
+  base: Base,
+  { target, newest }: { target: string; newest: VerifyStatus },
 ): Promise<void> {
-  const newest = round.kind === "continue" ? round.newest : undefined;
-  const parsed = parseProgress(newest?.description ?? "");
-  const at = base.steps.find(({ stage }) => stage === parsed?.stage);
-  const progress = at === undefined ? undefined : parsed;
-  const pass: Pass = {
-    ...base,
-    target: round.target,
-    step: at ?? base.steps[0],
-    // The link of a status the round restarts from belongs to no run of this pass.
-    runUrl: progress === undefined ? undefined : newest?.targetUrl,
-  };
-  let failure: Failure | undefined;
+  const { stage } = parseProgress(newest.description)!;
+  if (stage === "deploy") {
+    return;
+  }
+  const statuses = await readOwnVerifyStatuses(base.client, base.repo, target);
+  for (const { description } of statuses) {
+    const progress = parseProgress(description);
+    if (progress?.kind === "run" && progress.stage === stage) {
+      await cancel(base, progress.runId);
+      return;
+    }
+  }
+}
+
+/**
+ * Leaves the round of a target that is behind `head` (R3.64). A running `test` or
+ * `e2e` is cancelled and a running `deploy` is waited for; no further stage starts.
+ * A run that had already ended still counts: a failure fails the round, and the last
+ * stage's success verifies the target. Otherwise the round is recorded as superseded,
+ * which is neither a success nor a failure (R3.66, R3.68).
+ */
+async function leave(
+  pass: Pass,
+  newest: VerifyStatus,
+  head: string,
+): Promise<Failure | "left" | "deploying"> {
+  const { client, repo, branch, steps } = pass;
+  const progress = parseProgress(newest.description);
+  // A stage the line no longer declares has no step to judge or look a run up with.
+  const declared = pass.step.stage === progress?.stage;
+  const stage = progress?.stage ?? pass.step.stage;
+  let runId = progress?.kind === "run" ? progress.runId : undefined;
+  if (progress?.kind === "dispatching" && declared) {
+    const { workflow } = pass.step;
+    const since = newest.createdAt;
+    const found = await findDispatchedRun(client, repo, workflow, branch, since);
+    if (found !== undefined) {
+      runId = found.runId;
+      pass.runUrl = found.htmlUrl;
+      // Recorded first, so that a redone pass knows which run to cancel.
+      await mark(pass, {
+        state: "pending",
+        description: describeProgress(pass.step, runId),
+        targetUrl: found.htmlUrl,
+      });
+    }
+  }
+  let running: number | undefined;
+  if (runId !== undefined) {
+    const run = await readWorkflowRun(client, repo, runId);
+    pass.runUrl = run.htmlUrl;
+    if (run.status !== "completed") {
+      if (stage === "deploy") {
+        pass.log(`deploy: run ${runId} finishes before the round on ${head} starts`);
+        return "deploying";
+      }
+      running = runId;
+    } else if (declared && run.conclusion !== "success") {
+      return { kind: "run", conclusion: run.conclusion };
+    } else if (declared && pass.step === steps.at(-1)) {
+      await succeed(pass);
+      return "left";
+    }
+  }
+  // Written before the cancel, so that the cancelled run is never taken for a failure.
+  await mark(pass, {
+    state: "pending",
+    description: describeSuperseded({ ...pass.step, stage }, head),
+    targetUrl: pass.runUrl,
+  });
+  pass.log(`${pass.target} is superseded by ${head}`);
+  if (running !== undefined) {
+    await cancel(pass, running);
+  }
+  return "left";
+}
+
+/**
+ * Runs `work` on the round of `pass`. A failed stage, or an error on the way, ends
+ * that round with a request.
+ */
+async function settle<T extends string | undefined>(
+  pass: Pass,
+  work: () => Promise<T | Failure>,
+): Promise<T | Failure> {
+  let outcome: T | Failure;
   try {
     try {
-      failure = await advance(pass, progress, newest?.createdAt);
+      outcome = await work();
     } catch (error) {
       if (error instanceof StatusUnwritten) {
         throw error;
       }
       // The round has a target, so it ends with a request instead of stopping
       // silently (Proposal R4.6).
-      base.log(describeFailure(error));
-      failure = { kind: "error", error };
+      pass.log(describeFailure(error));
+      outcome = { kind: "error", error };
     }
-    if (failure !== undefined) {
-      await end(pass, failure);
+    if (typeof outcome === "object") {
+      await end(pass, outcome);
     }
   } catch (error) {
     throw error instanceof StatusUnwritten ? error.cause : error;
   }
+  return outcome;
+}
+
+/** The pass on `target`, at the stage `newest` names, else the first. */
+function passAt(base: Base, target: string, newest?: VerifyStatus): Pass {
+  const parsed = parseProgress(newest?.description ?? "");
+  const at = base.steps.find(({ stage }) => stage === parsed?.stage);
+  return {
+    ...base,
+    target,
+    step: at ?? base.steps[0],
+    // The link of a status the round restarts from belongs to no run of this pass.
+    runUrl: at === undefined ? undefined : newest?.targetUrl,
+  };
+}
+
+/**
+ * Moves `round` on. A round behind `head` is left or ends first, and then the round
+ * on the head starts in the same pass (R3.65), unless a deployment is still running.
+ */
+async function move(
+  base: Base,
+  round: Exclude<Round, { kind: "done" }>,
+  head: string,
+): Promise<void> {
+  let newest = round.kind === "continue" ? round.newest : undefined;
+  if (round.kind === "new" && round.superseded !== undefined) {
+    await cancelSuperseded(base, round.superseded);
+  }
+  if (round.kind === "continue" && round.behind) {
+    const old = passAt(base, round.target, round.newest);
+    const left = await settle(old, () => leave(old, round.newest, head));
+    if (left === "deploying") {
+      return;
+    }
+    newest = undefined;
+    base.log(`Verifying ${head}`);
+  }
+  const pass = passAt(base, head, newest);
+  const parsed = parseProgress(newest?.description ?? "");
+  const progress = parsed?.stage === pass.step.stage ? parsed : undefined;
+  await settle(pass, () => advance(pass, progress, newest?.createdAt));
 }
 
 /**
  * Runs one pass of the verification line of `repo`: nothing for a repository without a
- * line or a head that already has its result; otherwise the round starts or goes on.
+ * line or a head that already has its result; otherwise the round starts, goes on or
+ * gives way to one on the head.
  * It runs no agent (Proposal R3.69).
  */
 export async function runVerification(
@@ -249,5 +390,5 @@ export async function runVerification(
     return;
   }
   log(`${name}: verifying ${round.target}`);
-  await move({ client, repo, branch, steps: line.steps, log }, round);
+  await move({ client, repo, branch, steps: line.steps, log }, round, head);
 }
