@@ -356,6 +356,14 @@ For a request, Plan also:
   `Origin: ` followed by the request's full URL, as plain text outside any code
   formatting, so GitHub records a cross-reference on the request. A request with no
   Assignee, or one not assignable in a target repository, is `PLAN_BLOCKED`.
+- for a request the verification line or e2e opened about a failure, looks for the
+  delivered Issue whose change caused it, starting from the stage's "Issues the request
+  names" section and the failure's evidence, and returns that Issue's URL as `rootCause`.
+  Name it only when the evidence ties the failure to that Issue's change, for example the
+  check first fails on its merge or the failing code is code it changed. Otherwise, and
+  for any other request, leave `rootCause` empty. Publication then makes that Issue's
+  first Assignee the request's Assignee, and the published Issues follow; never change
+  Assignees in the plan yourself.
 - on a rerun, finds the Issues an earlier run created from the request's cross-reference
   events (the origin line creates one in any repository), keeping those whose body has
   this request's origin line and ignoring those closed as not planned or as a duplicate
