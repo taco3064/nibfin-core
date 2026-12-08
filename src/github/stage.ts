@@ -157,7 +157,9 @@ export function undeliveredBlockers(
 /**
  * The PR, CI, CD and fix-branch rules on the current branch (the highest fix branch,
  * else the delivery branch). No label or Issue-state checks. An open PR that GitHub
- * finds not mergeable is `conflict` before any CI rule, since it gets no CI.
+ * finds not mergeable is `conflict` before any CI rule, since it gets no CI. Under
+ * `verify-after-merge` (Proposal R3.23, R3.31) any other open PR is `review` and a
+ * merged one is `done`: no CI or CD rule applies.
  */
 export function deliveryOutcome(snapshot: IssueSnapshot): DeliveryOutcome {
   const branch = snapshot.branches.current;
@@ -165,10 +167,24 @@ export function deliveryOutcome(snapshot: IssueSnapshot): DeliveryOutcome {
   if (open?.mergeable === false) {
     return { stage: "conflict", branch: branch.name, pullRequest: open };
   }
+  const gated = snapshot.delivery === "traditional";
+  if (open && !gated) {
+    return {
+      stage: "review",
+      branch: branch.name,
+      pullRequest: open,
+      requiredChecks: [],
+      results: [],
+      basis: "required",
+    };
+  }
   if (open) {
     return ciOutcome(branch.name, open);
   }
   const merged = branch.pullRequests.find((pull) => pull.merged);
+  if (merged && !gated) {
+    return { stage: "done", branch: branch.name, pullRequest: merged };
+  }
   if (merged) {
     const { nextFixBranch } = snapshot.branches;
     const base = { branch: branch.name, pullRequest: merged, nextFixBranch };

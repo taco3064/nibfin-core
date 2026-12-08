@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { failure, networkError, rejection } from "../github/fake-github.test.ts";
+import {
+  failure,
+  networkError,
+  rejection,
+  verifyAfterMerge,
+} from "../github/fake-github.test.ts";
 import {
   deriveStage,
   GitHubError,
@@ -644,5 +649,71 @@ describe("mergeReviewed when the merge leaves the base where it was (#771)", () 
     const error = await rejection(merge(w));
     assert.equal((error as GitHubError).code, "GITHUB_READ_FAILED");
     assert.deepEqual(w.mergeRequests, []);
+  });
+});
+
+describe("mergeReviewed under after-merge verification (#919)", () => {
+  async function afterMergeWorld() {
+    const w = await reviewWorld();
+    verifyAfterMerge(w.issues.github);
+    return w;
+  }
+
+  function assertDelivered(w: ReviewWorld) {
+    assert.equal(w.issues.main.state, "closed");
+    assert.ok(w.issues.main.labels.includes("delivered"));
+    const url = "https://github.com/acme/app";
+    assert.deepEqual(
+      w.issues.marked("delivered").map((comment) => comment.body),
+      [
+        [
+          "<!-- nibfin:delivered -->",
+          "Delivered: the pull request merged under after-merge verification.",
+          "",
+          "### Pull requests",
+          "",
+          `- [#7](${url}/pull/7) \`nibfin/issue-1\` → \`main\`: ` +
+            "merged as `merge-7`",
+        ].join("\n"),
+      ],
+    );
+    const paths = w.issues.github.calls.map((call) => call.path);
+    assert.ok(!paths.some((path) => /check-runs|statuses|actions\/runs/.test(path)));
+  }
+
+  it("closes the Issue in the same run as the merge", async () => {
+    const w = await afterMergeWorld();
+    assert.deepEqual(await merge(w), { ...noNext, wake: [] });
+    assert.equal(w.mergeRequests.length, 1);
+    assertDelivered(w);
+  });
+
+  it("closes an Issue whose pull request merged meanwhile", async () => {
+    const w = await afterMergeWorld();
+    w.mergeAnswer = () => {
+      mergePull(w, w.pull);
+      return { status: 502, data: { message: "Bad Gateway" } };
+    };
+    assert.deepEqual(await merge(w), { ...noNext, wake: [] });
+    assert.equal(w.mergeRequests.length, 1);
+    assertDelivered(w);
+  });
+
+  it("leaves one merged meanwhile to its push wake in the traditional mode", async () => {
+    const w = await reviewWorld();
+    w.mergeAnswer = () => {
+      mergePull(w, w.pull);
+      return { status: 502, data: { message: "Bad Gateway" } };
+    };
+    assert.deepEqual(await merge(w), noNext);
+    assert.equal(w.issues.main.state, "open");
+  });
+
+  it("keeps the handling of a merge GitHub reports blocked", async () => {
+    const w = await afterMergeWorld();
+    w.mergeableState = "blocked";
+    await expectBlocked(w, /mergeable_state: blocked/);
+    assert.deepEqual(w.mergeRequests, []);
+    assert.equal(w.issues.main.state, "open");
   });
 });

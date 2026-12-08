@@ -138,6 +138,12 @@ async function decide(
   stage: Stage,
 ): Promise<Decision | undefined> {
   const reason: FixReason | undefined = context.reason;
+  // Under after-merge verification neither CI nor CD is fixed: such a dispatch is
+  // stale, or comes from before the repository switched modes.
+  const gateFix = reason === "ci-failure" || reason === "cd-failure";
+  if (gateFix && snapshot.delivery === "verify-after-merge") {
+    return undefined;
+  }
   if (reason === undefined) {
     return stage.stage === "deliver"
       ? { branch: stage.branch, openPull: undefined, fix: undefined }
@@ -185,6 +191,7 @@ async function decide(
  * marked review comment that records the current PR head and the current Shape
  * version; `cd-failure` → `cd-failed` (on `nextFixBranch`), or `deliver` on a fix
  * branch (a redo); `conflict` → `conflict` (the open PR conflicts with its base).
+ * Under `verify-after-merge`, `ci-failure` and `cd-failure` are never eligible.
  * `pause` and `pending` do not make a dispatched run ineligible, at its start or at a
  * re-check before a write (Proposal R4.12, R4.13).
  */

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { ConfigError } from "../config/errors.ts";
 import { GitHubError } from "./errors.ts";
 import {
   type FakeGitHub,
@@ -8,6 +9,7 @@ import {
   paged,
   rejection,
   repo,
+  verifyAfterMerge,
 } from "./fake-github.test.ts";
 import {
   checkRun,
@@ -300,5 +302,52 @@ describe("readIssueSnapshot", () => {
     });
     assert.equal(snapshot.pullRequests[0]?.mergeable, null);
     assert.equal(deriveStage(snapshot).stage, "awaiting-ci");
+  });
+});
+
+describe("readIssueSnapshot by delivery mode (#919)", () => {
+  const unused = () => Promise.reject(new Error("not read under after-merge"));
+  const readers = { readCi: unused, readCdRuns: unused, readBaseCd: unused };
+
+  it("reads no CI, CD or base branch under after-merge verification", async () => {
+    const github = scenario({
+      pulls: {
+        "nibfin/issue-1": [pull(10, { merged: true, mergeSha: "m10" })],
+        [fixHead]: [pull(11, { head: fixHead, sha: "h11" })],
+      },
+    });
+    verifyAfterMerge(github);
+    const snapshot = await readIssueSnapshot(github.client, repo, 1, readers);
+    assert.equal(snapshot.delivery, "verify-after-merge");
+    assert.deepEqual(
+      snapshot.pullRequests.map((pr) => [pr.ci, pr.cd, pr.mergeable]),
+      [
+        [null, null, true],
+        [null, null, null],
+      ],
+    );
+    assert.equal(snapshot.baseCd, null);
+    assert.equal(deriveStage(snapshot).stage, "review");
+  });
+
+  it("carries the traditional mode of the default branch", async () => {
+    const github = scenario({});
+    const snapshot = await readIssueSnapshot(github.client, repo, 1);
+    assert.equal(snapshot.delivery, "traditional");
+    const read = github.calls.find((call) => call.path.endsWith("/.nibfin.json"));
+    assert.equal(read?.query.get("ref"), "main");
+  });
+
+  it("fails on an invalid file or a failed read, never with a default", async () => {
+    const invalid = scenario({});
+    verifyAfterMerge(invalid, '{ "waitForCi": "yes" }');
+    const config = await rejection(readIssueSnapshot(invalid.client, repo, 1));
+    assert.ok(config instanceof ConfigError);
+    assert.equal(config.code, "CONFIG_INVALID");
+    const broken = scenario({});
+    broken.routes.set("GET /repos/acme/app/contents/.nibfin.json", failure(500));
+    const error = await rejection(readIssueSnapshot(broken.client, repo, 1));
+    assert.ok(error instanceof GitHubError);
+    assert.equal(error.code, "GITHUB_READ_FAILED");
   });
 });

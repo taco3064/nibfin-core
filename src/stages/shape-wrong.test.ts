@@ -265,7 +265,14 @@ describe("shapeNextAction", () => {
   for (const [stage, expected] of cases) {
     const name = "branch" in stage ? `${stage.stage} on ${stage.branch}` : stage.stage;
     it(`maps ${name}`, () => {
-      assert.deepEqual(shapeNextAction(stage, 1), expected);
+      assert.deepEqual(shapeNextAction(stage, 1, "traditional"), expected);
     });
   }
+  it("asks for no CD fix on a fix branch under after-merge verification", () => {
+    const stage: Stage = { stage: "deliver", branch: "nibfin/issue-1-cd-2" };
+    assert.deepEqual(shapeNextAction(stage, 1, "verify-after-merge"), {
+      stage: "deliver",
+      reason: null,
+    });
+  });
 });

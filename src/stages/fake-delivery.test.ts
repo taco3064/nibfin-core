@@ -4,7 +4,11 @@
 import { watch } from "node:fs";
 import { join } from "node:path";
 import type { NibfinConfig } from "../config/index.ts";
-import { type FakeRequest, paged } from "../github/fake-github.test.ts";
+import {
+  deliveryDefault,
+  type FakeRequest,
+  paged,
+} from "../github/fake-github.test.ts";
 import { checkRun, workflowRun } from "../github/fixtures.test.ts";
 import type { JobContext } from "./context.ts";
 import { type DeliverDeps, runDeliverStage } from "./deliver.ts";
@@ -294,7 +298,8 @@ export async function deliveryWorld(options: WorldOptions = {}): Promise<Deliver
     original(key) ??
     (key.startsWith("GET ")
       ? (request: FakeRequest) =>
-          dynamicRoute(world, request) ?? { status: 404, data: { message: "Not Found" } }
+          dynamicRoute(world, request) ??
+          deliveryDefault(request) ?? { status: 404, data: { message: "Not Found" } }
       : undefined);
   return world;
 }

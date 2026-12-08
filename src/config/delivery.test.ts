@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { GitHubClient } from "../github/client.ts";
 import { GitHubError } from "../github/errors.ts";
-import { deliveryOf, readDeliveryAt } from "./delivery.ts";
+import { fakeGitHub, verifyAfterMerge } from "../github/fake-github.test.ts";
+import { deliveryOf, readDeliveryAt, readDeliveryMode } from "./delivery.ts";
 import { ConfigError } from "./errors.ts";
 import { makeTempDir } from "./fixtures.test.ts";
 import { parseNibfinConfig, readNibfinConfig } from "./schema.ts";
@@ -249,5 +250,19 @@ describe("readDeliveryAt", () => {
       assert.equal(error.code, "GITHUB_READ_FAILED");
       return true;
     });
+  });
+});
+
+describe("readDeliveryMode", () => {
+  it("reads the mode of the default branch's file", async () => {
+    const github = fakeGitHub({
+      "GET /repos/acme/app": { data: { default_branch: "trunk" } },
+    });
+    verifyAfterMerge(github);
+    assert.equal(
+      await readDeliveryMode(github.client, { owner: "acme", repo: "app" }),
+      "verify-after-merge",
+    );
+    assert.equal(github.calls.at(-1)?.query.get("ref"), "trunk");
   });
 });

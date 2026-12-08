@@ -1,3 +1,4 @@
+import { readDeliveryMode } from "../config/delivery.ts";
 import {
   type ActingClient,
   type CdState,
@@ -20,7 +21,8 @@ const hasFailure = (cd: CdState) => cd.runs.some((run) => run.state === "failed"
  * the candidates are the head just newer than `sha` when its CD has a failure, and the
  * heads older than `sha` walking back while their CD has a failure. Each Issue of a
  * candidate (every Issue merged to it, #771), when open and not in `exclude`, gets one
- * route run (a repeated wake is harmless, R4.35). Returns the woken Issues.
+ * route run (a repeated wake is harmless, R4.35). Returns the woken Issues. Under
+ * after-merge verification no Issue waits for CD, so it reads no run and wakes none.
  */
 export async function cdWaiters(
   scope: WorkerScope,
@@ -30,6 +32,10 @@ export async function cdWaiters(
 ): Promise<number[]> {
   const { client, log } = scope;
   const name = `${repo.owner}/${repo.repo}`;
+  if ((await readDeliveryMode(client, repo)) === "verify-after-merge") {
+    log(`${name}@${sha}: after-merge verification; no Issue waits for CD`);
+    return [];
+  }
   const base = await readDefaultBranch(client, repo);
   const cd = await readCdRuns(client, repo, base, sha);
   if (cd.runs.some((run) => run.state === "pending")) {

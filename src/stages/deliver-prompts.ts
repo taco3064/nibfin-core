@@ -1,4 +1,9 @@
-import { type ActingClient, type IssueRef, readIssueText } from "../github/index.ts";
+import {
+  type ActingClient,
+  type DeliveryMode,
+  type IssueRef,
+  readIssueText,
+} from "../github/index.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
 import { readCurrentShape } from "./shape-wrong.ts";
 
@@ -38,7 +43,21 @@ function sourceSections(sources: DeliverSources): PromptSection[] {
   ];
 }
 
+const deliveryModeTexts: Record<DeliveryMode, string> = {
+  traditional:
+    "This repository uses the traditional delivery mode: pull request CI, review " +
+    "and CD after the merge gate the delivery.",
+  "verify-after-merge":
+    "This repository uses after-merge verification: the Issue is delivered when its " +
+    "pull request merges; full tests, deployment and e2e run after the merge.",
+};
+
+function deliveryModeSection(delivery: DeliveryMode): PromptSection {
+  return { title: "Delivery mode", body: deliveryModeTexts[delivery] };
+}
+
 export interface WriterInput {
+  delivery: DeliveryMode;
   sources: DeliverSources;
   issue: number;
   base: string;
@@ -52,6 +71,7 @@ export interface WriterInput {
 
 function branchText(input: WriterInput): string {
   const { base, branch } = input;
+  const closes = input.delivery === "traditional" ? "CD" : "the merge";
   const pushes =
     input.openPullUrl === undefined
       ? "The stage pushes each new commit as it appears and once more when you return."
@@ -64,7 +84,7 @@ function branchText(input: WriterInput): string {
     "Commit in coherent stages and leave no uncommitted changes. Do not push: the " +
       `stage holds the only credentials and pushes for you. ${pushes}`,
     `Never put a closing keyword for #${input.issue} (such as \`Closes #` +
-      `${input.issue}\`) in a commit message: the Issue closes only after CD.`,
+      `${input.issue}\`) in a commit message: the Issue closes only after ${closes}.`,
   ].join("\n\n");
 }
 
@@ -82,6 +102,7 @@ export function writerSections(input: WriterInput): PromptSection[] {
   const sections: PromptSection[] = [
     { title: "Task", body: task },
     ...sourceSections(input.sources),
+    deliveryModeSection(input.delivery),
     { title: "Branch", body: branchText(input) },
   ];
   if (input.fix !== undefined) {
@@ -94,6 +115,7 @@ export function writerSections(input: WriterInput): PromptSection[] {
 }
 
 export interface AcceptorInput {
+  delivery: DeliveryMode;
   sources: DeliverSources;
   base: string;
   diff: string;
@@ -107,6 +129,7 @@ export function acceptorSections(input: AcceptorInput): PromptSection[] {
       body: "Check the branch independently against the current Issue and its Shape.",
     },
     ...sourceSections(input.sources),
+    deliveryModeSection(input.delivery),
     {
       title: `Branch diff against origin/${input.base}`,
       body: fenced(input.diff, "diff"),

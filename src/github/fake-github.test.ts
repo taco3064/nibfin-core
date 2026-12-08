@@ -82,6 +82,40 @@ function listedPull(
   return { data: { mergeable: true, mergeable_state: "clean", ...(pull as object) } };
 }
 
+const repositoryPath = /^\/repos\/[^/]+\/[^/]+$/;
+const configPath = /^\/repos\/[^/]+\/[^/]+\/contents\/\.nibfin\.json$/;
+
+/** The contents API's answer for a `.nibfin.json` that holds `text`. */
+export const configFile = (text: string): FakeResponse => ({
+  data: {
+    type: "file",
+    encoding: "base64",
+    content: Buffer.from(text).toString("base64"),
+  },
+});
+
+/** Makes acme/app deliver by after-merge verification, whatever it holds besides. */
+export function verifyAfterMerge(github: FakeGitHub, text = "{}"): void {
+  github.routes.set("GET /repos/acme/app/contents/.nibfin.json", configFile(text));
+}
+
+/**
+ * What an unrouted read of a repository or its `.nibfin.json` answers: default branch
+ * `main` and the traditional delivery mode, so tests of CI and CD need no routes for
+ * the mode. A test of after-merge verification routes the file itself.
+ */
+export function deliveryDefault(request: FakeRequest): FakeResponse | undefined {
+  if (request.method !== "GET") {
+    return undefined;
+  }
+  if (configPath.test(request.path)) {
+    return configFile('{ "waitForCi": true }');
+  }
+  return repositoryPath.test(request.path)
+    ? { data: { default_branch: "main" } }
+    : undefined;
+}
+
 /**
  * A fake API: routes are keyed `"<METHOD> <decoded path>"`; others answer 404. Nibfin's
  * Issue-record GraphQL queries are answered from the REST routes (see
@@ -89,7 +123,8 @@ function listedPull(
  * (a handler may return `undefined` to leave a request to the REST routes). An
  * unrouted `GET …/pulls/{n}` answers with that pull request as a list answered it,
  * mergeable unless the list item says otherwise. `GET /rate_limit` answers with no limit
- * exhausted unless a route replaces it.
+ * exhausted unless a route replaces it, and an unrouted repository or `.nibfin.json`
+ * read gives the traditional delivery mode (`deliveryDefault`).
  */
 export function fakeGitHub(routes: Record<string, Route> = {}): FakeGitHub {
   const table = new Map<string, Route>([
@@ -102,7 +137,8 @@ export function fakeGitHub(routes: Record<string, Route> = {}): FakeGitHub {
     const route = table.get(`${request.method} ${request.path}`);
     if (route === undefined) {
       return (
-        listedPull(request, listed) ?? { status: 404, data: { message: "Not Found" } }
+        listedPull(request, listed) ??
+        deliveryDefault(request) ?? { status: 404, data: { message: "Not Found" } }
       );
     }
     const response = typeof route === "function" ? await route(request) : route;

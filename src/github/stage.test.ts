@@ -91,12 +91,15 @@ interface SnapshotOptions {
   delivery?: PullRequestState[];
   fixes?: BranchState[];
   baseCd?: BaseCd | null;
+  /** The delivery mode; the traditional one by default. */
+  mode?: IssueSnapshot["delivery"];
 }
 
 function snapshot(options: SnapshotOptions = {}): IssueSnapshot {
   const deliveryBranch = branch(delivery, options.delivery ?? []);
   const fixes = options.fixes ?? [];
   return {
+    delivery: options.mode ?? "traditional",
     issue: {
       owner: "acme",
       repo: "app",
@@ -645,5 +648,77 @@ describe("deliveryOutcome: CD under the Worker route", () => {
       "awaiting-cd",
       "cd-runs-pending",
     ]);
+  });
+});
+
+describe("deriveStage by delivery mode (#919)", () => {
+  const failed = [result(verify, "failed")];
+  const pending = [result(verify, "pending")];
+  const passed = [result(verify, "success")];
+  const checks = [verify];
+  const merged = (runs: WorkflowRunSummary[], nibfinRun = true) => [
+    pr(2, { merged: true, runs, nibfinRun }),
+  ];
+  // What each state derives in the traditional mode, then under after-merge.
+  const table: Array<[string, SnapshotOptions, string, string]> = [
+    ["no pull request", {}, "deliver", "deliver"],
+    ["closed unmerged", { delivery: [pr(2, { state: "closed" })] }, "deliver", "deliver"],
+    ["no checks", { delivery: [pr(2)] }, "review", "review"],
+    ["CI unread", { delivery: [pr(2, { ci: null })] }, "awaiting-ci", "review"],
+    [
+      "passed CI",
+      { delivery: [pr(2, { checks, results: passed })] },
+      "review",
+      "review",
+    ],
+    [
+      "pending CI",
+      { delivery: [pr(2, { checks, results: pending })] },
+      "awaiting-ci",
+      "review",
+    ],
+    [
+      "failed CI",
+      { delivery: [pr(2, { checks, results: failed })] },
+      "ci-failed",
+      "review",
+    ],
+    [
+      "conflict",
+      { delivery: [pr(2, { checks, results: failed, mergeable: false })] },
+      "conflict",
+      "conflict",
+    ],
+    ["unknown push runs", { delivery: merged([], false) }, "awaiting-cd", "done"],
+    ["pending CD", { delivery: merged([run(1, "pending")]) }, "awaiting-cd", "done"],
+    ["failed CD", { delivery: merged([run(1, "failed")]) }, "cd-failed", "done"],
+    ["passed CD", { delivery: merged([run(1, "success")]) }, "done", "done"],
+  ];
+  for (const [name, options, traditional, afterMerge] of table) {
+    it(`derives ${traditional} or ${afterMerge} for ${name}`, () => {
+      assert.equal(deriveStage(snapshot(options)).stage, traditional);
+      const after = snapshot({ ...options, mode: "verify-after-merge" });
+      assert.equal(deriveStage(after).stage, afterMerge);
+    });
+  }
+
+  it("keeps the review fields and names no CI under after-merge", () => {
+    const open = pr(2, { checks, results: failed });
+    const options = { delivery: [open], mode: "verify-after-merge" as const };
+    assert.deepEqual(deliveryOutcome(snapshot(options)), {
+      stage: "review",
+      branch: delivery,
+      pullRequest: open,
+      requiredChecks: [],
+      results: [],
+      basis: "required",
+    });
+    const done = pr(3, { merged: true, runs: [run(1, "failed")] });
+    const after = snapshot({ ...options, delivery: [done] });
+    assert.deepEqual(deliveryOutcome(after), {
+      stage: "done",
+      branch: delivery,
+      pullRequest: done,
+    });
   });
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { verifyAfterMerge } from "../github/fake-github.test.ts";
 import { leftoverNibfinRun } from "../github/fixtures.test.ts";
 import {
   redMain,
@@ -7,7 +8,10 @@ import {
   sha,
   signalled,
   commit,
+  repo,
 } from "./fake-red-main.test.ts";
+import { cdWaiters } from "./cd-waiters.ts";
+import type { WorkerScope } from "./dispatch.ts";
 
 const headsCalls = (red: Awaited<ReturnType<typeof redMain>>) =>
   red.world.issues.github.calls.filter((call) =>
@@ -87,5 +91,42 @@ describe("cdWaiters (#772)", () => {
     const result = await red.cli("--sha", commit("cccc002"));
     const woken = [signalled(9, commit("cccc002")), routeRun(7), routeRun(8)];
     assert.deepEqual(result.dispatched, woken);
+  });
+});
+
+describe("after-merge verification (#919)", () => {
+  it("wakes nothing for a commit", async () => {
+    const red = await redMain();
+    verifyAfterMerge(red.world.issues.github);
+    red.addIssue(2);
+    red.merge(5, "nibfin/issue-2", sha.m1, { CI: "failure" });
+    const result = await red.cli("--sha", sha.m1);
+    assert.equal(result.code, 0);
+    assert.deepEqual(result.dispatched, []);
+    assert.match(result.out, /commits wake nothing under after-merge verification\n/);
+    assert.equal(headsCalls(red), 0);
+  });
+
+  it("walks no waiters, also for a closed Issue's merge", async () => {
+    const red = await redMain();
+    const { github } = red.world.issues;
+    verifyAfterMerge(github);
+    const lines: string[] = [];
+    const scope = {
+      client: github.client,
+      log: (line: string) => void lines.push(line),
+    } as unknown as WorkerScope;
+    assert.deepEqual(await cdWaiters(scope, repo, sha.m1, []), []);
+    assert.match(lines[0], /after-merge verification; no Issue waits for CD/);
+    assert.equal(headsCalls(red), 0);
+  });
+
+  it("fails a commit job whose mode cannot be read", async () => {
+    const red = await redMain();
+    verifyAfterMerge(red.world.issues.github, "[]");
+    const result = await red.cli("--sha", sha.m1);
+    assert.equal(result.code, 1);
+    assert.deepEqual(result.dispatched, []);
+    assert.match(result.out, /CONFIG_INVALID/);
   });
 });

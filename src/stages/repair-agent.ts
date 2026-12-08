@@ -220,10 +220,28 @@ const redactor = (job: StageJob) => (text: string) =>
   job.context.tokens.redact(text);
 
 /**
- * The CI results of an open pull request (the snapshot reads them): its required
- * checks, or every check on its head when the base requires none.
+ * The CI results of an open pull request: its required checks, or every check on its
+ * head when the base requires none. The snapshot reads none under after-merge
+ * verification.
  */
-const resultsOf = (pull: PullRequestState) => pull.ci!.results;
+const resultsOf = (pull: PullRequestState) => pull.ci?.results ?? [];
+
+/** The checks part of a pull request's description. */
+function checkLines(pull: PullRequestState): string[] {
+  if (pull.ci === null) {
+    return ["Checks: not read; the repository uses after-merge verification."];
+  }
+  const checks = resultsOf(pull);
+  return [
+    pull.ci.basis === "all" ? "Checks on the head:" : "Required checks:",
+    "",
+    ...(checks.length === 0
+      ? ["None reported."]
+      : checks.map(
+          (check) => `- ${check.context}: ${check.state} (${check.url ?? "no URL"})`,
+        )),
+  ];
+}
 
 /** The failed checks of `pull` that GitHub Actions created (their job ids). */
 function failedActionsChecks(pull: PullRequestState | undefined): RequiredCheckResult[] {
@@ -244,19 +262,12 @@ async function describePullRequest(
   pull: PullRequestState,
 ): Promise<string> {
   const { repo } = job.context;
-  const checks = resultsOf(pull);
   const files = await readPullRequestFiles(job.client, repo, pull.number);
   const parts = [
     `URL: ${pull.url}`,
     `Head: \`${pull.headSha}\` (${pull.headRef})`,
     "",
-    pull.ci?.basis === "all" ? "Checks on the head:" : "Required checks:",
-    "",
-    ...(checks.length === 0
-      ? ["None reported."]
-      : checks.map(
-          (check) => `- ${check.context}: ${check.state} (${check.url ?? "no URL"})`,
-        )),
+    ...checkLines(pull),
     "",
     "Changed files:",
     "",

@@ -1,4 +1,8 @@
-import type { PullRequestState, RequiredCheckResult } from "../github/index.ts";
+import type {
+  DeliveryMode,
+  PullRequestState,
+  RequiredCheckResult,
+} from "../github/index.ts";
 import type { DeliverSources } from "./deliver-prompts.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
 
@@ -11,6 +15,8 @@ export interface ReviewSources {
   head: string;
   base: string;
   diff: string;
+  /** How the repository delivers; only `traditional` reviews with the head's CI. */
+  delivery: DeliveryMode;
   /**
    * The CI of the pinned head: one result per required check of the base, or every
    * check on the head when the base requires none (Proposal R3.57).
@@ -42,7 +48,16 @@ function authorityText(base: string): string {
   );
 }
 
-/** The prompt sections of the reviewer: requirements, pinned head, diff and CI. */
+/** What takes the place of the CI results when the merge does not wait for CI. */
+const afterMergeText =
+  "This repository uses after-merge verification: it is verified after the merge, " +
+  "and pull request CI is not a basis for this review. A missing or failed pull " +
+  "request check is not a review problem or a reason to wait.";
+
+/**
+ * The prompt sections of the reviewer: requirements, pinned head, diff and, by the
+ * delivery mode, the head's CI or the note that CI does not count.
+ */
 export function reviewSections(sources: ReviewSources): PromptSection[] {
   const { requirements } = sources;
   const body = requirements.body.trim() === "" ? "(no description)" : requirements.body;
@@ -69,6 +84,8 @@ export function reviewSections(sources: ReviewSources): PromptSection[] {
       title: `Pull request diff against origin/${sources.base}`,
       body: fenced(sources.diff, "diff"),
     },
-    { title: "CI results for the pinned head", body: ciText(sources) },
+    sources.delivery === "traditional"
+      ? { title: "CI results for the pinned head", body: ciText(sources) }
+      : { title: "Delivery mode", body: afterMergeText },
   ];
 }
