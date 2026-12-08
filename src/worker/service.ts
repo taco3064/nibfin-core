@@ -33,6 +33,7 @@ import {
   listHosts,
   removeHost,
 } from "./hosts.ts";
+import { checkInByCode, hostList, namedHost, newCode } from "./host-owner.ts";
 import { bearer, json, log, readBody, WorkerError } from "./http.ts";
 import { jobItems } from "./job-items.ts";
 import {
@@ -168,7 +169,10 @@ export class Service {
     if (!this.config.organization) {
       return userId === this.config.ownerId;
     }
-    return (await listHosts(this.storage)).some((host) => host.userId === userId);
+    // A host registered with a code belongs to its operator, so it counts for no user.
+    return (await listHosts(this.storage)).some(
+      (host) => host.userId === userId && host.code !== true,
+    );
   }
 
   private async jobs(): Promise<Job[]> {
@@ -255,22 +259,27 @@ export class Service {
    * would otherwise lose. Dispatch, `/live` and `/status` all use this one check, so
    * they cannot disagree. A socket the Worker has just closed
    * (for example on revoke) can stay in `getWebSockets()` until its close handshake
-   * ends, so a host whose record is gone is left out.
+   * ends, so a host whose record is gone is left out. Whether a host is hosted comes
+   * from its record, never from the socket.
    */
   private async connected(): Promise<HostView[]> {
-    const registered = new Set((await listHosts(this.storage)).map((host) => host.id));
+    const registered = new Map(
+      (await listHosts(this.storage)).map((host) => [host.id, host]),
+    );
     const hosts = new Map<string, HostView>();
     const lost = new Map<string, number>();
     for (const { socket, attachment } of this.attached()) {
       const { hostId: id, userId, slots } = attachment;
-      if (slots === undefined || !registered.has(id)) {
+      const record = registered.get(id);
+      if (slots === undefined || record === undefined) {
         continue;
       }
       if (this.isSilent(socket, attachment)) {
         lost.set(id, Math.max(lost.get(id) ?? 0, this.lastLife(socket, attachment)));
         this.dropSilent(socket, attachment);
       } else {
-        hosts.set(id, { id, userId, slots });
+        const hosted = record.code === true ? { hosted: true as const } : {};
+        hosts.set(id, { id, userId, slots, ...hosted });
       }
     }
     for (const [id, since] of lost) {
@@ -710,7 +719,9 @@ export class Service {
     const jobs = await this.jobs();
     const online = await this.connected();
     const slots: Record<string, { total: number; busy: number }> = {};
-    for (const host of online) {
+    // The slots of hosted hosts never take work, so they are not counted.
+    const working = online.filter((host) => host.hosted !== true);
+    for (const host of working) {
       for (const [provider, count] of host.slots) {
         slots[provider] ??= { total: 0, busy: 0 };
         slots[provider].total += count;
@@ -720,7 +731,7 @@ export class Service {
     // details list them, so the two cannot disagree.
     const busy = jobs.filter(
       (job): job is Job & { provider: string } =>
-        job.provider !== undefined && online.some((host) => host.id === job.host),
+        job.provider !== undefined && working.some((host) => host.id === job.host),
     );
     for (const job of busy) {
       slots[job.provider] ??= { total: 0, busy: 0 };
@@ -776,20 +787,49 @@ export class Service {
     return json(200, answer);
   }
 
-  /** `POST /hosts`: registers a host of the token's user and returns its new key once. */
+  /**
+   * `POST /hosts`: registers a host and returns its new key once. With a registration
+   * `code` in the body it needs no gh token; otherwise the host is the token user's.
+   */
   async checkIn(request: Request): Promise<Response> {
+    const body = await readBody(request);
+    if (typeof body.code === "string") {
+      const name = hostName(body.name);
+      return checkInByCode(this.storage, body.code, name, this.deps.now());
+    }
     const user = await this.identify(request);
-    const name = hostName((await readBody(request)).name);
+    const name = hostName(body.name);
     const { host, key } = await checkIn(this.storage, user, name, this.deps.now());
     this.closeHost(host.id, 4001, "HOST_KEY_REPLACED");
     log("HOST_CHECKED_IN", { host: name, login: user.login });
     return json(201, { host: name, key });
   }
 
+  /** `POST /hosts/codes`, for the owner or an organization admin. */
+  async createHostCode(request: Request): Promise<Response> {
+    const user = await this.identify(request, true);
+    return newCode(this.storage, user, this.deps.now());
+  }
+
+  /** `GET /hosts`: every registered host, for the owner or an organization admin. */
+  async hosts(request: Request): Promise<Response> {
+    await this.identify(request, true);
+    return hostList(this.storage, await this.onlineIds());
+  }
+
   /**
-   * `DELETE /hosts/self`: revokes the host's key at once (R6.33), closes its sockets,
-   * puts its unfinished jobs back at their original place in the queue and drops its
-   * stop notices.
+   * `DELETE /hosts/{user_id}/{name}`: the owner or an organization admin revokes any
+   * host, with the same effects as the host revoking itself (R5.99).
+   */
+  async revokeHost(request: Request, userId: string, name: string): Promise<Response> {
+    await this.identify(request, true);
+    return this.revoke(await namedHost(this.storage, userId, name));
+  }
+
+  /**
+   * `DELETE /hosts/self` and the owner's revoke: revokes the host's key at once
+   * (R6.33), closes its sockets, puts its unfinished jobs back at their original place
+   * in the queue and drops its stop notices.
    */
   async revoke(host: HostRecord): Promise<Response> {
     await removeHost(this.storage, host);

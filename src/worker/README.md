@@ -48,15 +48,20 @@ sets it by hand, and without it nothing is missing or wrong:
 
 ## Credentials
 
-- **gh token** (`Authorization: Bearer`): `POST /hosts` and `/repos`. A user Worker
+- **gh token** (`Authorization: Bearer`): `POST /hosts` without a `code`, and
+  `/repos`. A user Worker
   takes only its owner (`NIBFIN_OWNER_ID`); an organization Worker only an active
   member (`GET /user/memberships/orgs/{org}`, which needs `read:org`, R5.86). It is
   used for that request and never stored.
-- **owner's gh token** (`Authorization: Bearer`): `/app/status` and `/app/sync`. A
+- **owner's gh token** (`Authorization: Bearer`): `/app/status`, `/app/sync`,
+  `POST /hosts/codes`, `GET /hosts` and `DELETE /hosts/{user_id}/{name}`. A
   user Worker takes only its owner; an organization Worker only an active admin
   (`role: admin` in the same membership read, R5.80, R5.88).
 - **host key** (`Authorization: Bearer`): every other endpoint except `/webhook` and
-  `/live`. `POST /hosts` returns it once; only its SHA-256 is stored.
+  `/live`. `POST /hosts` returns it once; only its SHA-256 is stored. The key of a host
+  registered with a code reaches only `GET /hosts/connect` and `DELETE /hosts/self`.
+- **registration code** (`code` in the body): `POST /hosts`, instead of a gh token (see
+  "Registration codes").
 - **webhook signature**: `/webhook` needs a valid `X-Hub-Signature-256`.
 
 ## Endpoints
@@ -66,6 +71,10 @@ sets it by hand, and without it nothing is missing or wrong:
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
 | `GET /live` | none | `{build, hosts: {online, total}, slots: {<provider>: {total, busy}}, queued, running, jobs?}`, see "Live details" |
 | `POST /hosts` `{name}` | gh token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
+| `POST /hosts` `{name, code}` | registration code | `201 {host, key}`; the code is spent. A registered host is never replaced |
+| `POST /hosts/codes` | owner's gh token | `201 {code, expires_at}` |
+| `GET /hosts` | owner's gh token | `{hosts: [{user_id, name, login, code, online, created_at}]}` |
+| `DELETE /hosts/{user_id}/{name}` | owner's gh token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self` |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place and its stop notices are removed |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}` | host key | as `/webhook`; Core's wake after a stage (R4.32) |
@@ -147,13 +156,17 @@ Every failure answers `{code, message}` with its status, and every log line is
 | Status | Code | When |
 | --- | --- | --- |
 | 400 | `BODY_INVALID`, `JOB_INVALID`, `HOST_NAME_INVALID`, `REPO_INVALID` | A malformed request |
+| 401 | `HOST_CODE_INVALID` | A registration code that is unknown, spent or expired |
 | 400 | `WEBHOOK_PAYLOAD_INVALID`, `STAGE_INPUT_INVALID` | A payload that is not JSON, or misses a field its event always has |
 | 401 | `WEBHOOK_SIGNATURE_INVALID` | A missing or wrong signature; nothing is queued |
 | 401 | `HOST_KEY_INVALID`, `GH_TOKEN_MISSING`, `GH_TOKEN_INVALID` | A credential that is missing or refused |
 | 403 | `NOT_OWNER`, `NOT_MEMBER`, `ORG_MEMBERSHIP_UNREADABLE` | The gh token's user may not use this Worker |
-| 403 | `NOT_ADMIN` | `/app/...` on an organization Worker by someone who is not an active admin |
+| 403 | `NOT_ADMIN` | An endpoint for the owner's gh token, on an organization Worker, by someone who is not an active admin |
+| 403 | `HOST_NOT_ALLOWED` | A host registered with a code on a host-key endpoint other than `/hosts/connect` and `/hosts/self` |
 | 403 | `JOB_NOT_YOURS` | The job is unknown, not started, or runs on another host |
 | 404 | `REPO_NOT_REGISTERED`, `NOT_FOUND` | |
+| 404 | `HOST_NOT_FOUND` | The host to revoke is not registered |
+| 409 | `HOST_NAME_TAKEN` | A registration by code with a name the code's creator already uses |
 | 409 | `APP_NOT_INSTALLED` | The App is not installed on the job's repository |
 | 426 | `UPGRADE_REQUIRED` | `/hosts/connect` without a WebSocket upgrade |
 | 500 | `WORKER_CONFIG_MISSING`, `WORKER_CONFIG_INVALID`, `APP_KEY_INVALID`, `APP_AUTH_REJECTED`, `WORKER_FAILED` | The Worker's own setup |
@@ -162,6 +175,34 @@ Every failure answers `{code, message}` with its status, and every log line is
 
 Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
 `REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`.
+
+## Registration codes
+
+The Worker's owner (the user, or an active admin of the organization) can let a hosting
+operator register a host without a gh login or organization membership (R5.99).
+
+- `POST /hosts/codes` answers a code once. Only its SHA-256 is stored. It works for one
+  hour and for one registration.
+- The operator sends `POST /hosts {name, code}`. The host is recorded under the code's
+  creator: `GET /hosts` shows that user's `user_id` and `login`, with `code: true`.
+- A name that user already has registered, or that a job still points at, is
+  `409 HOST_NAME_TAKEN`. Nothing changes and the code stays usable with another name.
+- A code stays valid until it is spent or expires, also if its creator stops being an
+  admin.
+
+A host registered with a code gets **no jobs** until verification-line work is
+dispatched: such hosts take only that work (R5.102). It gets no agent, `route` or
+`finish` job and no installation token, and its slots are not counted in the `slots` of
+`/live` and `/status`; it still counts in the host numbers. It does not make anyone a
+first Assignee this Worker serves. Its key reaches only `GET /hosts/connect` and
+`DELETE /hosts/self`.
+
+When the creator runs `POST /hosts` with their gh token and the name of such a host, it
+becomes the creator's own host with a new key, and the operator's key and sockets stop.
+
+**A lost key.** A code is spent once, so when the answer with the key is lost, a retry is
+`HOST_CODE_INVALID`. The owner revokes the host if `GET /hosts` shows it
+(`DELETE /hosts/{user_id}/{name}`) and hands over a new code.
 
 ## Live details
 
@@ -230,8 +271,9 @@ own Worker storage; it never logs one.
 
 `jobs` in `GET /status` lists every job in the queue (R5.43), so a reader can tell which
 job waits, where a running job sits and why a queued job does not start beside an idle
-slot. Every holder of a host key of this Worker can read the list; in an organization,
-that is every member with a registered host. It is a different list from `jobs` in
+slot. Every holder of a host key of this Worker can read the list, except the key of a
+host registered with a code; in an organization, that is every member with a registered
+host. It is a different list from `jobs` in
 `/live`, which holds only busy slots (see "Live details"). `/live` never has a waiting
 reason.
 
@@ -303,7 +345,8 @@ The job's `assignee` has three states:
 - a user id: an `issues` payload's first Assignee. It must be one this Worker serves,
   or the event is ignored (R4.20, R4.22): the owner in a user Worker (a
   collaborator's repository registered on the collaborator's own Worker included,
-  R5.58, R5.87), a user with a registered host in an organization Worker;
+  R5.58, R5.87), a user with a registered host that was not registered with a code in
+  an organization Worker;
 - `null`: an `issues` payload with no Assignee. The job is queued so the route reports
   the missing Assignee (R3.32);
 - absent: any other wake. The route on the host reads the first Assignee.
@@ -326,7 +369,8 @@ A wake without a sender (a commit or a check) is `unconditional`.
   that `provider`.
 - A job with a known `assignee` runs only on that user's hosts. A job taken back
   without one runs only on the hosts of the member whose host ran it. Any other job
-  runs on any host of this Worker.
+  runs on any host of this Worker. A host registered with a code runs no job (see
+  "Registration codes").
 - A job is marked started before it is sent. It leaves the queue only on `done`. A
   closed socket frees nothing at once (R4.23); the host's next `hello` within the
   offline limit sends each of its started jobs again, once (R4.56): at once, or after a
@@ -484,8 +528,8 @@ and with `R` registered repositories each due one after at most about `R / 2` re
 registered repository whose last successful read found a mistake, with or without a job
 or an offline host. It does not wait for the reads it starts, so right after an upgrade
 of the Worker it can still be empty. An entry goes away after a read of the corrected
-file, which a push starts; no redeploy is needed. Every holder of a host key of this
-Worker can read it. This is the contract that `gh nibfin status` reads:
+file, which a push starts; no redeploy is needed. Whoever can read `/status` can read
+it. This is the contract that `gh nibfin status` reads:
 
 ```json
 {
