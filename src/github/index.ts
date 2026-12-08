@@ -54,6 +54,7 @@ export {
 export {
   readJobLog,
   readRunJobs,
+  rerunFailedJobs,
   rerunJob,
 } from "./job-logs.ts";
 export { nibfinLabels } from "./labels.ts";
