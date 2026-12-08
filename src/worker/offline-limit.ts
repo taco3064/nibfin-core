@@ -12,6 +12,7 @@ import {
 import type { Config } from "./config.ts";
 import { type GitHubDeps, maxRetries, settingReader } from "./github.ts";
 import { log, WorkerError } from "./http.ts";
+import { limitKey, limitPrefix } from "./keys.ts";
 import { isStarted, type Job, longestOfflineMs } from "./queue.ts";
 import { listRepos, type Registration } from "./registry.ts";
 
@@ -52,16 +53,17 @@ export interface LimitRecord {
   pushed?: true;
 }
 
-const prefix = "limit:";
+/** A repository's name as its record is looked up: without case. */
 const repoKey = (repo: string) => repo.toLowerCase();
-const limitKey = (repo: string) => `${prefix}${repoKey(repo)}`;
 
 /** The kept records, by repository name in lower case. */
 export async function readLimits(
   storage: DurableObjectStorage,
 ): Promise<Map<string, LimitRecord>> {
-  const stored = await storage.list<LimitRecord>({ prefix });
-  return new Map([...stored].map(([key, record]) => [key.slice(prefix.length), record]));
+  const stored = await storage.list<LimitRecord>({ prefix: limitPrefix });
+  return new Map(
+    [...stored].map(([key, record]) => [key.slice(limitPrefix.length), record]),
+  );
 }
 
 /**

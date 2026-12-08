@@ -2,6 +2,7 @@
 // their events are handled; the name is matched without case, as GitHub does.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { WorkerError } from "./http.ts";
+import { repoKey, repoPrefix } from "./keys.ts";
 
 export interface Registration {
   /** `owner/name` as it was registered. */
@@ -22,8 +23,6 @@ export function repoName(owner: string, name: string): string {
   return `${owner}/${name}`;
 }
 
-const keyOf = (repo: string) => `repo:${repo.toLowerCase()}`;
-
 export async function register(
   storage: DurableObjectStorage,
   repo: string,
@@ -31,23 +30,23 @@ export async function register(
   now: number,
 ): Promise<void> {
   const registration: Registration = { repo, by, at: now };
-  await storage.put(keyOf(repo), registration);
+  await storage.put(repoKey(repo), registration);
 }
 
 export async function unregister(
   storage: DurableObjectStorage,
   repo: string,
 ): Promise<void> {
-  await storage.delete(keyOf(repo));
+  await storage.delete(repoKey(repo));
 }
 
 export async function isRegistered(
   storage: DurableObjectStorage,
   repo: string,
 ): Promise<boolean> {
-  return (await storage.get<Registration>(keyOf(repo))) !== undefined;
+  return (await storage.get<Registration>(repoKey(repo))) !== undefined;
 }
 
 export async function listRepos(storage: DurableObjectStorage): Promise<Registration[]> {
-  return [...(await storage.list<Registration>({ prefix: "repo:" })).values()];
+  return [...(await storage.list<Registration>({ prefix: repoPrefix })).values()];
 }

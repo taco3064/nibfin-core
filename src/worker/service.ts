@@ -25,7 +25,9 @@ import {
   slotsOf,
   verificationOf,
 } from "./host-messages.ts";
-import { jobKey, seqKey, stopKey, stopPrefix } from "./keys.ts";
+import {
+  botKey, hostKey, jobKey, jobPrefix, recordPrefix, seqKey, stopKey, stopPrefix,
+} from "./keys.ts";
 import {
   checkIn,
   type HostRecord,
@@ -74,9 +76,6 @@ import { verifyStageOf } from "../verify/line.ts";
 
 /** The close code for a silent socket; a host that is alive after all dials again. */
 const silentCode = 4002;
-
-/** The App's bot account, kept with the slug it was looked up for. */
-const botKey = "meta:bot";
 
 /** Reasons and results: short codes in a safe character set. */
 const codePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -174,7 +173,7 @@ export class Service {
   }
 
   private async jobs(): Promise<Job[]> {
-    return [...(await this.storage.list<Job>({ prefix: "job:" })).values()];
+    return [...(await this.storage.list<Job>({ prefix: jobPrefix })).values()];
   }
 
   /** Merges `wake` into its queued job (R4.36) or queues it at the end. */
@@ -724,7 +723,7 @@ export class Service {
 
   /** The records of the last 24 hours, removing older ones (no timer does it). */
   private async records(now: number): Promise<JobRecord[]> {
-    const stored = await this.storage.list<JobRecord>({ prefix: "rec:" });
+    const stored = await this.storage.list<JobRecord>({ prefix: recordPrefix });
     const kept: JobRecord[] = [];
     for (const [key, record] of stored) {
       if (record.endedAt < now - recordAge) {
@@ -882,7 +881,7 @@ export class Service {
     const attachment = attachmentOf(socket);
     const known =
       attachment !== undefined &&
-      (await this.storage.get<HostRecord>(`host:${attachment.hostId}`)) !== undefined;
+      (await this.storage.get<HostRecord>(hostKey(attachment.hostId))) !== undefined;
     if (!known) {
       closeQuietly(socket, 4001, "HOST_KEY_INVALID");
       return;

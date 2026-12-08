@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as keys from "./keys.ts";
+import type { JobRecord } from "./queue.ts";
+
+const record = { endedAt: 42 } as JobRecord;
+const upToColon = (key: string) => key.slice(0, key.indexOf(":") + 1);
+
+test("every key keeps its stored text", () => {
+  assert.equal(keys.jobPrefix, "job:");
+  assert.equal(keys.jobKey("x"), "job:x");
+  assert.equal(keys.seqKey, "meta:seq");
+  assert.equal(keys.botKey, "meta:bot");
+  assert.equal(keys.stopPrefix("7:box"), "stop:7:box:");
+  assert.equal(keys.stopKey("7:box", "x"), "stop:7:box:x");
+  assert.equal(keys.recordPrefix, "rec:");
+  assert.equal(keys.recordKey(record, "x"), "rec:000000000000042:x");
+  assert.equal(keys.hostPrefix, "host:");
+  assert.equal(keys.hostKey("7:box"), "host:7:box");
+  assert.equal(keys.keyIndex("ab"), "key:ab");
+  assert.equal(keys.codePrefix, "code:");
+  assert.equal(keys.codeKey("ab"), "code:ab");
+  assert.equal(keys.repoPrefix, "repo:");
+  assert.equal(keys.repoKey("Own/Repo"), "repo:own/repo");
+  assert.equal(keys.titleKey("Own/Repo", 3), "title:own/repo#3");
+  assert.equal(keys.repoTitlesPrefix("Own/Repo"), "title:own/repo#");
+  assert.equal(keys.limitPrefix, "limit:");
+  assert.equal(keys.limitKey("Own/Repo"), "limit:own/repo");
+});
+
+test("no prefix or fixed key starts another", () => {
+  // One entry for each namespace, with the exports that build keys in it.
+  const namespaces: Array<[string, string[]]> = [
+    [keys.jobPrefix, ["jobPrefix", "jobKey"]],
+    [keys.seqKey, ["seqKey"]],
+    [keys.botKey, ["botKey"]],
+    [upToColon(keys.stopPrefix("h")), ["stopPrefix", "stopKey"]],
+    [upToColon(keys.recordKey(record, "x")), ["recordPrefix", "recordKey"]],
+    [keys.hostPrefix, ["hostPrefix", "hostKey"]],
+    [keys.keyIndex(""), ["keyIndex"]],
+    [keys.codePrefix, ["codePrefix", "codeKey"]],
+    [keys.repoPrefix, ["repoPrefix", "repoKey"]],
+    [upToColon(keys.repoTitlesPrefix("o/r")), ["titleKey", "repoTitlesPrefix"]],
+    [keys.limitPrefix, ["limitPrefix", "limitKey"]],
+  ];
+  // A new export must be listed above, so that its text is compared too.
+  assert.deepEqual(
+    namespaces.flatMap(([, names]) => names).sort(),
+    Object.keys(keys).sort(),
+  );
+  for (const [i, [one]] of namespaces.entries()) {
+    for (const [j, [other]] of namespaces.entries()) {
+      assert.ok(i === j || !other.startsWith(one), `${one} starts ${other}`);
+    }
+  }
+});
