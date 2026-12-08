@@ -29,7 +29,10 @@ import { composePrompt, type PromptSection, type StageRole } from "./prompt.ts";
 import { ResultCheckError, resultSchema } from "./result.ts";
 import { runScripted } from "./scripted.ts";
 import {
+  addedIgnored,
+  readDirectories,
   readWorkspaceState,
+  removeAddedIgnored,
   requireClean,
   requireSame,
   type WorkspaceState,
@@ -257,6 +260,34 @@ function resultInvalid(lines: readonly string[], output: RunOutput): StageError 
   return new StageError("STAGE_RESULT_INVALID", parts.join("\n"));
 }
 
+/** The workspace as a read-only role found it. */
+interface WorkspaceRecord {
+  state: WorkspaceState;
+  directories: ReadonlySet<string>;
+}
+
+/**
+ * After a read-only role's run: removes the ignored paths the run added, logs their
+ * number, and fails unless the workspace then matches `record`.
+ */
+async function restoreWorkspace(
+  job: StageJob,
+  role: StageRole,
+  record: WorkspaceRecord,
+): Promise<void> {
+  const { workspace } = job.context;
+  const { state, directories } = record;
+  let after = await readWorkspaceState(workspace);
+  if (addedIgnored(state, after).length > 0) {
+    const count = await removeAddedIgnored(workspace, state, directories, after);
+    if (count > 0) {
+      job.deps.log(`${role.title}: removed ${count} ignored paths the run added`);
+    }
+    after = await readWorkspaceState(workspace);
+  }
+  requireSame(state, after, role.title);
+}
+
 /**
  * Runs `role` with the role's skill text and `sections`, and returns its result as
  * `check` reads it from the CLI's structured output. A missing or invalid result
@@ -264,10 +295,12 @@ function resultInvalid(lines: readonly string[], output: RunOutput): StageError 
  * result; a second invalid one, or a run without a session id to resume, is
  * `STAGE_RESULT_INVALID` with the reasons and the last final message.
  *
- * A read-only role must start in a workspace without changes and leave it exactly
- * as recorded right before the agent first started (same `HEAD`, same entries,
- * ignored files included); this is checked after each run, before its result is,
- * so a changed workspace stops the role before any retry.
+ * A read-only role must start in a workspace without changes. Right before the agent
+ * first starts, `HEAD`, the entries (ignored files included) and the directories are
+ * recorded. After each run, the ignored paths the run added and the directories it
+ * created for them are removed, and `HEAD` and the entries must then match the
+ * record; this happens before the run's result is checked, so a changed workspace
+ * stops the role before any retry.
  * A missing login is reported on the Issue before the error is rethrown.
  *
  * With the test provider `scripted` no CLI, rulesync or login check runs: the
@@ -290,10 +323,11 @@ export async function runStageAgent<T>(
   }
   const schema = resultSchema(role.result);
   // For a CLI, recorded after rulesync generated its files, right before it starts.
-  let before: WorkspaceState | undefined;
+  let record: WorkspaceRecord | undefined;
   const recordWorkspace = async () => {
-    before = await readWorkspaceState(context.workspace);
-    requireClean(before, role.title);
+    const state = await readWorkspaceState(context.workspace);
+    record = { state, directories: await readDirectories(context.workspace) };
+    requireClean(state, role.title);
   };
   const run = async (turn: RunTurn): Promise<RunOutput> => {
     // GitHub may change while the agent runs; reads before and after it go to GitHub.
@@ -314,11 +348,11 @@ export async function runStageAgent<T>(
     freshReads(job.client);
     await settleLoginComment(job);
     if (role.readOnly) {
-      if (before === undefined) {
+      if (record === undefined) {
         const message = `The workspace was not recorded before ${role.title} started`;
         throw new StageError("STAGE_WORKSPACE_MODIFIED", message);
       }
-      requireSame(before, await readWorkspaceState(context.workspace), role.title);
+      await restoreWorkspace(job, role, record);
     }
     return output;
   };
