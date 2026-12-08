@@ -53,15 +53,29 @@ change, for example after a rebase that resolved a conflict, that is a defect.
 ## Verification
 
 Derive what to check from the Issue goal, the Shape's expected behavior and its
-constraints. Do not run what the repository's CI or CD runs (tests, type checks, lint,
-formatting, builds): PR CI runs them on GitHub's machines, and a failure there already
-sends a fix back to Deliver. Judge what CI cannot: whether the diff does what the Issue
+constraints. What you run depends on the delivery mode the stage names:
+
+- Traditional mode: do not run what the repository's CI or CD runs (tests, type checks,
+  lint, formatting, builds). PR CI runs them on GitHub's machines, and a failure there
+  sends a fix back to Deliver.
+- After-merge verification mode: no CI gates the merge. Confirm on the branch head that
+  the repository's existing fast checks pass: lint, the type check, and the unit tests
+  related to the change. Run them yourself, keeping the workspace unchanged: point caches
+  at `/tmp`, and run a check that writes under the repository in a copy of the branch head
+  under `/tmp`. A failing one is a defect, unless it fails the same way on the base
+  commit: then it is not caused by this work, and you name it in your report instead. The
+  full test suite, deployment and e2e run after the merge in the verification line: do not
+  run them, and do not claim them.
+
+In both modes, judge what checks cannot: whether the diff does what the Issue
 and the Shape require, its scope, protected paths, credential flows and other properties
 that need reading the code. Use source inspection; a small targeted check that is still
 needed writes its output to `/tmp`, which is inside the Job container and is removed with
-it, so the workspace stays unchanged. A check whose output you cannot place outside the
-workspace, such as a repository test whose fixtures write under the repository, is not
-run: judge by reading the code and leave it to PR CI. Check relevant failure paths,
+it, so the workspace stays unchanged. Apart from the fast checks of after-merge
+verification mode, a check whose output you cannot place outside the workspace, such as a
+repository test whose fixtures write under the repository, is not run: judge by reading
+the code and leave it to PR CI in traditional mode, or to the verification line after the
+merge. Check relevant failure paths,
 compatibility and trust boundaries, including the credential rules the Shape names. Always
 check the protected paths, whether or not the Shape names them: `.github/workflows/`,
 `.nibfin.json`, `.nibfin/`, `.rulesync/`, the CODEOWNERS files GitHub reads, and every
@@ -85,7 +99,7 @@ defect; one the approved Shape prescribes is blocked, with the cause.
   requires is that real behavior itself and reading the code cannot establish it.
 - In a fix run, confirm by reading the diff against the cited failed run or review comment
   that it is actually resolved; do not re-run CI to show it. The next PR CI run decides
-  that run's checks.
+  that run's checks. (CI-failure fix runs happen in traditional mode only.)
 - When the change touches credentials, environment variables, child processes or
   authenticated operations, trace how credentials and environment reach agents and child
   processes, whether or not the Shape names them. The rules cover the credentials the

@@ -66,13 +66,23 @@ Issues or change native dependencies.
 ## Hooks and checks
 
 Run the repository's hooks as part of committing, and never bypass them (for example with
-`--no-verify`). Check only what your change affects: lint the files you changed, and run
-the tests related to your change, including the tests of every caller and every use the
-Shape lists for a shared helper or flow, and check that what each one relies on still
-holds. Do not run the repository's full check or full test suite (such as `npm run check`
-or `npm test`), and treat a whole-project type check as part of the full check; PR CI runs
-them, and its failure comes back to you as a `ci-failure` fix. A failing check you ran is
-a defect to fix, not a result to report as passing.
+`--no-verify`). A failing check you ran is a defect to fix, not a result to report as
+passing. What else you run depends on the delivery mode the stage names:
+
+- Traditional mode (the repository waits for CI): check only what your change affects.
+  Lint the files you changed, and run the tests related to your change, including the
+  tests of every caller and every use the Shape lists for a shared helper or flow, and
+  check that what each one relies on still holds. Do not run the repository's full check
+  or full test suite (such as `npm run check` or `npm test`), and treat a whole-project
+  type check as part of the full check; PR CI runs them, and its failure comes back to you
+  as a `ci-failure` fix.
+- After-merge verification mode: no CI gates the merge, so you run the repository's
+  existing fast checks yourself: lint, the type check, and the unit tests related to your
+  change, with the callers and uses the Shape lists. Return done only when they all pass;
+  no PR is opened before that. A check that fails the same way on the base commit is not
+  caused by your change: report it with both runs, and it does not hold back done. The
+  full test suite, deployment and e2e run after the merge in the verification line: do not
+  run them, and do not claim them.
 
 Before relying on a check, trace it from its entry point to the code it actually
 exercises. When a test depends on filesystem ownership, permissions, a mount or another
@@ -150,7 +160,8 @@ fresh Accept sub agent before any PR exists.
 
 ## Fix runs
 
-A fix run carries a reason and a pointer to what failed:
+A fix run carries a reason and a pointer to what failed. After-merge verification mode has
+only `review` fixes; `ci-failure` and `cd-failure` occur in traditional mode only.
 
 - `ci-failure`: the failed PR CI run. Fix what that run reports on the same branch.
 - `review`: the Shape review comment on the PR. Fix the problems it names on the same
@@ -181,8 +192,8 @@ opened.
 
 Return one of three semantic outcomes; the stage supplies the exact output format.
 
-- done: the implementation is complete, the hooks and the checks your change affects pass
-  on the pushed head, and the work is ready for Accept.
+- done: the implementation is complete, the hooks and the checks your delivery mode asks
+  of you pass on the pushed head, and the work is ready for Accept.
 - shape-wrong: the approved Shape conflicts with the current Issue or product authority.
   Quote the exact conflicting Shape, Issue and product-authority clauses; the stage posts
   them on the Issue and returns it to the Shape stage. Keep the partial work already
