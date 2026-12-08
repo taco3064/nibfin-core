@@ -32,6 +32,25 @@ describe("nibfin verify", () => {
     assert.deepEqual(t.world.dispatched, ["test.yml"]);
   });
 
+  it("asks the Worker for a run stage's job through the job socket", async () => {
+    const t = deps('{ "verify": { "test": { "run": "npm test" } } }');
+    const posted: unknown[] = [];
+    const result = await capture(verify, {
+      ...t.run,
+      post: (_socket, path, body) => {
+        posted.push([path, body]);
+        return Promise.resolve({ status: 202, body: { state: "queued", id: "j" } });
+      },
+    });
+    assert.equal(result.code, 0);
+    assert.deepEqual(posted, [["/jobs", {
+      repo: "acme/app",
+      stage: "verify",
+      verifyStage: { stage: "test", target: "c".repeat(40) },
+    }]]);
+    assert.deepEqual(t.status(), ["pending", "test run: queued"]);
+  });
+
   it("exits 1 with the code of a failure it cannot report", async () => {
     const t = deps('{ "verify": 5 }');
     const result = await capture(verify, t.run);

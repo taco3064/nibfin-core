@@ -7,18 +7,41 @@ export const stageOrder = ["test", "deploy", "e2e"] as const;
 
 export type VerifyStageName = (typeof stageOrder)[number];
 
-/** One stage of the line: the workflow file that GitHub runs for it. */
-export interface LineStep {
-  stage: VerifyStageName;
-  workflow: string;
+/**
+ * One stage of the line: the workflow file GitHub runs for it, or the command a
+ * Nibfin host runs for it in a verification slot (R7.15).
+ */
+export type LineStep = { stage: VerifyStageName } & (
+  | { workflow: string; run?: never }
+  | { run: string; workflow?: never }
+);
+
+/** The stage a host runs for the line, and the commit it verifies. */
+export interface VerifyStage {
+  stage: Exclude<VerifyStageName, "deploy">;
+  target: string;
+}
+
+/**
+ * The `{stage, target}` of a wake or job that runs one stage on a host, with only
+ * those two fields; `undefined` when `value` is no such pair. `deploy` is never run on
+ * a host.
+ */
+export function verifyStageOf(value: unknown): VerifyStage | undefined {
+  const { stage, target } = (typeof value === "object" && value !== null
+    ? value
+    : {}) as { stage?: unknown; target?: unknown };
+  return (stage === "test" || stage === "e2e") &&
+    typeof target === "string" && /^[0-9a-f]{40}$/.test(target)
+    ? { stage, target }
+    : undefined;
 }
 
 /**
  * The declared stages of a repository's verification line, in order, or why there is
- * none to run. A line with a `run` stage runs no round at all, so that a declared stage
- * that did not run is never reported as verified.
+ * none to run.
  */
-export function workflowLine(
+export function verificationLine(
   delivery: Delivery,
 ): { steps: LineStep[] } | { skip: string } {
   if (delivery.mode === "traditional") {
@@ -28,16 +51,9 @@ export function workflowLine(
   if (stages === undefined) {
     return { skip: "no verify stage is declared" };
   }
-  const steps: LineStep[] = [];
-  for (const stage of stageOrder) {
+  const steps = stageOrder.flatMap((stage): LineStep[] => {
     const step = stages[stage];
-    if (step === undefined) {
-      continue;
-    }
-    if (!("workflow" in step)) {
-      return { skip: `the ${stage} stage uses run, which is not supported yet` };
-    }
-    steps.push({ stage, workflow: step.workflow });
-  }
+    return step === undefined ? [] : [{ stage, ...step }];
+  });
   return { steps };
 }

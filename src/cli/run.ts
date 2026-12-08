@@ -25,6 +25,7 @@ import { runHost } from "../host/cli.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
 import { lineLog, routeAfterStage, runRoute } from "./route.ts";
 import { runVerify } from "./verify.ts";
+import { runVerifyRun } from "./verify-run.ts";
 import { readVersion } from "./version.ts";
 import {
   askWorkerConsent,
@@ -49,6 +50,7 @@ export const usage = `Usage: nibfin <option>
        nibfin run --stage finish --repo <owner>/<repo> --issue <n>
        nibfin route --repo <owner>/<repo> (--issue <n> | --sha <sha>)
        nibfin verify --repo <owner>/<repo>
+       nibfin verify-run --stage <test|e2e>
        nibfin host run
        nibfin host status [--follow]
        nibfin host log <job id>
@@ -59,7 +61,8 @@ Options:
 
 The run, route and verify commands read the rest of their context from the
 environment; see src/stages/README.md, src/route/README.md and
-src/verify/README.md. host runs nibfin-host on a user host; see src/host/README.md.
+src/verify/README.md. verify-run runs a verification stage's command in its job
+container. host runs nibfin-host on a user host; see src/host/README.md.
 `;
 
 type StageName = "scope" | "shape" | "deliver" | "review" | "repair" | "finish";
@@ -215,7 +218,13 @@ export async function run(
     });
   }
   if (args[0] === "verify") {
-    return runVerify(args.slice(1), io, deps.env, { connectJob: deps.connectJob });
+    return runVerify(args.slice(1), io, deps.env, {
+      connectJob: deps.connectJob,
+      post: deps.post,
+    });
+  }
+  if (args[0] === "verify-run") {
+    return runVerifyRun(args.slice(1), io, deps.env);
   }
   if (args[0] === "host") {
     return runHost(args.slice(1), io);

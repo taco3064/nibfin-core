@@ -23,9 +23,13 @@ import { describeFailure } from "../stages/index.ts";
 import { codeOf, temporaryCodes } from "../stages/pending.ts";
 import type { LineStep } from "./line.ts";
 
-/** Why a stage failed: its run's conclusion, or what stopped the job. */
+/**
+ * Why a stage failed: its run's conclusion, how its host job ended, or what stopped
+ * the verification job.
+ */
 export type Failure =
   | { kind: "run"; conclusion: string | null }
+  | { kind: "job"; jobId: string; code: string; exit?: number }
   | { kind: "error"; error: unknown };
 
 /** One stage run of the round; `headSha` is absent when the run could not be read. */
@@ -58,7 +62,7 @@ interface Range {
 const messageLimit = 2000;
 
 export const requestTitle = (step: LineStep) =>
-  `Verification failed: ${step.stage} (${step.workflow})`;
+  `Verification failed: ${step.stage} (${step.workflow ?? "run"})`;
 
 /**
  * The commits after the previous verified commit up to `target`, within the first page
@@ -107,7 +111,22 @@ const errorLeads: Readonly<Record<string, string>> = {
     "The start of the workflow could not be confirmed, so it is not taken as started.",
 };
 
+/** A host job's end, naming the job whose log holds the command's output (R4.59). */
+function jobLines(failure: Extract<Failure, { kind: "job" }>): string[] {
+  const { jobId, code, exit } = failure;
+  const ended = exit === undefined ? "" : ` with exit code ${exit}`;
+  return [
+    `Run: job ${jobId}`,
+    `The host job ended \`${code}\`${ended}.`,
+    "The command's output is in that job's log on the host that ran it: " +
+      `\`nibfin host log ${jobId}\`. The Nibfin Worker's job record names the host.`,
+  ];
+}
+
 function happened({ failure, runUrl }: FailureReport): string[] {
+  if (failure.kind === "job") {
+    return jobLines(failure);
+  }
   const run = runUrl === undefined ? [] : [`Run: ${runUrl}`];
   if (failure.kind === "run") {
     return [...run, `The run concluded \`${failure.conclusion ?? "unknown"}\`.`];
@@ -167,9 +186,11 @@ function bodyOf(
   range: Range | { error: unknown },
 ): string {
   const { step, runs, target } = report;
+  const form = step.workflow === undefined
+    ? "command `run`"
+    : `workflow \`${step.workflow}\``;
   return [
-    `Verification failed at the \`${step.stage}\` stage ` +
-      `(workflow \`${step.workflow}\`).`,
+    `Verification failed at the \`${step.stage}\` stage (${form}).`,
     "",
     ...happened(report),
     "",

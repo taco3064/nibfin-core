@@ -45,7 +45,7 @@ import {
   runReference,
   type WorkerRoute,
 } from "../stages/job-route.ts";
-import { workflowLine } from "../verify/line.ts";
+import { verificationLine } from "../verify/line.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
 import {
   type ConnectJob,
@@ -190,7 +190,7 @@ export async function runRoute(
       if (delivery.mode === "verify-after-merge") {
         const name = `${repo.owner}/${repo.repo}@${target.sha}`;
         // The head check keeps out statuses and runs on pull request heads.
-        if ("steps" in workflowLine(delivery) &&
+        if ("steps" in verificationLine(delivery) &&
           (await readBranchHead(client, repo, branch)) === target.sha) {
           await dispatchVerify(workerScope(route, client, log, worker.post), repo);
         } else {

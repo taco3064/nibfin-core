@@ -1,7 +1,8 @@
 // One pass of the verification job: it moves the repository's round as far as it can
 // without waiting, then ends. A completed run's event or a new merge wakes the next job
 // (Proposal R1.15). A round whose commit is no longer the head gives way to a round on
-// the head (R3.64, R3.65).
+// the head (R3.64, R3.65). A stage is a workflow GitHub runs, or a command the Worker
+// queues for a host, whose result the host writes on the target (R7.15).
 import { readDeliveryAt } from "../config/delivery.ts";
 import {
   type ActingClient,
@@ -18,16 +19,17 @@ import {
   writeVerifyStatus,
 } from "../github/index.ts";
 import { describeFailure } from "../stages/index.ts";
-import { type LineStep, workflowLine } from "./line.ts";
+import { type LineStep, verificationLine, type VerifyStage } from "./line.ts";
 import { type Failure, fileFailure, type StageRun } from "./request.ts";
 import {
   describeProgress,
+  describeQueued,
   describeSuperseded,
   findRound,
   parseProgress,
   type Progress,
   type Round,
-  shortFile,
+  stepName,
 } from "./round.ts";
 
 type Log = (line: string) => void;
@@ -48,8 +50,13 @@ interface Base {
   repo: Repo;
   branch: string;
   steps: readonly LineStep[];
+  /** Asks the Worker to queue the job of a `run` stage. */
+  requestStage: RequestStage;
   log: Log;
 }
+
+/** The wake of one `run` stage's job, sent through the Worker. */
+export type RequestStage = (stage: VerifyStage) => Promise<void>;
 
 /** The round being moved: where, on what, and the stage it is at. */
 interface Pass extends Base {
@@ -76,18 +83,19 @@ async function mark(
  */
 async function launch(pass: Pass, since: string): Promise<void> {
   const { client, repo, branch, step } = pass;
-  const find = () => findDispatchedRun(client, repo, step.workflow, branch, since);
+  const workflow = step.workflow!;
+  const find = () => findDispatchedRun(client, repo, workflow, branch, since);
   let run: { runId: number | undefined; htmlUrl: string | undefined } | undefined =
     await find();
   if (run === undefined) {
-    run = await dispatchWorkflow(client, repo, step.workflow, branch, since);
+    run = await dispatchWorkflow(client, repo, workflow, branch, since);
     if (run.runId === undefined) {
       run = await find();
     }
   }
   if (run?.runId === undefined) {
     const cause = new Error("GitHub gave no run id and lists no run of the dispatch");
-    const operation = `dispatch ${step.workflow}`;
+    const operation = `dispatch ${workflow}`;
     throw new GitHubError("GITHUB_WRITE_UNCONFIRMED", operation, cause);
   }
   pass.runUrl = run.htmlUrl;
@@ -96,11 +104,30 @@ async function launch(pass: Pass, since: string): Promise<void> {
     description: describeProgress(step, run.runId),
     targetUrl: run.htmlUrl,
   });
-  pass.log(`${step.stage}: waiting for run ${run.runId} of ${step.workflow}`);
+  pass.log(`${step.stage}: waiting for run ${run.runId} of ${workflow}`);
 }
 
-/** Records that the current stage is about to be dispatched, then starts it. */
+/**
+ * Asks for the job of the current `run` stage, then records it as queued. The wake
+ * comes first: the stage job cannot start before this pass ends, and a pass that stops
+ * between the two still gets the job's result. A repeated wake merges into the queued
+ * job (R1.12).
+ */
+async function enqueue(pass: Pass): Promise<void> {
+  const stage = pass.step.stage as VerifyStage["stage"];
+  await pass.requestStage({ stage, target: pass.target });
+  await mark(pass, { state: "pending", description: describeQueued(stage) });
+  pass.log(`${stage}: waiting for a verification slot`);
+}
+
+/** Starts the current stage: a command is queued, a workflow is dispatched. */
 async function begin(pass: Pass): Promise<void> {
+  pass.runUrl = undefined;
+  if (pass.step.run !== undefined) {
+    await enqueue(pass);
+    return;
+  }
+  // Recorded before the dispatch, so that a redone pass looks for its run first.
   const description = describeProgress(pass.step);
   const status = await mark(pass, { state: "pending", description });
   await launch(pass, status.createdAt);
@@ -154,22 +181,29 @@ async function advance(
   progress: Progress | undefined,
   since: string | undefined,
 ): Promise<Failure | undefined> {
+  if (progress?.kind === "failed") {
+    const { jobId, code, exit } = progress;
+    return { kind: "job", jobId, code, exit };
+  }
   if (progress?.kind === "dispatching") {
     await launch(pass, since!);
     return undefined;
   }
-  if (progress?.kind !== "run") {
+  if (progress?.kind === "run") {
+    const run = await readWorkflowRun(pass.client, pass.repo, progress.runId);
+    pass.runUrl = run.htmlUrl;
+    if (run.status !== "completed") {
+      pass.log(`${pass.step.stage}: run ${progress.runId} is not completed yet`);
+      return undefined;
+    }
+    if (run.conclusion !== "success") {
+      return { kind: "run", conclusion: run.conclusion };
+    }
+  } else if (progress?.kind !== "passed") {
+    // Also a `queued` stage: its job left no result, as when the Worker stopped or
+    // dropped it, so it is asked for again.
     await begin(pass);
     return undefined;
-  }
-  const run = await readWorkflowRun(pass.client, pass.repo, progress.runId);
-  pass.runUrl = run.htmlUrl;
-  if (run.status !== "completed") {
-    pass.log(`${pass.step.stage}: run ${progress.runId} is not completed yet`);
-    return undefined;
-  }
-  if (run.conclusion !== "success") {
-    return { kind: "run", conclusion: run.conclusion };
   }
   const next = pass.steps.at(pass.steps.indexOf(pass.step) + 1);
   if (next === undefined) {
@@ -177,7 +211,6 @@ async function advance(
     return undefined;
   }
   pass.step = next;
-  pass.runUrl = undefined;
   await begin(pass);
   return undefined;
 }
@@ -190,7 +223,7 @@ async function end(pass: Pass, failure: Failure): Promise<void> {
   const request = await fileFailure(client, repo, report, log);
   await mark(pass, {
     state: "failure",
-    description: `${step.stage} ${shortFile(step.workflow)} failed`,
+    description: `${step.stage} ${stepName(step)} failed`,
     targetUrl: runUrl ?? request,
   });
   log(`Verification of ${target} failed at ${step.stage}`);
@@ -221,6 +254,7 @@ async function cancelSuperseded(
   if (stage === "deploy") {
     return;
   }
+  // Only a workflow run is cancelled here: the Worker stops a host's stage job itself.
   const statuses = await readOwnVerifyStatuses(base.client, base.repo, target);
   for (const { description } of statuses) {
     const progress = parseProgress(description);
@@ -234,9 +268,9 @@ async function cancelSuperseded(
 /**
  * Leaves the round of a target that is behind `head` (R3.64). A running `test` or
  * `e2e` is cancelled and a running `deploy` is waited for; no further stage starts.
- * A run that had already ended still counts: a failure fails the round, and the last
- * stage's success verifies the target. Otherwise the round is recorded as superseded,
- * which is neither a success nor a failure (R3.66, R3.68).
+ * A run or host job that had already ended still counts: a failure fails the round, and
+ * the last stage's success verifies the target. Otherwise the round is recorded as
+ * superseded, which is neither a success nor a failure (R3.66, R3.68).
  */
 async function leave(
   pass: Pass,
@@ -249,8 +283,16 @@ async function leave(
   const declared = pass.step.stage === progress?.stage;
   const stage = progress?.stage ?? pass.step.stage;
   let runId = progress?.kind === "run" ? progress.runId : undefined;
-  if (progress?.kind === "dispatching" && declared) {
-    const { workflow } = pass.step;
+  if (declared && progress?.kind === "failed") {
+    const { jobId, code, exit } = progress;
+    return { kind: "job", jobId, code, exit };
+  }
+  if (declared && progress?.kind === "passed" && pass.step === steps.at(-1)) {
+    await succeed(pass);
+    return "left";
+  }
+  const { workflow } = pass.step;
+  if (progress?.kind === "dispatching" && declared && workflow !== undefined) {
     const since = newest.createdAt;
     const found = await findDispatchedRun(client, repo, workflow, branch, since);
     if (found !== undefined) {
@@ -374,11 +416,12 @@ async function move(
 export async function runVerification(
   client: ActingClient,
   repo: Repo,
+  requestStage: RequestStage,
   log: Log,
 ): Promise<void> {
   const name = `${repo.owner}/${repo.repo}`;
   const branch = await readDefaultBranch(client, repo);
-  const line = workflowLine(await readDeliveryAt(client, repo, branch));
+  const line = verificationLine(await readDeliveryAt(client, repo, branch));
   if ("skip" in line) {
     log(`${name}: no verification round, as ${line.skip}`);
     return;
@@ -390,5 +433,6 @@ export async function runVerification(
     return;
   }
   log(`${name}: verifying ${round.target}`);
-  await move({ client, repo, branch, steps: line.steps, log }, round, head);
+  const base = { client, repo, branch, steps: line.steps, requestStage, log };
+  await move(base, round, head);
 }
