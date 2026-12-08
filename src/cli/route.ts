@@ -146,8 +146,10 @@ export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${
  * in a `repair` stage Job (#778). A failure of the repair stage itself sets
  * `pending` with the line `- Stage: \`repair\`` (Proposal R4.50). An Issue blocked by
  * an Issue closed without `delivered` gets `pending` (`stopUndelivered`), and an Issue
- * that closed with nothing to run wakes the open Issues it blocks (`wakeBlocked`), so
- * neither waits silently (Proposal R4.6).
+ * that closed with nothing to run wakes the open Issues it blocks (`wakeBlocked`): one
+ * closed without delivery, so they do not wait silently (Proposal R4.6), or one
+ * delivered by hand that has no stage to run (neither `scope` nor `request`, or no
+ * Assignee), so they can start (Proposal R4.29).
  */
 export async function runRoute(
   args: readonly string[],
@@ -224,8 +226,9 @@ export async function runRoute(
           await dispatchStage(scope, repo, issue, state.route);
         }
         if (!state.open && state.route === null) {
-          // Closed without a delivery: the Issues it blocks can never clear it, so
-          // their own routes stop them with `pending`.
+          // No stage runs for this closed Issue, so wake the Issues it blocks and let
+          // each route decide: closed without `delivered`, it can never clear them and
+          // they stop with `pending`; delivered by hand, it no longer blocks them.
           await wakeBlocked(scope, ref);
         }
         if (!state.open) {

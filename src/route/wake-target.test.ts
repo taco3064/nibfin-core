@@ -105,6 +105,35 @@ describe("wakeTargetOf issues", () => {
     }
   });
 
+  it("wakes a delivery by hand in either order, with or without scope", () => {
+    const delivered = { name: "delivered" };
+    for (const names of [["scope", "delivered"], ["delivered"]]) {
+      const issue = { number: 1, state: "closed", labels: labels(...names) };
+      // Closed first, then labeled.
+      const labeled = issueEvent({ action: "labeled", label: delivered, issue });
+      wakes("issues", labeled, { issue: 1 }, "ann");
+      // Labeled first, then closed.
+      const closed = issueEvent({ action: "closed", issue });
+      wakes("issues", closed, { issue: 1 }, "ann");
+    }
+  });
+
+  it("skips every other event of an Issue without scope or request", () => {
+    const reason = "acme/app#1 has no scope or request label; not routed";
+    const label = { name: "delivered" };
+    const open = { number: 1, state: "open", labels: labels("delivered") };
+    skips("issues", issueEvent({ action: "labeled", label, issue: open }), reason);
+    const undelivered = { number: 1, state: "closed", labels: [] };
+    skips("issues", issueEvent({ action: "closed", issue: undelivered }), reason);
+    skips("issues", issueEvent({ action: "closed", issue: { number: 1 } }), reason);
+    const closed = { number: 1, state: "closed", labels: labels("delivered") };
+    for (const action of ["opened", "reopened", "assigned", "unlabeled"]) {
+      skips("issues", issueEvent({ action, issue: closed }), reason);
+    }
+    const other = { action: "labeled", label: { name: "pause" }, issue: closed };
+    skips("issues", issueEvent(other), reason);
+  });
+
   it("rejects an event without its Issue or sender", () => {
     rejects(() => decide("issues", {}), "The issues event has no issue");
     rejects(

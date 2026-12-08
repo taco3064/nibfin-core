@@ -55,16 +55,22 @@ function invalidEvent(eventName: string, field: string): StageError {
 const skip = (reason: string): WakeTarget => ({ kind: "skip", reason });
 
 /**
- * Whether the event adds `delivered` to an Issue that is not open: a person closed
- * it first and marked it delivered afterwards, so the route's wake-only redo has to
- * run. Nibfin's own close adds the label while the Issue is still open. A payload
- * without the state also wakes; the route decides from GitHub, and an extra wake
- * does no repeated work (R4.35).
+ * Whether the event completes a person's delivery of an Issue: it adds `delivered`
+ * to an Issue that is not open (closed first, marked afterwards), or it closes an
+ * Issue that already has `delivered` (marked first). Such an event wakes the Issue
+ * whatever its other labels, so a step a person does outside automatic delivery,
+ * with neither `scope` nor `request`, still releases the Issues it blocks. Nibfin's
+ * own close adds the label while the Issue is still open. A payload without the
+ * state also wakes; the route decides from GitHub, and an extra wake does no
+ * repeated work (R4.35).
  */
-function deliveredByHand(payload: WakePayload, label: string): boolean {
+function deliveredByHand(payload: WakePayload): boolean {
+  if (payload.action === "closed") {
+    return (payload.issue?.labels ?? []).some((label) => label.name === "delivered");
+  }
   return (
     payload.action === "labeled" &&
-    label === "delivered" &&
+    payload.label?.name === "delivered" &&
     payload.issue?.state !== "open"
   );
 }
@@ -75,7 +81,8 @@ function issuesTarget(payload: WakePayload, name: string): WakeTarget {
     throw invalidEvent("issues", "issue");
   }
   const labels = (payload.issue?.labels ?? []).map((label) => label.name);
-  if (!labels.includes("scope") && !labels.includes("request")) {
+  const byHand = deliveredByHand(payload);
+  if (!byHand && !labels.includes("scope") && !labels.includes("request")) {
     return skip(`${name}#${number} has no scope or request label; not routed`);
   }
   const { action } = payload;
@@ -84,7 +91,7 @@ function issuesTarget(payload: WakePayload, name: string): WakeTarget {
     (action === "labeled" || action === "unlabeled") &&
     label !== undefined &&
     ownLabels.has(label) &&
-    !deliveredByHand(payload, label)
+    !byHand
   ) {
     return skip(`Nibfin's own label change (${action} ${label}); not routed`);
   }
@@ -200,10 +207,11 @@ function unconditionalTarget(
 /**
  * What an event of `repo` names, decided from its payload alone:
  *
- * - `issues`: the Issue needs `scope` or `request`, and a `labeled` or `unlabeled`
- *   `shaped` or `delivered` wakes nothing, except `labeled delivered` on an Issue
- *   whose state is not `open` (delivered by hand after the close); then
- *   `{ issue }`, if the sender writes;
+ * - `issues`: a delivery by hand (`labeled delivered` on an Issue whose state is not
+ *   `open`, or `closed` on an Issue that has `delivered`) wakes whatever the other
+ *   labels; any other event needs `scope` or `request`, and a `labeled` or
+ *   `unlabeled` `shaped` or `delivered` wakes nothing; then `{ issue }`, if the
+ *   sender writes;
  * - `pull_request_review`: a `nibfin/issue-*` head of the same repository,
  *   `{ branch }`, if the sender writes;
  * - `workflow_run`: of a `pull_request`, a `nibfin/issue-*` head of the same
