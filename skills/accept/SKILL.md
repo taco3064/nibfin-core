@@ -53,7 +53,8 @@ change, for example after a rebase that resolved a conflict, that is a defect.
 ## Verification
 
 Derive what to check from the Issue goal, the Shape's expected behavior and its
-constraints. What you run depends on the delivery mode the stage names:
+constraints. What you run depends on the delivery mode the prompt's Delivery mode section
+names:
 
 - Traditional mode: do not run what the repository's CI or CD runs (tests, type checks,
   lint, formatting, builds). PR CI runs them on GitHub's machines, and a failure there
