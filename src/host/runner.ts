@@ -273,7 +273,7 @@ export class Host {
     const { id } = entry.job;
     let found;
     try {
-      found = await this.#deps.podman.state(containerName(id));
+      found = await this.#deps.podman.state(this.#container(id));
     } catch (error) {
       // It keeps waiting; its run reads the container again.
       this.#deps.log(`job ${id}: ${describeFailure(error)}`);
@@ -366,8 +366,8 @@ export class Host {
     try {
       const ran = entry?.recorded === true
         ? undefined
-        : await this.#deps.podman.ran(containerName(id));
-      await this.#deps.podman.remove(containerName(id));
+        : await this.#deps.podman.ran(this.#container(id));
+      await this.#deps.podman.remove(this.#container(id));
       if (ran !== undefined) {
         this.#record(id, entry, ran);
       }
@@ -486,6 +486,12 @@ export class Host {
     return join(this.#dir, "jobs", id);
   }
 
+  /** The name of this connection's container for the job `id`. */
+  #container(id: string): string {
+    const { settings, connection } = this.#deps;
+    return containerName(id, settings, connection);
+  }
+
   async #execute(entry: Entry): Promise<void> {
     const dir = this.#dir;
     const { id } = entry.job;
@@ -528,7 +534,7 @@ export class Host {
       // Before the report and `done`, so that a crash after either leaves the record.
       const ran = entry.recorded === true || kindOf(job) === undefined
         ? undefined
-        : await this.#deps.podman.ran(containerName(job.id));
+        : await this.#deps.podman.ran(this.#container(job.id));
       this.#record(job.id, entry, ran);
     }
     unlessStopped(entry);
@@ -577,7 +583,7 @@ export class Host {
   /** Runs or re-attaches the job's container and returns how it ended. */
   async #outcome(entry: Entry, log: JobLog): Promise<Outcome> {
     const { job } = entry;
-    const name = containerName(job.id);
+    const name = this.#container(job.id);
     // A stopped job's container must not keep working beside this one. Only removals
     // under way are waited for, never a stopped job's run.
     await Promise.all(this.#removals.values());
@@ -617,7 +623,7 @@ export class Host {
    * Podman answers about a stopped job's container is ignored.
    */
   async #follow(entry: Entry, log: JobLog, opened?: JobSocket): Promise<Outcome> {
-    const name = containerName(entry.job.id);
+    const name = this.#container(entry.job.id);
     const socket = opened ?? (await this.#openSocket(entry, log));
     let code: number;
     try {
@@ -765,7 +771,7 @@ export class Host {
       await socket.close();
       throw error;
     }
-    log.line(`Started the container ${containerName(job.id)}`);
+    log.line(`Started the container ${this.#container(job.id)}`);
     return socket;
   }
 
@@ -888,7 +894,7 @@ export class Host {
 
   async #cleanUp(entry: Entry, log: JobLog): Promise<void> {
     const { id } = entry.job;
-    await this.#deps.podman.remove(containerName(id)).catch((error: unknown) => {
+    await this.#deps.podman.remove(this.#container(id)).catch((error: unknown) => {
       log.line(`Kept the container: ${describeFailure(error)}`);
     });
     await removeTree(this.#jobDir(id)).catch((error: unknown) => {

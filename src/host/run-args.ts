@@ -36,7 +36,7 @@ export function runArgs(
         "--cpus", limits.cpus, "--cgroup-conf", `memory.high=${limits.memoryHigh}`]
     : [];
   const named = [
-    "--name", containerName(job.id),
+    "--name", containerName(job.id, settings, connection),
     "--userns=keep-id:uid=1000,gid=1000",
     ...labels,
   ];
