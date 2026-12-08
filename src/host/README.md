@@ -1,9 +1,10 @@
 # nibfin-host
 
 nibfin-host runs on each user host and executes the jobs of that user's Nibfin
-(Proposal R5.7, R5.79, R6.33). It keeps one outbound WebSocket to its owner's Nibfin Worker
-(`src/worker/README.md`), receives jobs, and runs each one in rootless Podman from the
-Nibfin image: it checks out, pulls
+(Proposal R5.7, R5.79, R6.33). It keeps one outbound WebSocket to each Nibfin Worker it
+serves (`src/worker/README.md`): its owner's, and those of customers it hosts for
+(R5.97, see "Connections"). It receives jobs and runs each one in rootless Podman from
+the Nibfin image: it checks out, pulls
 the image, runs `podman run` and cleans up. Then it reports a failure on the Issue and acks the
 job. It ships in the Nibfin image as `nibfin host …`; gh-nibfin installs it as a
 rootless Podman quadlet (a systemd user service).
@@ -14,9 +15,10 @@ rootless Podman quadlet (a systemd user service).
 | --- | --- |
 | `nibfin host run` | The service, the quadlet's command. SIGTERM closes the link and leaves running job containers alone; the next start re-attaches to them. |
 | `nibfin host status [--follow]` | Prints `status.json`; `--follow` prints it again on every change (`fs.watch`, no polling). |
-| `nibfin host log <job id>` | Prints the job's log. |
+| `nibfin host status --usage` | Prints the usage records by connection (see "Usage records"). |
+| `nibfin host log <job id>` | Prints the job's log, of whichever connection ran it. |
 
-gh-nibfin and the Dashboard run the last two through `podman exec` on every platform,
+gh-nibfin and the Dashboard run `status` and `log` through `podman exec` on every platform,
 inside `podman machine` included.
 
 ## Files
@@ -28,8 +30,11 @@ Podman are valid on the host.
 | Path | Written by | Content |
 | --- | --- | --- |
 | `settings.json` | gh-nibfin | The settings below; read once at start, so a change needs a restart (R6.26) |
-| `host-key` | gh-nibfin (`runner add`), mode 0600 | The host key the Worker issued |
+| `host-key` | gh-nibfin (`runner add`), mode 0600 | The host key of the default connection's Worker |
+| `host-keys/<connection id>` | the operator, mode 0600 | The host key of a named connection's Worker |
 | `status.json` | nibfin-host | The status feed below |
+| `usage.jsonl` | nibfin-host | The usage records below |
+| `connections/<connection id>/{jobs,logs,tools}` | nibfin-host | A named connection's job directories, logs and tool cache |
 | `logs/<id>.log` | nibfin-host | One job's log, kept 7 days |
 | `jobs/<id>/workspace`, `jobs/<id>/out` | nibfin-host | One job's checkout and output directory, removed after its ack |
 
@@ -44,12 +49,25 @@ Podman are valid on the host.
   "image": "ghcr.io/taco3064/nibfin@sha256:… or a tag",
   "providers": { "claude": { "slots": 2, "model": "optional" } },
   "verificationSlots": 1,
-  "limits": { "enabled": true, "memory": "3g", "memoryHigh": "2560m", "pids": 4096, "cpus": "4" }
+  "limits": { "enabled": true, "memory": "3g", "memoryHigh": "2560m", "pids": 4096, "cpus": "4" },
+  "slotLimit": 3,
+  "connections": [
+    { "id": "acme", "worker": "https://<their worker>", "user": 456, "slotLimit": 1 }
+  ]
 }
 ```
 
 - `worker` is the Worker's `https:` origin; `user` is the GitHub user id this
-  instance runs for (R5.75).
+  instance runs for (R5.75). Together they are the **default connection**. `user` is
+  always required; `worker` may be absent only when `connections` is not empty.
+- `connections` is optional and lists the **named connections**, one per further Worker
+  (see "Connections"). Each has an `id` (the pattern of `instance`, below, and unique
+  without regard to case), the Worker's `worker` origin, the `user` id the host's
+  registration at that Worker belongs to, and an optional `slotLimit`. No two
+  connections may name one Worker.
+- `slotLimit`, at the top level for the default connection or in a named one, is
+  optional: how many slots, Runners and verification slots together, that connection's
+  jobs may hold at once, 1 to 64 (R5.98).
 - `instance` is optional and names this instance, so that hosts of one user on one
   machine keep their job containers apart (R8.30). It is 1 to 64 characters matching
   `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and is case-sensitive; any other value, `null`
@@ -68,16 +86,54 @@ Podman are valid on the host.
 - `limits` and each field in it are optional, with the defaults shown. `enabled:
   false` leaves the container limits out; Core's memory check still runs (R6.3).
 - A malformed file stops the service with `HOST_SETTINGS_INVALID`, naming the field but
-  not its value. A missing or malformed `host-key` is `HOST_KEY_INVALID`.
+  not its value. A missing or malformed key file of any connection is
+  `HOST_KEY_INVALID`.
 
-The host key is read into memory only. It is sent only as `Authorization` to the
-`worker` origin, with redirects refused, and never reaches an environment, an argument,
-a job container or a log.
+Each host key is read into memory only. It is sent only as `Authorization` to its own
+connection's `worker` origin, with redirects refused, and never reaches another Worker,
+an environment, an argument, a job container or a log.
+
+## Connections
+
+Each connection has its own link, host key and jobs (R5.97). All of them share the
+host's slots: each provider's Runners and the verification slots.
+
+The default connection is the host owner's. Every named connection is a **hosting
+connection** for a customer who has their own App and Worker (R5.98). It runs only
+verification stages (R5.102): it declares no Runners and sends `"verifyOnly": true`,
+and any other job it is sent is acked with `JOB_INVALID` and never run. What each
+connection's jobs leave behind is kept apart (R5.100): job directories, logs, the tool
+cache and the container label are its own. A container sees only its own job directory
+and its connection's tool cache. Stage containers mount no login, so no named
+connection's job ever mounts or reads one. All connections still run as the host's OS
+user, in its rootless Podman and network.
+
+A named connection needs a Worker that knows `verifyOnly`. An earlier Worker gives a
+host registered with a code no work, and may send a host registered otherwise light
+jobs, which are refused as above.
+
+**Shared slots.** An agent job takes a slot of its provider and a verification stage job
+a verification slot; light jobs take none. A job starts at once when a slot of its kind
+is free and its connection is under its `slotLimit`. Otherwise it **waits** on the host,
+in arrival order across connections, and starts when a slot frees; one held back only by
+its own connection's limit does not delay other connections' jobs. A replay of a job the
+host has keeps its place. A job that has already started, found by the start-up sweep or
+replayed with its container still there, takes its slot at once, even past the total. A
+slot is freed when the job leaves the host (after its ack), or when a stopped job's
+container is removed; a held job keeps its slot. A job of a kind the host has no slot of
+at all does not wait. Nothing about waiting jobs is stored: after a restart the Worker's
+replay sends them again.
+
+Each Worker counts only its own jobs, so each is told its connection's running, held and
+waiting jobs plus what is still free for it, never more than the total. When that count
+changes, the link sends `hello` again. With one connection and no limit it never does.
 
 ## Worker link
 
-- Connects to `wss://<worker>/hosts/connect` and sends `hello` with every provider
-  that has slots, `"verification": <verificationSlots>` and `"alive": true`.
+- One per connection. Connects to `wss://<worker>/hosts/connect` and sends `hello` with
+  every provider that has slots, `"verification": <verification slots>`, `"alive": true`
+  and, for a named connection, `"verifyOnly": true`; the counts are those of "Shared
+  slots" above.
 - Sends a protocol ping every 25 s; any pong or message counts as life. After 75 s of
   silence it drops the socket.
 - Sends the sign of life `{"type":"alive"}` when the Worker offers to take it (the same
@@ -89,7 +145,8 @@ a job container or a log.
   timers only notice a dead socket. Jobs continue through the Worker's push and its
   `hello` replay of unacked jobs (R4.56), never through a timer.
 - A `401` on the upgrade, or close code 4001, means the key was revoked or replaced: the
-  link stops, the status shows `key-refused`, and the log has `HOST_KEY_INVALID`.
+  link stops, the status shows `key-refused`, and the log has `HOST_KEY_INVALID`. Other
+  connections' links keep running.
   Running jobs still finish. gh-nibfin restarts the service with a new key.
 - A job message is checked before any value is used: a UUID id, an `owner/name`
   repository, a positive Issue or a 40-hex commit (route only), or neither for
@@ -104,16 +161,18 @@ a job container or a log.
 
 ## Running a job
 
-A job whose id is running is a replay and is ignored. Every other job starts at once:
-the Worker sends an agent job only when its provider has a free slot, and `route`,
-`finish` and `verify` take no slot (R5.70, R5.74). A `verify` job with
-`verifyStage` runs one stage of the verification line and is sent only when a
-verification slot is free; "Verification stage jobs" says how it differs.
+A job whose id is running or waiting is a replay and is ignored. `route`, `finish` and a
+`verify` pass take no slot and start at once (R5.70, R5.74). An agent job, and a
+`verify` job with `verifyStage`, which runs one stage of the verification line, start
+when they hold a slot (see "Shared slots"); "Verification stage jobs" says how a stage
+differs. The paths below are the default connection's; a named connection has them
+under `connections/<id>/`.
 
 1. A container `nibfin-job-<id>` that still exists is re-attached: a running one is
    followed, an exited one gives its exit code. Then step 7.
 2. `POST /jobs/{id}/token` gives the token and the App bot (R4.33, R4.60).
-   `JOB_NOT_YOURS` drops the job without an ack; `HOST_KEY_INVALID` stops the link;
+   `JOB_NOT_YOURS`, or `HOST_NOT_ALLOWED` for a host registered with a code, drops the
+   job without an ack; `HOST_KEY_INVALID` stops the link;
    `APP_NOT_INSTALLED` acks the job with that code (the Worker's 24 h record shows it);
    any other failure holds the job (below).
 3. `jobs/<id>` is emptied (directories made writable, links never followed) and
@@ -204,6 +263,9 @@ waiting for the old run:
 3. takes the job out of `status.json`, which frees its slot;
 4. removes `jobs/<id>`; a failure is logged. The job log stays.
 
+A job that was still waiting for a slot leaves the wait first and never starts; when
+Podman has said that it has no container, it is acked at once.
+
 The stop is acked with `POST /jobs/{id}/done {"result": "JOB_STOPPED"}`. A held job, and
 an id the host does not know (such as a container left from before a restart), are
 acked at once. While the job's run is still under way, such as in a `git clone`, a
@@ -220,7 +282,8 @@ the job forgotten; the Worker sends the stop again.
 A Worker of an earlier version sends no stop.
 
 **Restart.** On start, nibfin-host finishes, from step 7, every exited container that
-carries this host's own label (see Job containers), and no other (the start-up sweep).
+carries this host's own label or one of its named connections' (see Job containers),
+each through that connection's Worker, and no other (the start-up sweep).
 Running containers come back through the Worker's `hello` replay and are re-attached.
 
 ## Job containers
@@ -239,7 +302,11 @@ list. It never gets the Podman socket, the host key, the host settings,
   | With `instance` | `io.github.taco3064.nibfin.instance=<user>.<instance>` | `label=io.github.taco3064.nibfin.instance=<user>.<instance>` |
 
   A named instance's containers have no `user` label, so a filter by `user` alone,
-  as readers that know no instance use, never selects them.
+  as readers that know no instance use, never selects them. A named connection's
+  containers carry neither label but
+  `io.github.taco3064.nibfin.connection=<user>[.<instance>]/<id>`, so no filter of the
+  host or of another connection selects them. Their tool volume is the directory
+  `connections/<id>/tools`, mounted `/nibfin/tools:z`, in place of `nibfin-tools`.
 - Volumes: `jobs/<id>/out:/nibfin/out:Z` for every job; agent stages add
   `jobs/<id>/workspace:/workspace:Z`, `nibfin-home-<provider>:/nibfin/home` (the CLI's
   login, R6.12) and `nibfin-tools:/nibfin/tools`.
@@ -300,11 +367,14 @@ logged in the job log as `{code, path, status}`, never with its body.
   "name": "desk",
   "user": 123,
   "worker": { "state": "connecting | connected | key-refused", "since": "…" },
+  "connections": [
+    { "id": "acme", "slotLimit": 1, "worker": { "state": "connected", "since": "…" } }
+  ],
   "slots": { "claude": { "total": 2, "busy": 1 } },
   "verification": { "total": 1, "busy": 0 },
   "jobs": [
     { "id": "…", "repo": "o/r", "issue": 7, "stage": "deliver", "provider": "claude",
-      "state": "running | held", "code": "…", "reason": "…", "startedAt": "…", "log": "…/logs/<id>.log" }
+      "state": "running | held | waiting", "code": "…", "reason": "…", "startedAt": "…", "log": "…/logs/<id>.log" }
   ],
   "updatedAt": "…"
 }
@@ -315,9 +385,34 @@ has only a code. Agent jobs, running or held, count as busy slots of their provi
 stage jobs, which also carry `verifyStage`, as busy verification slots. The Worker's queue
 and its 24 h records stay a Worker read (`GET /status`).
 
+`worker` is the default connection's link and is absent when there is none.
+`connections` lists the named connections and is absent when there are none; their jobs
+carry `connection`. `slots`, `verification` and `jobs` cover every connection. A
+`waiting` job holds no slot and is not counted as busy; its `startedAt` is when it
+arrived.
+
+## Usage records
+
+When an agent or verification job's outcome is first known (its container exited, steps
+3 to 6 failed, or a stop removed its container), and before its report and `done`,
+nibfin-host appends one line to `usage.jsonl` (R5.101):
+
+```json
+{"connection":"acme","job":"…","kind":"agent | verification","startedAt":"…","endedAt":"…"}
+```
+
+`connection` is absent for the default connection. The times are the container's where it
+has them, so a restart does not move them. A record holds no repository, command, output
+or credential, and light jobs have none. Lines are never pruned. A line that cannot be
+written is logged and the job goes on.
+
+`nibfin host status --usage` prints
+`{"connections":[{"id"?, "jobs":[{job, kind, startedAt, endedAt}]}]}`. A job recorded
+twice, as when it was finished again after a restart, counts once, with its last line.
+
 ## Job logs
 
-`logs/<id>.log` holds the host's own step lines, the error output of its Git and
+`logs/<id>.log` (a named connection's: `connections/<id>/logs/`) holds the host's own step lines, the error output of its Git and
 Podman children, then the container's output (R1.14). Every write masks the job's
 token (R3.49). Logs older than 7 days are removed when a job starts.
 
