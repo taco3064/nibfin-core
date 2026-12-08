@@ -122,6 +122,8 @@ export interface HostView {
   id: string;
   userId: number;
   slots: ReadonlyArray<readonly [string, number]>;
+  /** Set for a host registered with a one-time code; no job is started on it. */
+  hosted?: true;
 }
 
 /** A job the plan starts on `host`, with the provider whose slot it takes. */
@@ -132,12 +134,17 @@ export interface Start {
 }
 
 /**
- * Whether `host` may run `job`: a job whose first Assignee is known runs only on that
+ * Whether `host` may run `job`. A hosted host (registered with a one-time code) runs
+ * none: it takes only verification work (R5.102), which this queue does not hold. Of the
+ * other hosts, a job whose first Assignee is known runs only on that
  * user's hosts, and a job taken back without one only on the hosts of the member whose
- * host ran it. Any other job runs on any host of this Worker, all of which belong to
- * its owner (a user Worker) or to members (an organization Worker).
+ * host ran it. Any other job runs on any of them; they all belong to the Worker's owner
+ * (a user Worker) or to members (an organization Worker).
  */
 function eligible(job: Job, host: HostView): boolean {
+  if (host.hosted === true) {
+    return false;
+  }
   const user = typeof job.assignee === "number" ? job.assignee : job.member;
   return user === undefined || host.userId === user;
 }
