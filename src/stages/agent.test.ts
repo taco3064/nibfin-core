@@ -1,15 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { before, describe, it } from "node:test";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { AgentError } from "../agent/index.ts";
@@ -283,98 +276,70 @@ describe("runStageAgent", () => {
     assert.deepEqual(await runReader(t.job), finished);
   });
 
-  for (const [where, file, created] of [
-    ["a .gitignore path", "cache/deep/notes.md", "cache"],
-    ["an info/exclude path", "AGENTS.md", "AGENTS.md"],
-  ]) {
-    it(`removes a file a read-only role wrote into ${where}`, async () => {
-      const dir = await ignoringWorkspace("stage-ignored-");
-      const t = await job(
-        [
-          async () => {
-            await mkdir(dirname(join(dir, file)), { recursive: true });
-            await writeFile(join(dir, file), "leftover");
-            return done;
-          },
-        ],
-        dir,
+  const ignoredFiles = [
+    "AGENTS.md",
+    "cache/deep/notes.md",
+    "cache/kept.md",
+    "cache/nested/.git/HEAD",
+  ];
+  /** Each ignored file present, with its content (`HEAD` by presence only). */
+  const readIgnored = (dir: string) =>
+    ignoredFiles
+      .filter((file) => existsSync(join(dir, file)))
+      .map((file) =>
+        file.endsWith("HEAD") ? file : `${file}=${readFileSync(join(dir, file), "utf8")}`,
       );
-      assert.deepEqual(await runReader(t.job), finished);
-      assert.equal(existsSync(join(dir, created)), false);
-      assert.deepEqual(t.fake.logs, ["Reader: removed 1 ignored paths the run added"]);
-    });
+  const effects: [string, (dir: string) => Promise<unknown>, string[]][] = [
+    [
+      "adds ignored files",
+      async (dir) => {
+        await mkdir(join(dir, "cache", "deep"));
+        await writeFile(join(dir, "cache", "deep", "notes.md"), "new");
+        await writeFile(join(dir, "AGENTS.md"), "new");
+      },
+      ["AGENTS.md=new", "cache/deep/notes.md=new", "cache/kept.md=old"],
+    ],
+    ["removes an ignored file", (dir) => rm(join(dir, "cache", "kept.md")), []],
+    [
+      "rewrites an ignored file",
+      (dir) => writeFile(join(dir, "cache", "kept.md"), "new"),
+      ["cache/kept.md=new"],
+    ],
+    [
+      "adds an ignored nested repository",
+      (dir) => {
+        execFileSync("git", ["init", "--quiet", join(dir, "cache", "nested")]);
+        return Promise.resolve();
+      },
+      ["cache/kept.md=old", "cache/nested/.git/HEAD"],
+    ],
+  ];
+  for (const [does, effect, left] of effects) {
+    for (const turn of ["first", "resumed"]) {
+      it(`passes when the ${turn} run of a read-only role ${does}`, async () => {
+        const dir = await ignoringWorkspace("stage-ignored-");
+        await mkdir(join(dir, "cache"));
+        await writeFile(join(dir, "cache", "kept.md"), "old");
+        const acting = () => effect(dir).then(() => done);
+        const steps = turn === "first" ? [acting] : ["Prose.", acting];
+        const runs = steps.length;
+        const t = await job(steps, dir);
+        assert.deepEqual(await runReader(t.job), finished);
+        assert.equal(t.fake.runs.length, runs);
+        assert.deepEqual(readIgnored(dir), left);
+        // The two lines of a retry; nothing is logged about ignored files.
+        assert.equal(t.fake.logs.length, turn === "first" ? 0 : 2);
+      });
+    }
   }
 
-  it("removes what the resumed run added too", async () => {
-    const dir = await ignoringWorkspace("stage-ignored-retry-");
-    const write = (name: string, reply: string) => async () => {
-      await mkdir(join(dir, "cache"), { recursive: true });
-      await writeFile(join(dir, "cache", name), "x");
-      return reply;
-    };
-    const t = await job([write("a", "Prose."), write("b", done)], dir);
-    assert.deepEqual(await runReader(t.job), finished);
-    assert.equal(existsSync(join(dir, "cache")), false);
-    const removal = "Reader: removed 1 ignored paths the run added";
-    assert.equal(t.fake.logs.filter((line) => line === removal).length, 2);
-  });
-
-  it("keeps the directories that existed before, empty ones included", async () => {
-    const dir = await ignoringWorkspace("stage-kept-dirs-");
-    await mkdir(join(dir, "cache", "empty"), { recursive: true });
-    const run1 = join(dir, "cache", "empty", "run1");
+  it("lists no ignored entry when a read-only role also left a file", async () => {
+    const dir = await ignoringWorkspace("stage-mixed-");
     const t = await job(
       [
         async () => {
-          await mkdir(run1);
-          await writeFile(join(run1, "f"), "x");
-          await writeFile(join(run1, "g"), "x");
-          // Git lists no empty directory, so this one is not seen.
-          await mkdir(join(dir, "cache", "bare"));
-          return done;
-        },
-      ],
-      dir,
-    );
-    assert.deepEqual(await runReader(t.job), finished);
-    assert.deepEqual((await readdir(join(dir, "cache"))).sort(), ["bare", "empty"]);
-    assert.deepEqual(await readdir(join(dir, "cache", "empty")), []);
-    assert.deepEqual(t.fake.logs, ["Reader: removed 2 ignored paths the run added"]);
-  });
-
-  it("removes a link itself, a nested repository and a non-ASCII path", async () => {
-    const dir = await ignoringWorkspace("stage-kinds-");
-    const outside = await makeTempDir("stage-outside-");
-    await writeFile(join(outside, "target.txt"), "x");
-    const nested = join(dir, "cache", "nested");
-    const t = await job(
-      [
-        async () => {
-          await mkdir(nested, { recursive: true });
-          execFileSync("git", ["init", "--quiet"], { cwd: nested });
-          await symlink(outside, join(nested, "inner"));
-          await symlink(outside, join(dir, "cache", "link"));
-          await writeFile(join(dir, "cache", "sp ace é"), "x");
-          return done;
-        },
-      ],
-      dir,
-    );
-    assert.deepEqual(await runReader(t.job), finished);
-    assert.equal(existsSync(join(dir, "cache")), false);
-    assert.deepEqual(await readdir(outside), ["target.txt"]);
-    assert.deepEqual(t.fake.logs, ["Reader: removed 3 ignored paths the run added"]);
-  });
-
-  it("deletes nothing under an entry that hides recorded files", async () => {
-    const dir = await ignoringWorkspace("stage-hidden-");
-    const rules = join(dir, "cache", "kept", "rules.md");
-    await mkdir(dirname(rules), { recursive: true });
-    await writeFile(rules, "x");
-    const t = await job(
-      [
-        () => {
-          execFileSync("git", ["init", "--quiet"], { cwd: join(dir, "cache") });
+          await writeFile(join(dir, "AGENTS.md"), "x");
+          await writeFile(join(dir, "left.txt"), "x");
           return done;
         },
       ],
@@ -382,12 +347,22 @@ describe("runStageAgent", () => {
     );
     const error = await rejection(runReader(t.job));
     assert.ok(error instanceof StageError);
-    assert.equal(
-      error.message,
-      "Reader changed the workspace:\n+ !! cache/\n- !! cache/kept/rules.md",
-    );
-    assert.equal(existsSync(rules), true);
-    assert.deepEqual(t.fake.logs, []);
+    assert.equal(error.message, "Reader changed the workspace:\n+ ?? left.txt");
+  });
+
+  it("detects a tracked file a read-only role changed or removed", async () => {
+    for (const [act, entry] of [
+      [(file: string) => writeFile(file, "changed\n"), " M .gitignore"],
+      [(file: string) => rm(file), " D .gitignore"],
+    ] as const) {
+      const dir = await ignoringWorkspace("stage-tracked-");
+      const acting = () => act(join(dir, ".gitignore")).then(() => done);
+      const t = await job([acting], dir);
+      const error = await rejection(runReader(t.job));
+      assert.ok(error instanceof StageError);
+      assert.equal(error.code, "STAGE_WORKSPACE_MODIFIED");
+      assert.equal(error.message, `Reader changed the workspace:\n+ ${entry}`);
+    }
   });
 
   it("shows both paths of a file a read-only role renamed", async () => {
@@ -445,19 +420,6 @@ describe("runStageAgent", () => {
     assert.equal(error.code, "STAGE_WORKSPACE_MODIFIED");
     assert.equal(error.message, "Reader changed the workspace:\n+ ?? left.txt");
     assert.equal(t.fake.runs.length, 2);
-  });
-
-  it("detects an ignored file a read-only role removed", async () => {
-    const dir = await ignoringWorkspace("stage-removed-");
-    await mkdir(join(dir, "cache"));
-    await writeFile(join(dir, "cache", "kept.md"), "x");
-    const t = await job(
-      [() => rm(join(dir, "cache"), { recursive: true }).then(() => done)],
-      dir,
-    );
-    const error = await rejection(runReader(t.job));
-    assert.ok(error instanceof StageError);
-    assert.equal(error.message, "Reader changed the workspace:\n- !! cache/kept.md");
   });
 
   it("fails closed when the workspace was not recorded", async () => {
