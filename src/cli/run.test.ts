@@ -349,8 +349,10 @@ describe("run --stage", () => {
         return agentResult({ outcome: "blocked", reason: "Needs Scope." });
       },
     ]);
-    t.deps.stages.shape = (context: JobContext, client: ActingClient) =>
-      runShapeStage(context, client, fake.deps);
+    t.deps.stages = {
+      ...t.deps.stages,
+      shape: (context, client) => runShapeStage(context, client, fake.deps),
+    };
     const workspace = await makeCommittedWorkspace("run-shape-");
     const nextFile = join(await makeTempDir("cli-next-"), "next.json");
     t.deps.env = { ...env, NIBFIN_WORKSPACE: workspace, NIBFIN_NEXT_FILE: nextFile };
