@@ -3,6 +3,14 @@
 // once and stored only as a SHA-256.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { WorkerError } from "./http.ts";
+import {
+  codeKey,
+  codePrefix,
+  hostKey,
+  hostPrefix,
+  jobPrefix,
+  keyIndex,
+} from "./keys.ts";
 
 export interface HostRecord {
   /** `<user id>:<name>`. */
@@ -53,11 +61,6 @@ export function hostUser(id: string): number {
 export function nameOfHost(id: string): string {
   return id.slice(id.indexOf(":") + 1);
 }
-
-const hostKey = (id: string) => `host:${id}`;
-const keyIndex = (hash: string) => `key:${hash}`;
-const codePrefix = "code:";
-const codeKey = (hash: string) => `${codePrefix}${hash}`;
 
 export async function hashKey(key: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
@@ -121,7 +124,7 @@ export async function spendCode(
     throw new WorkerError(401, "HOST_CODE_INVALID", "The registration code is not valid");
   }
   const id = `${record.userId}:${name}`;
-  const jobs = await storage.list<{ host?: string }>({ prefix: "job:" });
+  const jobs = await storage.list<{ host?: string }>({ prefix: jobPrefix });
   if (
     (await storage.get<HostRecord>(hostKey(id))) !== undefined ||
     [...jobs.values()].some((job) => job.host === id)
@@ -195,5 +198,5 @@ export async function removeHost(
 }
 
 export async function listHosts(storage: DurableObjectStorage): Promise<HostRecord[]> {
-  return [...(await storage.list<HostRecord>({ prefix: "host:" })).values()];
+  return [...(await storage.list<HostRecord>({ prefix: hostPrefix })).values()];
 }

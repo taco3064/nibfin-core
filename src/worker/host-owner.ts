@@ -13,6 +13,7 @@ import {
   spendCode,
 } from "./hosts.ts";
 import { json, log, WorkerError } from "./http.ts";
+import { hostKey } from "./keys.ts";
 
 /**
  * Registers a hosted host under the user who created `code`, and spends the code.
@@ -67,7 +68,7 @@ export async function namedHost(
   userId: string,
   name: string,
 ): Promise<HostRecord> {
-  const host = await storage.get<HostRecord>(`host:${userId}:${hostName(name)}`);
+  const host = await storage.get<HostRecord>(hostKey(`${userId}:${hostName(name)}`));
   if (host === undefined) {
     throw new WorkerError(404, "HOST_NOT_FOUND", "No such host is registered");
   }

@@ -3,7 +3,7 @@
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { listHosts } from "./hosts.ts";
 import { log } from "./http.ts";
-import { jobKey, recordKey, seqKey, stopKey } from "./keys.ts";
+import { jobKey, jobPrefix, recordKey, seqKey, stopKey } from "./keys.ts";
 import {
   isStarted,
   type Job,
@@ -62,7 +62,7 @@ export async function removeDone(
   record: JobRecord,
   now: number,
 ): Promise<void> {
-  const jobs = [...(await storage.list<Job>({ prefix: "job:" })).values()];
+  const jobs = [...(await storage.list<Job>({ prefix: jobPrefix })).values()];
   const pass = job.verifyStage === undefined
     ? undefined
     : await continuationPass(storage, jobs, job.repo, now);
@@ -95,7 +95,7 @@ export async function stopVerification(
   }
   const { after } = payload as { after?: unknown };
   const name = repo.toLowerCase();
-  const jobs = [...(await storage.list<Job>({ prefix: "job:" })).values()];
+  const jobs = [...(await storage.list<Job>({ prefix: jobPrefix })).values()];
   const stale = jobs.filter(
     (job) =>
       job.repo.toLowerCase() === name &&

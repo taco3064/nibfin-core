@@ -2,13 +2,9 @@
 // A job carries no title, so the Worker takes it from the signed `issues` deliveries.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { titleChange } from "./events.ts";
-import { type Job, subjectKey } from "./queue.ts";
+import { repoTitlesPrefix, titleKey } from "./keys.ts";
+import type { Job } from "./queue.ts";
 import { isRegistered } from "./registry.ts";
-
-/** The prefix of the kept Issue titles; the Issue's subject key follows it. */
-const titlePrefix = "title:";
-const titleKey = (repo: string, issue: number) =>
-  `${titlePrefix}${subjectKey({ repo, subject: { issue } })}`;
 
 /**
  * Keeps the title an `issues` delivery carries for a registered repository. With the
@@ -38,7 +34,7 @@ export async function forgetTitles(
   storage: DurableObjectStorage,
   repo: string,
 ): Promise<void> {
-  const prefix = `${titlePrefix}${repo.toLowerCase()}#`;
+  const prefix = repoTitlesPrefix(repo);
   for (const key of (await storage.list<string>({ prefix })).keys()) {
     await storage.delete(key);
   }
