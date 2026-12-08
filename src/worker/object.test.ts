@@ -50,6 +50,7 @@ describe("NibfinQueue", () => {
       build: null,
       hosts: { online: 0, total: 0 },
       slots: {},
+      verification: { total: 0, busy: 0 },
       queued: 0,
       running: 0,
     });

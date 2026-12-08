@@ -23,8 +23,9 @@ import {
   closeQuietly,
   jobMessage,
   slotsOf,
+  verificationOf,
 } from "./host-messages.ts";
-import { jobKey, recordKey, seqKey, stopKey, stopPrefix } from "./keys.ts";
+import { jobKey, seqKey, stopKey, stopPrefix } from "./keys.ts";
 import {
   checkIn,
   type HostRecord,
@@ -65,9 +66,11 @@ import {
   type Wake,
 } from "./queue.ts";
 import { isRegistered, listRepos, register, repoName, unregister } from "./registry.ts";
+import { slotCounts } from "./slot-counts.ts";
 import type { SocketPlatform } from "./socket.ts";
 import { busyDetails, forgetTitles, keepTitle } from "./titles.ts";
-import { stopVerification } from "./verify-stop.ts";
+import { removeDone, stopVerification } from "./verify-stop.ts";
+import { verifyStageOf } from "../verify/line.ts";
 
 /** The close code for a silent socket; a host that is alive after all dials again. */
 const silentCode = 4002;
@@ -274,7 +277,8 @@ export class Service {
         this.dropSilent(socket, attachment);
       } else {
         const hosted = record.code === true ? { hosted: true as const } : {};
-        hosts.set(id, { id, userId, slots, ...hosted });
+        const { verification } = attachment;
+        hosts.set(id, { id, userId, slots, verification, ...hosted });
       }
     }
     for (const [id, since] of lost) {
@@ -579,10 +583,15 @@ export class Service {
     }
     const repo = repoName(parts[0], parts[1]);
     const { issue, stage, reason, assignee } = body;
-    // A verify wake is of the repository, so it names nothing else.
+    // A verify wake is of the repository, so it names nothing else but the stage a
+    // host is to run.
     const verify = stage === "verify";
     if (verify && [issue, reason, assignee].some((value) => value !== undefined)) {
-      throw invalidJob("a verify wake takes only repo and stage");
+      throw invalidJob("a verify wake names no Issue, reason or assignee");
+    }
+    const verifyStage = verifyStageOf(body.verifyStage);
+    if (body.verifyStage !== undefined && !(verify && verifyStage !== undefined)) {
+      throw invalidJob("verifyStage is not a stage of a verify wake");
     }
     if (!verify && !(Number.isSafeInteger(issue) && (issue as number) > 0)) {
       throw invalidJob("issue is not a positive integer");
@@ -621,6 +630,9 @@ export class Service {
     }
     if (assignee !== undefined) {
       wake.assignee = assignee;
+    }
+    if (verifyStage !== undefined) {
+      wake.verifyStage = verifyStage;
     }
     return this.queue(wake);
   }
@@ -661,8 +673,7 @@ export class Service {
     const job = await this.ownJob(host, id);
     const now = this.deps.now();
     const record = recordOf(job, host.name, result, now);
-    await this.storage.delete(jobKey(id));
-    await this.storage.put(recordKey(record, id), record);
+    await removeDone(this.storage, job, record, now);
     await this.records(now);
     log("JOB_DONE", { id, stage: job.stage, result });
     await this.pump();
@@ -728,27 +739,7 @@ export class Service {
   private async counts() {
     const jobs = await this.jobs();
     const online = await this.connected();
-    const slots: Record<string, { total: number; busy: number }> = {};
-    // The slots of hosted hosts never take work, so they are not counted.
-    const working = online.filter((host) => host.hosted !== true);
-    for (const host of working) {
-      for (const [provider, count] of host.slots) {
-        slots[provider] ??= { total: 0, busy: 0 };
-        slots[provider].total += count;
-      }
-    }
-    // The jobs that take a slot on a connected host: `busy` counts them and the live
-    // details list them, so the two cannot disagree.
-    const busy = jobs.filter(
-      (job): job is Job & { provider: string } =>
-        job.provider !== undefined && working.some((host) => host.id === job.host),
-    );
-    for (const job of busy) {
-      slots[job.provider] ??= { total: 0, busy: 0 };
-      slots[job.provider].busy += 1;
-    }
-    const running = jobs.filter(isStarted).length;
-    return { online, slots, queued: jobs.length - running, running, jobs, busy };
+    return { online, jobs, ...slotCounts(jobs, online) };
   }
 
   /**
@@ -758,11 +749,12 @@ export class Service {
    */
   async live(): Promise<Response> {
     const hosts = await listHosts(this.storage);
-    const { online, slots, queued, running, busy } = await this.counts();
+    const { online, slots, verification, queued, running, busy } = await this.counts();
     return json(200, {
       build: this.build,
       hosts: { online: online.length, total: hosts.length },
       slots,
+      verification,
       queued,
       running,
       ...(this.config.liveDetails
@@ -778,7 +770,7 @@ export class Service {
    * in the background show in a later answer.
    */
   async status(): Promise<Response> {
-    const { online, slots, queued, running, jobs } = await this.counts();
+    const { online, slots, verification, queued, running, jobs } = await this.counts();
     const hosts = (await listHosts(this.storage)).map((host) => {
       const view = online.find((item) => item.id === host.id);
       return {
@@ -786,6 +778,7 @@ export class Service {
         login: host.login,
         online: view !== undefined,
         slots: Object.fromEntries(view?.slots ?? []),
+        verification: view?.verification ?? 0,
         busy: jobs.filter((job) => job.host === host.id).length,
       };
     });
@@ -793,7 +786,8 @@ export class Service {
     const items = jobItems(jobs, online);
     const diagnostics = await limitDiagnostics(this.storage);
     this.readLimitsLater({}, false);
-    const answer = { hosts, slots, queued, running, jobs: items, records, diagnostics };
+    const counted = { slots, verification, queued, running };
+    const answer = { hosts, ...counted, jobs: items, records, diagnostics };
     return json(200, answer);
   }
 
@@ -902,10 +896,12 @@ export class Service {
     const message = (value ?? {}) as {
       type?: unknown;
       slots?: unknown;
+      verification?: unknown;
       alive?: unknown;
     };
     const slots = message.type === "hello" ? slotsOf(message.slots) : undefined;
-    if (slots === undefined) {
+    const verification = verificationOf(message.verification);
+    if (slots === undefined || verification === undefined) {
       log("HOST_MESSAGE_INVALID", { host: attachment.hostId });
       closeQuietly(socket, 1008, "HOST_MESSAGE_INVALID");
       return;
@@ -926,7 +922,8 @@ export class Service {
       }
     }
     const alive = message.alive === true;
-    const said: Attachment = { ...attachment, slots, helloAt: this.deps.now(), alive };
+    const helloAt = this.deps.now();
+    const said: Attachment = { ...attachment, slots, verification, helloAt, alive };
     socket.serializeAttachment(said);
     this.closeHost(attachment.hostId, 4000, "HOST_RECONNECTED", socket);
     if (alive) {

@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 const owner: Reply = { status: 200, body: { id: ownerId, login: "ann" } };
-const counted = ["build", "hosts", "slots", "queued", "running"];
+const counted = ["build", "hosts", "slots", "verification", "queued", "running"];
 
 function worker(liveDetails = true) {
   return fakeWorker({

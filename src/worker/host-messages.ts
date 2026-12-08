@@ -9,6 +9,8 @@ export interface Attachment {
   userId: number;
   /** Set by `hello`; a socket without it is not connected and gets no job. */
   slots?: Array<[string, number]>;
+  /** The verification slots `hello` declared; a host of an earlier version has none. */
+  verification?: number;
   /** When `hello` came. Worker code before the sign of life did not store it. */
   helloAt?: number;
   /** Whether the host said that it sends signs of life. */
@@ -18,6 +20,20 @@ export interface Attachment {
 const providerPattern = /^[a-z][a-z0-9-]{0,31}$/;
 const maxProviders = 16;
 const maxSlots = 64;
+
+/**
+ * The verification slots a `hello` declares, 0 when it says nothing, or undefined when
+ * it is not valid.
+ */
+export function verificationOf(value: unknown): number | undefined {
+  if (value === undefined) {
+    return 0;
+  }
+  return Number.isInteger(value) && (value as number) >= 0 &&
+    (value as number) <= maxSlots
+    ? (value as number)
+    : undefined;
+}
 
 /** The slots per provider a `hello` declares, or undefined when it is not valid. */
 export function slotsOf(value: unknown): Array<[string, number]> | undefined {
@@ -63,5 +79,6 @@ export function jobMessage(job: Job): string {
     assignee: job.assignee,
     writers: job.writers,
     unconditional: job.unconditional,
+    verifyStage: job.verifyStage,
   });
 }
