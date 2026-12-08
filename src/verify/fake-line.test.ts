@@ -67,6 +67,8 @@ export function fakeLine(config = line()) {
     pulls: [] as Array<{ number: number; ref: string; mergeSha: string }>,
     owner: { login: "acme", type: "User" },
     dispatched: [] as string[],
+    /** The ids of the runs whose cancel GitHub accepted. */
+    cancelled: [] as number[],
     /** What the next dispatches answer instead of starting a run. */
     dispatchAnswer: undefined as FakeResponse | undefined,
     /** Whether a dispatch answer carries the run id. */
@@ -107,6 +109,11 @@ export function fakeLine(config = line()) {
     };
     world.runs.push(run);
     route(`GET ${base}/actions/runs/${id}`, () => ({ data: run }));
+    route(`POST ${base}/actions/runs/${id}/cancel`, () => {
+      world.cancelled.push(id);
+      Object.assign(run, { status: "completed", conclusion: "cancelled" });
+      return { status: 202, data: {} };
+    });
     return run;
   };
 

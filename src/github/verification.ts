@@ -209,6 +209,35 @@ export async function readWorkflowRun(
   };
 }
 
+/**
+ * Cancels workflow run `id`. A run that has completed is left alone, also when it
+ * completes while the cancel is being sent. GitHub accepting the cancel is enough:
+ * the run ends later.
+ */
+export async function cancelWorkflowRun(
+  client: ActingClient,
+  repo: Repo,
+  id: number,
+): Promise<void> {
+  const completed = async () =>
+    (await readWorkflowRun(client, repo, id)).status === "completed" || undefined;
+  if (await completed()) {
+    return;
+  }
+  await write<boolean>(
+    client,
+    `cancel run ${id} of ${nameOf(repo)}`,
+    async () => {
+      await client.request(
+        "POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel",
+        { ...repo, run_id: id },
+      );
+      return true;
+    },
+    { confirm: completed, recover: completed },
+  );
+}
+
 export interface CommitSummary {
   sha: string;
   /** The committer date in epoch milliseconds. */
