@@ -395,6 +395,21 @@ export async function readPullRequestsMergedAt(
     }),
   );
   const since = Date.parse(commit.committer.date);
+  return readMergedPullRequests(client, repo, new Set([sha]), since);
+}
+
+/**
+ * The merged pull requests whose `merge_commit_sha` is one of `shas`: the closed pull
+ * requests, most recently updated first, up to the first page that reaches one updated
+ * before `since` (the oldest committer date of those commits, in epoch milliseconds).
+ */
+export async function readMergedPullRequests(
+  client: GitHubClient,
+  repo: Repo,
+  shas: ReadonlySet<string>,
+  since: number,
+): Promise<PullRequestSummary[]> {
+  const name = `${repo.owner}/${repo.repo}`;
   const pulls = await read(`list closed pull requests of ${name}`, () =>
     client.paginate(
       "GET /repos/{owner}/{repo}/pulls",
@@ -414,7 +429,7 @@ export async function readPullRequestsMergedAt(
     ),
   );
   return pulls
-    .filter((pull) => pull.merged_at !== null && pull.merge_commit_sha === sha)
+    .filter((pull) => pull.merged_at !== null && shas.has(pull.merge_commit_sha!))
     .map(summarizePullRequest);
 }
 
