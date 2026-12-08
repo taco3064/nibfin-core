@@ -1,0 +1,178 @@
+// The Nibfin Worker's queue at work: it stores wakes as jobs, starts what `queue.ts`
+// plans on the connected hosts and takes back the jobs of hosts that stay offline.
+import type { DurableObjectStorage } from "cloudflare:workers";
+import type { HostSockets } from "./host-sockets.ts";
+import { hostUser } from "./hosts.ts";
+import { log } from "./http.ts";
+import { jobKey, jobPrefix, seqKey, stopKey } from "./keys.ts";
+import { knownLimitMs, readLimits, smallestLimitMs } from "./offline-limit.ts";
+import {
+  isOfflinePastLimit,
+  isStarted,
+  type Job,
+  merged,
+  mergeTarget,
+  plan,
+  takenBack,
+  type Wake,
+} from "./queue.ts";
+
+export class Dispatch {
+  private readonly storage: DurableObjectStorage;
+  private readonly now: () => number;
+  private readonly sockets: HostSockets;
+
+  constructor(storage: DurableObjectStorage, now: () => number, sockets: HostSockets) {
+    this.storage = storage;
+    this.now = now;
+    this.sockets = sockets;
+  }
+
+  async jobs(): Promise<Job[]> {
+    return [...(await this.storage.list<Job>({ prefix: jobPrefix })).values()];
+  }
+
+  /** Merges `wake` into its queued job (R4.36) or queues it at the end. */
+  async enqueue(wake: Wake): Promise<{ state: "queued" | "merged"; id: string }> {
+    const target = mergeTarget(await this.jobs(), wake);
+    if (target !== undefined) {
+      await this.storage.put(jobKey(target.id), merged(target, wake));
+      return { state: "merged", id: target.id };
+    }
+    const seq = ((await this.storage.get<number>(seqKey)) ?? 0) + 1;
+    await this.storage.put(seqKey, seq);
+    const job: Job = { ...wake, id: crypto.randomUUID(), seq, queuedAt: this.now() };
+    await this.storage.put(jobKey(job.id), job);
+    return { state: "queued", id: job.id };
+  }
+
+  /** Starts what `plan` allows: each job is marked started in storage, then sent. */
+  async pump(): Promise<void> {
+    const starts = plan(await this.jobs(), await this.sockets.connected());
+    for (const start of starts) {
+      const job: Job = { ...start.job, host: start.host, startedAt: this.now() };
+      if (start.provider !== undefined) {
+        job.provider = start.provider;
+      }
+      await this.storage.put(jobKey(job.id), job);
+      log("JOB_STARTED", { id: job.id, stage: job.stage });
+      this.sockets.sendTo(start.host, job);
+    }
+  }
+
+  /**
+   * The one place that judges offline time, with the limit each job's repository sets
+   * (R4.23, R7.14). A job past a known limit is taken back, also from a host that has
+   * reconnected meanwhile, which is told to stop it at once. Within a known limit, a
+   * held back job is held no longer and is sent to its connected host. With an unknown
+   * limit nothing changes, except that a job found offline gets its offline time. There
+   * is no timer: each handled event that can change the queue runs this first, and so
+   * does each read of a repository's limit (R4.63). Only storage is awaited up to the
+   * last write, so no other event can settle the same job in between.
+   */
+  async takeBack(): Promise<void> {
+    // First, because it records the hosts of the silent sockets it drops.
+    const online = await this.sockets.onlineIds();
+    const jobs = await this.jobs();
+    const limits = await readLimits(this.storage);
+    const now = this.now();
+    let taken = false;
+    for (const job of jobs.filter(isStarted)) {
+      // A started job always names its host.
+      const host = job.host!;
+      const connected = online.has(host);
+      const limit = knownLimitMs(limits, job.repo, now);
+      const current: Job = { ...job };
+      if (connected) {
+        delete current.offlineSince;
+      }
+      if (limit !== undefined && isOfflinePastLimit(current, now, limit)) {
+        await this.takeFrom(host, job, jobs);
+        taken = true;
+        continue;
+      }
+      const next: Job = { ...job };
+      if (!connected) {
+        next.offlineSince ??= now;
+      }
+      if (limit !== undefined) {
+        delete next.away;
+      }
+      const released = job.away !== undefined && next.away === undefined;
+      if (released && connected) {
+        // No `await` between the send and the write: at worst the job is sent again,
+        // which the host ignores.
+        this.sockets.sendTo(host, next);
+      }
+      if (released || next.offlineSince !== job.offlineSince) {
+        await this.storage.put(jobKey(job.id), next);
+      }
+    }
+    if (taken) {
+      await this.pump();
+    }
+  }
+
+  /**
+   * Takes `job` back from `host`: it returns to its place under a new id, and a stop
+   * notice for the old id waits for the old host and goes to it now if it is connected
+   * (R4.62). `jobs` are the jobs one of which it may merge with.
+   */
+  private async takeFrom(host: string, job: Job, jobs: readonly Job[]): Promise<void> {
+    const id = crypto.randomUUID();
+    const returned = takenBack(job, id, hostUser(host), jobs);
+    // Issued without an `await` between them, so storage applies all or none.
+    const writes: Array<Promise<unknown>> = [
+      this.storage.delete(jobKey(job.id)),
+      this.storage.put(jobKey(id), returned.job),
+      this.storage.put(stopKey(host, job.id), job.id),
+    ];
+    if (returned.absorbed !== undefined) {
+      writes.push(this.storage.delete(jobKey(returned.absorbed.id)));
+    }
+    await Promise.all(writes);
+    log("JOB_TAKEN_BACK", { id: job.id, as: id, stage: job.stage });
+    this.sockets.stop(host, job.id);
+  }
+
+  /**
+   * Sends the held back jobs that are `wanted` to their connected hosts and holds them
+   * no longer, as when their limit could not be read. A job whose host is offline stays
+   * held back for a later event.
+   */
+  async release(wanted: (job: Job) => boolean): Promise<void> {
+    const online = await this.sockets.onlineIds();
+    const limits = await readLimits(this.storage);
+    for (const job of await this.jobs()) {
+      const held = job.away !== undefined && online.has(job.host!) && wanted(job);
+      if (held && knownLimitMs(limits, job.repo, this.now()) === undefined) {
+        const next = { ...job };
+        delete next.away;
+        this.sockets.sendTo(job.host!, next);
+        await this.storage.put(jobKey(job.id), next);
+      }
+    }
+  }
+
+  /**
+   * The host said `hello`: its started jobs are no longer offline. One whose limit is
+   * not known after more than a minute offline is marked as away, which holds it back
+   * until its repository is read.
+   */
+  async hostBack(hostId: string): Promise<void> {
+    const limits = await readLimits(this.storage);
+    const now = this.now();
+    for (const job of await this.jobs()) {
+      if (job.host === hostId && job.offlineSince !== undefined) {
+        const online = { ...job };
+        delete online.offlineSince;
+        const period = now - job.offlineSince;
+        const unknown = knownLimitMs(limits, job.repo, now) === undefined;
+        if (unknown && period > smallestLimitMs) {
+          online.away = Math.max(job.away ?? 0, period);
+        }
+        await this.storage.put(jobKey(job.id), online);
+      }
+    }
+  }
+}

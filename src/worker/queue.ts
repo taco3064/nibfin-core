@@ -5,7 +5,7 @@
 // stage takes a verification slot of any member's host instead (R5.94, R5.96); a job
 // whose host stays offline past the limit is taken back for another host of the same
 // member (R4.23, R4.62), with the limit its repository sets (R7.14). The Durable
-// Object (`service.ts`) stores and sends what they plan.
+// Object stores and sends what they plan (`dispatch.ts`).
 
 import type { VerifyStageName } from "../verify/line.ts";
 
