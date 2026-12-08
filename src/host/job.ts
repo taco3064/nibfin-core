@@ -2,6 +2,7 @@
 // values reaches an argument, a path or a request (src/worker/README.md, "Host
 // messages").
 import { repoPattern } from "../stages/next.ts";
+import { type VerifyStage, verifyStageOf } from "../verify/line.ts";
 import { isStage, type Stage } from "../worker/queue.ts";
 
 export { isLight, isStage, type Stage } from "../worker/queue.ts";
@@ -22,6 +23,8 @@ export interface HostJob {
   assignee?: number | null;
   writers: string[];
   unconditional: boolean;
+  /** Set on a `verify` job that runs one `run` stage in a verification slot. */
+  verifyStage?: VerifyStage;
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -97,6 +100,18 @@ function subjectOf(message: Record<string, unknown>, id: string, stage: Stage) {
   throw new InvalidJob(id, "the job names neither an Issue nor a commit");
 }
 
+/** The stage of a job that runs one on this host; only a `verify` job may have it. */
+function hostStageOf(value: unknown, id: string, stage: Stage) {
+  if (value === undefined) {
+    return {};
+  }
+  const verifyStage = stage === "verify" ? verifyStageOf(value) : undefined;
+  if (verifyStage === undefined) {
+    throw new InvalidJob(id, "verifyStage is not a stage of a verify job");
+  }
+  return { verifyStage };
+}
+
 /**
  * The job in a `{"type": "job", ...}` message, or `InvalidJob`. Only the known
  * fields are kept, so `NIBFIN_JOB` carries nothing else the Worker sent.
@@ -137,6 +152,7 @@ export function parseJob(message: Record<string, unknown>): HostJob {
     stage,
     writers,
     unconditional,
+    ...hostStageOf(message.verifyStage, id, stage),
   };
   if (reason !== undefined) {
     job.reason = reason;

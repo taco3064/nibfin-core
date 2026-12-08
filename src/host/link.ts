@@ -46,6 +46,7 @@ export interface LinkDeps {
   origin: string;
   key: string;
   providers: readonly ProviderSettings[];
+  verificationSlots: number;
   dial: Dial;
   after: After;
   log: LogLine;
@@ -99,14 +100,17 @@ export const dialWebSocket: Dial = (url, key, events) => {
 };
 
 /**
- * The `hello` message: every provider with slots, in the settings' order (R4.19), and
- * that this host can send signs of life.
+ * The `hello` message: every provider with slots, in the settings' order (R4.19), the
+ * number of verification slots (R5.94), and that this host can send signs of life.
  */
-export function helloMessage(providers: readonly ProviderSettings[]): string {
+export function helloMessage(
+  providers: readonly ProviderSettings[],
+  verification: number,
+): string {
   const slots = Object.fromEntries(
     providers.filter((p) => p.slots > 0).map((p) => [p.name, p.slots]),
   );
-  return JSON.stringify({ type: "hello", slots, alive: true });
+  return JSON.stringify({ type: "hello", slots, verification, alive: true });
 }
 
 export class WorkerLink {
@@ -193,7 +197,8 @@ export class WorkerLink {
     this.#setState("connected");
     this.#alive();
     this.#schedulePing();
-    this.#connection!.send(helloMessage(this.#deps.providers));
+    const { providers, verificationSlots } = this.#deps;
+    this.#connection!.send(helloMessage(providers, verificationSlots));
     this.#deps.log("Connected to the Worker; sent hello");
     this.#deps.onHostEvent();
   }

@@ -36,6 +36,7 @@ function harness() {
   const link = new WorkerLink({
     origin: "https://w.example",
     key: "k1",
+    verificationSlots: 1,
     providers: [
       { name: "codex", slots: 1 },
       { name: "scripted", slots: 0 },
@@ -88,7 +89,7 @@ describe("WorkerLink", () => {
     assert.equal(h.link.state, "connecting");
     h.last().events.open();
     assert.deepEqual(h.last().sent, [
-      '{"type":"hello","slots":{"codex":1,"claude":2},"alive":true}',
+      '{"type":"hello","slots":{"codex":1,"claude":2},"verification":1,"alive":true}',
     ]);
     assert.equal(h.link.state, "connected");
     assert.deepEqual(h.states, ["connecting", "connected"]);
@@ -248,8 +249,8 @@ describe("WorkerLink", () => {
 
 describe("helloMessage", () => {
   it("sends empty slots when no provider has any", () => {
-    assert.equal(helloMessage([{ name: "claude", slots: 0 }]),
-      '{"type":"hello","slots":{},"alive":true}');
+    assert.equal(helloMessage([{ name: "claude", slots: 0 }], 1),
+      '{"type":"hello","slots":{},"verification":1,"alive":true}');
   });
 });
 

@@ -11,7 +11,8 @@
 //   continuation sends: any stage for the job's own repository, whose Issues the
 //   job's token already writes, and only `route` without a reason for another
 //   repository, which wakes an Issue Core blocks there. A `verify` wake names no
-//   Issue and is only for the job's own repository. A route reads GitHub and does
+//   Issue and is only for the job's own repository; with `verifyStage` it asks for the
+//   job that runs one stage in a verification slot. A route reads GitHub and does
 //   only what its state calls for (R1.11, R4.35), and repeated wakes merge (R4.36).
 //
 // Every request is logged as `{code, path, status}`, never with its body.
@@ -26,6 +27,7 @@ import {
   isRepo,
   isStage,
 } from "./job.ts";
+import { verifyStageOf } from "../verify/line.ts";
 import type { WorkerAnswer } from "./worker-api.ts";
 
 /** The socket's name in the job's `out` directory. */
@@ -78,13 +80,18 @@ export function wakeOf(text: string, job: HostJob): Record<string, unknown> {
   } catch {
     body = undefined;
   }
-  const { repo, issue, stage, reason, assignee } =
+  const fields =
     (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+  const { repo, issue, stage, reason, assignee } = fields;
+  const verifyStage = verifyStageOf(fields.verifyStage);
+  // Only a verify wake may name a stage, and only a valid one.
+  const hostStage = fields.verifyStage === undefined ||
+    (stage === "verify" && verifyStage !== undefined);
   // A verify wake is of the repository, so it names nothing else.
   const subject = stage === "verify"
     ? issue === undefined && reason === undefined && assignee === undefined
     : isIssueNumber(issue);
-  if (!isRepo(repo) || !subject || !isStage(stage) ||
+  if (!isRepo(repo) || !subject || !hostStage || !isStage(stage) ||
     !(reason === undefined || isCode(reason)) || !isAssignee(assignee)) {
     throw new Refusal(400, "BODY_INVALID", "The body is not a wake {repo, issue, stage}");
   }
@@ -102,6 +109,7 @@ export function wakeOf(text: string, job: HostJob): Record<string, unknown> {
     stage,
     ...(reason === undefined ? {} : { reason }),
     ...(assignee === undefined ? {} : { assignee }),
+    ...(verifyStage === undefined ? {} : { verifyStage }),
   };
 }
 

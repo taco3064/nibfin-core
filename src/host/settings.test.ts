@@ -37,7 +37,15 @@ describe("parseSettings", () => {
         { name: "scripted", slots: 0 },
       ],
       limits: defaultLimits,
+      verificationSlots: 1,
     });
+  });
+
+  it("takes a count of verification slots, none included", () => {
+    for (const verificationSlots of [0, 3, 64]) {
+      const json = JSON.stringify({ ...settingsJson, verificationSlots });
+      assert.equal(parseSettings("/h", json).verificationSlots, verificationSlots);
+    }
   });
 
   it("takes partial limits and a tagged image", () => {
@@ -111,6 +119,9 @@ describe("parseSettings", () => {
     refused({ ...settingsJson, limits: { memory: "3 g" } }, "limits.memory");
     refused({ ...settingsJson, limits: { memoryHigh: 1 } }, "limits.memoryHigh");
     refused({ ...settingsJson, limits: { cpus: "x" } }, "limits.cpus");
+    for (const verificationSlots of [-1, 65, 1.5, "1", null]) {
+      refused({ ...settingsJson, verificationSlots }, "verificationSlots");
+    }
   });
 });
 

@@ -43,6 +43,7 @@ Podman are valid on the host.
   "name": "<host name>",
   "image": "ghcr.io/taco3064/nibfin@sha256:… or a tag",
   "providers": { "claude": { "slots": 2, "model": "optional" } },
+  "verificationSlots": 1,
   "limits": { "enabled": true, "memory": "3g", "memoryHigh": "2560m", "pids": 4096, "cpus": "4" }
 }
 ```
@@ -61,6 +62,9 @@ Podman are valid on the host.
   without it that file or Core's default decides (R6.26, R6.27, R7.11). The providers'
   order is the order `hello` sends, which is the order in which the Worker fills free
   slots (R4.19).
+- `verificationSlots` is optional: how many verification stages (`verify` commands,
+  R7.15) this host runs at once, 0 to 64, 1 when absent. They are apart from the
+  providers' slots (R5.94). Any other value is `HOST_SETTINGS_INVALID`.
 - `limits` and each field in it are optional, with the defaults shown. `enabled:
   false` leaves the container limits out; Core's memory check still runs (R6.3).
 - A malformed file stops the service with `HOST_SETTINGS_INVALID`, naming the field but
@@ -73,7 +77,7 @@ a job container or a log.
 ## Worker link
 
 - Connects to `wss://<worker>/hosts/connect` and sends `hello` with every provider
-  that has slots, and `"alive": true`.
+  that has slots, `"verification": <verificationSlots>` and `"alive": true`.
 - Sends a protocol ping every 25 s; any pong or message counts as life. After 75 s of
   silence it drops the socket.
 - Sends the sign of life `{"type":"alive"}` when the Worker offers to take it (the same
@@ -90,8 +94,9 @@ a job container or a log.
 - A job message is checked before any value is used: a UUID id, an `owner/name`
   repository, a positive Issue or a 40-hex commit (route only), or neither for
   `verify`, a known stage, and the
-  Worker's patterns for `reason` and `provider`. An invalid job is acked with
-  `JOB_INVALID`.
+  Worker's patterns for `reason` and `provider`. Only a `verify` job may carry
+  `verifyStage: {stage, target}`, with `stage` `test` or `e2e` and a 40-hex `target`.
+  An invalid job is acked with `JOB_INVALID`.
 - A `{"type": "stop", "id"}` message stops a job (see "Stopped jobs"). An id that is no
   UUID is logged and ignored.
 - Worker calls (`token`, `done`, `POST /jobs`) retry any failure up to 3 times with
@@ -101,7 +106,9 @@ a job container or a log.
 
 A job whose id is running is a replay and is ignored. Every other job starts at once:
 the Worker sends an agent job only when its provider has a free slot, and `route`,
-`finish` and `verify` take no slot (R5.70, R5.74).
+`finish` and `verify` take no slot (R5.70, R5.74). A `verify` job with
+`verifyStage` runs one stage of the verification line and is sent only when a
+verification slot is free; "Verification stage jobs" says how it differs.
 
 1. A container `nibfin-job-<id>` that still exists is re-attached: a running one is
    followed, an exited one gives its exit code. Then step 7.
@@ -158,6 +165,27 @@ has, so it is reported and acked without running again. It asks the Worker for a
 token before it writes a report, so a job taken back meanwhile is dropped
 (`JOB_NOT_YOURS`) even before its stop arrives. No timer retries it.
 
+## Verification stage jobs
+
+A job with `verifyStage` runs the stage's `verify` command on the commit `target`. It
+follows the steps above with these differences:
+
+- Step 4: `git init`, then `git fetch --depth 1 --no-tags <url> <target>` and a detached
+  checkout of it into `workspace`, with no hooks and no credential helper. Only the
+  fetch has the token, in its environment, and no remote is stored. A failure is
+  `STAGE_GIT_FAILED`.
+- Step 6: no job socket is opened, and the container gets no token (see "Job
+  containers"). The command's output goes to the job log, and its exit code is the
+  stage's result. Older images are not pruned.
+- Step 7: instead of a report on an Issue, the host writes the commit status
+  `Nibfin · verify` (`pending`) on `target` as the App bot:
+  `<stage> run: job <id> passed` for exit 0, `… failed JOB_FAILED (exit <n>)` for
+  another exit, and `… failed <code>` when steps 3 to 6 failed, as the stage could not
+  start (R3.66). A write that fails holds the job like a failed report. The Worker then
+  queues the pass that reads the result.
+
+A stopped stage job writes nothing to GitHub.
+
 ## Stopped jobs
 
 The Worker takes a job back from a host that was offline longer than the limit of the
@@ -202,8 +230,8 @@ list. It never gets the Podman socket, the host key, the host settings,
 `--privileged` or `CONTAINER_HOST`.
 
 - `--name nibfin-job-<id> --userns=keep-id:uid=1000,gid=1000`.
-- Labels `io.github.taco3064.nibfin.{repo,issue,sha,job,stage,provider}`, as far as
-  the job has the value, and one label that marks the host:
+- Labels `io.github.taco3064.nibfin.{repo,issue,sha,job,stage,provider,verify-stage,
+  verify-target}`, as far as the job has the value, and one label that marks the host:
 
   | Host | Label | The one filter that selects its containers |
   | --- | --- | --- |
@@ -217,7 +245,15 @@ list. It never gets the Podman socket, the host key, the host settings,
   login, R6.12) and `nibfin-tools:/nibfin/tools`.
 - Agent stages get the limits `--pids-limit --memory --cpus --cgroup-conf memory.high`
   unless `limits.enabled` is false (R6.2, R6.3).
-- Environment, for every job:
+- A verification stage job has none of the volumes and environment above and below,
+  except as listed here: the volumes `jobs/<id>/workspace:/workspace:Z` and
+  `nibfin-tools:/nibfin/tools`, the environment `NIBFIN_WORKSPACE` and
+  `NIBFIN_TOOL_CACHE`, and the command `nibfin verify-run --stage <stage>`. It has no
+  `out` volume, job socket, token, bot, job message or Provider login (R3.69). Its
+  limits are the agent stages' plus `--cgroup-conf cpu.weight=10` (the default is
+  100), so agent jobs get the CPU first (R5.95). With `limits.enabled` false it has no
+  limits and the default weight, like every container (R6.3).
+- Environment, for every other job:
   - `NIBFIN_GITHUB_TOKEN`: the job's installation token;
   - `NIBFIN_GITHUB_BOT`: the App bot's login;
   - `NIBFIN_JOB`: the checked job message as JSON;
@@ -244,7 +280,7 @@ open while the job's container runs.
 | Request | Answer |
 | --- | --- |
 | `POST /token` | This job's `POST /jobs/{id}/token` answer, passed through: `{token, expires_at, bot}` |
-| `POST /jobs` `{repo, issue, stage, reason?, assignee?}` or `{repo, stage: "verify"}`, at most 4 KiB | Relayed to the Worker's `POST /jobs`; its status and body |
+| `POST /jobs` `{repo, issue, stage, reason?, assignee?}` or `{repo, stage: "verify", verifyStage?}`, at most 4 KiB | Relayed to the Worker's `POST /jobs`; its status and body |
 | Anything else | `404 NOT_FOUND` |
 
 `POST /jobs` takes any stage for the job's own repository (compared without case),
@@ -265,6 +301,7 @@ logged in the job log as `{code, path, status}`, never with its body.
   "user": 123,
   "worker": { "state": "connecting | connected | key-refused", "since": "…" },
   "slots": { "claude": { "total": 2, "busy": 1 } },
+  "verification": { "total": 1, "busy": 0 },
   "jobs": [
     { "id": "…", "repo": "o/r", "issue": 7, "stage": "deliver", "provider": "claude",
       "state": "running | held", "code": "…", "reason": "…", "startedAt": "…", "log": "…/logs/<id>.log" }
@@ -274,7 +311,8 @@ logged in the job log as `{code, path, status}`, never with its body.
 ```
 
 `code` and `reason` are present only for a held job; `reason` is absent when the hold
-has only a code. Agent jobs, running or held, count as busy slots of their provider. The Worker's queue
+has only a code. Agent jobs, running or held, count as busy slots of their provider, and verification
+stage jobs, which also carry `verifyStage`, as busy verification slots. The Worker's queue
 and its 24 h records stay a Worker read (`GET /status`).
 
 ## Job logs

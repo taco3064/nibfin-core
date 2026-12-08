@@ -2,7 +2,10 @@
 // container from the Nibfin image (check out, pull, `podman run`, clean up), then a
 // failure report on the Issue and the job's `done`.
 // Light jobs (`route`, `finish`) and agent jobs start at once: the Worker sends an
-// agent job only when a slot of its provider is free (R5.70, R5.79).
+// agent job only when a slot of its provider is free (R5.70, R5.79), and a job that
+// runs one verification stage only when a verification slot is free (R5.94). Such a
+// job's container gets a checkout of the commit to verify and no token or job socket;
+// the host writes its result on that commit.
 //
 // A job leaves the host after `done` (R4.56), or when the Worker no longer runs it
 // here. A failed report on an Issue that GitHub confirms as deleted can never succeed,
@@ -22,9 +25,11 @@ import { pullImage } from "./pull-image.ts";
 import type { ActingClient } from "../github/client.ts";
 import { isIssueDeleted } from "../github/issue-state.ts";
 import type { IssueRef } from "../github/repo.ts";
+import type { writeVerifyStatus } from "../github/verification.ts";
 import type { LogLine, Wait } from "../github/retry.ts";
 import { gitAuthEnvironment, type GitRunner, redactToken } from "../stages/git.ts";
 import { codeOf, describeFailure, reportJobFailed } from "../stages/pending.ts";
+import { describeResult } from "../verify/round.ts";
 import { HostError } from "./errors.ts";
 import { removeTree } from "./files.ts";
 import { type HostJob, type InvalidJob, isLight, jobReference } from "./job.ts";
@@ -61,6 +66,8 @@ export interface HostDeps {
     signal: AbortSignal,
   ) => Promise<ActingClient>;
   report: typeof reportJobFailed;
+  /** Writes the result of a verification stage on its commit. */
+  writeStatus: typeof writeVerifyStatus;
   openSocket: (path: string, deps: JobSocketDeps) => Promise<JobSocket>;
   wait: Wait;
   now: () => number;
@@ -77,6 +84,8 @@ interface Outcome {
   result: string;
   failed: boolean;
   cause?: Error;
+  /** The exit code of a container that ran and failed. */
+  exit?: number;
 }
 
 interface Entry {
@@ -88,7 +97,10 @@ interface Entry {
   startedAt: number;
   token?: JobToken;
   outcome?: Outcome;
-  /** The failure report is written; a resumed job does not write it again. */
+  /**
+   * The failure report or the stage's result is written; a resumed job does not write
+   * it again.
+   */
   reported?: boolean;
   /**
    * Aborted once the Worker told the host to stop the job. The job then does no more
@@ -111,8 +123,14 @@ function failure(error: unknown): Outcome {
 }
 
 function exitOutcome(code: number): Outcome {
-  return code === 0 ? success : { result: "JOB_FAILED", failed: true };
+  return code === 0 ? success : { result: "JOB_FAILED", failed: true, exit: code };
 }
+
+/** What a job without a job socket closes in its place. */
+const noSocket: JobSocket = { close: () => Promise.resolve() };
+
+/** The CPU weight of a verification stage's container; agent jobs keep 100 (R5.95). */
+const verifyCpuWeight = 10;
 
 /** Thrown inside a run that ends early: the job is held, handed back or stopped. */
 class Stop extends Error {}
@@ -153,6 +171,7 @@ export class Host {
       ...(job.sha === undefined ? {} : { sha: job.sha }),
       stage: job.stage,
       ...(job.provider === undefined ? {} : { provider: job.provider }),
+      ...(job.verifyStage === undefined ? {} : { verifyStage: job.verifyStage }),
       state,
       ...(code === undefined ? {} : { code }),
       ...(reason === undefined ? {} : { reason }),
@@ -381,9 +400,14 @@ export class Host {
     entry.outcome ??= await this.#outcome(entry, log);
     unlessStopped(entry);
     const { outcome } = entry;
-    if (outcome.failed && job.issue !== undefined && entry.reported !== true) {
-      await this.#report(entry, outcome, log);
-      unlessStopped(entry);
+    if (entry.reported !== true) {
+      if (job.verifyStage !== undefined) {
+        await this.#recordStage(entry, outcome, log);
+        unlessStopped(entry);
+      } else if (outcome.failed && job.issue !== undefined) {
+        await this.#report(entry, outcome, log);
+        unlessStopped(entry);
+      }
     }
     await this.#ack(entry, outcome.result, log);
   }
@@ -452,6 +476,10 @@ export class Host {
   }
 
   #openSocket(entry: Entry, log: JobLog): Promise<JobSocket> {
+    // A verification stage runs the repository's command, which must reach no token.
+    if (entry.job.verifyStage !== undefined) {
+      return Promise.resolve(noSocket);
+    }
     const path = join(this.#jobDir(entry.job.id), "out", socketName);
     return this.#deps.openSocket(path, {
       job: entry.job,
@@ -506,7 +534,7 @@ export class Host {
 
   /**
    * Steps 3 to 6: directories, checkout, image, then the job socket and the container
-   * start. Returns the open socket.
+   * start. Returns the open socket, which a verification stage's job does not have.
    */
   async #prepare(entry: Entry, token: JobToken, log: JobLog): Promise<JobSocket> {
     const { job } = entry;
@@ -526,6 +554,9 @@ export class Host {
     unlessStopped(entry);
     if (provider !== undefined) {
       await this.#clone(job, token.token, jobDir, log);
+      unlessStopped(entry);
+    } else if (job.verifyStage !== undefined) {
+      await this.#fetchTarget(entry, token.token, jobDir, log);
       unlessStopped(entry);
     }
     const podman = this.#deps.podman;
@@ -552,11 +583,13 @@ export class Host {
     try {
       unlessStopped(entry);
       const args = runArgs(job, settings, jobDir, ref, provider?.model);
-      await podman.start(args, {
-        NIBFIN_GITHUB_TOKEN: token.token,
-        NIBFIN_GITHUB_BOT: token.bot.login,
-        NIBFIN_JOB: JSON.stringify(job),
-      }, log.sink);
+      const env: Record<string, string> = {};
+      if (job.verifyStage === undefined) {
+        env.NIBFIN_GITHUB_TOKEN = token.token;
+        env.NIBFIN_GITHUB_BOT = token.bot.login;
+        env.NIBFIN_JOB = JSON.stringify(job);
+      }
+      await podman.start(args, env, log.sink);
       unlessStopped(entry);
     } catch (error) {
       await socket.close();
@@ -570,25 +603,63 @@ export class Host {
   async #clone(job: HostJob, token: string, jobDir: string, log: JobLog) {
     const url = `https://github.com/${job.repo}.git`;
     const args = [
-      "-c", "core.hooksPath=/dev/null",
-      "-c", "credential.helper=",
       "clone", "--quiet", "--depth", "1", "--no-tags", "--template=",
       url, join(jobDir, "workspace"),
     ];
+    await this.#git(args, jobDir, { url, token }, `git clone ${job.repo}`, log);
+    log.line(`Checked out ${job.repo}`);
+  }
+
+  /**
+   * A shallow checkout of exactly the commit a verification stage verifies. Only the
+   * fetch gets the token, and no remote is stored.
+   */
+  async #fetchTarget(entry: Entry, token: string, jobDir: string, log: JobLog) {
+    const { repo, verifyStage } = entry.job;
+    const { target } = verifyStage!;
+    const url = `https://github.com/${repo}.git`;
+    const workspace = join(jobDir, "workspace");
+    const steps = [
+      { args: ["init", "--quiet", "--template=", workspace] },
+      {
+        args: ["-C", workspace, "fetch", "--quiet", "--depth", "1", "--no-tags",
+          url, target],
+        auth: { url, token },
+      },
+      { args: ["-C", workspace, "checkout", "--quiet", "--detach", "FETCH_HEAD"] },
+    ];
+    for (const { args, auth } of steps) {
+      const what = `git ${args.includes("fetch") ? "fetch" : "checkout"} ${repo}`;
+      await this.#git(args, jobDir, auth, what, log);
+      unlessStopped(entry);
+    }
+    log.line(`Checked out ${repo} at ${target}`);
+  }
+
+  /**
+   * One Git child without hooks or a credential helper; `auth` puts the token in its
+   * environment only. A failure is `STAGE_GIT_FAILED` with Git's error, token masked.
+   */
+  async #git(
+    args: readonly string[],
+    cwd: string,
+    auth: { url: string; token: string } | undefined,
+    what: string,
+    log: JobLog,
+  ): Promise<void> {
     const env = childEnvironment(process.env, {
       GIT_TERMINAL_PROMPT: "0",
-      ...gitAuthEnvironment(token, url),
+      ...(auth === undefined ? {} : gitAuthEnvironment(auth.token, auth.url)),
     });
-    const output = await this.#deps.git({ args, cwd: jobDir, env });
+    const all = ["-c", "core.hooksPath=/dev/null", "-c", "credential.helper=", ...args];
+    const output = await this.#deps.git({ args: all, cwd, env });
     if (output.exitCode !== 0) {
-      const stderr = redactToken(output.stderr, token);
+      const stderr = auth === undefined
+        ? output.stderr
+        : redactToken(output.stderr, auth.token);
       log.sink.write(stderr);
-      throw new HostError(
-        "STAGE_GIT_FAILED",
-        `git clone ${job.repo} failed: ${stderr.trim()}`,
-      );
+      throw new HostError("STAGE_GIT_FAILED", `${what} failed: ${stderr.trim()}`);
     }
-    log.line(`Checked out ${job.repo}`);
   }
 
   /**
@@ -600,10 +671,7 @@ export class Host {
    */
   async #report(entry: Entry, outcome: Outcome, log: JobLog): Promise<void> {
     const { job } = entry;
-    const now = this.#deps.now();
-    const token = entry.token !== undefined && entry.token.expiresAt - now > tokenMarginMs
-      ? entry.token
-      : await this.#token(entry, log, outcome.result);
+    const token = await this.#reportToken(entry, outcome, log);
     const [owner, repo] = job.repo.split("/");
     const issue = { owner, repo, number: job.issue! };
     const line = (text: string) => log.line(text);
@@ -627,6 +695,48 @@ export class Host {
       log.line(
         `The Issue is deleted, so no pending could be added for ${outcome.result}`,
       );
+    }
+    entry.reported = true;
+  }
+
+  /** The job's token, renewed first when it expires too soon to write with. */
+  async #reportToken(entry: Entry, outcome: Outcome, log: JobLog): Promise<JobToken> {
+    const left = (entry.token?.expiresAt ?? 0) - this.#deps.now();
+    return left > tokenMarginMs
+      ? entry.token!
+      : this.#token(entry, log, outcome.result);
+  }
+
+  /**
+   * Step 7 of a verification stage's job: its result as the `Nibfin · verify` status of
+   * the commit it verified, written as the App bot. A command that exited 0 passed;
+   * a non-zero exit and a stage that could not start both failed (R3.66). A failed
+   * write holds the job, and a stop cuts it off.
+   */
+  async #recordStage(entry: Entry, outcome: Outcome, log: JobLog): Promise<void> {
+    const { job } = entry;
+    const { stage, target } = job.verifyStage!;
+    const token = await this.#reportToken(entry, outcome, log);
+    const [owner, repo] = job.repo.split("/");
+    const description = describeResult(stage, {
+      jobId: job.id,
+      ...(outcome.failed ? { code: outcome.result, exit: outcome.exit } : {}),
+    });
+    try {
+      const { signal } = entry.stop;
+      const line = (text: string) => log.line(text);
+      const client =
+        await this.#deps.connect(token.token, token.bot.login, line, signal);
+      unlessStopped(entry);
+      const status = { state: "pending" as const, description };
+      await this.#deps.writeStatus(client, { owner, repo }, target, status);
+      log.line(`Wrote "${description}" on ${target}`);
+    } catch (error) {
+      unlessStopped(entry);
+      log.line(describeFailure(error));
+      const code = codeOf(error) ?? "GITHUB_UNAVAILABLE";
+      this.#hold(entry, code, log, error, resultNext(job.repo));
+      throw new Stop();
     }
     entry.reported = true;
   }
@@ -718,6 +828,16 @@ export class Host {
   }
 }
 
+/** The next step of a job held because its stage's result could not be written. */
+function resultNext(repo: string): string {
+  return (
+    "the stage's result could not be written or confirmed: fix the Nibfin App's " +
+    `access to GitHub for ${repo}. The write is retried on this host's next event ` +
+    "(a reconnect, a new job, another job leaving the host) or when nibfin-host " +
+    "restarts"
+  );
+}
+
 /**
  * The next step of a job held because its failure report failed: no timer retries the
  * report (Proposal R1.15), a host event does.
@@ -745,13 +865,39 @@ export function runArgs(
     ["job", job.id],
     ["stage", job.stage],
     ["provider", job.provider],
+    ["verify-stage", job.verifyStage?.stage],
+    ["verify-target", job.verifyStage?.target],
   ].flatMap(([name, value]) =>
     value === undefined ? [] : ["--label", `${labelPrefix}.${name}=${value}`]);
   labels.push("--label", hostLabel(settings));
-  const args = [
+  const { limits } = settings;
+  const limitArgs = limits.enabled
+    ? ["--pids-limit", String(limits.pids), "--memory", limits.memory,
+        "--cpus", limits.cpus, "--cgroup-conf", `memory.high=${limits.memoryHigh}`]
+    : [];
+  const named = [
     "--name", containerName(job.id),
     "--userns=keep-id:uid=1000,gid=1000",
     ...labels,
+  ];
+  const workspace = ["--volume", `${join(jobDir, "workspace")}:/workspace:Z`];
+  const tools = ["--volume", "nibfin-tools:/nibfin/tools"];
+  const toolEnv = [
+    "--env", "NIBFIN_WORKSPACE=/workspace",
+    "--env", "NIBFIN_TOOL_CACHE=/nibfin/tools",
+  ];
+  // A verification stage gets the checkout and the tools only: no token, job socket or
+  // login (R3.69). Its lower CPU weight is a per-container setting like the limits,
+  // so it is left out with them (R6.3).
+  if (job.verifyStage !== undefined) {
+    const weight = limits.enabled
+      ? ["--cgroup-conf", `cpu.weight=${verifyCpuWeight}`]
+      : [];
+    return [...named, ...limitArgs, ...weight, ...workspace, ...tools, ...toolEnv,
+      ref, "nibfin", "verify-run", "--stage", job.verifyStage.stage];
+  }
+  const args = [
+    ...named,
     "--volume", `${join(jobDir, "out")}:/nibfin/out:Z`,
     "--env", "NIBFIN_GITHUB_TOKEN",
     "--env", "NIBFIN_GITHUB_BOT",
@@ -772,21 +918,16 @@ export function runArgs(
     return [...args, ...next, ref, "nibfin", "run", "--stage", "finish",
       "--repo", job.repo, ...target];
   }
-  const { limits } = settings;
   const provider = job.provider!;
   return [
     ...args,
-    ...(limits.enabled
-      ? ["--pids-limit", String(limits.pids), "--memory", limits.memory,
-          "--cpus", limits.cpus, "--cgroup-conf", `memory.high=${limits.memoryHigh}`]
-      : []),
-    "--volume", `${join(jobDir, "workspace")}:/workspace:Z`,
+    ...limitArgs,
+    ...workspace,
     "--volume", `nibfin-home-${provider}:/nibfin/home`,
-    "--volume", "nibfin-tools:/nibfin/tools",
+    ...tools,
     ...next,
     "--env", "NIBFIN_AGENT_HOME=/nibfin/home",
-    "--env", "NIBFIN_WORKSPACE=/workspace",
-    "--env", "NIBFIN_TOOL_CACHE=/nibfin/tools",
+    ...toolEnv,
     "--env", `NIBFIN_MEMORY_REQUIRED=${limits.memory}`,
     ref, "nibfin", "run", "--stage", job.stage, "--repo", job.repo, ...target,
     "--provider", provider,

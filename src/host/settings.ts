@@ -45,6 +45,11 @@ export interface HostSettings {
   /** In the file's order, which is the order `hello` sends (R4.19). */
   providers: ProviderSettings[];
   limits: Limits;
+  /**
+   * How many verification stages run here at once, apart from the providers' slots
+   * (R5.94).
+   */
+  verificationSlots: number;
 }
 
 export const defaultLimits: Limits = {
@@ -145,6 +150,17 @@ function limitsOf(value: unknown): Limits {
   };
 }
 
+function verificationSlotsOf(value: unknown): number {
+  if (value === undefined) {
+    return 1;
+  }
+  if (!Number.isInteger(value) || (value as number) < 0 ||
+    (value as number) > maxSlots) {
+    throw invalid("verificationSlots", `is not an integer from 0 to ${maxSlots}`);
+  }
+  return value as number;
+}
+
 /** The settings in `settings.json` text, read from `dir`. */
 export function parseSettings(dir: string, json: string): HostSettings {
   let value: unknown;
@@ -168,6 +184,7 @@ export function parseSettings(dir: string, json: string): HostSettings {
     image: text(value.image, "image", imagePattern),
     providers: providerList(value.providers),
     limits: limitsOf(value.limits),
+    verificationSlots: verificationSlotsOf(value.verificationSlots),
   };
   if (value.instance !== undefined) {
     settings.instance = text(value.instance, "instance", namePattern);

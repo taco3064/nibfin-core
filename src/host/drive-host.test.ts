@@ -153,6 +153,8 @@ export async function harness(options: { settings?: object } = {}) {
   const reports: unknown[][] = [];
   const reportFailures: Error[] = [];
   const signals: AbortSignal[] = [];
+  const statuses: unknown[][] = [];
+  const statusFailures: Error[] = [];
   // What GitHub answers the REST read of an Issue: it exists unless a test says not.
   let issueAnswer: Error | { status: number; data: unknown } =
     { status: 200, data: { state: "open" } };
@@ -197,7 +199,8 @@ export async function harness(options: { settings?: object } = {}) {
         ? { exitCode: 128, stdout: "", stderr: "fatal: auth ghs_one failed\n" }
         : { exitCode: 0, stdout: "", stderr: "" };
     },
-    connect: async (value, login, _log, signal) => {
+    connect: async (value, login, log, signal) => {
+      log("connected");
       signals.push(signal);
       await pass("connect");
       if (connectFails) {
@@ -221,6 +224,21 @@ export async function harness(options: { settings?: object } = {}) {
         throw failure;
       }
       return world.reportWrote;
+    },
+    writeStatus: async (_client, repo, commit, status) => {
+      await pass("status");
+      const failure = statusFailures.shift();
+      if (failure !== undefined) {
+        throw failure;
+      }
+      statuses.push([repo, commit, status.state, status.description]);
+      return {
+        id: 1,
+        state: status.state,
+        description: status.description,
+        targetUrl: undefined,
+        createdAt: "",
+      };
     },
     openSocket: async (path, deps) => {
       await pass("socket");
@@ -254,6 +272,8 @@ export async function harness(options: { settings?: object } = {}) {
     setGitFails: (value: boolean) => (gitFails = value),
     setSocketFails: (value: boolean) => (socketFails = value),
     issueReads,
+    statuses,
+    statusFailures,
     setIssueAnswer: (value: typeof issueAnswer) => (issueAnswer = value),
     setConnectFails: (value: boolean) => (connectFails = value),
     keyRefused: () => keyRefused,
