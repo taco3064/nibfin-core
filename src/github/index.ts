@@ -97,6 +97,7 @@ export {
 } from "./snapshot.ts";
 export {
   type DeliveryOutcome,
+  deriveRunningStage,
   deriveStage,
   type Stage,
   undeliveredBlockers,

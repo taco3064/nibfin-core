@@ -8,6 +8,7 @@ import type { RunState } from "./run-state.ts";
 import type { BranchState, IssueSnapshot, PullRequestState } from "./snapshot.ts";
 import {
   deliveryOutcome,
+  deriveRunningStage,
   deriveStage,
   type Stage,
   undeliveredBlockers,
@@ -219,6 +220,45 @@ describe("deriveStage: eligibility", () => {
 
   it("asks for a Shape when shaped is missing", () => {
     assert.deepEqual(deriveStage(snapshot({ labels: ["scope"] })), { stage: "shape" });
+  });
+});
+
+describe("deriveRunningStage: a dispatched Shape or Deliver run", () => {
+  const holds = [["pause"], ["pending"], ["pause", "pending"]];
+
+  it("ignores pause and pending at Shape and at delivery stages", () => {
+    for (const hold of holds) {
+      const unshaped = snapshot({ labels: ["scope", ...hold] });
+      assert.deepEqual(deriveRunningStage(unshaped), { stage: "shape" });
+      const shaped = snapshot({ labels: ["scope", "shaped", ...hold] });
+      assert.equal(deriveRunningStage(shaped).stage, "deliver");
+      const merged = [pr(1, { merged: true })];
+      const delivered = snapshot({
+        labels: ["scope", "shaped", ...hold],
+        delivery: merged,
+      });
+      const plain = snapshot({ labels: ["scope", "shaped"], delivery: merged });
+      assert.deepEqual(deriveRunningStage(delivered), deriveStage(plain));
+      const request = snapshot({ labels: ["request", ...hold] });
+      assert.deepEqual(deriveRunningStage(request), { stage: "scope" });
+    }
+  });
+
+  it("keeps every other reason to stop under a hold", () => {
+    const labels = ["scope", "pause", "pending"];
+    for (const [options, reason] of [
+      [{ labels, state: "closed" }, "closed"],
+      [{ labels: ["pause", "pending"] }, "no-scope"],
+      [{ labels, blockedBy: [dependency("open")] }, "blocked"],
+      [{ labels, assignees: 0 }, "no-assignee"],
+    ] as const) {
+      const stage = deriveRunningStage(
+        snapshot({ ...options, labels: [...options.labels] } as Parameters<
+          typeof snapshot
+        >[0]),
+      );
+      assert.deepEqual(stageOf(stage), ["ineligible", reason]);
+    }
   });
 });
 

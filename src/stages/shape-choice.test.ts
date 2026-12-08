@@ -285,24 +285,36 @@ describe("runShapeStage with a chosen option (R4.51)", () => {
     assert.equal(t.main.body, body);
   });
 
-  for (const [name, change] of [
-    ["paused", (main: FakeIssue) => void main.labels.push("pause")],
-    ["closed", (main: FakeIssue) => void (main.state = "closed")],
-    ["pending", (main: FakeIssue) => void main.labels.push("pending")],
-  ] as const) {
-    it(`writes nothing after the role when the Issue was ${name}`, async () => {
+  it("writes nothing after the role when the Issue was closed", async () => {
+    const t = await choiceWorld([
+      () => {
+        current().main.state = "closed";
+        return amend(changed);
+      },
+    ]);
+    const writes = t.writes().length;
+    assert.equal(await t.run(), 0);
+    assert.equal(t.writes().length, writes + 1);
+    assert.equal(t.choice()?.status, "chosen");
+    assert.equal(t.main.body, body);
+    assert.deepEqual(t.next(), { stage: null, reason: null, progressed: true });
+  });
+
+  for (const label of ["pause", "pending"]) {
+    it(`applies the choice and shapes when ${label} was added meanwhile`, async () => {
       const t = await choiceWorld([
         () => {
-          change(current().main);
+          current().main.labels.push(label);
           return amend(changed);
         },
+        ready("Plan"),
+        approved,
       ]);
-      const writes = t.writes().length;
       assert.equal(await t.run(), 0);
-      assert.equal(t.writes().length, writes + 1);
-      assert.equal(t.choice()?.status, "chosen");
-      assert.equal(t.main.body, body);
-      assert.deepEqual(t.next(), { stage: null, reason: null, progressed: true });
+      assert.equal(t.choice()?.status, "applied");
+      assert.equal(t.main.body, changed);
+      assert.ok(t.main.labels.includes("shaped"));
+      assert.ok(t.main.labels.includes(label));
     });
   }
 

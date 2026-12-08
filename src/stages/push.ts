@@ -18,7 +18,7 @@ export interface PusherOptions {
   remoteHead: string | undefined;
   /**
    * Called right before each push; `false` stops all further pushes, for example when
-   * the Issue was paused meanwhile. Nothing is pushed after that.
+   * the Issue was closed meanwhile. Nothing is pushed after that.
    */
   beforePush: () => Promise<boolean>;
   /** Called after each push attempt, so later GitHub reads see its effect. */

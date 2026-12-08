@@ -145,7 +145,7 @@ describe("runShapeStage rewrite of a Shape reported wrong", () => {
     assert.deepEqual(t.next(), { stage: "deliver", reason: null, progressed: true });
   });
 
-  it("writes no next action and publishes nothing when paused meanwhile", async () => {
+  it("publishes the rewrite but names no next action when paused meanwhile", async () => {
     const t = await setup([
       ready("New plan"),
       () => {
@@ -154,12 +154,11 @@ describe("runShapeStage rewrite of a Shape reported wrong", () => {
       },
     ]);
     const report = t.report(shapeWrongBody(commentVersion(t.shape), reason));
-    const before = report.body;
     assert.equal(await t.run(), 0);
-    assert.deepEqual(t.next(), { stage: null, reason: null, progressed: false });
-    assert.equal(t.shape.body, `${shapeMarker}\nOld plan`);
-    assert.equal(report.body, before);
-    assert.deepEqual(t.issues.github.writes(), []);
+    assert.deepEqual(t.next(), { stage: null, reason: null, progressed: true });
+    assert.equal(t.shape.body, `${shapeMarker}\nNew plan`);
+    assert.match(report.body, /Resolved: /);
+    assert.ok(t.issues.main.labels.includes("shaped"));
   });
 
   it("fails unconfirmed when a changed Shape keeps its version", async () => {
@@ -250,16 +249,19 @@ describe("runShapeStage redo after a crash during a rewrite", () => {
     ["a report resolved by an older version", ["scope", "shaped"], "old"],
     ["an unresolved report of an older version", ["scope", "shaped"], "stale"],
     ["no report", ["scope", "shaped"], undefined],
-    ["a paused Issue", ["scope", "shaped", "pause"], "resolved"],
+    ["a closed Issue", ["scope", "shaped"], "closed"],
   ] as const) {
     it(`writes no next action at a delivery stage with ${name}`, async () => {
       const t = await setup([], fakeIssue({ labels: [...labels] }));
       const current = commentVersion(t.shape);
+      if (body === "closed") {
+        t.issues.main.state = "closed";
+      }
       if (body !== undefined) {
         const text = {
           old: resolvedBody("1.1", "1.1"),
           stale: shapeWrongBody("1.1", reason),
-          resolved: resolvedBody(current, "1.1"),
+          closed: resolvedBody(current, "1.1"),
         }[body];
         t.report(text);
       }

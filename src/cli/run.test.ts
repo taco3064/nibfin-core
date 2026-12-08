@@ -6,10 +6,13 @@ import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { failure, fakeToken } from "../github/fake-github.test.ts";
 import { type ActingClient, GitHubError } from "../github/index.ts";
 import {
+  agentResult,
+  fakeDeps,
   fakeIssue,
   type FakeIssues,
   fakeIssues,
   jobContext,
+  makeCommittedWorkspace,
 } from "../stages/fake-job.test.ts";
 import {
   fakeHost,
@@ -19,7 +22,12 @@ import {
   workerRoute,
 } from "../stages/fake-worker.test.ts";
 import type { HostAnswer } from "../stages/host-socket.ts";
-import { type FinishContext, type JobContext, StageError } from "../stages/index.ts";
+import {
+  type FinishContext,
+  type JobContext,
+  runShapeStage,
+  StageError,
+} from "../stages/index.ts";
 import { capture } from "./fake-io.test.ts";
 import { defaultRunDeps, type RunDeps, usage } from "./run.ts";
 import { readVersion } from "./version.ts";
@@ -330,6 +338,30 @@ describe("run --stage", () => {
     const result = await runAs(t, "shape");
     assert.equal(result.code, 1);
     assert.match(result.stderr, /^nibfin: boom\nnibfin: could not add pending: /);
+  });
+
+  it("reports a Shape run that fails after pending was added during it", async () => {
+    const t = atShape();
+    const fake = fakeDeps([
+      agentResult({ outcome: "ready", shape: "Plan" }),
+      () => {
+        t.issues.main.labels.push("pending");
+        return agentResult({ outcome: "blocked", reason: "Needs Scope." });
+      },
+    ]);
+    t.deps.stages.shape = (context: JobContext, client: ActingClient) =>
+      runShapeStage(context, client, fake.deps);
+    const workspace = await makeCommittedWorkspace("run-shape-");
+    const nextFile = join(await makeTempDir("cli-next-"), "next.json");
+    t.deps.env = { ...env, NIBFIN_WORKSPACE: workspace, NIBFIN_NEXT_FILE: nextFile };
+    const result = await runAs(t, "shape");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /^nibfin: STAGE_BLOCKED: /);
+    assert.equal(t.issues.marked("shape-blocked").length, 1);
+    const [comment] = t.issues.marked("pending");
+    assert.match(comment.body, /- Code: `STAGE_BLOCKED`/);
+    assert.ok(t.issues.main.labels.includes("pending"));
+    assert.deepEqual(t.host.wakes, []);
   });
 
   it("returns a non-zero stage exit code without dispatching", async () => {

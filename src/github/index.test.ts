@@ -16,6 +16,7 @@ test("the github module exports its public API", () => {
     "createIssue",
     "deleteBranch",
     "deliveryBranch",
+    "deriveRunningStage",
     "deriveStage",
     "ensurePullRequest",
     "findMarkedComment",

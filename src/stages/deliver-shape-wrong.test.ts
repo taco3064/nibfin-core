@@ -106,17 +106,30 @@ describe("runDeliverStage when the Writer finds the Shape wrong", () => {
     assert.ok(!world.issues.main.labels.includes("shaped"));
   });
 
-  it("writes nothing when the Issue was paused meanwhile", async () => {
+  it("writes nothing when the Issue was closed meanwhile", async () => {
     const step: AgentStep = () => {
-      world.issues.main.labels.push("pause");
+      world.issues.main.state = "closed";
       return shapeWrong;
     };
     const world = await deliveryWorld({ steps: [step] });
     assert.equal(await world.run(), 0);
     assert.deepEqual(next(world), { stage: null, reason: null, progressed: false });
     assert.deepEqual(world.issues.marked("shape-wrong"), []);
-    assert.deepEqual(world.issues.main.labels, ["scope", "shaped", "pause"]);
+    assert.deepEqual(world.issues.main.labels, ["scope", "shaped"]);
   });
+
+  for (const label of ["pause", "pending"]) {
+    it(`still writes the report when ${label} was added meanwhile`, async () => {
+      const step: AgentStep = () => {
+        world.issues.main.labels.push(label);
+        return shapeWrong;
+      };
+      const world = await deliveryWorld({ steps: [step] });
+      assert.equal(await world.run(), 0);
+      assert.equal(world.issues.marked("shape-wrong").length, 1);
+      assert.deepEqual(world.issues.main.labels, ["scope", label]);
+    });
+  }
 
   it("asks for a new review when the re-check finds the review stale", async () => {
     const step: AgentStep = () => {
@@ -162,14 +175,23 @@ describe("runDeliverStage redo of a Shape report", () => {
     });
   }
 
-  it("writes nothing while the Issue is paused", async () => {
+  it("writes nothing for a closed Issue", async () => {
+    const world = await deliveryWorld();
+    world.issues.main.state = "closed";
+    seedReport(world, shapeVersion(world.issues));
+    assert.equal(await world.run(), 0);
+    assert.deepEqual(next(world), { stage: null, reason: null, progressed: false });
+    assert.deepEqual(world.issues.github.writes(), []);
+  });
+
+  it("removes shaped on a dispatched run while the Issue is paused", async () => {
     const world = await deliveryWorld({
       issue: { labels: ["scope", "shaped", "pause"] },
     });
     seedReport(world, shapeVersion(world.issues));
     assert.equal(await world.run(), 0);
-    assert.deepEqual(next(world), { stage: null, reason: null, progressed: false });
-    assert.deepEqual(world.issues.github.writes(), []);
+    assert.deepEqual(world.issues.main.labels, ["scope", "pause"]);
+    assert.deepEqual(world.agent.runs, []);
   });
 
   it("writes no next action and stops when removing shaped fails", async () => {

@@ -228,6 +228,9 @@ Issue that is not Closed + `delivered`, `no-assignee`), then `shape` without
 `shaped`, then `deliveryOutcome(snapshot)` on the current branch (below).
 `undeliveredBlockers(blockers)` lists the blockers closed without `delivered`, which
 can never clear (the route stops their Issue with `pending`, see `src/route`).
+`deriveRunningStage(snapshot)` applies the same checks without `paused` and
+`pending`. Only the checks of a dispatched Shape or Deliver run use it, so that run
+finishes its writes (Proposal R4.12, R4.13).
 The delivery outcome on the current branch:
 
 | Current branch                         | Stage                                      |

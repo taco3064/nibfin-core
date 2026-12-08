@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { before, describe, it } from "node:test";
+import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { AgentError } from "../agent/index.ts";
 import { ConfigError } from "../config/errors.ts";
 import { fakeActor, rejection } from "../github/fake-github.test.ts";
@@ -52,7 +54,6 @@ const roleOf = (prompt: string) => /Your role is ([^.]+)\./.exec(prompt)?.[1];
 describe("runShapeStage eligibility", () => {
   for (const [name, main, expected] of [
     ["shaped", fakeIssue({ labels: ["scope", "shaped"] }), "deliver"],
-    ["paused", fakeIssue({ labels: ["scope", "pause"] }), "ineligible (paused)"],
     ["closed", fakeIssue({ state: "closed" }), "ineligible (closed)"],
   ] as const) {
     it(`does nothing for a ${name} Issue`, async () => {
@@ -64,6 +65,16 @@ describe("runShapeStage eligibility", () => {
       assert.deepEqual(t.fake.runs, []);
       assert.deepEqual(t.fake.configReads, []);
       assert.deepEqual(t.issues.github.writes(), []);
+    });
+  }
+
+  for (const label of ["pause", "pending"]) {
+    it(`proposes and publishes when ${label} is present at the start`, async () => {
+      const main = fakeIssue({ labels: ["scope", label] });
+      const t = setup([ready("Plan"), approved], main);
+      assert.equal(await t.run(), 0);
+      assert.equal(t.issues.marked("shape")[0]?.body, `${shapeMarker}\nPlan`);
+      assert.deepEqual(t.issues.main.labels, ["scope", label, "shaped"]);
     });
   }
 
@@ -225,24 +236,43 @@ describe("runShapeStage publication", () => {
 });
 
 describe("runShapeStage stale state", () => {
-  for (const [name, change] of [
-    ["paused", (issue: FakeIssue) => issue.labels.push("pause")],
-    ["closed", (issue: FakeIssue) => (issue.state = "closed")],
-  ] as const) {
-    it(`does not publish when the Issue was ${name} during the run`, async () => {
-      const t = setup([
+  for (const label of ["pause", "pending"]) {
+    it(`publishes when ${label} was added during the run`, async () => {
+      const nextFile = join(await makeTempDir("shape-next-"), "next.json");
+      const issues = fakeIssues(fakeIssue());
+      const fake = fakeDeps([
         ready("Plan"),
         () => {
-          change(t.issues.main);
+          issues.main.labels.push(label);
           return approved;
         },
       ]);
-      assert.equal(await t.run(), 0);
-      assert.deepEqual(t.issues.marked("shape"), []);
-      assert.ok(!t.issues.main.labels.includes("shaped"));
-      assert.match(t.fake.logs.at(-1)!, /is not at the shape stage: ineligible/);
+      const context = { ...jobContext(workspace), nextFile };
+      assert.equal(await runShapeStage(context, issues.github.client, fake.deps), 0);
+      assert.equal(issues.marked("shape")[0]?.body, `${shapeMarker}\nPlan`);
+      assert.ok(issues.main.labels.includes("shaped"));
+      assert.ok(issues.main.labels.includes(label));
+      assert.deepEqual(JSON.parse(readFileSync(nextFile, "utf8")), {
+        stage: null,
+        reason: null,
+        progressed: true,
+      });
     });
   }
+
+  it("does not publish when the Issue was closed during the run", async () => {
+    const t = setup([
+      ready("Plan"),
+      () => {
+        t.issues.main.state = "closed";
+        return approved;
+      },
+    ]);
+    assert.equal(await t.run(), 0);
+    assert.deepEqual(t.issues.marked("shape"), []);
+    assert.ok(!t.issues.main.labels.includes("shaped"));
+    assert.match(t.fake.logs.at(-1)!, /is not at the shape stage: ineligible/);
+  });
 
   it("validates again against an Issue body edited during the run", async () => {
     const t = setup([

@@ -83,11 +83,7 @@ function assertNoTokenLeak(world: DeliveryWorld) {
 describe("runDeliverStage eligibility", () => {
   for (const [name, issue, expected] of [
     ["unshaped", { labels: ["scope"] }, "shape (no reason)"],
-    [
-      "paused",
-      { labels: ["scope", "shaped", "pause"] },
-      "ineligible (paused) (no reason)",
-    ],
+    ["unscoped", { labels: ["shaped"] }, "ineligible (no-scope) (no reason)"],
   ] as const) {
     it(`does nothing for an ${name} Issue`, async () => {
       const world = await deliveryWorld({ issue: { labels: [...issue.labels] } });
@@ -99,6 +95,33 @@ describe("runDeliverStage eligibility", () => {
       assert.deepEqual(world.agent.runs, []);
       assert.deepEqual(world.git.calls, []);
       assert.deepEqual(world.issues.github.writes(), []);
+    });
+  }
+
+  for (const label of ["pause", "pending"]) {
+    it(`delivers when ${label} is present at the start`, async () => {
+      const world = await deliveryWorld({
+        issue: { labels: ["scope", "shaped", label] },
+        steps: [writer(() => world, ["a.txt"]), pass],
+      });
+      assert.equal(await world.run(), 0);
+      assert.equal(world.pulls.length, 1);
+    });
+
+    it(`still pushes and opens the PR when ${label} is added mid-run`, async () => {
+      const holding: AgentStep = () => {
+        world.issues.main.labels.push(label);
+        commitFile(world.fixture.workspace, "a.txt", "a\n", "feat: a");
+        return done;
+      };
+      const world = await deliveryWorld({ steps: [holding, pass] });
+      assert.equal(await world.run(), 0);
+      assert.equal(
+        world.fixture.remoteHead(branch),
+        git(world.fixture.workspace, "rev-parse", "HEAD"),
+      );
+      assert.equal(world.pulls.length, 1);
+      assert.ok(world.issues.main.labels.includes(label));
     });
   }
 
@@ -378,20 +401,20 @@ describe("runDeliverStage stops", () => {
     assertNoTokenLeak(world);
   });
 
-  it("stops without pushing once the Issue is paused", async () => {
-    const pausing: AgentStep = () => {
-      world.issues.main.labels.push("pause");
+  it("stops without pushing once the Issue is closed", async () => {
+    const closing: AgentStep = () => {
+      world.issues.main.state = "closed";
       commitFile(world.fixture.workspace, "a.txt", "a\n", "feat: a");
       return done;
     };
-    const world = await deliveryWorld({ steps: [pausing] });
+    const world = await deliveryWorld({ steps: [closing] });
     assert.equal(await world.run(), 0);
     assert.deepEqual(pushes(world), []);
     assert.equal(world.fixture.remoteHead(branch), undefined);
     assert.deepEqual(next(world), { stage: null, reason: null, progressed: false });
     assert.ok(
       world.agent.logs.some((line) =>
-        /no longer eligible \(ineligible \(paused/.test(line),
+        /no longer eligible \(ineligible \(closed/.test(line),
       ),
     );
   });
@@ -427,13 +450,13 @@ describe("runDeliverStage stops", () => {
     );
   });
 
-  it("stops before the PR when the Issue was paused after Accept", async () => {
-    const pausing: AgentStep = () => {
-      world.issues.main.labels.push("pause");
+  it("stops before the PR when the Issue was closed after Accept", async () => {
+    const closing: AgentStep = () => {
+      world.issues.main.state = "closed";
       return pass;
     };
     const world = await deliveryWorld({
-      steps: [writer(() => world, ["a.txt"]), pausing],
+      steps: [writer(() => world, ["a.txt"]), closing],
     });
     assert.equal(await world.run(), 0);
     assert.equal(world.pulls.length, 0);
@@ -538,10 +561,10 @@ describe("runDeliverStage with an invalid Writer result", () => {
     };
   }
 
-  /** A Writer step that pauses the Issue, commits and returns `result`. */
-  function pausing(world: () => DeliveryWorld, result: string) {
+  /** A Writer step that closes the Issue, commits and returns `result`. */
+  function closing(world: () => DeliveryWorld, result: string) {
     return (): string => {
-      world().issues.main.labels.push("pause");
+      world().issues.main.state = "closed";
       return committing(world, "a.txt", result)();
     };
   }
@@ -560,7 +583,7 @@ describe("runDeliverStage with an invalid Writer result", () => {
   });
 
   it("stops without pending when the pusher halted before the retry", async () => {
-    const world = await deliveryWorld({ steps: [pausing(() => world, prose), done] });
+    const world = await deliveryWorld({ steps: [closing(() => world, prose), done] });
     assert.equal(await world.run(), 0);
     assert.equal(writers(world).length, 1);
     assert.deepEqual(pushes(world), []);
@@ -576,7 +599,7 @@ describe("runDeliverStage with an invalid Writer result", () => {
   });
 
   it("gives Ineligible after the retry when the pusher halted", async () => {
-    const world = await deliveryWorld({ steps: [prose, pausing(() => world, prose)] });
+    const world = await deliveryWorld({ steps: [prose, closing(() => world, prose)] });
     assert.equal(await world.run(), 0);
     assert.equal(writers(world).length, 2);
     assert.deepEqual(pushes(world), []);

@@ -3,7 +3,7 @@
 // README.md.
 import {
   addBlockedBy,
-  deriveStage,
+  deriveRunningStage,
   freshReads,
   type IssueRef,
   type IssueSnapshot,
@@ -95,12 +95,13 @@ function blockedByChanged(before: IssueSnapshot, after: IssueSnapshot): boolean 
  * Where the run goes after the choice: the current snapshot when the Issue is at
  * `shape` (the Shape round follows); `undefined` otherwise. For a delivery stage
  * (the decision left a shaped Issue as it was), the re-route after the stage continues
- * delivery; for a paused, closed or `pending` Issue, the wake that clears it does.
+ * delivery; for a closed or otherwise ineligible Issue, the wake that clears it does.
+ * `pause` and `pending` do not stop the run.
  */
 async function continueAfter(job: StageJob, issue: IssueRef) {
   freshReads(job.client);
   const snapshot = await readIssueSnapshot(job.client, issue, issue.number);
-  const stage = deriveStage(snapshot);
+  const stage = deriveRunningStage(snapshot);
   if (stage.stage === "shape") {
     return snapshot;
   }
@@ -112,8 +113,9 @@ async function continueAfter(job: StageJob, issue: IssueRef) {
  * Applies a pending choice before the Shape round: W0 stores a new decision as
  * `chosen`; the read-only choice role returns the decision's Issue change and the
  * parts Core does not apply (posted as `Not applied:` lines from W1 on); after a
- * recheck (paused, closed or `pending` → nothing written; a newer decision or an
- * Issue edit → the role runs again on the fresh reads) Core writes W1 `applying`, W2
+ * recheck (closed or otherwise ineligible → nothing written, while `pause` and
+ * `pending` do not stop the run; a newer decision or an Issue edit → the role runs
+ * again on the fresh reads) Core writes W1 `applying`, W2
  * the body, W3 the Blocked by edges, W4 removes `shaped` when the change changed a
  * shaped Issue, and W5 `applied`. A redo that finds `applying` drops the choice and
  * stops with `STAGE_CHOICE_INTERRUPTED`, so an Issue edit is never repeated blindly.
@@ -161,7 +163,7 @@ export async function applyChoice(
     }
     freshReads(client);
     const after = await readIssueSnapshot(client, issue, issue.number);
-    const stage = deriveStage(after);
+    const stage = deriveRunningStage(after);
     if (stage.stage !== "shape" && !isDeliveryStage(stage)) {
       deps.log(`The Issue is ${describeStage(stage)}; the decision is not applied yet`);
       return undefined;
