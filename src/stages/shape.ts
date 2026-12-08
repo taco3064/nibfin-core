@@ -1,6 +1,6 @@
 import {
   type ActingClient,
-  deriveStage,
+  deriveRunningStage,
   type IssueRef,
   readIssueSnapshot,
   type Stage,
@@ -56,12 +56,12 @@ function logNotAtShape(job: SnapshotReader, stage: Stage): void {
 
 /**
  * The current snapshot and its derived stage; logs a stage other than Shape unless
- * `quiet`.
+ * `quiet`. `pause` and `pending` do not count: a dispatched run finishes.
  */
 async function readStage(job: SnapshotReader, quiet = false) {
   const { context, client } = job;
   const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
-  const stage = deriveStage(snapshot);
+  const stage = deriveRunningStage(snapshot);
   if (stage.stage !== "shape" && !quiet) {
     logNotAtShape(job, stage);
   }

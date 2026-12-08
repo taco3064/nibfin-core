@@ -111,6 +111,9 @@ the fenced message block replaced by "The full message is in the run log.", then
 whatever the code. The no-progress
 stop (`STAGE_NO_PROGRESS`, see `src/route`) takes the same path. The stage-specific
 comments stay as they are.
+A Shape or Deliver run that fails while `pause` or `pending` stands reports through
+the same path; with `pending` already there, Core's in-Job report still writes the
+cause comment, and a host report (below) adds nothing.
 While `pending` is present the Issue derives `ineligible (pending)` and no stage is
 dispatched; the repair stage (below) runs in the route job, and removing `pending`
 resumes from GitHub state. `requestPerson(..., stage)` and `askPerson(..., stage)`
@@ -659,9 +662,10 @@ Without a script entry, each role takes a fixed action that completes the Issue:
 | `repair`              | `RERUN`, class A; once the cause had an automatic step (R4.47),   |
 |                       | `FOLLOW_UP`, class C, with one step linking the Issue             |
 
-A `delay` holds the role like a slow agent: a pause, close or Issue edit meanwhile is
-seen by the stage's usual re-checks after the run. `NIBFIN_PROVIDER=scripted` is
-accepted without being listed in the provider error (R8.26).
+A `delay` holds the role like a slow agent: a close or Issue edit meanwhile is seen by
+the stage's usual re-checks after the run, and so is a pause, except by Shape and
+Deliver, which finish their run. `NIBFIN_PROVIDER=scripted` is accepted without being
+listed in the provider error (R8.26).
 
 ## Scope stage
 
@@ -826,7 +830,9 @@ request never overlap.
 
 `runShapeStage(context, client, deps?)`:
 
-1. Reads the snapshot and the choice (`readChoice`). When `deriveStage` is not
+1. Reads the snapshot and the choice (`readChoice`). The stage is derived with
+   `deriveRunningStage`: `pause` and `pending` do not stop a dispatched Shape run, at
+   its start or later (Proposal R4.12, R4.13). When it is not
    `shape`, and is not a delivery stage with a pending choice, it logs the actual
    stage and exits 0 without running a role, so a run after publication does nothing
    (at a delivery stage it may still name a next action, see Shape reported wrong).
@@ -850,8 +856,9 @@ request never overlap.
    reason) to the Author for a revision and a fresh validation, without a round
    limit; each round is logged.
 5. Before publishing, the stage reads the snapshot and the sources again. If the
-   Issue is no longer at the Shape stage (paused, closed, …) it stops without
-   publishing. If the Issue's title or body changed, a fresh validation runs against
+   Issue is no longer at the Shape stage (closed, unscoped, blocked, …) it stops
+   without publishing; `pause` or `pending` added during the run does not stop the
+   publication. If the Issue's title or body changed, a fresh validation runs against
    the new text.
 6. It writes the marked `shape` comment (an unchanged body is not rewritten) and
    confirms it with one read of its body and Shape version: when the body changed,
@@ -938,8 +945,9 @@ or `applying` choice stands. A choice is pending while `new`, `chosen` or
    `chosen`).
 4. `blocked`: W `dropped` with the reason, then the `shape-blocked` comment and
    `STAGE_BLOCKED`.
-5. Recheck from GitHub: paused, closed or `pending` → nothing written, no next
-   action (the wake that clears it routes Shape again); a newer or edited decision, or
+5. Recheck from GitHub: closed or otherwise ineligible → nothing written, no next
+   action (the wake that clears it routes Shape again), while `pause` and `pending`
+   do not stop the run; a newer or edited decision, or
    a change of the Issue body, title or Blocked by → back to 1 with the fresh reads,
    without a limit; a choice no longer pending → nothing applied.
 6. W1 `applying` with the change and the `Not applied:` lines; W2 `updateIssueBody`
@@ -975,7 +983,10 @@ decision that was not stored yet before it replaces its record (see What decides
    `Reviewed Shape: <v>` line equals the current Shape version; `cd-failure` →
    `cd-failed` (work on `nextFixBranch`), or `deliver` on a fix branch (a redo);
    `conflict` → `conflict` (the open PR conflicts with its base). Otherwise it logs
-   the stage and exits 0.
+   the stage and exits 0. The stage is derived with `deriveRunningStage`, here and at
+   every later re-check: `pause` and `pending` do not stop a dispatched Deliver run,
+   which finishes its pushes, pull request or `shape-wrong` report (Proposal R4.12,
+   R4.13).
 2. **One Writer.** Nothing is read or checked here: the Worker starts one job per
    Issue at a time, and a started job stays started until its host acks it after the
    container exited, or until the host has been offline past the Worker's limit and
@@ -1071,8 +1082,9 @@ token and the header.
   pushed, so a Writer that returns without commits leaves no remote branch.
 - **Order.** Pushes run one at a time; requests during a push collapse into one
   follow-up push of the then current head. Right before each push Core re-reads the
-  snapshot; when the Issue is no longer eligible for this reason and branch (paused,
-  closed, …) it stops pushing, writes nothing more and exits 0.
+  snapshot; when the Issue is no longer eligible for this reason and branch (closed,
+  unscoped, …; not `pause` or `pending`) it stops pushing, writes nothing more and
+  exits 0.
 - **Branch without an open PR** (no reason, `cd-failure`): while the Writer runs,
   `fs.watch` on the directory of the branch's loose ref (`git rev-parse --git-path
 refs/heads/<dir>`) triggers a push whenever `refs/heads/<branch>` changed. The

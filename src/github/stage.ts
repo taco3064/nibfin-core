@@ -88,6 +88,21 @@ export type Stage =
  * whether it has `request` or not.
  */
 export function deriveStage(snapshot: IssueSnapshot): Stage {
+  return stageRules(snapshot, true);
+}
+
+/**
+ * The stage of an Issue for a Shape or Deliver run that was already dispatched: the
+ * rules of `deriveStage` without `pause` and `pending`. A running stage finishes with
+ * its outside writes when either label is added (Proposal R4.12, R4.13); the route
+ * uses `deriveStage`, so nothing later is dispatched while one stands.
+ */
+export function deriveRunningStage(snapshot: IssueSnapshot): Stage {
+  return stageRules(snapshot, false);
+}
+
+/** The stage rules in their order; `holds` says whether `pause` and `pending` apply. */
+function stageRules(snapshot: IssueSnapshot, holds: boolean): Stage {
   const { issue } = snapshot;
   const has = (label: string) => issue.labels.includes(label);
   if (issue.state === "closed") {
@@ -96,10 +111,10 @@ export function deriveStage(snapshot: IssueSnapshot): Stage {
   if (!has(nibfinLabels.scope) && !has(nibfinLabels.request)) {
     return { stage: "ineligible", reason: "no-scope" };
   }
-  if (has(nibfinLabels.pause)) {
+  if (holds && has(nibfinLabels.pause)) {
     return { stage: "ineligible", reason: "paused" };
   }
-  if (has(nibfinLabels.pending)) {
+  if (holds && has(nibfinLabels.pending)) {
     return { stage: "ineligible", reason: "pending" };
   }
   const blockers = snapshot.blockedBy.filter((dependency) => !isResolved(dependency));

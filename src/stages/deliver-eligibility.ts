@@ -1,7 +1,7 @@
 import {
   type ActingClient,
   deliveryBranch,
-  deriveStage,
+  deriveRunningStage,
   findMarkedComment,
   freshReads,
   type IssueRef,
@@ -185,6 +185,8 @@ async function decide(
  * marked review comment that records the current PR head and the current Shape
  * version; `cd-failure` → `cd-failed` (on `nextFixBranch`), or `deliver` on a fix
  * branch (a redo); `conflict` → `conflict` (the open PR conflicts with its base).
+ * `pause` and `pending` do not make a dispatched run ineligible, at its start or at a
+ * re-check before a write (Proposal R4.12, R4.13).
  */
 export async function readEligibility(
   client: ActingClient,
@@ -206,7 +208,7 @@ async function readOnce(
   context: JobContext,
 ): Promise<{ eligibility: Eligibility; computing: boolean }> {
   const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
-  const stage = deriveStage(snapshot);
+  const stage = deriveRunningStage(snapshot);
   const decision = await decide(client, context, snapshot, stage);
   if (decision !== undefined) {
     return { eligibility: { eligible: true, snapshot, ...decision }, computing: false };

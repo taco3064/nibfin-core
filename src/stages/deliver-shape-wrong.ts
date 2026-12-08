@@ -28,8 +28,9 @@ function issueOf(context: JobContext): IssueRef {
  * A redo after a crash between writing the `shape-wrong` report and removing
  * `shaped`: at any delivery stage (whatever the Job's reason) with a pending report,
  * no Writer runs; `shaped` is removed and confirmed, and the Shape stage is next.
- * `undefined` when there is no such report. A paused, closed or unscoped Issue
- * derives no delivery stage, so it is never touched here.
+ * `undefined` when there is no such report. A closed or unscoped Issue
+ * derives no delivery stage, so it is never touched here; `pause` and `pending` do
+ * not stop it.
  */
 export async function finishShapeReport(
   scope: ShapeReportScope,
