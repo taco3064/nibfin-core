@@ -24,6 +24,7 @@ import {
   jobMessage,
   slotsOf,
 } from "./host-messages.ts";
+import { jobKey, recordKey, seqKey, stopKey, stopPrefix } from "./keys.ts";
 import {
   checkIn,
   type HostRecord,
@@ -66,19 +67,13 @@ import {
 import { isRegistered, listRepos, register, repoName, unregister } from "./registry.ts";
 import type { SocketPlatform } from "./socket.ts";
 import { busyDetails, forgetTitles, keepTitle } from "./titles.ts";
+import { stopVerification } from "./verify-stop.ts";
 
 /** The close code for a silent socket; a host that is alive after all dials again. */
 const silentCode = 4002;
 
-const jobKey = (id: string) => `job:${id}`;
-const seqKey = "meta:seq";
-/** The prefix of a host's stop notices, one for each job taken back from it. */
-const stopPrefix = (hostId: string) => `stop:${hostId}:`;
-const stopKey = (hostId: string, id: string) => `${stopPrefix(hostId)}${id}`;
 /** The App's bot account, kept with the slug it was looked up for. */
 const botKey = "meta:bot";
-const recordKey = (record: JobRecord, id: string) =>
-  `rec:${String(record.endedAt).padStart(15, "0")}:${id}`;
 
 /** Reasons and results: short codes in a safe character set. */
 const codePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -509,10 +504,19 @@ export class Service {
     // Before the take-back, so that a push which raises a limit is not followed by a
     // take-back with the old one.
     const pushed = defaultBranchPush(eventName, payload);
+    let stopped = false;
     if (pushed !== undefined) {
       await markPushed(this.storage, pushed);
+      // Also before the take-back, which would queue a stage of an older commit again.
+      const push = { repo: pushed, payload, now: this.deps.now() };
+      stopped = await stopVerification(this.storage, push, (host, id) =>
+        this.counted(host).forEach((to) => this.sendStop(to, id)));
     }
     await this.takeBack();
+    // For a push that wakes nothing itself, so the pass queued with a stop starts.
+    if (stopped) {
+      await this.pump();
+    }
     try {
       if (!parsed) {
         throw new WorkerError(400, "WEBHOOK_PAYLOAD_INVALID", "The payload is not JSON");

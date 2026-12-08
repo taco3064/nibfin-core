@@ -7,6 +7,8 @@
 // (R7.14). The Durable Object (`service.ts`)
 // stores and sends what they plan.
 
+import type { VerifyStageName } from "../verify/line.ts";
+
 /** The stages a job runs; `route`, `finish` and `verify` run no agent. */
 export const stages = [
   "route",
@@ -58,6 +60,12 @@ export interface Wake {
   writers: string[];
   /** True when one of the merged wakes needs no permission check. */
   unconditional: boolean;
+  /**
+   * Set on a `verify` job that runs one stage of the verification line on a host: the
+   * stage and the commit it verifies, which a newer merge may stop (R3.64). Absent on
+   * a pass over the line, which is never stopped.
+   */
+  verifyStage?: { stage: VerifyStageName; target: string };
 }
 
 export interface Job extends Wake {
@@ -101,13 +109,19 @@ export function isStarted(job: Job): boolean {
 }
 
 /**
- * The queued (not started) job `wake` merges into: the same subject and stage. The
- * reason, Assignee and writers are not part of the match.
+ * The queued (not started) job `wake` merges into: the same subject and stage, and
+ * both or neither running a verification stage on a host. The reason, Assignee and
+ * writers are not part of the match.
  */
 export function mergeTarget(jobs: readonly Job[], wake: Wake): Job | undefined {
   const key = subjectKey(wake);
+  const hostStage = wake.verifyStage !== undefined;
   return jobs.find(
-    (job) => !isStarted(job) && job.stage === wake.stage && subjectKey(job) === key,
+    (job) =>
+      !isStarted(job) &&
+      job.stage === wake.stage &&
+      (job.verifyStage !== undefined) === hostStage &&
+      subjectKey(job) === key,
   );
 }
 
