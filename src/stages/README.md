@@ -514,16 +514,23 @@ decision and the route does not send the Issue to Shape for it.
   resumed session gets the model of the role's first run. A name the CLI rejects fails
   the run like any other agent failure; Core tries no other model.
 - **Read-only roles.** Right before the CLI starts (after rulesync has generated its
-  files, through `runAgent`'s `beforeStart`), the stage records `HEAD` and
-  `git status --porcelain --ignored --untracked-files=all`. That listing may hold only
-  ignored files (`!!`). After the run, `HEAD` and the listing must be exactly the
-  same, so a file written to or removed from a `.gitignore` or `info/exclude` path
-  is caught too. Otherwise the run fails with `STAGE_WORKSPACE_MODIFIED`, listing
-  added (`+`) and removed (`-`) entries. A changed ignored file that keeps its path
-  is not detected. The comparison runs after each run, the resumed one included, and
-  before that run's result is checked, so a changed workspace stops the role before
-  any retry and a change undone in the resume is still compared with the first
-  record.
+  files, through `runAgent`'s `beforeStart`), the stage records `HEAD`,
+  `git status --porcelain --ignored --untracked-files=all -z` and every directory in
+  the workspace (without `.git`, following no symbolic link). That listing may hold
+  only ignored files (`!!`). After the run, the stage removes each ignored path the
+  run added (such as what the repository's install and test commands write), then the
+  directories this leaves empty that did not exist before, and logs only the number
+  of paths removed. It leaves in place a path whose parent is not a real directory, a
+  path where a directory existed before, a path that holds or lies under a recorded
+  one, and a path it fails to remove. Then `HEAD` and the listing must be exactly the
+  same, so a moved `HEAD`, a changed, added or removed tracked or untracked file, a
+  removed ignored file and an added ignored path left in place all fail the run with
+  `STAGE_WORKSPACE_MODIFIED`, listing added (`+`) and removed (`-`) entries. A changed
+  ignored file that keeps its path is not detected, and an empty directory the run
+  created that held no added path stays. The removal and the comparison run after
+  each run, the resumed one included, and before that run's result is checked, so a
+  changed workspace stops the role before any retry and a change undone in the resume
+  is still compared with the first record.
 - **Login.** On `AGENT_LOGIN_REQUIRED` the stage writes the marked `agent-login`
   comment on the Issue with the re-login command, then rethrows. The next successful
   agent run updates that comment to say it is resolved.
