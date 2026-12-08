@@ -67,7 +67,8 @@ Issues or change native dependencies.
 
 Run the repository's hooks as part of committing, and never bypass them (for example with
 `--no-verify`). A failing check you ran is a defect to fix, not a result to report as
-passing. What else you run depends on the delivery mode the stage names:
+passing. What else you run depends on the delivery mode the prompt's Delivery mode section
+names:
 
 - Traditional mode (the repository waits for CI): check only what your change affects.
   Lint the files you changed, and run the tests related to your change, including the

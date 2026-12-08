@@ -405,7 +405,9 @@ another.
 
 ## PR review
 
-When PR review runs and what it relies on depend on the delivery mode the stage names:
+When PR review runs and what it relies on depend on the delivery mode. The stage gives
+either the CI results for the pinned head (traditional mode) or a Delivery mode section
+saying the repository uses after-merge verification:
 
 - Traditional mode: review runs after PR CI for the current PR head has completed, or when
   the repository has no CI. CI that has not run is not a pass, and green CI from another
