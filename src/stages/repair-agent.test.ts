@@ -190,6 +190,28 @@ describe("runRepairStage", () => {
     });
   }
 
+  it("names a rerun check that has no URL without a link", async () => {
+    const world = await stoppedWorld([
+      agentResult({ ...base, class: "A", outcome: "RERUN" }),
+    ]);
+    openPull(world, [{ ...failedActionsCheck(55, "verify"), html_url: null }]);
+    const { routes } = world.issues.github;
+    routes.set("GET /repos/acme/app/actions/jobs/55/logs", { data: "failed\n" });
+    routes.set("POST /repos/acme/app/actions/jobs/55/rerun", { status: 201 });
+    assert.equal(await run(world), 0);
+    const { state, body } = record(world);
+    assert.equal(state.action, "rerun");
+    assert.ok(writes(world).includes("POST /repos/acme/app/actions/jobs/55/rerun"));
+    assert.ok(
+      body.includes(
+        "- Done: Re-ran the failed jobs of `verify` (automatic rerun 1 of 3).",
+      ),
+      body,
+    );
+    assert.ok(world.issues.main.labels.includes("pending"));
+    assert.equal(world.reroutes, 0);
+  });
+
   const cdRerun = "POST /repos/acme/app/actions/runs/2/rerun-failed-jobs";
 
   it("reruns the failed CD run of the merged pull request (class A)", async () => {
