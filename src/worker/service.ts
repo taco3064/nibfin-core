@@ -7,7 +7,7 @@ import type { DurableObjectState, HostSocket } from "cloudflare:workers";
 import { aliveLimitMs, aliveMessage } from "./alive.ts";
 import { appStatus, appSync } from "./app-maintenance.ts";
 import type { Config } from "./config.ts";
-import { decideDelivery, defaultBranchPush, titleChange } from "./events.ts";
+import { decideDelivery, defaultBranchPush } from "./events.ts";
 import {
   type Bot,
   botOf,
@@ -58,22 +58,18 @@ import {
   recordAge,
   recordOf,
   requeued,
-  subjectKey,
   takenBack,
   type HostView,
   type Wake,
 } from "./queue.ts";
 import { isRegistered, listRepos, register, repoName, unregister } from "./registry.ts";
 import type { SocketPlatform } from "./socket.ts";
+import { busyDetails, forgetTitles, keepTitle } from "./titles.ts";
 
 /** The close code for a silent socket; a host that is alive after all dials again. */
 const silentCode = 4002;
 
 const jobKey = (id: string) => `job:${id}`;
-/** The prefix of the kept Issue titles; the Issue's subject key follows it. */
-const titlePrefix = "title:";
-const titleKey = (repo: string, issue: number) =>
-  `${titlePrefix}${subjectKey({ repo, subject: { issue } })}`;
 const seqKey = "meta:seq";
 /** The prefix of a host's stop notices, one for each job taken back from it. */
 const stopPrefix = (hostId: string) => `stop:${hostId}:`;
@@ -523,7 +519,7 @@ export class Service {
   /** What a delivery with a JSON payload does after the take-back. */
   private async wake(eventName: string, payload: unknown): Promise<Response> {
     // Before the decision, so that deliveries which wake nothing count too.
-    await this.keepTitle(eventName, payload);
+    await keepTitle(this.storage, this.config.liveDetails, eventName, payload);
     const decision = await decideDelivery(eventName, payload, {
       isRegistered: (repo) => isRegistered(this.storage, repo),
       isAccepted: (userId) => this.isAccepted(userId),
@@ -534,25 +530,6 @@ export class Service {
       return json(200, { state: "ignored", code });
     }
     return this.queue(decision.wake);
-  }
-
-  /**
-   * Keeps the title an `issues` delivery carries for a registered repository, for the
-   * live details; a job carries no title. With the details off, a kept title is deleted
-   * instead, so that turning them on again cannot show a title from before a rename.
-   * A title is never logged.
-   */
-  private async keepTitle(eventName: string, payload: unknown): Promise<void> {
-    const change = titleChange(eventName, payload);
-    if (change === undefined || !(await isRegistered(this.storage, change.repo))) {
-      return;
-    }
-    const key = titleKey(change.repo, change.issue);
-    if (this.config.liveDetails && change.title !== undefined) {
-      await this.storage.put(key, change.title);
-    } else {
-      await this.storage.delete(key);
-    }
   }
 
   private async queue(wake: Wake): Promise<Response> {
@@ -754,25 +731,6 @@ export class Service {
   }
 
   /**
-   * What each busy slot works on, in arrival order. Each entry is built field by field,
-   * so nothing else a job holds, such as its id or host, can reach the public answer.
-   * The title is the kept one, if any; GitHub is never asked.
-   */
-  private async details(busy: ReadonlyArray<Job & { provider: string }>) {
-    return Promise.all(
-      [...busy]
-        .sort((a, b) => a.seq - b.seq)
-        .map(async ({ provider, repo, subject, stage }) => {
-          // Only Core's wake of an Issue (`POST /jobs`) queues a job that takes a slot.
-          const { issue } = subject as { issue: number };
-          const title = await this.storage.get<string>(titleKey(repo, issue));
-          const named = title === undefined ? {} : { title };
-          return { provider, repo, issue, ...named, stage };
-        }),
-    );
-  }
-
-  /**
    * `GET /live`, which needs no credential: the bundle's build commit and counts. Only
    * when the owner opted in, `jobs` also names the repository, Issue and stage of each
    * busy slot. A host or Runner name, host id or job id is never answered.
@@ -786,7 +744,9 @@ export class Service {
       slots,
       queued,
       running,
-      ...(this.config.liveDetails ? { jobs: await this.details(busy) } : {}),
+      ...(this.config.liveDetails
+        ? { jobs: await busyDetails(this.storage, busy) }
+        : {}),
     });
   }
 
@@ -959,10 +919,7 @@ export class Service {
     await this.identify(request);
     await unregister(this.storage, repo);
     await forgetLimit(this.storage, repo);
-    const prefix = `${titlePrefix}${repo.toLowerCase()}#`;
-    for (const key of (await this.storage.list<string>({ prefix })).keys()) {
-      await this.storage.delete(key);
-    }
+    await forgetTitles(this.storage, repo);
     log("REPO_UNREGISTERED", { repo });
     return json(200, { state: "unregistered", repo });
   }
