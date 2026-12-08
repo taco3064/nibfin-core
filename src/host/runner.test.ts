@@ -18,7 +18,7 @@ import {
 import { HostError } from "./errors.ts";
 import { digestImage, jobId, otherJobId } from "./fixtures.test.ts";
 import { type HostJob, InvalidJob } from "./job.ts";
-import { runArgs } from "./runner.ts";
+import { runArgs } from "./run-args.ts";
 import { buildStatus } from "./status.ts";
 import { WorkerCallError } from "./worker-api.ts";
 
