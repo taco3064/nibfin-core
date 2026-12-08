@@ -505,10 +505,12 @@ describe("worker records and summaries", () => {
           login: "ann",
           online: true,
           slots: { claude: 2, codex: 1 },
+          verification: 0,
           busy: 1,
         },
       ],
       slots: { claude: { total: 2, busy: 1 }, codex: { total: 1, busy: 0 } },
+      verification: { total: 0, busy: 0 },
       queued: 1,
       running: 1,
       jobs: [
@@ -546,6 +548,7 @@ describe("worker records and summaries", () => {
       build: null,
       hosts: { online: 1, total: 1 },
       slots: { claude: { total: 2, busy: 1 }, codex: { total: 1, busy: 0 } },
+      verification: { total: 0, busy: 0 },
       queued: 1,
       running: 1,
     });
@@ -553,7 +556,14 @@ describe("worker records and summaries", () => {
     socket.closed = { code: 1006 };
     const offline = await call(w, "/status", { token: key });
     assert.deepEqual(offline.body.hosts, [
-      { name: "laptop", login: "ann", online: false, slots: {}, busy: 1 },
+      {
+        name: "laptop",
+        login: "ann",
+        online: false,
+        slots: {},
+        verification: 0,
+        busy: 1,
+      },
     ]);
   });
 

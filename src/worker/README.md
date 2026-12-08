@@ -69,7 +69,7 @@ sets it by hand, and without it nothing is missing or wrong:
 | Method and path | Credential | Answer |
 | --- | --- | --- |
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
-| `GET /live` | none | `{build, hosts: {online, total}, slots: {<provider>: {total, busy}}, queued, running, jobs?}`, see "Live details" |
+| `GET /live` | none | `{build, hosts: {online, total}, slots: {<provider>: {total, busy}}, verification: {total, busy}, queued, running, jobs?}`, see "Live details" |
 | `POST /hosts` `{name}` | gh token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
 | `POST /hosts` `{name, code}` | registration code | `201 {host, key}`; the code is spent. A registered host is never replaced |
 | `POST /hosts/codes` | owner's gh token | `201 {code, expires_at}` |
@@ -77,10 +77,10 @@ sets it by hand, and without it nothing is missing or wrong:
 | `DELETE /hosts/{user_id}/{name}` | owner's gh token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self` |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place and its stop notices are removed |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
-| `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify"}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
+| `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
-| `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, jobs, records, diagnostics}`, see "Status jobs" and "Offline limit" |
+| `GET /status` | host key | `{hosts: [{name, login, online, slots, verification, busy}], slots, verification, queued, running, jobs, records, diagnostics}`, see "Status jobs" and "Offline limit" |
 | `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}`; the repository's kept titles are removed |
 | `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
@@ -217,6 +217,7 @@ With it on, `/live` also says what each busy slot works on (R9.57):
   "build": "<commit or null>",
   "hosts": { "online": 1, "total": 1 },
   "slots": { "claude": { "total": 2, "busy": 1 } },
+  "verification": { "total": 1, "busy": 0 },
   "queued": 0,
   "running": 1,
   "jobs": [
@@ -310,7 +311,7 @@ reason.
 | --- | --- |
 | `EARLIER_JOB` | Another job of the same Issue, commit or verification line is running or is ahead in the queue. That job's own item says what it waits for. |
 | `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same member. |
-| `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts that declare no slots. `route`, `finish` and `verify` take no slot and never have it. |
+| `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts that declare no slots. `route`, `finish` and a `verify` pass take no slot and never have it; a verification stage job has it while no host has a free verification slot. |
 | `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
 | `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |
 
@@ -356,19 +357,31 @@ The job's `assignee` has three states:
 The event sender goes in `writers`; the route checks their write permission (R3.56).
 A wake without a sender (a commit or a check) is `unconditional`.
 
+## Verification slots
+
+A host's `hello` may declare `"verification": <0 to 64>`, its verification slots
+(R5.94); without it the host has none, so a host of an earlier version gets no stage
+job. Any other value closes the socket like invalid `slots`. `/live` and `/status` count
+them apart from `slots`, as `verification: {total, busy}` over the connected hosts that
+were not registered with a code, and each host of `/status` has its own count as
+`verification`.
+
 ## Queue
 
 - A job's subject is its repository and Issue, its repository and commit, or its
   repository's verification line, so a repository runs one `verify` job at a time
   (R5.94).
 - A wake merges into the queued (not started) job with the same subject and stage
-  (R4.36), and only when both or neither run a verification stage on a host (see
-  "Stopped verification stages"): writers are unioned, `unconditional` is ORed, the later `reason` wins, and
+  (R4.36), and only when both are passes or both run the same verification stage of the
+  same commit: writers are unioned, `unconditional` is ORed, the later `reason` wins, and
   the later known `assignee` (a user or `null`) wins; a wake that does not know it
   keeps the job's. The job keeps its place.
 - Only the oldest queued job of a subject starts, and only while none of the subject
   runs (R4.25, R4.57). Jobs of different subjects pass each other.
-- `route`, `finish` and `verify` are light: they start on any eligible connected host and take
+- A `verify` job with `verifyStage` takes a verification slot of any connected host with
+  a free one, whoever it belongs to, a job taken back included (R5.96), and never a
+  provider's slot. A host registered with a code gets none.
+- `route`, `finish` and a `verify` pass are light: they start on any eligible connected host and take
   no slot (R5.70). Other stages take a slot of the first provider, in the host's
   `hello` order, with more slots than running agent jobs (R5.79); the job carries
   that `provider`.
@@ -392,7 +405,12 @@ A wake without a sender (a commit or a check) is `unconditional`.
 
 A `verify` job that runs one stage of the verification line on a host carries
 `verifyStage: {stage, target}`. A job without it is a pass over the line and is never
-stopped. No wake sets the field yet.
+stopped. A pass asks for such a job with `POST /jobs`, where `stage` is `test` or
+`e2e` and `target` a 40-hex commit; the job message carries the field to the host.
+
+When the host's `done` takes such a job out of the queue, the same storage write keeps
+its record and queues one `verify` pass for the repository, or merges it into the queued
+one. The pass reads the result the host wrote on GitHub and moves the round on.
 
 A push to the default branch of a registered repository stops each of its started jobs
 whose `verifyStage` is not `deploy` and whose `target` is not the push's `after`
@@ -402,6 +420,9 @@ whose `verifyStage` is not `deploy` and whose `target` is not the push's `after`
 - a stop notice waits for its host, and `{"type":"stop","id"}` goes to it now if it is
   connected, otherwise with its next `hello`; the host's `done` clears the notice;
 - one `verify` pass for the repository is queued, or merged into the queued one.
+
+The same write removes the queued stage jobs of an older commit. They never ran, so
+they get no record or stop notice; each is logged as `JOB_DROPPED`.
 
 The Worker cannot order pushes, so an older push that arrives late can stop a stage of
 the newest head. `route --sha` wakes nothing for that older commit; the pass queued

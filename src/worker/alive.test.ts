@@ -70,7 +70,14 @@ describe("worker signs of life", () => {
       assert.equal(live.body.running, 1);
       const status = await call(w, "/status", { token: key });
       assert.deepEqual(status.body.hosts, [
-        { name: "laptop", login: "ann", online: false, slots: {}, busy: 1 },
+        {
+          name: "laptop",
+          login: "ann",
+          online: false,
+          slots: {},
+          verification: 0,
+          busy: 1,
+        },
       ]);
       assert.deepEqual(jobIds(socket), [body.id]);
       const lines = logs.filter((line) => line.includes("HOST_SILENT"));

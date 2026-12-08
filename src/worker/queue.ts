@@ -1,13 +1,13 @@
 // The queue rules of the Nibfin Worker, as pure functions over the stored jobs: one
 // job at a time per Issue, commit or repository's verification line, in arrival order
 // (R4.25, R4.57); duplicate wakes merge (R4.36); light jobs never wait for agent
-// slots (R5.70); slots count per
-// provider (R5.79); a job whose host stays offline past the limit is taken back for
-// another host of the same member (R4.23, R4.62), with the limit its repository sets
-// (R7.14). The Durable Object (`service.ts`)
-// stores and sends what they plan.
+// slots (R5.70); slots count per provider (R5.79); a job that runs a verification
+// stage takes a verification slot of any member's host instead (R5.94, R5.96); a job
+// whose host stays offline past the limit is taken back for another host of the same
+// member (R4.23, R4.62), with the limit its repository sets (R7.14). The Durable
+// Object (`service.ts`) stores and sends what they plan.
 
-import type { VerifyStageName } from "../verify/line.ts";
+import type { VerifyStage } from "../verify/line.ts";
 
 /** The stages a job runs; `route`, `finish` and `verify` run no agent. */
 export const stages = [
@@ -65,7 +65,7 @@ export interface Wake {
    * stage and the commit it verifies, which a newer merge may stop (R3.64). Absent on
    * a pass over the line, which is never stopped.
    */
-  verifyStage?: { stage: VerifyStageName; target: string };
+  verifyStage?: VerifyStage;
 }
 
 export interface Job extends Wake {
@@ -110,17 +110,18 @@ export function isStarted(job: Job): boolean {
 
 /**
  * The queued (not started) job `wake` merges into: the same subject and stage, and
- * both or neither running a verification stage on a host. The reason, Assignee and
+ * both passes or both running the same verification stage of the same commit. The
+ * reason, Assignee and
  * writers are not part of the match.
  */
 export function mergeTarget(jobs: readonly Job[], wake: Wake): Job | undefined {
   const key = subjectKey(wake);
-  const hostStage = wake.verifyStage !== undefined;
   return jobs.find(
     (job) =>
       !isStarted(job) &&
       job.stage === wake.stage &&
-      (job.verifyStage !== undefined) === hostStage &&
+      job.verifyStage?.stage === wake.verifyStage?.stage &&
+      job.verifyStage?.target === wake.verifyStage?.target &&
       subjectKey(job) === key,
   );
 }
@@ -145,11 +146,16 @@ export function merged(job: Job, wake: Wake): Job {
   return next;
 }
 
-/** A connected host that said `hello`: its user and its slots per provider, in order. */
+/**
+ * A connected host that said `hello`: its user, its slots per provider, in order, and
+ * its verification slots.
+ */
 export interface HostView {
   id: string;
   userId: number;
   slots: ReadonlyArray<readonly [string, number]>;
+  /** Absent for a host that declares none, which runs no verification stage. */
+  verification?: number;
   /** Set for a host registered with a one-time code; no job is started on it. */
   hosted?: true;
 }
@@ -207,18 +213,26 @@ interface Decision {
  * queued job of each subject may start, and only while none of its subject runs; later
  * jobs of the same subject never pass it. Across subjects jobs pass each other: a light
  * job takes any eligible host and no slot, and an agent job takes the first provider, in
- * the host's declared order, that has more slots than running agent jobs.
+ * the host's declared order, that has more slots than running agent jobs. A job that
+ * runs a verification stage takes a verification slot of any host that is not hosted,
+ * whoever it belongs to (R5.96), and never a provider's slot.
  */
 export function decide(jobs: readonly Job[], hosts: readonly HostView[]): Decision[] {
   const ordered = [...jobs].sort((a, b) => a.seq - b.seq);
   const used = new Map<string, number>();
+  /** The verification stages each host runs. */
+  const verifying = new Map<string, number>();
+  const take = (counts: Map<string, number>, key: string) =>
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   const seen = new Set<string>();
   // Every started job counts first: it holds its subject and slot wherever it stands.
   for (const job of ordered.filter(isStarted)) {
     seen.add(subjectKey(job));
     if (job.provider !== undefined && job.host !== undefined) {
-      const key = slotKey(job.host, job.provider);
-      used.set(key, (used.get(key) ?? 0) + 1);
+      take(used, slotKey(job.host, job.provider));
+    }
+    if (job.verifyStage !== undefined) {
+      take(verifying, job.host!);
     }
   }
   return ordered.map((job): Decision => {
@@ -232,9 +246,20 @@ export function decide(jobs: readonly Job[], hosts: readonly HostView[]): Decisi
       return { job, waiting: "EARLIER_JOB" };
     }
     seen.add(subject);
-    const candidates = hosts.filter((host) => eligible(job, host));
+    const hostStage = job.verifyStage !== undefined;
+    const candidates = hosts.filter((host) =>
+      hostStage ? host.hosted !== true : eligible(job, host));
     if (candidates.length === 0) {
       return { job, waiting: "NO_HOST" };
+    }
+    if (hostStage) {
+      const host = candidates.find(({ id, verification }) =>
+        (verifying.get(id) ?? 0) < (verification ?? 0));
+      if (host === undefined) {
+        return { job, waiting: "NO_FREE_SLOT" };
+      }
+      take(verifying, host.id);
+      return { job, start: { job, host: host.id } };
     }
     if (isLight(job.stage)) {
       return { job, start: { job, host: candidates[0].id } };
@@ -247,8 +272,7 @@ export function decide(jobs: readonly Job[], hosts: readonly HostView[]): Decisi
     if (free === undefined) {
       return { job, waiting: "NO_FREE_SLOT" };
     }
-    const key = slotKey(free.host.id, free.provider);
-    used.set(key, (used.get(key) ?? 0) + 1);
+    take(used, slotKey(free.host.id, free.provider));
     return { job, start: { job, host: free.host.id, provider: free.provider } };
   });
 }
