@@ -64,7 +64,12 @@ export function fakeLine(config = line()) {
     statuses: new Map<string, FakeStatus[]>(),
     runs: [] as FakeRun[],
     issues: [] as FakeIssueItem[],
-    pulls: [] as Array<{ number: number; ref: string; mergeSha: string }>,
+    pulls: [] as Array<{
+      number: number;
+      ref: string;
+      mergeSha: string;
+      mergedAt?: string;
+    }>,
     owner: { login: "acme", type: "User" },
     dispatched: [] as string[],
     /** The ids of the runs whose cancel GitHub accepted. */
@@ -208,8 +213,8 @@ export function fakeLine(config = line()) {
     data: world.pulls.map((pull) => ({
       number: pull.number,
       state: "closed",
-      merged_at: "2026-12-07T01:00:00Z",
-      updated_at: "2026-12-07T01:00:00Z",
+      merged_at: pull.mergedAt ?? "2026-12-07T01:00:00Z",
+      updated_at: pull.mergedAt ?? "2026-12-07T01:00:00Z",
       head: { ref: pull.ref, sha: "head" },
       base: { ref: "main" },
       merge_commit_sha: pull.mergeSha,
