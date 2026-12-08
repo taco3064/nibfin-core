@@ -24,6 +24,7 @@ import {
 import { runHost } from "../host/cli.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
 import { lineLog, routeAfterStage, runRoute } from "./route.ts";
+import { runVerify } from "./verify.ts";
 import { readVersion } from "./version.ts";
 import {
   askWorkerConsent,
@@ -47,6 +48,7 @@ export const usage = `Usage: nibfin <option>
                   [--model <model>]
        nibfin run --stage finish --repo <owner>/<repo> --issue <n>
        nibfin route --repo <owner>/<repo> (--issue <n> | --sha <sha>)
+       nibfin verify --repo <owner>/<repo>
        nibfin host run
        nibfin host status [--follow]
        nibfin host log <job id>
@@ -55,9 +57,9 @@ Options:
   --help     Show this help
   --version  Print the nibfin version
 
-The run and route commands read the rest of their context from the environment;
-see src/stages/README.md and src/route/README.md. host runs nibfin-host on a user
-host; see src/host/README.md.
+The run, route and verify commands read the rest of their context from the
+environment; see src/stages/README.md, src/route/README.md and
+src/verify/README.md. host runs nibfin-host on a user host; see src/host/README.md.
 `;
 
 type StageName = "scope" | "shape" | "deliver" | "review" | "repair" | "finish";
@@ -73,7 +75,7 @@ interface StageRunners {
   finish: FinishRunner;
 }
 
-/** What `nibfin run` and `nibfin route` use; tests replace them. */
+/** What `nibfin run`, `route` and `verify` use; tests replace them. */
 export interface RunDeps {
   env: NodeJS.ProcessEnv;
   stages: Readonly<StageRunners>;
@@ -211,6 +213,9 @@ export async function run(
       connectJob: deps.connectJob,
       post: deps.post,
     });
+  }
+  if (args[0] === "verify") {
+    return runVerify(args.slice(1), io, deps.env, { connectJob: deps.connectJob });
   }
   if (args[0] === "host") {
     return runHost(args.slice(1), io);
