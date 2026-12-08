@@ -373,6 +373,23 @@ describe("removeAssignees", () => {
     assert.deepEqual(world.get("acme/lib#1").assignees, []);
   });
 
+  it("sends again when a lost removal did not take effect", async () => {
+    const world = fakeWorld();
+    world.add({ repo: "lib", number: 1, assignees: ["taco"] });
+    let lost = false;
+    world.hook = (request, apply) => {
+      if (request.method === "DELETE" && !lost) {
+        lost = true;
+        return failure(502, "Bad Gateway");
+      }
+      return apply();
+    };
+    const issue = { ...lib, number: 1 };
+    assert.equal(await removeAssignees(world.github.client, issue, ["taco"]), true);
+    assert.equal(world.github.writes().length, 2);
+    assert.deepEqual(world.get("acme/lib#1").assignees, []);
+  });
+
   it("is unconfirmed when GitHub silently ignores the removal", async () => {
     const world = fakeWorld();
     world.add({ repo: "lib", number: 1, assignees: ["taco"] });
