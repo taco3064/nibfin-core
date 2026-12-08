@@ -75,6 +75,7 @@ export {
   readCommitsAhead,
   readForcePushedHeads,
   readLatestReviews,
+  readMergedPullRequests,
   readPullRequest,
   readPullRequestCommits,
   readPullRequestFiles,
@@ -117,7 +118,21 @@ export {
   setLabels,
   upsertMarkedComment,
 } from "./writes.ts";
-export { readDefaultBranch, readRepoOwnerId } from "./workflow-dispatch.ts";
+export {
+  readDefaultBranch,
+  readRepoOwner,
+  readRepoOwnerId,
+} from "./workflow-dispatch.ts";
+export {
+  dispatchWorkflow,
+  findDispatchedRun,
+  listCommits,
+  listOpenIssuesTitled,
+  readOwnVerifyStatuses,
+  readWorkflowRun,
+  type VerifyStatus,
+  writeVerifyStatus,
+} from "./verification.ts";
 export {
   checkAssignable,
   hasOriginLine,
