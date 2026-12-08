@@ -13,13 +13,14 @@ import { keptBot } from "./bot.ts";
 import type { Config } from "./config.ts";
 import { Dispatch } from "./dispatch.ts";
 import { decideDelivery, defaultBranchPush } from "./events.ts";
-import { type GitHubDeps, installationToken } from "./github.ts";
+import type { GitHubDeps } from "./github.ts";
 import {
   type Attachment,
   attachmentOf,
   closeQuietly,
   slotsOf,
   verificationOf,
+  verifyOnlyOf,
 } from "./host-messages.ts";
 import { checkInByCode, hostList, namedHost, newCode } from "./host-owner.ts";
 import { HostSockets } from "./host-sockets.ts";
@@ -34,9 +35,10 @@ import {
 import { bearer, json, log, readBody, WorkerError } from "./http.ts";
 import { identify } from "./identify.ts";
 import { jobResult, wakeOfBody } from "./job-body.ts";
+import { jobToken, ownJob, tokenJob } from "./job-token.ts";
 import { hostKey, jobKey, stopKey, stopPrefix } from "./keys.ts";
 import { forgetLimit, markPushed, type Round, runRound } from "./offline-limit.ts";
-import { isLight, isStarted, type Job, recordOf, requeued, type Wake } from "./queue.ts";
+import { isLight, type Job, recordOf, requeued, type Wake } from "./queue.ts";
 import { isRegistered, listRepos, register, repoName, unregister } from "./registry.ts";
 import type { SocketPlatform } from "./socket.ts";
 import { forgetTitles, keepTitle } from "./titles.ts";
@@ -242,14 +244,6 @@ export class Service {
     return this.queue(wake);
   }
 
-  private async ownJob(host: HostRecord, id: string): Promise<Job> {
-    const job = await this.storage.get<Job>(jobKey(id));
-    if (job === undefined || job.host !== host.id || !isStarted(job)) {
-      throw new WorkerError(403, "JOB_NOT_YOURS", "No job of this host has that id");
-    }
-    return job;
-  }
-
   /**
    * `POST /jobs/{id}/done`: the host's ack. The job leaves the queue, its record is
    * kept for 24 hours (R4.58) and the queue moves on. An id that is unknown or
@@ -273,7 +267,7 @@ export class Service {
       await this.storage.delete(stopKey(host.id, id));
       return json(200, { state: "done" });
     }
-    const job = await this.ownJob(host, id);
+    const job = await ownJob(this.storage, host, id);
     const now = this.deps.now();
     const record = recordOf(job, host.name, result, now);
     await removeDone(this.storage, job, record, now);
@@ -287,26 +281,24 @@ export class Service {
    * `POST /jobs/{id}/token`: an installation token for a job that runs on this host,
    * covering the job's repository and the repositories registered on this Worker that
    * the same App installation covers, and no other repository (R4.33), with the App's
-   * bot account (R4.60). The token is neither stored nor logged.
+   * bot account (R4.60). A host registered with a code gets one only for a
+   * verification stage, narrowed to what that does (see `stageToken`). The token is
+   * neither stored nor logged.
    */
   async token(host: HostRecord, id: string): Promise<Response> {
     // With the known limits only: a read would add to this request's GitHub calls.
     await this.dispatch.takeBack();
-    const job = await this.ownJob(host, id);
-    const registered = (await listRepos(this.storage)).map(({ repo }) => repo);
-    const { token, expires_at, slug, repos, limited } = await installationToken(
-      this.deps,
-      this.config,
-      job.repo,
-      registered,
-    );
-    const bot = await keptBot(this.storage, this.deps, token, slug);
+    const job = await tokenJob(this.storage, host, id);
+    const { storage, config, deps } = this;
+    const { token, expires_at, slug, repos, limited } =
+      await jobToken({ storage, config, deps }, host, job);
+    const bot = await keptBot(storage, deps, token, slug);
     log("TOKEN_MINTED", { id, repo: job.repo, repos, bot: bot.login });
     if (limited !== undefined) {
       log("TOKEN_REPOS_LIMITED", { id, repo: job.repo, ...limited });
     }
     // Another event may have taken the job back while GitHub was answering.
-    await this.ownJob(host, id);
+    await tokenJob(this.storage, host, id);
     return json(200, { token, expires_at, bot });
   }
 
@@ -410,7 +402,9 @@ export class Service {
   }
 
   /**
-   * A host message. `hello` declares the host's slots per provider. Jobs offline past
+   * A host message. `hello` declares the host's slots per provider, its verification
+   * slots and, with `verifyOnly`, that it takes only verification stages; a host sends
+   * it again when its slots change. Jobs offline past
    * their known limit are taken back first, while this socket does not count yet, so
    * that a late reconnect does not continue them; the host's remaining jobs are no
    * longer offline. One whose limit is not known after more than a minute offline is
@@ -442,10 +436,12 @@ export class Service {
       slots?: unknown;
       verification?: unknown;
       alive?: unknown;
+      verifyOnly?: unknown;
     };
     const slots = message.type === "hello" ? slotsOf(message.slots) : undefined;
     const verification = verificationOf(message.verification);
-    if (slots === undefined || verification === undefined) {
+    const verifyOnly = verifyOnlyOf(message.verifyOnly);
+    if (slots === undefined || verification === undefined || verifyOnly === undefined) {
       log("HOST_MESSAGE_INVALID", { host: attachment.hostId });
       closeQuietly(socket, 1008, "HOST_MESSAGE_INVALID");
       return;
@@ -456,6 +452,10 @@ export class Service {
     const alive = message.alive === true;
     const helloAt = this.deps.now();
     const said: Attachment = { ...attachment, slots, verification, helloAt, alive };
+    delete said.verifyOnly;
+    if (verifyOnly) {
+      said.verifyOnly = true;
+    }
     socket.serializeAttachment(said);
     this.hostSockets.closeHost(hostId, 4000, "HOST_RECONNECTED", socket);
     if (alive) {

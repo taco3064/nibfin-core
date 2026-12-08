@@ -59,7 +59,8 @@ sets it by hand, and without it nothing is missing or wrong:
   (`role: admin` in the same membership read, R5.80, R5.88).
 - **host key** (`Authorization: Bearer`): every other endpoint except `/webhook` and
   `/live`. `POST /hosts` returns it once; only its SHA-256 is stored. The key of a host
-  registered with a code reaches only `GET /hosts/connect` and `DELETE /hosts/self`.
+  registered with a code reaches only `GET /hosts/connect`, `DELETE /hosts/self`,
+  `POST /jobs/{id}/token` and `POST /jobs/{id}/done` (see "Registration codes").
 - **registration code** (`code` in the body): `POST /hosts`, instead of a gh token (see
   "Registration codes").
 - **webhook signature**: `/webhook` needs a valid `X-Hub-Signature-256`.
@@ -145,6 +146,12 @@ refused JWT) and no token. Nothing is cached: each mint reads the current
 registrations, and a token already handed out keeps its repositories until it
 expires (an hour at most).
 
+A host registered with a code gets a token only for a verification stage running on it;
+for any other id the answer is `403 HOST_NOT_ALLOWED`. Such a job runs no Core and no
+agent: the host fetches the commit and writes one commit status. Its token is therefore
+narrowed to the job's repository with `contents: read` and `statuses: write`, and the
+Worker lists no repositories for it.
+
 `bot` is the App's bot account `<app_slug>[bot]` and its GitHub user id, which the
 hosts and Core write as and use to recognise Nibfin's own comments (R4.34, R4.60).
 The Worker takes the slug from the installation it reads before minting, looks the
@@ -162,7 +169,7 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 401 | `HOST_KEY_INVALID`, `GH_TOKEN_MISSING`, `GH_TOKEN_INVALID` | A credential that is missing or refused |
 | 403 | `NOT_OWNER`, `NOT_MEMBER`, `ORG_MEMBERSHIP_UNREADABLE` | The gh token's user may not use this Worker |
 | 403 | `NOT_ADMIN` | An endpoint for the owner's gh token, on an organization Worker, by someone who is not an active admin |
-| 403 | `HOST_NOT_ALLOWED` | A host registered with a code on a host-key endpoint other than `/hosts/connect` and `/hosts/self` |
+| 403 | `HOST_NOT_ALLOWED` | A host registered with a code on an endpoint its key does not reach, or asking a token for anything but a verification stage running on it |
 | 403 | `JOB_NOT_YOURS` | The job is unknown, not started, or runs on another host |
 | 404 | `REPO_NOT_REGISTERED`, `NOT_FOUND` | |
 | 404 | `HOST_NOT_FOUND` | The host to revoke is not registered |
@@ -190,12 +197,14 @@ operator register a host without a gh login or organization membership (R5.99).
 - A code stays valid until it is spent or expires, also if its creator stops being an
   admin.
 
-A host registered with a code gets **no jobs** until verification-line work is
-dispatched: such hosts take only that work (R5.102). It gets no agent, `route` or
-`finish` job and no installation token, and its slots are not counted in the `slots` of
-`/live` and `/status`; it still counts in the host numbers. It does not make anyone a
-first Assignee this Worker serves. Its key reaches only `GET /hosts/connect` and
-`DELETE /hosts/self`.
+A host registered with a code takes **only verification stages** (R5.102): `verify` jobs
+with `verifyStage`, in its verification slots. It gets no agent, `route`, `finish` or
+`verify` pass job, and its providers' slots are not counted in the `slots` of `/live` and
+`/status`; its verification slots are counted, it counts in the host numbers, and
+`/status` lists the stage jobs running on it. It does not make anyone a first Assignee
+this Worker serves. Its key reaches only `GET /hosts/connect`, `DELETE /hosts/self`,
+`POST /jobs/{id}/done` and `POST /jobs/{id}/token`, the last only for its own running
+stage jobs, with a narrowed token (above). It cannot wake jobs or read `/status`.
 
 When the creator runs `POST /hosts` with their gh token and the name of such a host, it
 becomes the creator's own host with a new key, and the operator's key and sockets stop.
@@ -362,8 +371,8 @@ A wake without a sender (a commit or a check) is `unconditional`.
 A host's `hello` may declare `"verification": <0 to 64>`, its verification slots
 (R5.94); without it the host has none, so a host of an earlier version gets no stage
 job. Any other value closes the socket like invalid `slots`. `/live` and `/status` count
-them apart from `slots`, as `verification: {total, busy}` over the connected hosts that
-were not registered with a code, and each host of `/status` has its own count as
+them apart from `slots`, as `verification: {total, busy}` over every connected host,
+hosted and `verifyOnly` ones included, and each host of `/status` has its own count as
 `verification`.
 
 ## Queue
@@ -380,15 +389,16 @@ were not registered with a code, and each host of `/status` has its own count as
   runs (R4.25, R4.57). Jobs of different subjects pass each other.
 - A `verify` job with `verifyStage` takes a verification slot of any connected host with
   a free one, whoever it belongs to, a job taken back included (R5.96), and never a
-  provider's slot. A host registered with a code gets none.
+  provider's slot. Hosts registered with a code and hosts whose `hello` says
+  `verifyOnly` take these jobs too.
 - `route`, `finish` and a `verify` pass are light: they start on any eligible connected host and take
   no slot (R5.70). Other stages take a slot of the first provider, in the host's
   `hello` order, with more slots than running agent jobs (R5.79); the job carries
   that `provider`.
 - A job with a known `assignee` runs only on that user's hosts. A job taken back
   without one runs only on the hosts of the member whose host ran it. Any other job
-  runs on any host of this Worker. A host registered with a code runs no job (see
-  "Registration codes").
+  runs on any host of this Worker. None of these jobs, a `verify` pass included, runs on
+  a host registered with a code or on one whose `hello` says `verifyOnly`.
 - A job is marked started before it is sent. It leaves the queue only on `done`. A
   closed socket frees nothing at once (R4.23); the host's next `hello` within the
   offline limit sends each of its started jobs again, once (R4.56): at once, or after a
@@ -611,7 +621,17 @@ A code never changes its meaning. A later version may add codes, so a reader sho
 The host sends `{"type": "hello", "slots": {"<provider>": <n>}, "alive": true}` after
 connecting and after every reconnect. Provider names match `^[a-z][a-z0-9-]{0,31}$`,
 counts are integers from 0 to 64, at most 16 providers. `alive` is optional and says
-that the host can send signs of life. `hello` closes the host's other sockets (code
+that the host can send signs of life. `verification` is described in "Verification
+slots". `verifyOnly` is optional and must be `true` when present: the host takes only
+verification stages, as a nibfin-host does for a connection it serves as a hosting
+operator; any other value closes the socket like invalid `slots`.
+
+A host sends `hello` again on the same socket when the slots it has for this Worker
+change, as when it shares them with other Workers. Each `hello` replaces what the last
+one declared and is otherwise handled like the first: stops and started jobs are sent
+again, which the host ignores for what it already has, and a read round of the offline
+limits starts, which still reads a repository only when it is due ("Offline limit").
+`hello` closes the host's other sockets (code
 4000). Any message other than `hello` and the sign of life closes the socket (1008); a
 revoked or replaced key closes it with 4001, a silent socket with 4002.
 

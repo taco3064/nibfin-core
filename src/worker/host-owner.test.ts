@@ -265,14 +265,13 @@ describe("worker hosts registered with a code", () => {
     assert.equal(queued.body.state, "queued");
   });
 
-  it("reaches only its own connection and revoke", async () => {
+  it("reaches only its own connection, its stages and revoke", async () => {
     const { w, hosted } = await setup();
     const id = "00000000-0000-0000-0000-000000000000";
     const answers = [
       await addJob(w, hosted, agent(1)),
       await call(w, "/status", { token: hosted }),
       await call(w, `/jobs/${id}/token`, { method: "POST", token: hosted }),
-      await call(w, `/jobs/${id}/done`, { method: "POST", token: hosted }),
     ];
     for (const answer of answers) {
       assert.equal(answer.status, 403);

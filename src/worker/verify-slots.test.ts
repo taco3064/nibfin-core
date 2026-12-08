@@ -99,9 +99,18 @@ describe("verification slots", () => {
       [["other", undefined]]);
   });
 
-  it("are none on a hosted host or a host that declares none", () => {
-    const hosted = { ...host("h", 1, 1), hosted: true as const };
-    assert.deepEqual(outcomes([job(1, "acme/a")], [hosted]), ["NO_HOST"]);
+  it("are on a hosted or verify-only host, and none on one that declares none", () => {
+    for (const only of [{ hosted: true as const }, { verifyOnly: true as const }]) {
+      const stages = { ...host("h", 1, 1), ...only };
+      assert.deepEqual(outcomes([job(1, "acme/a")], [stages]), [["h", undefined]]);
+      // It takes no other job: no agent job, no light job and no pass.
+      const others = [
+        job(1, "acme/a", { stage: "deliver", verifyStage: undefined }),
+        job(2, "acme/b", { stage: "route", verifyStage: undefined }),
+        job(3, "acme/c", { verifyStage: undefined }),
+      ];
+      assert.deepEqual(outcomes(others, [stages]), ["NO_HOST", "NO_HOST", "NO_HOST"]);
+    }
     assert.deepEqual(outcomes([job(1, "acme/a")], [host("old", 1)]),
       ["NO_FREE_SLOT"]);
   });

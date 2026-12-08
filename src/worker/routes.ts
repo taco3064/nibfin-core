@@ -4,8 +4,9 @@
 // `POST /hosts` takes a gh token or a one-time registration code and `/repos` a gh
 // token. `/app/status`, `/app/sync`, `POST /hosts/codes`, `GET /hosts` and
 // `DELETE /hosts/{user_id}/{name}` take the owner's gh token, everything else a host
-// key; the key of a host registered with a code reaches only `/hosts/connect` and
-// `/hosts/self`.
+// key; the key of a host registered with a code reaches only `/hosts/connect`,
+// `/hosts/self` and the `token` and `done` of a job, and gets a token only for a
+// verification stage running on it.
 import type { HostRecord } from "./hosts.ts";
 import { WorkerError } from "./http.ts";
 import type { Service } from "./service.ts";
@@ -54,8 +55,9 @@ async function hostRoute(
   if (answer === undefined) {
     throw notFound();
   }
-  // A hosted operator must not see or change the owner's work (R5.100, R5.102).
-  if (host.code === true) {
+  // A hosted operator must not see or change the owner's work (R5.100, R5.102): it
+  // gets only what running its verification stages takes.
+  if (host.code === true && !/^\/jobs\/[0-9a-f-]{36}\/(done|token)$/.test(path)) {
     const message = "A host registered with a code may not use this endpoint";
     throw new WorkerError(403, "HOST_NOT_ALLOWED", message);
   }

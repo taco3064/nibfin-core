@@ -11,6 +11,8 @@ export interface Attachment {
   slots?: Array<[string, number]>;
   /** The verification slots `hello` declared; a host of an earlier version has none. */
   verification?: number;
+  /** Set when `hello` said that this host takes only verification stages. */
+  verifyOnly?: true;
   /** When `hello` came. Worker code before the sign of life did not store it. */
   helloAt?: number;
   /** Whether the host said that it sends signs of life. */
@@ -33,6 +35,14 @@ export function verificationOf(value: unknown): number | undefined {
     (value as number) <= maxSlots
     ? (value as number)
     : undefined;
+}
+
+/**
+ * Whether a `hello` says that the host takes only verification stages: `false` when it
+ * says nothing, or undefined when it is not valid.
+ */
+export function verifyOnlyOf(value: unknown): boolean | undefined {
+  return value === undefined ? false : value === true || undefined;
 }
 
 /** The slots per provider a `hello` declares, or undefined when it is not valid. */

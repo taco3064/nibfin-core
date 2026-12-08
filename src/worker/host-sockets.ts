@@ -114,8 +114,9 @@ export class HostSockets {
         this.dropSilent(socket, attachment);
       } else {
         const hosted = record.code === true ? { hosted: true as const } : {};
-        const { verification } = attachment;
-        hosts.set(id, { id, userId, slots, verification, ...hosted });
+        const { verification, verifyOnly } = attachment;
+        const only = verifyOnly === true ? { verifyOnly } : {};
+        hosts.set(id, { id, userId, slots, verification, ...hosted, ...only });
       }
     }
     for (const [id, since] of lost) {
