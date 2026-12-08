@@ -2,7 +2,9 @@
 
 The verification line (Proposal R3.61–R3.69): after merges to the default branch of a
 repository under after-merge verification, its declared `test`, `deploy` and `e2e`
-workflows run in that order. It runs no agent and uses no Provider login (R3.69).
+stages run in that order. A stage is an existing workflow that GitHub runs, or, for
+`test` and `e2e`, a command that a Nibfin host runs (R7.15). The line runs no agent and
+uses no Provider login (R3.69).
 
 ## Command
 
@@ -13,14 +15,14 @@ waits. It is woken by:
 - `nibfin route --sha` for the default branch head of a repository that has a line
   (`src/route/README.md`), as after a new merge;
 - a completed `workflow_dispatch` run on the default branch (`src/worker/README.md`);
+- the Worker, when a host's job of a `run` stage is done (`src/worker/README.md`);
 - the Worker, when it stops a host job of the line for a new merge
   (`src/worker/README.md`).
 
 ## Which repositories have a line
 
-`workflowLine` (`line.ts`) gives the declared stages in order. There is no round under
-traditional delivery, without `verify`, or when any stage uses `run`, which is not
-supported yet.
+`verificationLine` (`line.ts`) gives the declared stages in order. There is no round
+under traditional delivery or without `verify`.
 
 ## Rounds
 
@@ -53,6 +55,32 @@ no status.
   A round belongs to no Issue, so the Worker's job record and the job log are then the
   only report. An invalid `.nibfin.json` fails the job with `CONFIG_INVALID`.
 
+## `run` stages
+
+The pass asks the Worker for a job of the stage and target (`POST /jobs` with
+`verifyStage`), then writes `queued`. The Worker runs it in a verification slot, and the
+host writes the result on the target (`src/host/README.md`, "Verification stage jobs").
+
+| Status | Description |
+| --- | --- |
+| `pending` | `<stage> run: queued` |
+| `pending` | `<stage> run: job <id> passed` |
+| `pending` | `<stage> run: job <id> failed <code>`, with `(exit <n>)` for a command that failed |
+| `pending` | `<stage> run: superseded by <short sha>` |
+| `failure` | `<stage> run failed` |
+
+- `passed` starts the next stage, or verifies the target after the last one.
+- `failed` fails the round; the request names `job <id>`, whose log on the host holds
+  the command's output (R4.59).
+- `queued` on the head means the job left no result, as when the Worker stopped or
+  dropped it, so the pass asks for it again. An interruption is never a failure.
+
+Inside the job container, `nibfin verify-run --stage <stage>` reads `verify.<stage>.run`
+from the checkout's `.nibfin.json` (the only script that file may be a source of, R7.1),
+installs its `tools` (R7.3) and runs the command with `/bin/sh -c` in the checkout. The
+command gets no `NIBFIN_*` variable or token. Its exit code is the command's; a failure
+before it, such as `CONFIG_INVALID` or `TOOL_INSTALL_FAILED`, exits 1.
+
 ## New merges
 
 The line always ends on the newest head (R3.64, R3.65). A pass that finds the unfinished
@@ -61,6 +89,9 @@ round behind the head leaves it, and in the same pass starts the round on the he
 - A running `test` or `e2e`: `superseded` is written, then the run is cancelled. A
   `dispatching` stage is looked up first: a run found is recorded and treated the same,
   and a stage without one is not started.
+- A `run` stage still `queued`: `superseded` is written. Nothing is cancelled, as the
+  Worker already stopped or dropped its job. A result it already has counts like that of
+  an ended run below.
 - A running `deploy` is never cancelled: the pass ends, and the run's completion wakes
   the one that goes on. No `e2e` follows it.
 - A run that had ended: a failure fails that round as usual; the success of the last
@@ -76,9 +107,10 @@ recorded are cancelled, never a workflow's own `push` runs.
 
 ## The request
 
-Titled `Verification failed: <stage> (<file>)`, it names the stage, what happened, each
-stage run with its commit, the range since the previous verified commit and the pull
-requests and Issues merged in it. It carries the hidden marker
+Titled `Verification failed: <stage> (<file>)`, or `(run)` for a command, it names the
+stage, what happened, each stage run with its commit, the range since the previous
+verified commit and the pull requests and Issues merged in it. It carries the hidden
+marker
 `<!-- nibfin:verify-<target sha> -->`.
 
 1. A request the App bot created with this round's marker is completed (Assignee,

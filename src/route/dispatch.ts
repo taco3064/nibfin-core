@@ -2,6 +2,7 @@ import type { ActingClient, Actor, Repo } from "../github/index.ts";
 import type { HostJob } from "../host/job.ts";
 import type { FixReason, RepairDispatcher } from "../stages/index.ts";
 import { type HostPost, postHost, refusalOf } from "../stages/host-socket.ts";
+import type { VerifyStage } from "../verify/line.ts";
 import type { IssueRoute } from "./route.ts";
 
 /**
@@ -27,6 +28,8 @@ interface JobWake {
   stage: string;
   reason?: string;
   assignee?: number;
+  /** The one stage a `verify` job runs on a host; absent for a pass. */
+  verifyStage?: VerifyStage;
 }
 
 /**
@@ -45,6 +48,7 @@ async function postWake(scope: WorkerScope, wake: JobWake): Promise<boolean> {
     stage: wake.stage,
     ...(wake.reason === undefined ? {} : { reason: wake.reason }),
     ...(wake.assignee === undefined ? {} : { assignee: wake.assignee }),
+    ...(wake.verifyStage === undefined ? {} : { verifyStage: wake.verifyStage }),
   };
   const answer = await (scope.post ?? postHost)(scope.socket, "/jobs", body);
   const { state, id, code } = (answer.body ?? {}) as Record<string, unknown>;
@@ -94,11 +98,17 @@ export async function dispatchRoute(
 }
 
 /**
- * Wakes the repository's verification job. The Worker keeps one per repository and
- * merges repeated wakes into the queued one (Proposal R4.36, R5.94).
+ * Wakes the repository's verification job: a pass over its line, or with
+ * `verifyStage` the job that runs one `run` stage in a host's verification slot
+ * (R5.96). The Worker runs one such job per repository at a time and merges repeated
+ * wakes into the queued one (Proposal R4.36, R5.94).
  */
-export async function dispatchVerify(scope: WorkerScope, repo: Repo): Promise<void> {
-  await postWake(scope, { repo, stage: "verify" });
+export async function dispatchVerify(
+  scope: WorkerScope,
+  repo: Repo,
+  verifyStage?: VerifyStage,
+): Promise<void> {
+  await postWake(scope, { repo, stage: "verify", verifyStage });
 }
 
 /** What `planDispatch` plans for: a route's stage, or the repair agent (#778). */

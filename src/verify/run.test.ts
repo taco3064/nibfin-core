@@ -5,6 +5,9 @@ import { freshReads } from "../github/index.ts";
 import { commit, fakeLine, line } from "./fake-line.test.ts";
 import { runVerification } from "./run.ts";
 
+/** A workflow-only line asks for no stage job. */
+const noStage = () => assert.fail("no stage job expected");
+
 const repo = { owner: "acme", repo: "app" };
 const head = commit("c");
 const previous = commit("a");
@@ -18,7 +21,7 @@ function world(stages: readonly string[] = ["test"]) {
   // Every job has its own client, so none keeps another's reads.
   const run = () => {
     freshReads(t.github.client);
-    return runVerification(t.github.client, repo, (l) => void logs.push(l));
+    return runVerification(t.github.client, repo, noStage, (l) => void logs.push(l));
   };
   return { ...t, logs, run };
 }
@@ -125,7 +128,7 @@ describe("a verification round", () => {
       { data: { workflow_runs: [] } });
     t.github.routes.set(`POST ${base}/actions/workflows/${file}/dispatches`,
       () => ({ data: { workflow_run_id: t.addRun(file).id } }));
-    await runVerification(t.github.client, repo, () => {});
+    await runVerification(t.github.client, repo, noStage, () => {});
     const [state, description] = t.status()!;
     assert.equal(state, "pending");
     assert.ok(description.length <= 140);
@@ -430,13 +433,11 @@ describe("a repository without a line to run", () => {
     ["traditional delivery", '{ "waitForCi": true, "verify": ' +
       '{ "test": { "workflow": "test.yml" } } }'],
     ["no verify", "{}"],
-    ["a run stage", '{ "verify": { "test": { "run": "npm test" }, ' +
-      '"deploy": { "workflow": "deploy.yml" } } }'],
   ]) {
     it(`does nothing for ${name}`, async () => {
       const t = fakeLine(config);
       const logs: string[] = [];
-      await runVerification(t.github.client, repo, (l) => void logs.push(l));
+      await runVerification(t.github.client, repo, noStage, (l) => void logs.push(l));
       assert.deepEqual(t.github.writes(), []);
       assert.match(logs[0], /^acme\/app: no verification round, as /);
     });
@@ -445,7 +446,7 @@ describe("a repository without a line to run", () => {
   it("fails on an invalid .nibfin.json", async () => {
     const t = fakeLine('{ "verify": 5 }');
     await assert.rejects(
-      runVerification(t.github.client, repo, () => {}),
+      runVerification(t.github.client, repo, noStage, () => {}),
       { code: "CONFIG_INVALID" },
     );
     assert.deepEqual(t.github.writes(), []);

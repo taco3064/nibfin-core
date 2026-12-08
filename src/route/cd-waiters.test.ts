@@ -113,6 +113,17 @@ describe("after-merge verification (#919)", () => {
       assert.match(older.out, /commits wake nothing under after-merge verification/);
     });
 
+  it("wakes the verify job for a line whose stages are commands", async () => {
+    const red = await redMain();
+    const { github } = red.world.issues;
+    verifyAfterMerge(github, '{ "verify": { "test": { "run": "npm test" } } }');
+    github.routes.set("GET /repos/acme/app/git/ref/heads/main",
+      { data: { object: { sha: head } } });
+    const result = await red.cli("--sha", head);
+    assert.equal(result.code, 0);
+    assert.match(result.out, /Sent acme\/app · verify to the Worker/);
+  });
+
   it("wakes nothing for a commit", async () => {
     const red = await redMain();
     verifyAfterMerge(red.world.issues.github);

@@ -10,12 +10,22 @@ import {
 import { type LineStep, stageOrder, type VerifyStageName } from "./line.ts";
 
 /**
- * What a pending status says: the stage, and whether its run is not known yet, is
- * known, or its round was left unfinished because the default branch moved on.
+ * What a pending status says: the stage, and where it stands. A workflow stage's run is
+ * not known yet or is known; a `run` stage was requested from the Worker (`queued`) or
+ * a host job `passed` or `failed` it. Either kind of round may have been left
+ * unfinished because the default branch moved on (`superseded`).
  */
 export type Progress =
-  | { stage: VerifyStageName; kind: "dispatching" | "superseded" }
-  | { stage: VerifyStageName; kind: "run"; runId: number };
+  | { stage: VerifyStageName; kind: "dispatching" | "superseded" | "queued" }
+  | { stage: VerifyStageName; kind: "run"; runId: number }
+  | { stage: VerifyStageName; kind: "passed"; jobId: string }
+  | {
+    stage: VerifyStageName;
+    kind: "failed";
+    jobId: string;
+    code: string;
+    exit?: number;
+  };
 
 /** The longest workflow file name a status description keeps. */
 const fileLimit = 90;
@@ -25,10 +35,42 @@ export function shortFile(file: string): string {
   return file.length > fileLimit ? `${file.slice(0, fileLimit)}…` : file;
 }
 
+/**
+ * What a description or a request title names a stage by: its workflow file, or the
+ * literal `run` for a command, which no workflow file name (`.yml`) can be.
+ */
+export function stepName(step: LineStep): string {
+  return step.workflow === undefined ? "run" : shortFile(step.workflow);
+}
+
 /** The pending description: `<stage> <file>: dispatching` or `…: run <id>`. */
 export function describeProgress(step: LineStep, runId?: number): string {
   const state = runId === undefined ? "dispatching" : `run ${runId}`;
-  return `${step.stage} ${shortFile(step.workflow)}: ${state}`;
+  return `${step.stage} ${stepName(step)}: ${state}`;
+}
+
+/** The pending description of a `run` stage requested from the Worker. */
+export function describeQueued(stage: VerifyStageName): string {
+  return `${stage} run: queued`;
+}
+
+/** How a host job ended a `run` stage: no `code` means its command passed. */
+export interface StageResult {
+  jobId: string;
+  code?: string;
+  /** The command's exit code, when it ran and failed. */
+  exit?: number;
+}
+
+/** The pending description a host writes on the target for a `run` stage. */
+export function describeResult(
+  stage: VerifyStageName,
+  { jobId, code, exit }: StageResult,
+): string {
+  const result = code === undefined
+    ? "passed"
+    : `failed ${code}${exit === undefined ? "" : ` (exit ${exit})`}`;
+  return `${stage} run: job ${jobId} ${result}`;
 }
 
 /**
@@ -36,11 +78,34 @@ export function describeProgress(step: LineStep, runId?: number): string {
  * `<stage> <file>: superseded by <short sha>`.
  */
 export function describeSuperseded(step: LineStep, head: string): string {
-  return `${step.stage} ${shortFile(step.workflow)}: superseded by ${head.slice(0, 7)}`;
+  return `${step.stage} ${stepName(step)}: superseded by ${head.slice(0, 7)}`;
+}
+
+/** The progress of a `run` stage; `undefined` for any other text. */
+function parseRunStage(description: string): Progress | undefined {
+  const ended = "job ([0-9a-f-]{36}) (?:passed|failed (\\S+)(?: \\(exit (\\d+)\\))?)";
+  const match = new RegExp(`^(\\S+) run: (?:queued|${ended})$`).exec(description);
+  const stage = stageOrder.find((name) => name === match?.[1]);
+  if (match === null || stage === undefined) {
+    return undefined;
+  }
+  const [, , jobId, code, exit] = match;
+  if (jobId === undefined) {
+    return { stage, kind: "queued" };
+  }
+  if (code === undefined) {
+    return { stage, kind: "passed", jobId };
+  }
+  const failed = { stage, kind: "failed" as const, jobId, code };
+  return exit === undefined ? failed : { ...failed, exit: Number(exit) };
 }
 
 /** The progress a description states; `undefined` for any other text. */
 export function parseProgress(description: string): Progress | undefined {
+  const hostStage = parseRunStage(description);
+  if (hostStage !== undefined) {
+    return hostStage;
+  }
   const match = /^(\S+) .+: (?:dispatching|run ([1-9]\d*)|(superseded) by \S+)$/
     .exec(description);
   const stage = stageOrder.find((name) => name === match?.[1]);

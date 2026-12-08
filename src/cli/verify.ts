@@ -1,9 +1,10 @@
+import { dispatchVerify } from "../route/index.ts";
 import { readRepo, required, StageError } from "../stages/index.ts";
 import { checkJobSubject, readJobRoute } from "../stages/job-route.ts";
 import { runVerification } from "../verify/run.ts";
 import { type CliIo, printFailure } from "./failure.ts";
 import { lineLog, type WorkerDeps } from "./route.ts";
-import { connectJob } from "./worker.ts";
+import { connectJob, workerScope } from "./worker.ts";
 
 /**
  * The `nibfin verify --repo <owner>/<repo>` options and environment, which must name a
@@ -37,7 +38,13 @@ export async function runVerify(
   try {
     const { repo, token, route } = readVerifyInput(args, env);
     const { client } = await connect(route, token, log);
-    await runVerification(client, repo, log);
+    const scope = workerScope(route, client, log, worker.post);
+    await runVerification(
+      client,
+      repo,
+      (stage) => dispatchVerify(scope, repo, stage),
+      log,
+    );
     return 0;
   } catch (error) {
     printFailure(io, error);
