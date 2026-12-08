@@ -7,7 +7,7 @@
 // member (R4.23, R4.62), with the limit its repository sets (R7.14). The Durable
 // Object (`service.ts`) stores and sends what they plan.
 
-import type { VerifyStage } from "../verify/line.ts";
+import type { VerifyStageName } from "../verify/line.ts";
 
 /** The stages a job runs; `route`, `finish` and `verify` run no agent. */
 export const stages = [
@@ -65,7 +65,7 @@ export interface Wake {
    * stage and the commit it verifies, which a newer merge may stop (R3.64). Absent on
    * a pass over the line, which is never stopped.
    */
-  verifyStage?: VerifyStage;
+  verifyStage?: { stage: VerifyStageName; target: string };
 }
 
 export interface Job extends Wake {

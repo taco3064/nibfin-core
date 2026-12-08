@@ -100,8 +100,7 @@ export async function stopVerification(
     (job) =>
       job.repo.toLowerCase() === name &&
       job.verifyStage !== undefined &&
-      // No wake or host takes a deployment stage; one is left alone all the same.
-      (job.verifyStage.stage as string) !== "deploy" &&
+      job.verifyStage.stage !== "deploy" &&
       job.verifyStage.target !== after,
   );
   if (stale.length === 0) {
