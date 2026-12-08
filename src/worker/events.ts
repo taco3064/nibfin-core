@@ -3,8 +3,11 @@
 // `wakeTargetOf`, and only when the Issue's first Assignee is one this Worker serves
 // (R4.20, R4.22).
 import { issueOfBranch } from "../github/branches.ts";
-import type { RouteTarget } from "../route/event-issues.ts";
-import { wakeTargetOf, type WakePayload } from "../route/wake-target.ts";
+import {
+  type EventTarget,
+  wakeTargetOf,
+  type WakePayload,
+} from "../route/wake-target.ts";
 import { StageError } from "../stages/errors.ts";
 import { WorkerError } from "./http.ts";
 import type { Subject, Wake } from "./queue.ts";
@@ -101,8 +104,11 @@ function wakeTarget(eventName: string, payload: DeliveryPayload, repo: string) {
   }
 }
 
-/** The Issue or commit of a target; a branch that is not an Issue's has none. */
-function subjectOf(target: RouteTarget): Subject | undefined {
+/**
+ * The Issue, commit or verification line of a target; a branch that is not an Issue's
+ * has none.
+ */
+function subjectOf(target: EventTarget): Subject | undefined {
   if ("branch" in target) {
     const issue = issueOfBranch(target.branch);
     return issue === undefined ? undefined : { issue };
@@ -165,7 +171,8 @@ export function defaultBranchPush(eventName: string, value: unknown): string | u
 
 /**
  * What a verified delivery wakes: an Issue route job (from `{ issue }`, or from the
- * Issue of a `nibfin/issue-*` branch), a commit route job (`{ sha }`), or nothing,
+ * Issue of a `nibfin/issue-*` branch), a commit route job (`{ sha }`), the
+ * repository's verify job (a dispatched run on the default branch), or nothing,
  * with the code saying why. An `issues` payload with a first Assignee this Worker
  * does not serve wakes nothing (R4.22); an empty Assignee list still wakes, so the
  * route reports the missing Assignee (R3.32). A payload without a field its event
@@ -206,7 +213,7 @@ export async function decideDelivery(
   const wake: Wake = {
     repo,
     subject,
-    stage: "route",
+    stage: "verify" in subject ? "verify" : "route",
     writers: writer === undefined ? [] : [writer],
     unconditional: writer === undefined,
   };

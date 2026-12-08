@@ -234,3 +234,28 @@ describe("deliveries", () => {
     await assert.rejects(decideDelivery("issues", payload, context()), RangeError);
   });
 });
+
+describe("verification deliveries", () => {
+  it("wakes the repository's verify job for a dispatched default-branch run",
+    async () => {
+      const payload = {
+        action: "completed",
+        repository,
+        workflow_run: {
+          event: "workflow_dispatch",
+          head_branch: "main",
+          head_sha: "a".repeat(40),
+        },
+      };
+      assert.deepEqual(await decideDelivery("workflow_run", payload, context()), {
+        state: "wake",
+        wake: {
+          repo: "acme/app",
+          subject: { verify: true },
+          stage: "verify",
+          writers: [],
+          unconditional: true,
+        },
+      });
+    });
+});

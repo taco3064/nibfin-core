@@ -10,7 +10,8 @@
 //   key stays out of the container, so the host limits the relay to what Core's
 //   continuation sends: any stage for the job's own repository, whose Issues the
 //   job's token already writes, and only `route` without a reason for another
-//   repository, which wakes an Issue Core blocks there. A route reads GitHub and does
+//   repository, which wakes an Issue Core blocks there. A `verify` wake names no
+//   Issue and is only for the job's own repository. A route reads GitHub and does
 //   only what its state calls for (R1.11, R4.35), and repeated wakes merge (R4.36).
 //
 // Every request is logged as `{code, path, status}`, never with its body.
@@ -79,7 +80,11 @@ export function wakeOf(text: string, job: HostJob): Record<string, unknown> {
   }
   const { repo, issue, stage, reason, assignee } =
     (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-  if (!isRepo(repo) || !isIssueNumber(issue) || !isStage(stage) ||
+  // A verify wake is of the repository, so it names nothing else.
+  const subject = stage === "verify"
+    ? issue === undefined && reason === undefined && assignee === undefined
+    : isIssueNumber(issue);
+  if (!isRepo(repo) || !subject || !isStage(stage) ||
     !(reason === undefined || isCode(reason)) || !isAssignee(assignee)) {
     throw new Refusal(400, "BODY_INVALID", "The body is not a wake {repo, issue, stage}");
   }
@@ -93,7 +98,7 @@ export function wakeOf(text: string, job: HostJob): Record<string, unknown> {
   }
   return {
     repo,
-    issue,
+    ...(issue === undefined ? {} : { issue }),
     stage,
     ...(reason === undefined ? {} : { reason }),
     ...(assignee === undefined ? {} : { assignee }),

@@ -77,7 +77,7 @@ sets it by hand, and without it nothing is missing or wrong:
 | `DELETE /hosts/{user_id}/{name}` | owner's gh token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self` |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place and its stop notices are removed |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
-| `POST /jobs` `{repo, issue, stage, reason?, assignee?}` | host key | as `/webhook`; Core's wake after a stage (R4.32) |
+| `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify"}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
 | `GET /status` | host key | `{hosts: [{name, login, online, slots, busy}], slots, queued, running, jobs, records, diagnostics}`, see "Status jobs" and "Offline limit" |
@@ -230,7 +230,7 @@ With it on, `/live` also says what each busy slot works on (R9.57):
 - It holds one entry for each job that takes a slot on a connected host, in arrival
   order, so the entries of a provider number `slots.<provider>.busy`. A provider's idle
   slots are `total - busy`, not below 0 (a host may stop declaring a provider while a job
-  of it still runs). Queued jobs, `route` and `finish` jobs (they take no slot) and the
+  of it still runs). Queued jobs, `route`, `finish` and `verify` jobs (they take no slot) and the
   jobs of a disconnected, silent or revoked host are not listed.
 - Each entry has `provider`, `repo` (`owner/name`), `issue` (its number) and `stage`.
   `title` is optional. It is text that whoever can name the Issue chose, so a reader
@@ -298,7 +298,8 @@ reason.
   taken back is at its original place. The items with `state: "queued"` number `queued`
   and those with `state: "running"` number `running`.
 - Each item has `repo` (`owner/name`), either `issue` (its number) or `sha` (the commit),
-  `stage`, and `state` (`queued` or `running`).
+  `stage`, and `state` (`queued` or `running`). A `verify` item, and its record, has
+  neither `issue` nor `sha`.
 - `host` (the host's name) and `online` are present exactly when `state` is `running`.
   `online` agrees with `hosts` of the same answer.
 - `waiting` is present for every queued job, and for a running job whose host is
@@ -307,9 +308,9 @@ reason.
 
 | `waiting` | Meaning |
 | --- | --- |
-| `EARLIER_JOB` | Another job of the same Issue or commit is running or is ahead in the queue. That job's own item says what it waits for. |
+| `EARLIER_JOB` | Another job of the same Issue, commit or verification line is running or is ahead in the queue. That job's own item says what it waits for. |
 | `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same member. |
-| `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts that declare no slots. `route` and `finish` take no slot and never have it. |
+| `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts that declare no slots. `route`, `finish` and `verify` take no slot and never have it. |
 | `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
 | `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |
 
@@ -337,8 +338,9 @@ Only the events and actions of `subscribedEvents` (`events.ts`) are handled:
 `installation` events are ignored: they wake nothing, though any `issues` delivery can
 update the Issue's title for the live details. The repository must be registered. The
 payload rules are `wakeTargetOf`'s (`src/route/wake-target.ts`): an Issue, the
-Issue of a `nibfin/issue-<n>[-cd-<k>]` branch, or a commit. Each wake becomes a
-`route` job.
+Issue of a `nibfin/issue-<n>[-cd-<k>]` branch, a commit, or the repository's
+verification line (a `workflow_run` of a `workflow_dispatch` on the default branch).
+A verification wake becomes a `verify` job; every other wake becomes a `route` job.
 
 The job's `assignee` has three states:
 
@@ -356,14 +358,16 @@ A wake without a sender (a commit or a check) is `unconditional`.
 
 ## Queue
 
-- A job's subject is its repository and Issue, or its repository and commit.
+- A job's subject is its repository and Issue, its repository and commit, or its
+  repository's verification line, so a repository runs one `verify` job at a time
+  (R5.94).
 - A wake merges into the queued (not started) job with the same subject and stage
   (R4.36): writers are unioned, `unconditional` is ORed, the later `reason` wins, and
   the later known `assignee` (a user or `null`) wins; a wake that does not know it
   keeps the job's. The job keeps its place.
 - Only the oldest queued job of a subject starts, and only while none of the subject
   runs (R4.25, R4.57). Jobs of different subjects pass each other.
-- `route` and `finish` are light: they start on any eligible connected host and take
+- `route`, `finish` and `verify` are light: they start on any eligible connected host and take
   no slot (R5.70). Other stages take a slot of the first provider, in the host's
   `hello` order, with more slots than running agent jobs (R5.79); the job carries
   that `provider`.
@@ -571,7 +575,7 @@ that the host can send signs of life. `hello` closes the host's other sockets (c
 revoked or replaced key closes it with 4001, a silent socket with 4002.
 
 The Worker sends `{"type": "job", id, repo, issue | sha, stage, reason?, provider?,
-assignee?, writers, unconditional}`. The host answers with `POST /jobs/{id}/done`.
+assignee?, writers, unconditional}`; a `verify` job has neither `issue` nor `sha`. The host answers with `POST /jobs/{id}/done`.
 
 The Worker sends `{"type": "stop", "id": "<job id>"}` for a job it took back from the
 host (see "Offline hosts"). The host stops that run and acknowledges with `POST

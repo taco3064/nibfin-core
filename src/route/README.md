@@ -86,7 +86,8 @@ write permission before the target is woken:
    open, so its own label add stays filtered; target `{ issue }`, writer the sender;
 2. `pull_request_review`: a `nibfin/issue-*` head of the same repository, target
    `{ branch }`, writer the sender;
-3. `workflow_run`: from `pull_request`, a `nibfin/issue-*` head branch of the same
+3. `workflow_run`: of a `workflow_dispatch` on the default branch,
+   `{ verify: true }` (the repository's verification job); from `pull_request`, a `nibfin/issue-*` head branch of the same
    repository, target `{ branch }`; a run that fails that check is not routed (never
    by its commit); from anything else, `{ sha: head_sha }`;
 4. `check_suite`: not of the `github-actions` app and with a head branch,
@@ -173,8 +174,11 @@ acting through its installation) or has admin or write permission; otherwise it 
   whose remaining blockers include one closed without `delivered`). A failed read sets
   `pending` on the closed Issue.
 - Under after-merge verification (`.nibfin.json` without `waitForCi: true`, Proposal
-  R3.31) the merge itself delivers: `--sha` logs that commits wake nothing and exits 0
-  without mapping the commit, and `cdWaiters` (below) wakes nobody. A failed mode read
+  R3.31) the merge itself delivers: `--sha` maps no Issue and exits 0, and `cdWaiters`
+  (below) wakes nobody. When the repository declares a verification line
+  (`src/verify`) and the commit is the default branch head, it wakes the `verify` job
+  with `POST /jobs {repo, stage: "verify"}`; otherwise it logs that commits wake
+  nothing. A failed mode read
   fails the `--sha` run without `pending`, as a failed mapping does. A pull request a
   person merged outside Nibfin is closed at the Issue's next routed event.
 - `--sha`: wakes one route job for each mapped Issue in turn, so every stage decision

@@ -149,7 +149,8 @@ export class Host {
     return listed.map(({ job, state, code, reason, startedAt }) => ({
       id: job.id,
       repo: job.repo,
-      ...(job.issue === undefined ? { sha: job.sha } : { issue: job.issue }),
+      ...(job.issue === undefined ? {} : { issue: job.issue }),
+      ...(job.sha === undefined ? {} : { sha: job.sha }),
       stage: job.stage,
       ...(job.provider === undefined ? {} : { provider: job.provider }),
       state,
@@ -757,6 +758,9 @@ export function runArgs(
     "--env", "NIBFIN_JOB",
     "--env", `NIBFIN_HOST_SOCKET=${containerSocketPath}`,
   ];
+  if (job.stage === "verify") {
+    return [...args, ref, "nibfin", "verify", "--repo", job.repo];
+  }
   const target = job.issue === undefined
     ? ["--sha", job.sha!]
     : ["--issue", String(job.issue)];

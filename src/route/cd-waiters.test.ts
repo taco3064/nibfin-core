@@ -95,6 +95,24 @@ describe("cdWaiters (#772)", () => {
 });
 
 describe("after-merge verification (#919)", () => {
+  const line = '{ "verify": { "test": { "workflow": "test.yml" } } }';
+  const head = commit("dddd001");
+
+  it("wakes the verify job for the default branch head of a declared line",
+    async () => {
+      const red = await redMain();
+      const { github } = red.world.issues;
+      verifyAfterMerge(github, line);
+      github.routes.set("GET /repos/acme/app/git/ref/heads/main",
+        { data: { object: { sha: head } } });
+      const result = await red.cli("--sha", head);
+      assert.equal(result.code, 0);
+      assert.match(result.out, /Sent acme\/app · verify to the Worker/);
+      const older = await red.cli("--sha", commit("dddd000"));
+      assert.deepEqual(older.dispatched, []);
+      assert.match(older.out, /commits wake nothing under after-merge verification/);
+    });
+
   it("wakes nothing for a commit", async () => {
     const red = await redMain();
     verifyAfterMerge(red.world.issues.github);

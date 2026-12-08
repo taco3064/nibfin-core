@@ -204,6 +204,16 @@ describe("wakeTargetOf workflow_run", () => {
     wakes("workflow_run", { workflow_run: run }, { sha });
   });
 
+  it("wakes the verification line for a dispatched default-branch run", () => {
+    const run = { event: "workflow_dispatch", head_branch: "main", head_sha: sha };
+    const repository = { default_branch: "main" };
+    wakes("workflow_run", { repository, workflow_run: run }, { verify: true });
+    const other = { ...run, head_branch: "feature" };
+    wakes("workflow_run", { repository, workflow_run: other }, { sha });
+    // Without a named default branch the run is routed by its commit.
+    wakes("workflow_run", { workflow_run: run }, { sha });
+  });
+
   it("rejects a run without its head commit", () => {
     const message = "The workflow_run event has no head_sha";
     rejects(() => decide("workflow_run", { workflow_run: { event: "push" } }), message);

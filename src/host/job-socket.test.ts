@@ -138,3 +138,19 @@ describe("wakeOf", () => {
       { repo: "OCTO/app", issue: 1, stage: "shape" });
   });
 });
+
+describe("wakeOf a verify wake", () => {
+  const wake = (body: Record<string, unknown>) =>
+    wakeOf(JSON.stringify({ stage: "verify", ...body }), job);
+
+  it("takes only the job's own repository and nothing else", () => {
+    assert.deepEqual(wake({ repo: "octo/app" }),
+      { repo: "octo/app", stage: "verify" });
+    assert.throws(() => wake({ repo: "octo/lib" }),
+      { code: "HOST_WAKE_OUT_OF_SCOPE" });
+    for (const extra of [{ issue: 1 }, { reason: "x" }, { assignee: null }]) {
+      assert.throws(() => wake({ repo: "octo/app", ...extra }),
+        { code: "BODY_INVALID" });
+    }
+  });
+});

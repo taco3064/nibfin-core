@@ -1,12 +1,13 @@
 // The queue rules of the Nibfin Worker, as pure functions over the stored jobs: one
-// job at a time per Issue or commit, in arrival order (R4.25, R4.57); duplicate wakes
-// merge (R4.36); light jobs never wait for agent slots (R5.70); slots count per
+// job at a time per Issue, commit or repository's verification line, in arrival order
+// (R4.25, R4.57); duplicate wakes merge (R4.36); light jobs never wait for agent
+// slots (R5.70); slots count per
 // provider (R5.79); a job whose host stays offline past the limit is taken back for
 // another host of the same member (R4.23, R4.62), with the limit its repository sets
 // (R7.14). The Durable Object (`service.ts`)
 // stores and sends what they plan.
 
-/** The stages a job runs; `route` and `finish` run no agent. */
+/** The stages a job runs; `route`, `finish` and `verify` run no agent. */
 export const stages = [
   "route",
   "scope",
@@ -15,11 +16,12 @@ export const stages = [
   "review",
   "finish",
   "repair",
+  "verify",
 ] as const;
 
 export type Stage = (typeof stages)[number];
 
-const lightStages: ReadonlySet<Stage> = new Set(["route", "finish"]);
+const lightStages: ReadonlySet<Stage> = new Set(["route", "finish", "verify"]);
 
 export function isStage(value: unknown): value is Stage {
   return (stages as readonly unknown[]).includes(value);
@@ -29,8 +31,16 @@ export function isLight(stage: Stage): boolean {
   return lightStages.has(stage);
 }
 
-/** What a job is about: an Issue, or a commit the host maps to its Issues. */
-export type Subject = { issue: number } | { sha: string };
+/**
+ * What a job is about: an Issue, a commit the host maps to its Issues, or the
+ * repository's verification line, which runs one job at a time (R5.94).
+ */
+export type Subject = { issue: number } | { sha: string } | { verify: true };
+
+/** The subject as messages and status name it: a verify job names only its repo. */
+export function subjectFields(subject: Subject): { issue?: number; sha?: string } {
+  return "verify" in subject ? {} : subject;
+}
 
 /** One wake to queue, from a webhook or from Core after a stage. */
 export interface Wake {
@@ -74,12 +84,16 @@ export interface Job extends Wake {
   member?: number;
 }
 
-/** `repo#issue` or `repo@sha`, compared without case for the repository. */
+/** `repo#issue`, `repo@sha` or `repo:verify`, without case for the repository. */
 export function subjectKey(job: Pick<Wake, "repo" | "subject">): string {
   const repo = job.repo.toLowerCase();
-  return "issue" in job.subject
-    ? `${repo}#${job.subject.issue}`
-    : `${repo}@${job.subject.sha}`;
+  const { subject } = job;
+  if ("verify" in subject) {
+    return `${repo}:verify`;
+  }
+  return "issue" in subject
+    ? `${repo}#${subject.issue}`
+    : `${repo}@${subject.sha}`;
 }
 
 export function isStarted(job: Job): boolean {
@@ -293,7 +307,7 @@ export const recordAge = 24 * 60 * 60 * 1000;
 export function recordOf(job: Job, host: string, result: string, now: number): JobRecord {
   return {
     repo: job.repo,
-    ...job.subject,
+    ...subjectFields(job.subject),
     stage: job.stage,
     host,
     startedAt: job.startedAt ?? now,

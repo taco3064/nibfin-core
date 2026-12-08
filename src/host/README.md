@@ -88,7 +88,8 @@ a job container or a log.
   link stops, the status shows `key-refused`, and the log has `HOST_KEY_INVALID`.
   Running jobs still finish. gh-nibfin restarts the service with a new key.
 - A job message is checked before any value is used: a UUID id, an `owner/name`
-  repository, a positive Issue or a 40-hex commit (route only), a known stage, and the
+  repository, a positive Issue or a 40-hex commit (route only), or neither for
+  `verify`, a known stage, and the
   Worker's patterns for `reason` and `provider`. An invalid job is acked with
   `JOB_INVALID`.
 - A `{"type": "stop", "id"}` message stops a job (see "Stopped jobs"). An id that is no
@@ -99,8 +100,8 @@ a job container or a log.
 ## Running a job
 
 A job whose id is running is a replay and is ignored. Every other job starts at once:
-the Worker sends an agent job only when its provider has a free slot, and `route` and
-`finish` take no slot (R5.70, R5.74).
+the Worker sends an agent job only when its provider has a free slot, and `route`,
+`finish` and `verify` take no slot (R5.70, R5.74).
 
 1. A container `nibfin-job-<id>` that still exists is re-attached: a running one is
    followed, an exited one gives its exit code. Then step 7.
@@ -123,7 +124,7 @@ the Worker sends an agent job only when its provider has a free slot, and `route
 7. Exit 0 is the result `success`. A non-zero exit is `JOB_FAILED`; a failure in steps
    3 to 6 keeps its own code (R1.14). For an Issue job, a failure is reported with
    `reportJobFailed` as the App bot: `pending` and one comment whose run is `job <id>`
-   (R5.7, R4.59). A commit job has no Issue to write to. An expiring token is renewed
+   (R5.7, R4.59). A commit or `verify` job has no Issue to write to. An expiring token is renewed
    first. When that report fails, nibfin-host reads the Issue once more over REST with
    the same token (`isIssueDeleted`). If GitHub answers 410 and says the Issue was
    deleted, nothing can be reported there: nothing is written to GitHub, the job log
@@ -224,7 +225,8 @@ list. It never gets the Podman socket, the host key, the host settings,
   no value is in an argument (R3.49). Finish and agent stages add
   `NIBFIN_NEXT_FILE=/nibfin/out/next.json`; agent stages add `NIBFIN_AGENT_HOME`,
   `NIBFIN_WORKSPACE`, `NIBFIN_TOOL_CACHE` and `NIBFIN_MEMORY_REQUIRED`.
-- Command: `nibfin route --repo R (--issue N | --sha S)`, `nibfin run --stage finish
+- Command: `nibfin route --repo R (--issue N | --sha S)`, `nibfin verify --repo R`
+  (the same mounts and environment as `route`), `nibfin run --stage finish
   --repo R --issue N`, or `nibfin run --stage S --repo R --issue N --provider P
   [--model M] [--reason X]`.
 
@@ -239,13 +241,13 @@ open while the job's container runs.
 | Request | Answer |
 | --- | --- |
 | `POST /token` | This job's `POST /jobs/{id}/token` answer, passed through: `{token, expires_at, bot}` |
-| `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, at most 4 KiB | Relayed to the Worker's `POST /jobs`; its status and body |
+| `POST /jobs` `{repo, issue, stage, reason?, assignee?}` or `{repo, stage: "verify"}`, at most 4 KiB | Relayed to the Worker's `POST /jobs`; its status and body |
 | Anything else | `404 NOT_FOUND` |
 
 `POST /jobs` takes any stage for the job's own repository (compared without case),
 whose Issues the job's token already writes, and only `route` without a `reason` for
 another repository, which wakes an Issue Core blocks there (Core's after-stage
-continuation, R4.32). Anything else is `403 HOST_WAKE_OUT_OF_SCOPE` and is not
+continuation, R4.32). A `verify` wake names only the job's own repository. Anything else is `403 HOST_WAKE_OUT_OF_SCOPE` and is not
 forwarded. A malformed body is `400 BODY_INVALID`, a larger one `413 BODY_TOO_LARGE`,
 and a Worker that cannot be reached `502 HOST_WORKER_UNREACHABLE`. Each request is
 logged in the job log as `{code, path, status}`, never with its body.

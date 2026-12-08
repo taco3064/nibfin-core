@@ -20,10 +20,10 @@ export interface WorkerScope {
 
 const repoName = (repo: Repo) => `${repo.owner}/${repo.repo}`;
 
-/** A wake `POST /jobs` sends to the Worker. */
+/** A wake `POST /jobs` sends to the Worker; only `verify` names no Issue. */
 interface JobWake {
   repo: Repo;
-  issue: number;
+  issue?: number;
   stage: string;
   reason?: string;
   assignee?: number;
@@ -37,10 +37,11 @@ interface JobWake {
  * fails with the host's or the Worker's code (R1.14).
  */
 async function postWake(scope: WorkerScope, wake: JobWake): Promise<boolean> {
-  const name = `${repoName(wake.repo)}#${wake.issue} · ${wake.stage}`;
+  const subject = wake.issue === undefined ? "" : `#${wake.issue}`;
+  const name = `${repoName(wake.repo)}${subject} · ${wake.stage}`;
   const body = {
     repo: repoName(wake.repo),
-    issue: wake.issue,
+    ...(wake.issue === undefined ? {} : { issue: wake.issue }),
     stage: wake.stage,
     ...(wake.reason === undefined ? {} : { reason: wake.reason }),
     ...(wake.assignee === undefined ? {} : { assignee: wake.assignee }),
@@ -90,6 +91,14 @@ export async function dispatchRoute(
   reason?: string,
 ): Promise<void> {
   await postWake(scope, { repo, issue: target.issue, stage: "route", reason });
+}
+
+/**
+ * Wakes the repository's verification job. The Worker keeps one per repository and
+ * merges repeated wakes into the queued one (Proposal R4.36, R5.94).
+ */
+export async function dispatchVerify(scope: WorkerScope, repo: Repo): Promise<void> {
+  await postWake(scope, { repo, stage: "verify" });
 }
 
 /** What `planDispatch` plans for: a route's stage, or the repair agent (#778). */

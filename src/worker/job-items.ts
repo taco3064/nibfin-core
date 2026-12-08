@@ -2,7 +2,13 @@
 // it is not progressing. The reasons come from the walk over the queue that decides what
 // starts (`queue.ts`), so the list and the dispatch cannot disagree.
 import { nameOfHost } from "./hosts.ts";
-import { decide, type HostView, isStarted, type Job } from "./queue.ts";
+import {
+  decide,
+  type HostView,
+  isStarted,
+  type Job,
+  subjectFields,
+} from "./queue.ts";
 
 /**
  * Every job in arrival order, given the connected `hosts`. Each item is built field by
@@ -16,7 +22,7 @@ export function jobItems(jobs: readonly Job[], hosts: readonly HostView[]) {
     const running = isStarted(job);
     return {
       repo,
-      ...("issue" in subject ? { issue: subject.issue } : { sha: subject.sha }),
+      ...subjectFields(subject),
       stage,
       state: running ? "running" : "queued",
       // A started job always names its host. The name comes from the id, because the

@@ -263,3 +263,33 @@ describe("queue requeue and records", () => {
     assert.equal(commit.startedAt, 9);
   });
 });
+
+describe("the verify subject", () => {
+  const verify: Partial<Job> = { subject: { verify: true }, stage: "verify" };
+
+  it("is light and one per repository", () => {
+    assert.equal(isLight("verify"), true);
+    assert.equal(subjectKey(wake({ ...verify, repo: "Acme/App" })), "acme/app:verify");
+  });
+
+  it("merges repeated wakes and never runs two of one repository", () => {
+    const running = started(job(verify), "h");
+    const queued = job(verify);
+    const other = job({ ...verify, repo: "acme/lib" });
+    assert.equal(mergeTarget([running, queued], wake(verify)), queued);
+    const starts = plan([running, queued, other], [host("h", 100)]);
+    assert.deepEqual(starts.map(({ job: { id }, provider }) => [id, provider]),
+      [[other.id, undefined]]);
+  });
+
+  it("records only its repository", () => {
+    assert.deepEqual(recordOf(job(verify), "laptop", "done", 5), {
+      repo: "acme/app",
+      stage: "verify",
+      host: "laptop",
+      startedAt: 5,
+      endedAt: 5,
+      result: "done",
+    });
+  });
+});
