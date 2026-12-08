@@ -142,9 +142,9 @@ export async function findDispatchedRun(
         },
       ),
   );
-  const runs: Array<{ id: number; html_url: string; created_at: string }> =
-    response?.data.workflow_runs ?? [];
-  const found = runs
+  const found = (response?.data.workflow_runs ?? [])
+    // The API types a run id as possibly a bigint; ids are used as numbers here.
+    .map((run) => ({ ...run, id: Number(run.id) }))
     .filter((run) => Date.parse(run.created_at) >= Date.parse(since))
     .toSorted((a, b) =>
       Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id)
