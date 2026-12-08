@@ -51,8 +51,10 @@ one is invalid, not missing.
   `{ "run": "<command>" }`, with a non-empty string; `deploy` takes only `workflow`. A
   workflow is a bare file name in `.github/workflows/` that ends in `.yml` or `.yaml`.
   It has no effect with `waitForCi: true`, but is still checked. It is the one place
-  where the file may name commands and workflows (Proposal R7.1); nothing in Core runs
-  them yet, and whether the workflow exists is not checked here.
+  where the file may name commands and workflows (Proposal R7.1). The verification line
+  dispatches a `workflow` stage on GitHub, and runs a `test` or `e2e` command in a host's
+  verification slot (`src/verify/README.md`, "`run` stages"); `deploy` stays
+  workflow-only. Whether the workflow exists is not checked here.
 - A Nibfin image from before `waitForCi` and `verify` rejects them as unknown keys, so
   upgrade the hosts before a repository uses them.
 - `offlineRequeueMinutes` (Proposal R7.14): a whole number of minutes, 1 or more, 60 by
