@@ -24,6 +24,7 @@ test("the stages module exports its public API", () => {
     "positiveInteger",
     "readApprovalWait",
     "readChoice",
+    "readConfigInvalidRepair",
     "readFinishContext",
     "readJobContext",
     "readNextAction",
