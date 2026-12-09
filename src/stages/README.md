@@ -227,7 +227,8 @@ A new stop is decided in this order:
 2. no code → the repair agent;
 3. `CONFIG_INVALID` (an invalid `.nibfin.json`) → advice, category
    `F, operation or manual action` (R4.40, R4.46): fix `.nibfin.json` on the default
-   branch as Core's diagnosis says, then remove `pending`. While the file stays
+   branch as Core's diagnosis says, then remove `pending` with `gh nibfin resume`.
+   The route reaches the stage despite the invalid file for this code only. While the file stays
    invalid every agent Job of the repository is refused (R7.2, `prepareStageJob`
    reads it first), the repair Job included, so the agent could never run. It comes
    before any `handled` check: a second stop gets the same advice (R4.47), and

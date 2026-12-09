@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { failure, fakeToken, type Handler, paged } from "../github/fake-github.test.ts";
+import {
+  configFile,
+  failure,
+  fakeToken,
+  type Handler,
+  paged,
+} from "../github/fake-github.test.ts";
 import { issue as issueJson, pull } from "../github/fixtures.test.ts";
 import { freshReads, GitHubError } from "../github/index.ts";
 import {
@@ -25,6 +31,7 @@ import {
 import { capture } from "./fake-io.test.ts";
 import { readRouteInput } from "./route.ts";
 import type { RunDeps } from "./run.ts";
+import { ConfigError } from "../config/errors.ts";
 import { parseRepairRecord, recordApplies } from "../stages/repair-record.ts";
 
 /** The environment of the route job of acme/app#1; `job` overrides its fields. */
@@ -539,6 +546,72 @@ describe("nibfin route --issue runs the repair stage", () => {
     freshReads(t.issues.github.client);
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.stdout, "acme/app#1: nothing to run (ineligible (paused))\n");
+    assert.deepEqual(t.issues.marked("repair"), []);
+  });
+});
+
+describe("nibfin route --issue with an invalid .nibfin.json", () => {
+  const configPath = "GET /repos/acme/app/contents/.nibfin.json";
+
+  /** An Issue with `scope` stopped on `error`, whose `.nibfin.json` is invalid. */
+  async function stoppedInvalid(error: unknown, overrides: Partial<FakeIssue> = {}) {
+    const t = routeDeps({ labels: ["scope"], ...overrides });
+    const issue = { owner: "acme", repo: "app", number: 1 };
+    await requestPerson(t.issues.github.client, issue, error, "job 800");
+    t.issues.github.routes.set(configPath, configFile(`{"tools": 1}`));
+    freshReads(t.issues.github.client);
+    return t;
+  }
+
+  const invalid = () => new ConfigError("CONFIG_INVALID", ".nibfin.json is invalid: x");
+
+  it("writes the CONFIG_INVALID record and keeps pending, then stays quiet", async () => {
+    const t = await stoppedInvalid(invalid());
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(t.host.wakes, []);
+    assert.ok(t.issues.main.labels.includes("pending"));
+    const [record] = t.issues.marked("repair");
+    assert.match(record.body, /- Category: F, operation or manual action/);
+    assert.match(record.body, /gh nibfin resume 1/);
+    assert.match(record.body, /\.nibfin\.json is invalid/);
+    assert.equal(t.issues.marked("pending").length, 1);
+    const before = record.body;
+    const writes = t.issues.github.writes().length;
+    freshReads(t.issues.github.client);
+    const again = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(again.code, 0, again.stderr);
+    assert.equal(t.issues.marked("repair")[0].body, before);
+    assert.equal(t.issues.marked("pending").length, 1);
+    assert.equal(t.issues.github.writes().length, writes);
+  });
+
+  it("still refuses a pending Issue with another code", async () => {
+    const t = await stoppedInvalid(new StageError("STAGE_GIT_FAILED", "git failed"));
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /CONFIG_INVALID/);
+    assert.deepEqual(t.issues.marked("repair"), []);
+    assert.deepEqual(t.host.wakes, []);
+  });
+
+  it("still refuses an Issue without pending and a paused one", async () => {
+    for (const labels of [["scope"], ["scope", "pause", "pending"]]) {
+      const t = routeDeps({ labels });
+      t.issues.github.routes.set(configPath, configFile(`{"tools": 1}`));
+      const result = await capture([...route, "--issue", "1"], t.deps);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /CONFIG_INVALID/);
+      assert.deepEqual(t.issues.marked("repair"), []);
+    }
+  });
+
+  it("does not swallow a failed GitHub read of the delivery mode", async () => {
+    const t = routeDeps({ labels: ["scope", "pending"] });
+    t.issues.github.routes.set(configPath, failure(500));
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 1);
+    assert.doesNotMatch(result.stderr, /CONFIG_INVALID/);
     assert.deepEqual(t.issues.marked("repair"), []);
   });
 });

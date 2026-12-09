@@ -10,6 +10,7 @@ import {
   deliveryOutcome,
   deriveRunningStage,
   deriveStage,
+  holdingReason,
   type Stage,
   undeliveredBlockers,
 } from "./stage.ts";
@@ -720,5 +721,18 @@ describe("deriveStage by delivery mode (#919)", () => {
       branch: delivery,
       pullRequest: done,
     });
+  });
+});
+
+describe("holdingReason", () => {
+  const reason = (labels: string[], holds: boolean, state: "open" | "closed" = "open") =>
+    holdingReason({ state, labels }, holds)?.reason ?? null;
+
+  it("keeps the order closed, no scope, paused, pending", () => {
+    assert.equal(reason(["pause", "pending"], true, "closed"), "closed");
+    assert.equal(reason(["pause", "pending"], true), "no-scope");
+    assert.equal(reason(["scope", "pause", "pending"], true), "paused");
+    assert.equal(reason(["request", "pending"], true), "pending");
+    assert.equal(reason(["scope", "pause", "pending"], false), null);
   });
 });
