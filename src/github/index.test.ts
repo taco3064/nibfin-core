@@ -27,6 +27,7 @@ test("the github module exports its public API", () => {
     "hasOriginLine",
     "hasResponse",
     "hasWritePermission",
+    "holdingReason",
     "isGraphqlNotFound",
     "issueOfBranch",
     "issuesOfCommit",

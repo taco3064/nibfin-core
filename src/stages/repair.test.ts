@@ -957,4 +957,36 @@ describe("readConfigInvalidRepair", () => {
     const none = fakeIssues(fakeIssue({ labels: ["scope", "pending"] }));
     assert.equal(await readConfigInvalidRepair(none.github.client, issue), null);
   });
+
+  it("does not tolerate a pending comment older than the last removal", async () => {
+    const issues = await stopped(invalid());
+    unlabel(issues.main, "pending");
+    issues.main.events!.push({
+      event: "unlabeled",
+      created_at: "2030-01-01T00:00:00Z",
+      label: { name: "pending" },
+    });
+    freshReads(issues.github.client);
+    assert.equal(await readConfigInvalidRepair(issues.github.client, issue), null);
+  });
+
+  it("does not tolerate a stop whose record is still repairing", async () => {
+    const issues = await stopped(invalid());
+    const [pending] = issues.marked("pending");
+    const state = {
+      for: pendingDigest(pending.body),
+      status: "repairing",
+      action: "retry",
+      handled: [],
+    } as const;
+    const text = { category: "c", reason: "r", evidence: "e", done: "d", advice: "a" };
+    await upsertMarkedComment(
+      issues.github.client,
+      issue,
+      "repair",
+      formatRepairRecord(state, text),
+    );
+    freshReads(issues.github.client);
+    assert.equal(await readConfigInvalidRepair(issues.github.client, issue), null);
+  });
 });
