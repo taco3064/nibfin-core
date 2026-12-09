@@ -101,9 +101,15 @@ export function deriveRunningStage(snapshot: IssueSnapshot): Stage {
   return stageRules(snapshot, false);
 }
 
-/** The stage rules in their order; `holds` says whether `pause` and `pending` apply. */
-function stageRules(snapshot: IssueSnapshot, holds: boolean): Stage {
-  const { issue } = snapshot;
+/**
+ * The first rules of the stage order, which need only an Issue's state and labels:
+ * closed, no `scope` or `request`, `pause` (when `holds`), then `pending` (when
+ * `holds`). `null` when none of them holds.
+ */
+export function holdingReason(
+  issue: { state: "open" | "closed"; labels: readonly string[] },
+  holds: boolean,
+): Extract<Stage, { stage: "ineligible" }> | null {
   const has = (label: string) => issue.labels.includes(label);
   if (issue.state === "closed") {
     return { stage: "ineligible", reason: "closed" };
@@ -116,6 +122,17 @@ function stageRules(snapshot: IssueSnapshot, holds: boolean): Stage {
   }
   if (holds && has(nibfinLabels.pending)) {
     return { stage: "ineligible", reason: "pending" };
+  }
+  return null;
+}
+
+/** The stage rules in their order; `holds` says whether `pause` and `pending` apply. */
+function stageRules(snapshot: IssueSnapshot, holds: boolean): Stage {
+  const { issue } = snapshot;
+  const has = (label: string) => issue.labels.includes(label);
+  const held = holdingReason(issue, holds);
+  if (held !== null) {
+    return held;
   }
   const blockers = snapshot.blockedBy.filter((dependency) => !isResolved(dependency));
   if (blockers.length > 0) {

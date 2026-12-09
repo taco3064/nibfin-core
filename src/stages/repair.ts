@@ -21,6 +21,7 @@ import {
   readCause,
   readPendingMessage,
   readRepairInput,
+  type RepairInput,
   usageLimitCode,
 } from "./pending.ts";
 import {
@@ -65,19 +66,8 @@ export interface RepairNeed {
   record: RepairState | null;
 }
 
-/**
- * The repair need of an Issue whose derived stage is `ineligible (pending)`:
- * `null` (nothing to do) when the current cause comment names the repair stage
- * (R4.50) or a record covers it that is not `repairing`; `resume` when a `repairing`
- * record covers it; `new` otherwise. It reads the marked `pending` and
- * `scope-request` comments (by REST, for `updated_at`), the Issue's events and the
- * marked `repair` comment (`readRepairInput`).
- */
-export async function readRepairNeed(
-  client: ActingClient,
-  issue: IssueRef,
-): Promise<RepairNeed | null> {
-  const input = await readRepairInput(client, issue, true);
+/** The need a `RepairInput` gives, as `readRepairNeed` documents it. */
+function needOf(input: RepairInput): RepairNeed | null {
   const { pendingComment: comment, record } = input;
   const pending =
     comment !== null && isPendingCurrent(input)
@@ -90,6 +80,44 @@ export async function readRepairNeed(
     return record!.status === "repairing" ? { kind: "resume", pending, record } : null;
   }
   return { kind: "new", pending, record };
+}
+
+/**
+ * The repair need of an Issue whose derived stage is `ineligible (pending)`:
+ * `null` (nothing to do) when the current cause comment names the repair stage
+ * (R4.50) or a record covers it that is not `repairing`; `resume` when a `repairing`
+ * record covers it; `new` otherwise. It reads the marked `pending` and
+ * `scope-request` comments (by REST, for `updated_at`), the Issue's events and the
+ * marked `repair` comment (`readRepairInput`).
+ */
+export async function readRepairNeed(
+  client: ActingClient,
+  issue: IssueRef,
+): Promise<RepairNeed | null> {
+  return needOf(await readRepairInput(client, issue, true));
+}
+
+/**
+ * For the route of an Issue with `pending` while `.nibfin.json` is invalid: whether
+ * the stop is a current `CONFIG_INVALID` cause that the code alone decides (not from
+ * a failed repair stage, and needing no `resume`). `tolerated` carries the repair
+ * need (`null` when a record already covers the stop); `null` means not tolerated.
+ */
+export async function readConfigInvalidRepair(
+  client: ActingClient,
+  issue: IssueRef,
+): Promise<{ need: RepairNeed | null } | null> {
+  const input = await readRepairInput(client, issue, true);
+  const { pendingComment: comment } = input;
+  if (comment === null || !isPendingCurrent(input)) {
+    return null;
+  }
+  const cause = readCause(comment);
+  if (cause.code !== configInvalidCode || cause.fromRepair) {
+    return null;
+  }
+  const need = needOf(input);
+  return need?.kind === "resume" ? null : { need };
 }
 
 /**
@@ -186,7 +214,11 @@ function fencedText(text: string): string {
  * decides it. The details quote Core's diagnosis from the `pending` comment's fence,
  * never a `scope-request` comment's text; without that fence they point to the run.
  */
-function configInvalid(pending: PendingComment, handled: readonly string[]): Decision {
+function configInvalid(
+  number: number,
+  pending: PendingComment,
+  handled: readonly string[],
+): Decision {
   const message =
     pending.key === pendingCommentKey ? readPendingMessage(pending.body) : undefined;
   const link = `[the \`${pending.key}\` comment](${pending.url})`;
@@ -201,7 +233,8 @@ function configInvalid(pending: PendingComment, handled: readonly string[]): Dec
     "`.nibfin.json` is invalid, so Core refuses every agent Job of this repository, " +
       "the repair agent's included (R7.2).",
     "Fix `.nibfin.json` on the default branch as Core's diagnosis below says, then " +
-      "remove the `pending` label.",
+      `remove \`pending\` with \`gh nibfin resume ${number}\` ` +
+      "(or remove the `pending` label).",
     keepPending,
     details,
   );
@@ -273,6 +306,7 @@ const toAgent = "agent";
  * the code cannot decide goes to the repair agent (R4.40).
  */
 function decide(
+  number: number,
   pending: PendingComment | null,
   handled: readonly string[],
   clock: RepairClock,
@@ -294,7 +328,7 @@ function decide(
   }
   // Before any `handled` check, so a second stop gets the same advice (R4.47).
   if (code === configInvalidCode) {
-    return configInvalid(pending, handled);
+    return configInvalid(number, pending, handled);
   }
   if (code === usageLimitCode && handled.includes(code)) {
     return advice(
@@ -557,7 +591,7 @@ export async function runRepair(
         return release(client, issue);
     }
   }
-  const decision = decide(need.pending, need.record?.handled ?? [], clock);
+  const decision = decide(issue.number, need.pending, need.record?.handled ?? [], clock);
   if (decision === toAgent) {
     return handToAgent(client, issue, need, dispatcher, log);
   }

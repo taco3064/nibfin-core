@@ -106,6 +106,7 @@ export {
   type DeliveryOutcome,
   deriveRunningStage,
   deriveStage,
+  holdingReason,
   type Stage,
   undeliveredBlockers,
 } from "./stage.ts";

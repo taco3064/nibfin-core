@@ -1,10 +1,13 @@
+import { ConfigError } from "../config/errors.ts";
 import {
   type ActingClient,
   type Actor,
   deriveStage,
+  holdingReason,
   type IssueRef,
   type IssueSnapshot,
   nibfinLabels,
+  readIssueRecord,
   readIssueSnapshot,
   type Repo,
   type Stage,
@@ -18,6 +21,7 @@ import {
   pendingChoice,
   readChoice,
   readApprovalWait,
+  readConfigInvalidRepair,
   readPendingReport,
   readRepairNeed,
   type RepairNeed,
@@ -121,6 +125,49 @@ async function nextFor(
 }
 
 /**
+ * Reads the Issue snapshot. When `.nibfin.json` is invalid (`CONFIG_INVALID`) and
+ * the Issue is open, in Nibfin's flow, unpaused and has `pending` whose current
+ * cause code is `CONFIG_INVALID`, the delivery mode cannot be read but the repair
+ * stage decides that stop from its code alone, so it returns the route state for it
+ * instead. Every other case rethrows the original error (Proposal R7.2).
+ */
+async function readSnapshotOrConfigInvalidStop(
+  client: ActingClient,
+  repo: Repo,
+  issue: number,
+  log: (line: string) => void,
+): Promise<IssueSnapshot | RouteState> {
+  try {
+    return await readIssueSnapshot(client, repo, issue);
+  } catch (error) {
+    if (!(error instanceof ConfigError) || error.code !== "CONFIG_INVALID") {
+      throw error;
+    }
+    const ref = { ...repo, number: issue };
+    const record = await readIssueRecord(client, ref);
+    const held = holdingReason(record, true);
+    if (held?.reason !== "pending") {
+      throw error;
+    }
+    const tolerated = await readConfigInvalidRepair(client, ref);
+    if (tolerated === null) {
+      throw error;
+    }
+    log(
+      ".nibfin.json is invalid and the stop is CONFIG_INVALID: read the route " +
+        "without the delivery mode to run the repair stage.",
+    );
+    return {
+      open: true,
+      route: null,
+      stage: held,
+      assignees: record.assignees,
+      repair: tolerated.need,
+    };
+  }
+}
+
+/**
  * Reads the Issue and derives what runs next for it: the one authority for that
  * (#674). `route` is the stage, its reason and the Issue's Assignees in GitHub's order
  * (`dispatchStage` dispatches to the first, #739), or `null` when nothing should run
@@ -134,7 +181,10 @@ export async function readRoute(
   issue: number,
   log: (line: string) => void,
 ): Promise<RouteState> {
-  const snapshot = await readIssueSnapshot(client, repo, issue);
+  const snapshot = await readSnapshotOrConfigInvalidStop(client, repo, issue, log);
+  if (!("blockedBy" in snapshot)) {
+    return snapshot;
+  }
   const stage = deriveStage(snapshot);
   const ref = { ...repo, number: issue };
   const next = await nextFor(client, ref, snapshot, stage, log);

@@ -33,6 +33,7 @@ export {
   type RepairDispatcher,
   type RepairNeed,
   type RepairOutcome,
+  readConfigInvalidRepair,
   readRepairNeed,
   runRepair,
   systemClock,

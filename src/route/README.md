@@ -33,7 +33,10 @@ true`; a stale one falls to rule 4) → `deliver review`; `review` whose PR has 
 
 `readRoute` also gives `repair`: for an Issue that derives `ineligible (pending)`,
 its repair need (`readRepairNeed`, see "Repair stage" in `src/stages`), else `null`.
-`continueAfterStage` ignores it. `nibfin route --issue` runs `runRepair` when the
+`continueAfterStage` ignores it. An invalid `.nibfin.json` (`CONFIG_INVALID`) is
+tolerated only to find the repair need of a `pending` Issue whose current cause code
+is `CONFIG_INVALID`: the route is then `null` with that need, so the repair stage
+runs; every other Issue still fails with the diagnostic (R7.2). `nibfin route --issue` runs `runRepair` when the
 route is `null` and `repair` is not; when it removes `pending`, the command reads the
 route again and dispatches it through `dispatchStage` (`rerouteIssue`, the one
 re-dispatch, R4.42). A stop the code cannot decide is handed to the repair agent: the

@@ -36,6 +36,7 @@ import {
   readRepairNeed,
   runRepair,
   systemClock,
+  readConfigInvalidRepair,
 } from "./repair.ts";
 import {
   formatRepairRecord,
@@ -326,7 +327,8 @@ describe("runRepair", () => {
       `https://github.com/acme/app/issues/1#issuecomment-${id}`;
     const advice =
       "- Advice: Fix `.nibfin.json` on the default branch as Core's diagnosis below " +
-      "says, then remove the `pending` label.";
+      "says, then remove `pending` with `gh nibfin resume 1` (or remove the `pending` " +
+      "label).";
 
     it("advises from the code alone, quoting the diagnosis (R4.40, R4.46)", async () => {
       const issues = await stopped(invalid());
@@ -923,5 +925,36 @@ describe("the comment that explains the current stop", () => {
     assert.equal(input.pendingComment?.key, scopeRequestCommentKey);
     assert.equal(recordApplies(input), false);
     assert.equal((await readRepairNeed(issues.github.client, issue))?.kind, "new");
+  });
+});
+
+describe("readConfigInvalidRepair", () => {
+  const invalid = () => new ConfigError("CONFIG_INVALID", ".nibfin.json is invalid: x");
+
+  it("tolerates a current CONFIG_INVALID stop, with its need", async () => {
+    const issues = await stopped(invalid());
+    const found = await readConfigInvalidRepair(issues.github.client, issue);
+    assert.equal(found?.need?.kind, "new");
+  });
+
+  it("reports no need once a record covers the stop", async () => {
+    const issues = await stopped(invalid());
+    const { dispatcher } = fakeDispatcher();
+    assert.equal(await repair(issues, testClock().clock, dispatcher), "advised");
+    freshReads(issues.github.client);
+    assert.deepEqual(await readConfigInvalidRepair(issues.github.client, issue), {
+      need: null,
+    });
+  });
+
+  it("does not tolerate another code, a repair-stage cause or no cause", async () => {
+    const other = await stopped(gitFailed());
+    assert.equal(await readConfigInvalidRepair(other.github.client, issue), null);
+    const failed = await stopped(invalid());
+    await requestPerson(failed.github.client, issue, invalid(), url, "repair");
+    freshReads(failed.github.client);
+    assert.equal(await readConfigInvalidRepair(failed.github.client, issue), null);
+    const none = fakeIssues(fakeIssue({ labels: ["scope", "pending"] }));
+    assert.equal(await readConfigInvalidRepair(none.github.client, issue), null);
   });
 });
