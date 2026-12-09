@@ -189,3 +189,37 @@ jobs:
           fi
           docker buildx imagetools create --tag "$IMAGE:main" "$IMAGE@$DIGEST"
           echo "- Moved \`main\` to \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # The owner's host upgrades as soon as this deploy finished, instead of waiting
+  # for someone to run gh nibfin upgrade. The key may only run the upgrade script
+  # on that host (authorized_keys command=); it gets the Cloudflare token on stdin
+  # and upgrades detached, so this job ends at once. Skipped without the secrets.
+  vps:
+    name: Upgrade the owner's host
+    needs: merge
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Trigger the upgrade
+        env:
+          SSH_KEY: ${{ secrets.NIBFIN_VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.NIBFIN_VPS_KNOWN_HOSTS }}
+          VPS: ${{ secrets.NIBFIN_VPS_HOST }}
+          CF_TOKEN: ${{ secrets.NIBFIN_VPS_CLOUDFLARE_TOKEN }}
+        run: |
+          if [ -z "$SSH_KEY" ] || [ -z "$VPS" ]; then
+            echo "No owner's host is configured; skipped"
+            exit 0
+          fi
+          umask 077
+          dir="$RUNNER_TEMP/vps"
+          mkdir -p "$dir"
+          printf '%s\n' "$SSH_KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          printf '%s' "$CF_TOKEN" | ssh -i "$dir/key" \
+            -o UserKnownHostsFile="$dir/known_hosts" -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes -o ConnectTimeout=20 \
+            "$VPS" "$GITHUB_REPOSITORY@$GITHUB_SHA"
+          rm -rf "$dir"
