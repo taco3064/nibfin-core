@@ -79,7 +79,11 @@ names:
   as a `ci-failure` fix.
 - After-merge verification mode: no CI gates the merge, so you run the repository's
   existing fast checks yourself: lint, the type check, and the unit tests related to your
-  change, with the callers and uses the Shape lists. Return done only when they all pass;
+  change, with the callers and uses the Shape lists. When the repository's test command
+  sets a coverage threshold, run those tests with the same threshold, counting coverage
+  only for the source files you changed (for Node's test runner, `--test-coverage-include`
+  for each changed source file plus the same `--test-coverage-*` limits); falling short
+  fails the check. Return done only when they all pass;
   no PR is opened before that. A check that fails the same way on the base commit is not
   caused by your change: report it with both runs, and it does not hold back done. The
   full test suite, deployment and e2e run after the merge in the verification line: do not

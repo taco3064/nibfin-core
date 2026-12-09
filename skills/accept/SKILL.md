@@ -61,7 +61,9 @@ names:
   sends a fix back to Deliver.
 - After-merge verification mode: no CI gates the merge. Confirm on the branch head that
   the repository's existing fast checks pass: lint, the type check, and the unit tests
-  related to the change. Run them yourself, keeping the workspace unchanged: point caches
+  related to the change, with the same coverage threshold the repository's test command
+  sets, counted only for the source files the diff changes. Run them yourself, keeping
+  the workspace unchanged: point caches
   at `/tmp`, and run a check that writes under the repository in a copy of the branch head
   under `/tmp`. A failing one is a defect, unless it fails the same way on the base
   commit: then it is not caused by this work, and you name it in your report instead. The
