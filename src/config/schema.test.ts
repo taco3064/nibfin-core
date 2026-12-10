@@ -116,7 +116,7 @@ describe("parseNibfinConfig", () => {
     );
   });
 
-  it("has no provider setting: only the Runner's own setting selects one", () => {
+  it("has no provider setting: only the Nibfin host's own setting selects one", () => {
     assert.deepEqual(problemsOf({ provider: "scripted" }), ["$.provider: unknown key"]);
   });
 

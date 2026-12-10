@@ -1,4 +1,4 @@
-// The slots every connection of one host shares: each provider's Runners and the
+// The slots every connection of one host shares: each provider's slots and the
 // verification slots (Proposal R5.97). A job takes one slot of its kind. When none is
 // free, or its connection already holds as many as its limit (R5.98), it waits here in
 // arrival order across connections. The pool also says how many slots of each kind a

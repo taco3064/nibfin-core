@@ -430,14 +430,18 @@ describe("runRepair", () => {
     }
   });
 
-  it("advises when no runner of an Assignee can run the agent", async () => {
+  it("advises when no Nibfin host of an Assignee can run the agent", async () => {
     const issues = await stopped(new StageError("STAGE_BLOCKED", "x"));
     const fake = fakeDispatcher({ kind: "none" });
     assert.equal(await repair(issues, testClock().clock, fake.dispatcher), "advised");
     const { body, state } = record(issues);
     assert.equal(state.status, "needs-person");
     assert.equal(state.action, "advice");
-    assert.match(body, /- Reason: No runner of an Assignee can run the repair agent\./);
+    assert.match(
+      body,
+      new RegExp("- Reason: No Nibfin host of an Assignee has a slot that " +
+        "can run the repair agent\\."),
+    );
     assert.ok(issues.main.labels.includes("pending"));
     assert.equal(await readRepairNeed(issues.github.client, issue), null);
   });

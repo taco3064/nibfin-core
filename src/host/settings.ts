@@ -303,7 +303,8 @@ export async function readSettings(dir: string): Promise<HostSettings> {
   } catch (error) {
     throw new HostError(
       "HOST_SETTINGS_INVALID",
-      "settings.json cannot be read; set the host up again with gh nibfin runner add",
+      "settings.json cannot be read; set the host up again with " +
+        "gh nibfin host add <claude|codex>",
       error,
     );
   }
@@ -335,7 +336,7 @@ export async function readHostKey(dir: string, id?: string): Promise<string> {
     throw new HostError(
       "HOST_KEY_INVALID",
       `${file} is missing or malformed; register the host again with ` +
-        "gh nibfin runner add",
+        "gh nibfin host add <claude|codex>",
     );
   }
   return key;

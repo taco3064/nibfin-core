@@ -500,7 +500,9 @@ describe("runRepairStage", () => {
         ...base,
         class: "F",
         outcome: "FOLLOW_UP",
-        steps: [{ text: "Set NIBFIN_PROVIDER on <runner>.", command: "nibfin doctor" }],
+        steps: [
+          { text: "Set NIBFIN_PROVIDER on <Nibfin host>.", command: "nibfin doctor" },
+        ],
       }),
     ]);
     assert.equal(await run(world), 0);

@@ -168,7 +168,9 @@ function loginRequired(provider: CliProvider, status: ExitStatus): AgentError {
   const name = providerSpecs[provider].displayName;
   const login = loginCommand(provider);
   const exit = describeExit(status);
-  const message = `${name} login is missing or expired (${exit}). Run: ${login}`;
+  const message =
+    `${name} login is missing or expired (${exit}). ` +
+    `Run on the Nibfin host: ${login}`;
   return new AgentError("AGENT_LOGIN_REQUIRED", message, {
     exitCode: status.exitCode,
     loginCommand: login,

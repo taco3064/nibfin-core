@@ -10,7 +10,7 @@ release yet; the previous implementation is kept at the tag `legacy-2026-11-23`.
 | ---------------- | ----------------------------------------------------------- |
 | `src/cli/`       | The `nibfin` command-line entry |
 | `src/github/`    | GitHub state: Issues, pull requests and checks (#667) |
-| `src/agent/`     | Agent CLI runner (#668) |
+| `src/agent/`     | Runs the agent CLI (#668) |
 | `src/config/`    | `.nibfin.json`, role skill text and tools (#669) |
 | `src/stages/`    | Delivery stages (#671–#673) |
 | `src/route/`     | What runs next for an Issue, and its dispatch (#674) |

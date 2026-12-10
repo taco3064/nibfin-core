@@ -615,7 +615,7 @@ describe("the model of a role's run", () => {
     ]);
   });
 
-  it("uses only the entries of the Runner's provider", async () => {
+  it("uses only the entries of the Nibfin host's provider", async () => {
     const context = jobContext(workspace, undefined, "codex");
     assert.deepEqual(await modelsOf(context, models, [reader, reviewer]), [
       "gpt-6.2-sol",
@@ -623,13 +623,13 @@ describe("the model of a role's run", () => {
     ]);
   });
 
-  it("prefers the Runner's own model for every role", async () => {
+  it("prefers the Nibfin host's own model for every role", async () => {
     const context = jobContext(workspace, "opus");
     const roles = [reader, reviewer, repairer];
     assert.deepEqual(await modelsOf(context, models, roles), ["opus", "opus", "opus"]);
   });
 
-  it("passes no model when neither the Runner nor the file names one", async () => {
+  it("passes no model when neither the Nibfin host nor the file names one", async () => {
     assert.deepEqual(await modelsOf(jobContext(workspace), {}, [reader]), [undefined]);
   });
 
