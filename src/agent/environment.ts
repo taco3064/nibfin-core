@@ -8,6 +8,11 @@ const inheritedNames = new Set([
   "LANG",
   "TERM",
   "TMPDIR",
+  // Set by a repository's `.nibfin/Containerfile` for the toolchains it installs.
+  "JAVA_HOME",
+  "RUSTUP_HOME",
+  "CARGO_HOME",
+  "GOPATH",
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "NO_PROXY",
