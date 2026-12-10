@@ -20,9 +20,16 @@ export class FakeStorage implements DurableObjectStorage {
    * `list` answers, each `put` and `delete` and each row `deleteAll` removes.
    */
   readonly rows = { read: 0, written: 0 };
+  /** Also told the rows of each read, to count several storages in one place. */
+  onRead: (rows: number) => void = () => {};
+
+  private reads(rows: number): void {
+    this.rows.read += rows;
+    this.onRead(rows);
+  }
 
   get<T>(key: string): Promise<T | undefined> {
-    this.rows.read += 1;
+    this.reads(1);
     const value = this.data.get(key);
     return Promise.resolve(value === undefined ? undefined : structuredClone(value) as T);
   }
@@ -54,7 +61,7 @@ export class FakeStorage implements DurableObjectStorage {
         (end === undefined || key < end))
       .sort()
       .slice(0, limit);
-    this.rows.read += keys.length;
+    this.reads(keys.length);
     return Promise.resolve(
       new Map(keys.map((key) => [key, structuredClone(this.data.get(key)) as T])),
     );

@@ -1,11 +1,16 @@
 // The rows a request reads stay within the ceilings `README.md` states under "Rows read"
 // and do not grow with the installation's history or with other installations. Each
-// route and event runs on a cold instance in two worlds: (a) a small installation, and
+// request goes through the Worker's entry to a namespace holding one object for each
+// installation, so a read of any other installation is counted. Each route and event
+// runs on a cold instance in two worlds: (a) a small installation, and
 // (b) the same live work beside a long history of its own and 50 other installations.
 // A listing of a whole kind of keys reads the extra rows of (b) and fails here.
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import type { WorkerEnv } from "./config.ts";
 import { fileReply } from "./drive-worker.test.ts";
+import "./fake-cloudflare.test.ts";
 import {
   appConfig,
   fakeDeps,
@@ -34,11 +39,12 @@ import {
   stopKey,
   userRepoKey,
 } from "./keys.ts";
-import { myInstallations } from "./my-installations.ts";
 import type { Job, JobRecord } from "./queue.ts";
 import { installationState } from "./removal.ts";
 import { route } from "./routes.ts";
 import { Service } from "./service.ts";
+
+const { default: worker } = await import("./index.ts");
 
 let logMock: ReturnType<typeof mock.method>;
 beforeEach(() => {
@@ -229,7 +235,66 @@ const writable = writableRepo();
 const otherwise = (key: string): Reply | undefined =>
   key.endsWith("/contents/.nibfin.json") ? { status: 404 } : writable(key);
 
+/** The installation measured; the others of a world are 1000 and up. */
+const measured = 42;
+
+/**
+ * The Worker's `QUEUE` namespace over a world: an object with its own storage for each
+ * installation, and one count of the rows read from each.
+ */
+function namespace(world: World, deps: ReturnType<typeof fakeDeps>) {
+  const states = new Map([[measured, stateOf(world.data)]]);
+  world.others.forEach((data, i) => states.set(1000 + i, stateOf(data)));
+  const read = new Map<number, number>();
+  const services = new Map<number, Service>();
+  for (const [id, state] of states) {
+    state.storage.onRead = (rows) => read.set(id, (read.get(id) ?? 0) + rows);
+    services.set(id,
+      new Service(installationState(state), appConfig, deps, fakeSockets()));
+  }
+  /** The installations the entry sent a request to. */
+  const asked: number[] = [];
+  const env: WorkerEnv = {
+    QUEUE: {
+      idFromName: (name) => Number(name.replace("installation:", "")),
+      get: (id) => ({
+        fetch: (sent) => {
+          asked.push(id as number);
+          const service = services.get(id as number);
+          assert.ok(service, `no installation ${String(id)}`);
+          return route(service, sent);
+        },
+      }),
+    },
+    NIBFIN_APP_CLIENT_ID: appConfig.clientId,
+    NIBFIN_APP_PRIVATE_KEY: appConfig.privateKey,
+    NIBFIN_WEBHOOK_SECRET: appConfig.webhookSecret,
+    NIBFIN_LIVE_INSTALLATION: String(measured),
+  };
+  const idle = () => Promise.all([...states.values()].map((each) => each.idle()));
+  const state = states.get(measured)!;
+  const service = services.get(measured)!;
+  return { env, state, service, read, asked, idle };
+}
+
+/** Sends `sent` to the Worker's entry, which asks GitHub through the global `fetch`. */
+async function enter(
+  env: WorkerEnv,
+  deps: ReturnType<typeof fakeDeps>,
+  sent: Request,
+): Promise<Response> {
+  const fetchMock = mock.method(globalThis, "fetch", deps.fetch);
+  try {
+    return await worker.fetch(sent, env);
+  } finally {
+    fetchMock.mock.restore();
+  }
+}
+
 interface Run {
+  /** A request through the Worker's entry. */
+  fetch: (sent: Request) => Promise<Response>;
+  /** The measured installation's object, for its socket events. */
   service: Service;
   state: FakeState;
   caller: Caller;
@@ -240,7 +305,7 @@ type Event = (run: Run) => Promise<unknown>;
 const path = (end: string) => `/installations/42${end}`;
 
 const ok = (event: (run: Run) => Request): Event => async (run) => {
-  const answer = await route(run.service, event(run));
+  const answer = await run.fetch(event(run));
   assert.ok(answer.status < 300, `${answer.status} ${await answer.text()}`);
 };
 
@@ -252,10 +317,15 @@ const asHost = (method: string, end: string, json?: unknown): Event =>
     method, token: caller.key, json, headers: { upgrade: "websocket" },
   }));
 
-const delivery = (event: string, payload: unknown): Event =>
-  ok(() => request(path("/webhook"), {
-    method: "POST", headers: { "x-github-event": event }, body: JSON.stringify(payload),
-  }));
+const delivery = (event: string, payload: object): Event => ok(() => {
+  const body = JSON.stringify({ ...payload, installation: { id: measured } });
+  const signature = createHmac("sha256", appConfig.webhookSecret)
+    .update(body).digest("hex");
+  const headers = {
+    "x-github-event": event, "x-hub-signature-256": `sha256=${signature}`,
+  };
+  return request("/webhook", { method: "POST", headers, body });
+});
 
 const repository = { full_name: "acme/app", default_branch: "main" };
 const socketOf = (run: Run) => run.state.getWebSockets(run.caller.host)[0];
@@ -379,7 +449,11 @@ const cases: Case[] = [
   },
   {
     name: "live",
-    event: asHost("GET", "/live"),
+    // The entry asks the Owner's installation and answers 200 also without it.
+    event: async (run) => {
+      const answer = await run.fetch(request("/live"));
+      assert.ok("hosts" in (await answer.json() as object));
+    },
     // The Owner's own hosts, counted in the summary.
     lists: ({ ownHosts }) => ownHosts,
     ceiling: ({ ownHosts }) => queue + ownHosts,
@@ -417,15 +491,14 @@ const cases: Case[] = [
 
 /** The rows `event` reads on a cold instance of `world`, its background work included. */
 async function rowsRead(world: World, event: Event, caller: Caller): Promise<number> {
-  const state = stateOf(world.data);
-  const others = world.others.map(stateOf);
   const deps = fakeDeps(routes(caller), now, otherwise);
-  const service =
-    new Service(installationState(state), appConfig, deps, fakeSockets());
-  await event({ service, state, caller });
-  await state.idle();
-  assert.ok(others.every(({ storage }) => storage.rows.read === 0));
-  return state.storage.rows.read;
+  const { env, state, service, read, asked, idle } = namespace(world, deps);
+  const fetch = (sent: Request) => enter(env, deps, sent);
+  await event({ fetch, service, state, caller });
+  await idle();
+  assert.deepEqual(asked.filter((id) => id !== measured), []);
+  assert.deepEqual([...read.keys()].filter((id) => id !== measured), []);
+  return read.get(measured) ?? 0;
 }
 
 describe("the rows a request reads", () => {
@@ -453,22 +526,23 @@ describe("the rows a request reads", () => {
       const { small, large } = await worlds();
       const read = [];
       for (const world of [small, large]) {
-        const state = stateOf(world.data);
-        const others = world.others.map(stateOf);
         const account = { id: ownerId, login: "acme", type: "User" };
         const deps = fakeDeps({
           ...routes(caller),
+          // The caller reaches the measured installation and none of the others.
           "GET /user/installations": {
             status: 200,
-            body: { total_count: 1, installations: [{ id: 42, account }] },
+            body: { total_count: 1, installations: [{ id: measured, account }] },
           },
         }, now);
-        const service =
-          new Service(installationState(state), appConfig, deps, fakeSockets());
-        await myInstallations(deps, request("/installations", { token: "ghu_x" }),
-          (_, mine) => route(service, mine));
-        assert.ok(others.every(({ storage }) => storage.rows.read === 0));
-        read.push(state.storage.rows.read);
+        const found = namespace(world, deps);
+        const answer = await enter(
+          found.env, deps, request("/installations", { token: "ghu_x" }));
+        assert.equal(answer.status, 200);
+        await found.idle();
+        assert.deepEqual(found.asked, [measured]);
+        assert.deepEqual([...found.read.keys()], [measured]);
+        read.push(found.read.get(measured));
       }
       const listed = [small, large].map(({ data }) => {
         const keys = data.map(([key]) => key);
