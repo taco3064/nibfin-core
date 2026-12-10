@@ -1,9 +1,9 @@
-// The Worker's settings: the three values of the shared Nibfin App, set as Worker vars
-// and secrets by whoever deploys the shared Worker (README.md).
+// The Worker's settings: the three values of the shared Nibfin App, set as Worker
+// secrets by whoever deploys the shared Worker (README.md).
 import type { DurableObjectNamespace } from "cloudflare:workers";
 import { WorkerError } from "./http.ts";
 
-/** The bindings, vars and secrets the Worker reads. */
+/** The bindings and secrets the Worker reads. */
 export interface WorkerEnv {
   QUEUE: DurableObjectNamespace;
   NIBFIN_APP_CLIENT_ID?: string;
