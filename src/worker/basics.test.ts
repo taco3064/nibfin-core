@@ -1,20 +1,17 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it, mock } from "node:test";
-import { keyOptional, readConfig, type WorkerEnv } from "./config.ts";
+import { readConfig, type WorkerEnv } from "./config.ts";
 import { hostName } from "./hosts.ts";
 import { bearer, failure, json, readBody, WorkerError } from "./http.ts";
 import { repoName } from "./registry.ts";
-import { compareSecret, verifySignature } from "./signature.ts";
+import { verifySignature } from "./signature.ts";
 
 const env = (overrides: Partial<WorkerEnv> = {}): WorkerEnv => ({
   QUEUE: {
     idFromName: () => "id",
     get: () => ({ fetch: () => Promise.resolve(new Response()) }),
   },
-  NIBFIN_OWNER: "ann",
-  NIBFIN_OWNER_ID: "100",
-  NIBFIN_OWNER_TYPE: "User",
   NIBFIN_APP_CLIENT_ID: "Iv1.client",
   NIBFIN_APP_PRIVATE_KEY: "KEY",
   NIBFIN_WEBHOOK_SECRET: "SECRET",
@@ -34,71 +31,28 @@ function rejectsWith(run: () => unknown, status: number, code: string, message?:
 }
 
 describe("worker config", () => {
-  it("reads a user and an organization Worker", () => {
+  it("reads the three App settings and no owner", () => {
     assert.deepEqual(readConfig(env()), {
-      owner: "ann",
-      ownerId: 100,
-      organization: false,
       clientId: "Iv1.client",
       privateKey: "KEY",
       webhookSecret: "SECRET",
-      liveDetails: false,
     });
-    const org = readConfig(env({ NIBFIN_OWNER_TYPE: "Organization" }));
-    assert.equal(org.organization, true);
   });
 
-  it("turns the live details on only for exactly on, and never fails over them", () => {
-    for (const set of ["on", " on\n"]) {
-      assert.equal(readConfig(env({ NIBFIN_LIVE_DETAILS: set })).liveDetails, true);
-    }
-    for (const set of [undefined, "", " ", "ON", "true", "1", "off", "on please"]) {
-      assert.equal(readConfig(env({ NIBFIN_LIVE_DETAILS: set })).liveDetails, false);
-    }
-  });
-
-  it("names a missing or invalid variable but never its value", () => {
-    rejectsWith(
-      () => readConfig(env({ NIBFIN_WEBHOOK_SECRET: undefined })),
-      500,
-      "WORKER_CONFIG_MISSING",
-      "NIBFIN_WEBHOOK_SECRET is not set",
-    );
-    rejectsWith(
-      () => readConfig(env({ NIBFIN_APP_PRIVATE_KEY: " " })),
-      500,
-      "WORKER_CONFIG_MISSING",
-    );
-    rejectsWith(
-      () => readConfig(env({ NIBFIN_OWNER_ID: "x1" })),
-      500,
-      "WORKER_CONFIG_INVALID",
-      "NIBFIN_OWNER_ID is not valid",
-    );
-    rejectsWith(
-      () => readConfig(env({ NIBFIN_OWNER_TYPE: "Bot" })),
-      500,
-      "WORKER_CONFIG_INVALID",
-      "NIBFIN_OWNER_TYPE is not valid",
-    );
-  });
-
-  it("tolerates a missing App key only when asked, for the App paths", () => {
-    for (const key of [undefined, " "]) {
-      const config = readConfig(env({ NIBFIN_APP_PRIVATE_KEY: key }), true);
-      assert.equal(config.privateKey, "");
-    }
-    assert.equal(readConfig(env(), true).privateKey, "KEY");
-    rejectsWith(
-      () => readConfig(env({ NIBFIN_APP_PRIVATE_KEY: "", NIBFIN_OWNER: "" }), true),
-      500,
-      "WORKER_CONFIG_MISSING",
-      "NIBFIN_OWNER is not set",
-    );
-    assert.equal(keyOptional("/app/status"), true);
-    assert.equal(keyOptional("/app/sync"), true);
-    for (const path of ["/app", "/webhook", "/live", "/hosts", "/repos"]) {
-      assert.equal(keyOptional(path), false, path);
+  it("names a missing variable but never its value", () => {
+    for (const name of [
+      "NIBFIN_APP_CLIENT_ID",
+      "NIBFIN_APP_PRIVATE_KEY",
+      "NIBFIN_WEBHOOK_SECRET",
+    ] as const) {
+      for (const value of [undefined, " "]) {
+        rejectsWith(
+          () => readConfig(env({ [name]: value })),
+          500,
+          "WORKER_CONFIG_MISSING",
+          `${name} is not set`,
+        );
+      }
     }
   });
 });
@@ -184,21 +138,5 @@ describe("webhook signature", () => {
     assert.equal(await verifySignature("s", body, sign("s").toUpperCase()), false);
     assert.equal(await verifySignature("s", body, "sha1=00"), false);
     assert.equal(await verifySignature("s", body, null), false);
-  });
-});
-
-describe("webhook secret comparison", () => {
-  it("compares in constant time and answers only the outcome", async () => {
-    assert.equal(await compareSecret("s3cret", "s3cret"), "match");
-    assert.equal(await compareSecret("s3cret", "s3creT"), "mismatch");
-    assert.equal(await compareSecret("s3cret", "s3cret-longer"), "mismatch");
-    assert.equal(await compareSecret("s3cret", "s"), "mismatch");
-  });
-
-  it("says when GitHub returns no secret or a masked one", async () => {
-    for (const value of [null, undefined, "", 5]) {
-      assert.equal(await compareSecret("s3cret", value), "absent");
-    }
-    assert.equal(await compareSecret("s3cret", "********"), "hidden");
   });
 });

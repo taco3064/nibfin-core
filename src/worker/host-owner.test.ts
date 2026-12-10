@@ -6,7 +6,8 @@ import {
   call,
   checkIn,
   connect,
-  ghToken,
+  counts,
+  userToken,
   issuePayload,
   jobIds,
   knownLimit,
@@ -16,10 +17,8 @@ import {
 } from "./drive-worker.test.ts";
 import {
   fakeWorker,
-  orgConfig,
   ownerId,
   type Reply,
-  userConfig,
 } from "./fake-worker.test.ts";
 import { checkIn as register } from "./hosts.ts";
 
@@ -43,15 +42,15 @@ const role = (value: string): Reply =>
 const membership = "GET /user/memberships/orgs/acme";
 
 const userWorker = (user: Reply | Reply[] = owner) =>
-  fakeWorker({ routes: { "GET /user": user }, config: userConfig });
+  fakeWorker({ routes: { "GET /user": user } });
 const orgWorker = (value = "admin") =>
   fakeWorker({
     routes: { "GET /user": owner, [membership]: role(value) },
-    config: orgConfig,
+    organization: true,
   });
 
 async function newCode(w: Worker): Promise<string> {
-  const answer = await call(w, "/hosts/codes", { method: "POST", token: ghToken });
+  const answer = await call(w, "/hosts/codes", { method: "POST", token: userToken });
   assert.equal(answer.status, 201, JSON.stringify(answer.body));
   return answer.body.code as string;
 }
@@ -69,12 +68,12 @@ const agent = (issue: number, assignee: number | null = ownerId) =>
   ({ repo: "acme/app", issue, stage: "shape", assignee });
 
 const listHosts = async (w: Worker) =>
-  (await call(w, "/hosts", { token: ghToken })).body.hosts as Array<
+  (await call(w, "/hosts", { token: userToken })).body.hosts as Array<
     Record<string, unknown>
   >;
 
 const revoke = (w: Worker, path: string) =>
-  call(w, `/hosts/${path}`, { method: "DELETE", token: ghToken });
+  call(w, `/hosts/${path}`, { method: "DELETE", token: userToken });
 
 const waiting = async (w: Worker, key: string) =>
   ((await call(w, "/status", { token: key })).body.jobs as Array<
@@ -84,7 +83,7 @@ const waiting = async (w: Worker, key: string) =>
 describe("worker registration codes", () => {
   it("lets the owner and an organization admin create a code", async () => {
     for (const w of [userWorker(), orgWorker()]) {
-      const answer = await call(w, "/hosts/codes", { method: "POST", token: ghToken });
+      const answer = await call(w, "/hosts/codes", { method: "POST", token: userToken });
       assert.equal(answer.status, 201);
       assert.match(answer.body.code as string, /^nibfinreg_[A-Za-z0-9_-]{43}$/);
       const expires = new Date(w.deps.clock.now + 3_600_000).toISOString();
@@ -98,10 +97,11 @@ describe("worker registration codes", () => {
   it("refuses every owner endpoint to anyone else", async () => {
     const other = userWorker({ status: 200, body: { id: 5, login: "bob" } });
     const member = orgWorker("member");
-    for (const [w, code] of [[other, "NOT_OWNER"], [member, "NOT_ADMIN"]] as const) {
+    const refused = [[other, "NOT_IN_INSTALLATION"], [member, "NOT_ADMIN"]] as const;
+    for (const [w, code] of refused) {
       const answers = [
-        await call(w, "/hosts/codes", { method: "POST", token: ghToken }),
-        await call(w, "/hosts", { token: ghToken }),
+        await call(w, "/hosts/codes", { method: "POST", token: userToken }),
+        await call(w, "/hosts", { token: userToken }),
         await revoke(w, `${ownerId}/laptop`),
       ];
       for (const answer of answers) {
@@ -111,10 +111,10 @@ describe("worker registration codes", () => {
       assert.equal(w.state.storage.data.size, 0);
     }
     const none = await call(userWorker(), "/hosts/codes", { method: "POST" });
-    assert.equal(none.body.code, "GH_TOKEN_MISSING");
+    assert.equal(none.body.code, "USER_TOKEN_MISSING");
   });
 
-  it("registers one host with a code and no gh token", async () => {
+  it("registers one host with a code and no user token", async () => {
     const w = userWorker();
     const code = await newCode(w);
     const calls = w.deps.calls.length;
@@ -227,13 +227,13 @@ describe("worker hosts registered with a code", () => {
     const silent = await connect(w, hosted, { claude: 1 }, { alive: true });
     await addJob(w, key, agent(1));
     w.deps.clock.now += aliveLimitMs + 1;
-    assert.deepEqual((await call(w, "/live")).body.hosts, { online: 0, total: 2 });
+    assert.deepEqual((await counts(w)).hosts, { online: 0, total: 2 });
     assert.equal(silent.closed?.reason, "HOST_SILENT");
     await w.service.message(silent, hello);
     const closed = await connect(w, hosted);
     await w.service.closed(closed);
     await w.service.message(closed, hello);
-    const live = (await call(w, "/live")).body;
+    const live = (await counts(w));
     assert.deepEqual(live.hosts, { online: 1, total: 2 });
     assert.deepEqual(live.slots, {});
     assert.deepEqual(jobIds(silent), []);
@@ -246,7 +246,7 @@ describe("worker hosts registered with a code", () => {
     await connect(w, hosted, { claude: 4, codex: 2 });
     await connect(w, key, { claude: 1 });
     const slots = { claude: { total: 1, busy: 0 } };
-    assert.deepEqual((await call(w, "/live")).body.slots, slots);
+    assert.deepEqual((await counts(w)).slots, slots);
     assert.deepEqual((await call(w, "/status", { token: key })).body.slots, slots);
   });
 

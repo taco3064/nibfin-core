@@ -4,7 +4,6 @@ import {
   decideDelivery,
   type DeliveryContext,
   subscribedEvents,
-  titleChange,
 } from "./events.ts";
 
 const context = (
@@ -43,52 +42,6 @@ describe("subscribed events", () => {
       status: "any",
       push: "any",
     });
-  });
-});
-
-describe("issue titles", () => {
-  const named = (issue: Record<string, unknown> = {}, action = "edited") =>
-    issues({ state: "open", title: "Fix it", ...issue }, action);
-  const kept = { repo: "acme/app", issue: 5, title: "Fix it" };
-  const gone = { repo: "acme/app", issue: 5 };
-
-  it("keeps the title of an open Issue whatever the action", () => {
-    for (const action of ["edited", "opened", "labeled", "pinned"]) {
-      assert.deepEqual(titleChange("issues", named({}, action)), kept);
-    }
-  });
-
-  it("drops it for a closed, deleted or transferred Issue and an unusable title", () => {
-    for (const payload of [
-      named({ state: "closed" }, "closed"),
-      named({ state: undefined }),
-      named({}, "deleted"),
-      named({}, "transferred"),
-      named({ title: undefined }),
-      named({ title: "" }),
-      named({ title: 7 }),
-    ]) {
-      assert.deepEqual(titleChange("issues", payload), gone);
-    }
-  });
-
-  it("says nothing of other events or payloads naming no Issue, without throwing", () => {
-    assert.equal(titleChange("pull_request_review", named()), undefined);
-    for (const payload of [
-      null,
-      "text",
-      {},
-      { repository: null, issue: null },
-      { ...named(), repository: undefined },
-      { ...named(), repository: { full_name: "app" } },
-      { ...named(), repository: { full_name: 7 } },
-      { ...named(), issue: undefined },
-      named({ number: "5" }),
-      named({ number: 0 }),
-      named({ number: 1.5 }),
-    ]) {
-      assert.equal(titleChange("issues", payload), undefined);
-    }
   });
 });
 

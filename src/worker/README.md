@@ -1,16 +1,23 @@
 # Nibfin Worker
 
-A Cloudflare Worker with one Durable Object (`NibfinQueue`) that each account deploys
-into its own Cloudflare account (`gh nibfin setup`). GitHub sends the account's Nibfin
-App webhooks to it; the Worker checks them, decides which Issue to wake, queues the
-work and hands it to the account's connected hosts over WebSocket (Proposal
-R4.54–R4.58). It also mints installation tokens for the hosts that cover a job's
-repository and the registered repositories of the same App installation (R4.33), and
-lets its owner check the App key and point the App's webhook back at the Worker
-(R5.85, R5.88). It reads one setting from a repository's `.nibfin.json`: how long a host
-may be offline before its job is taken back (R7.14, "Offline limit"). Apart from that
-webhook setting it writes nothing to GitHub, and it keeps no delivery state: Core still
-decides each stage from GitHub (R1.18, R4.35).
+One Cloudflare Worker that serves every installation of the shared Nibfin App (Proposal
+R1.1, R2.10). GitHub sends the App's webhooks to it; the Worker checks them, decides
+which Issue to wake, queues the work and hands it to the connected hosts of that
+installation over WebSocket (R4.54–R4.58). It also mints installation tokens for the
+hosts that cover a job's repository and the registered repositories of the same
+installation (R4.33). It reads one setting from a repository's `.nibfin.json`: how long a
+host may be offline before its job is taken back (R7.14, "Offline limit"). It writes
+nothing to GitHub, and it keeps no delivery state: Core still decides each stage from
+GitHub (R1.18, R4.35).
+
+Each installation has its own Durable Object (`NibfinQueue`, named
+`installation:<installation id>`), so one installation's hosts, registrations, queue and
+records are stored apart and no request for one reads another's (R2.13, R4.31). An
+object holds only what R2.12 lists: registered repositories and who registered them,
+hosts and the SHA-256 of their keys, queued and running jobs and the 24-hour job records,
+besides the queue's own bookkeeping, unspent registration codes' hashes, what was read of
+offline limits and the App's bot account. It keeps no account or installation record.
+The single object `queue` that earlier versions used is not read.
 
 The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
 (`index.js`, `wrangler.jsonc`) and `wrangler` at the version `package.json` pins.
@@ -21,116 +28,94 @@ the bundle was built from, the same value the bundle answers as `build` on `/liv
 
 ## Settings
 
-`gh nibfin setup` writes these; a missing one is `500 WORKER_CONFIG_MISSING` and a
-malformed one `500 WORKER_CONFIG_INVALID`, naming the variable but never its value.
-The one exception is a missing `NIBFIN_APP_PRIVATE_KEY` on `/app/status` and
-`/app/sync`: those still answer, so `setup` can learn that the key is gone (R5.85);
-every other endpoint fails.
+A deployment has these three settings and no owner setting; a missing one is
+`500 WORKER_CONFIG_MISSING`, naming the variable but never its value.
 
 | Name | Kind | Value |
 | --- | --- | --- |
-| `NIBFIN_OWNER` | var | Login of the user or organization |
-| `NIBFIN_OWNER_ID` | var | Its GitHub id |
-| `NIBFIN_OWNER_TYPE` | var | `User` or `Organization` |
 | `NIBFIN_APP_CLIENT_ID` | var | The App's client ID (JWT issuer) |
 | `NIBFIN_APP_PRIVATE_KEY` | secret | The App key, PKCS#1 as GitHub issues it, or PKCS#8 |
 | `NIBFIN_WEBHOOK_SECRET` | secret | The App's webhook secret |
 
 The binding `QUEUE` (class `NibfinQueue`, SQLite-backed) comes from `wrangler.jsonc`.
-The key and the secret exist only as Worker secrets (R1.17, R5.84).
+The key and the secret exist only as Worker secrets (R1.17).
 
-One more setting is optional. `gh nibfin setup` does not write it; the Worker's owner
-sets it by hand, and without it nothing is missing or wrong:
+## Request shape
 
-| Name | Kind | Value |
-| --- | --- | --- |
-| `NIBFIN_LIVE_DETAILS` | secret | `on` adds `jobs` to `/live`; missing or any other value is off (see "Live details") |
+Only two paths are at the root: `POST /webhook` and `GET /live`. **Every other endpoint
+names the installation it is for in its path**:
+`/installations/{installation_id}` followed by the path in "Endpoints", for example
+`PUT /installations/123/repos/octo/app` or `GET /installations/123/hosts/connect`. The id
+is the installation's GitHub id, a positive integer of at most 16 digits; anything else,
+and any of those paths without the prefix, is `404 NOT_FOUND`.
+
+A webhook names its installation in the payload's `installation.id`. A signed delivery
+without one is answered `200 {state: "ignored", code: "INSTALLATION_MISSING"}` and goes no
+further; one for an installation that registered nothing is ignored and stores nothing.
 
 ## Credentials
 
-- **gh token** (`Authorization: Bearer`): `POST /hosts` without a `code`, and
-  `/repos`. A user Worker
-  takes only its owner (`NIBFIN_OWNER_ID`); an organization Worker only an active
-  member (`GET /user/memberships/orgs/{org}`, which needs `read:org`, R5.86). It is
-  used for that request and never stored.
-- **owner's gh token** (`Authorization: Bearer`): `/app/status`, `/app/sync`,
-  `POST /hosts/codes`, `GET /hosts` and `DELETE /hosts/{user_id}/{name}`. A
-  user Worker takes only its owner; an organization Worker only an active admin
-  (`role: admin` in the same membership read, R5.80, R5.88).
-- **host key** (`Authorization: Bearer`): every other endpoint except `/webhook` and
-  `/live`. `POST /hosts` returns it once; only its SHA-256 is stored. The key of a host
-  registered with a code reaches only `GET /hosts/connect`, `DELETE /hosts/self`,
-  `POST /jobs/{id}/token` and `POST /jobs/{id}/done` (see "Registration codes").
-- **registration code** (`code` in the body): `POST /hosts`, instead of a gh token (see
+- **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, and
+  `/repos`. It is a user access token of the Nibfin App itself (R5.104), which starts
+  with `ghu_`. Any other token (a gh login token, a personal access token, an
+  installation token) is `401 USER_TOKEN_REQUIRED` before GitHub is asked anything. The
+  installation must exist (`GET /app/installations/{id}`, else
+  `404 INSTALLATION_UNKNOWN`) and be one the token reaches (`GET /user/installations`,
+  which lists only this App's, at most 3 pages of 100), and the user must be the account
+  of a personal installation or an active member of the organization
+  (`GET /user/memberships/orgs/{org}`, which needs the App's organization permission
+  "Members: read"), else `403 NOT_IN_INSTALLATION`. The token is used for that request
+  only and never stored, logged or forwarded.
+- **admin's user token**: `POST /hosts/codes`, `GET /hosts` and
+  `DELETE /hosts/{user_id}/{name}`. The same checks, and in an organization only an
+  active admin (`role: admin`, R5.99), else `403 NOT_ADMIN`.
+- **host key** (`Authorization: Bearer`): every other endpoint under the installation.
+  `POST /hosts` returns it once; only its SHA-256 is stored, and it is valid in that
+  installation only. The key of a host registered with a code reaches only
+  `GET /hosts/connect`, `DELETE /hosts/self`, `POST /jobs/{id}/token` and
+  `POST /jobs/{id}/done` (see "Registration codes").
+- **registration code** (`code` in the body): `POST /hosts`, instead of a user token (see
   "Registration codes").
 - **webhook signature**: `/webhook` needs a valid `X-Hub-Signature-256`.
 
 ## Endpoints
 
+`/webhook` and `/live` are at the root; every other path below comes after
+`/installations/{installation_id}`.
+
 | Method and path | Credential | Answer |
 | --- | --- | --- |
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
-| `GET /live` | none | `{build, hosts: {online, total}, slots: {<provider>: {total, busy}}, verification: {total, busy}, queued, running, jobs?}`, see "Live details" |
-| `POST /hosts` `{name}` | gh token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
+| `GET /live` | none | `{build}` |
+| `POST /hosts` `{name}` | user token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
 | `POST /hosts` `{name, code}` | registration code | `201 {host, key}`; the code is spent. A registered host is never replaced |
-| `POST /hosts/codes` | owner's gh token | `201 {code, expires_at}` |
-| `GET /hosts` | owner's gh token | `{hosts: [{user_id, name, login, code, online, created_at}]}` |
-| `DELETE /hosts/{user_id}/{name}` | owner's gh token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self` |
+| `POST /hosts/codes` | admin's user token | `201 {code, expires_at}` |
+| `GET /hosts` | admin's user token | `{hosts: [{user_id, name, login, code, online, created_at}]}` |
+| `DELETE /hosts/{user_id}/{name}` | admin's user token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self` |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place and its stop notices are removed |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
 | `GET /status` | host key | `{hosts: [{name, login, online, slots, verification, busy}], slots, verification, queued, running, jobs, records, diagnostics}`, see "Status jobs" and "Offline limit" |
-| `PUT /repos/{owner}/{repo}` | gh token | `{state: "registered", repo}` |
-| `DELETE /repos/{owner}/{repo}` | gh token | `{state: "unregistered", repo}`; the repository's kept titles are removed |
-| `GET /repos` | gh token | `{repos: [{repo, by, at}]}` |
-| `GET /app/status` | owner's gh token | `{key, worker_url, app?, hook?, installed?, repository_selection?, permissions?, events?}`, see below |
-| `POST /app/sync` | owner's gh token | `{state: "synced", url, secret}`, see below |
+| `PUT /repos/{owner}/{repo}` | user token | `{state: "registered", repo}` |
+| `DELETE /repos/{owner}/{repo}` | user token | `{state: "unregistered", repo}` |
+| `GET /repos` | user token | `{repos: [{repo, by, at}]}` |
 
-`/live` never holds a host or Runner name, a host id or a job id (R9.11), and without
-the owner's opt-in it names no repository or Issue either. Its `build` is the
-nibfin-core commit the bundle was built from (R5.93), inserted at build time; a bundle
-built without one (tests, `wrangler dev`) answers `build: null`.
-
-`worker_url` is this Worker's `/webhook` URL, taken from the request's origin. In
-`/app/status`, `key` is `missing` (no key secret), `invalid` (not a usable PEM key),
-`rejected` (GitHub refused its JWT on `GET /app`) or `usable`. Only a usable key
-adds `app: {slug, id}`: the App's slug and id from the same `GET /app` answer
-that checks the key with the App JWT, because the owner's gh token cannot read the
-App's slug; an answer without them is `502 GITHUB_UNAVAILABLE`. It also adds
-`hook: {url, url_matches, secret}`: the App's webhook URL from
-`GET /app/hook/config`, whether it is `worker_url`, and how the App's webhook secret
-compares with the Worker's: `match`, `mismatch`, `absent` (GitHub returned none) or
-`hidden` (GitHub returned it masked as `*`). The comparison runs in constant time;
-neither secret is ever answered or logged.
-
-A usable key also adds `installed`: whether the App is installed on the Worker's
-account, read with the App JWT, because the owner's gh token cannot read it. An
-organization Worker reads `GET /orgs/{NIBFIN_OWNER}/installation`, never the calling
-admin's own account; a user Worker reads `GET /users/{login}/installation` for the
-caller it has just verified as the owner by id. GitHub's 404 is `installed: false`
-and is not retried. When installed, `repository_selection` is the installation's
-`all` or `selected`, `permissions` its accepted permissions as GitHub returns them
-(each name mapped to `read`, `write` or `admin`) and `events` the events it is
-subscribed to (R5.88); an answer missing any of them is `502 GITHUB_UNAVAILABLE`.
-Not installed, none of the three is present. Any other failure answers as the other App reads do:
-`500 APP_AUTH_REJECTED` for a refused JWT, otherwise `502 GITHUB_UNAVAILABLE`. A
-suspended installation still counts as installed.
-
-`/app/sync` needs a usable key. It sets the App's webhook URL to `worker_url` and its
-secret to the Worker's (`PATCH /app/hook/config`, leaving the content type and TLS
-setting), then reads it back; `secret` is the read-back's comparison. Running it again
-writes the same values and changes nothing.
+`build` on `/live` is the nibfin-core commit the bundle was built from (R5.93), inserted at
+build time; a bundle built without one (tests, `wrangler dev`) answers `build: null`.
+`PUT /repos/{owner}/{repo}` takes only a repository whose owner is the installation's
+account (without case), else `409 REPO_NOT_IN_INSTALLATION`.
 
 `POST /jobs/{id}/token` mints a token for the job's repository plus every repository
-registered on this Worker that the same App installation covers, so Core can open
+registered in this installation that it covers, so Core can open
 Issues and read and write `Blocked by` across them (R3.4, R3.5, R4.29, R4.33). No
 other repository is in it: not one that is installed but unregistered, nor one of
 another installation or owner. The job's own repository is always in it, also after
 it was unregistered while the job waited. The permissions are the App's.
 
-The Worker reads the job repository's installation with the App JWT, mints a token of
+The Worker reads the job repository's installation with the App JWT; one that is not the
+installation in the request's path is `409 APP_NOT_INSTALLED`. It then mints a token of
 the whole installation that it uses only to list the installation's repositories
 (`GET /installation/repositories`, 100 a page) and never answers, stores or logs,
 matches the listed `full_name`s against the registrations without case, and mints
@@ -166,26 +151,27 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 401 | `HOST_CODE_INVALID` | A registration code that is unknown, spent or expired |
 | 400 | `WEBHOOK_PAYLOAD_INVALID`, `STAGE_INPUT_INVALID` | A payload that is not JSON, or misses a field its event always has |
 | 401 | `WEBHOOK_SIGNATURE_INVALID` | A missing or wrong signature; nothing is queued |
-| 401 | `HOST_KEY_INVALID`, `GH_TOKEN_MISSING`, `GH_TOKEN_INVALID` | A credential that is missing or refused |
-| 403 | `NOT_OWNER`, `NOT_MEMBER`, `ORG_MEMBERSHIP_UNREADABLE` | The gh token's user may not use this Worker |
-| 403 | `NOT_ADMIN` | An endpoint for the owner's gh token, on an organization Worker, by someone who is not an active admin |
+| 401 | `HOST_KEY_INVALID`, `USER_TOKEN_MISSING`, `USER_TOKEN_REQUIRED`, `USER_TOKEN_INVALID` | A credential that is missing, of the wrong kind or refused |
+| 403 | `NOT_IN_INSTALLATION`, `ORG_MEMBERSHIP_UNREADABLE` | The token's user is not in the installation, or the App may not read the membership |
+| 403 | `NOT_ADMIN` | An endpoint for an admin, in an organization, by someone who is not an active admin |
 | 403 | `HOST_NOT_ALLOWED` | A host registered with a code on an endpoint its key does not reach, or asking a token for anything but a verification stage running on it |
 | 403 | `JOB_NOT_YOURS` | The job is unknown, not started, or runs on another host |
 | 404 | `REPO_NOT_REGISTERED`, `NOT_FOUND` | |
+| 404 | `INSTALLATION_UNKNOWN` | The App has no such installation |
 | 404 | `HOST_NOT_FOUND` | The host to revoke is not registered |
 | 409 | `HOST_NAME_TAKEN` | A registration by code with a name the code's creator already uses |
-| 409 | `APP_NOT_INSTALLED` | The App is not installed on the job's repository |
+| 409 | `APP_NOT_INSTALLED` | The App is not installed on the job's repository through this installation |
+| 409 | `REPO_NOT_IN_INSTALLATION` | Registering a repository of another account |
 | 426 | `UPGRADE_REQUIRED` | `/hosts/connect` without a WebSocket upgrade |
 | 500 | `WORKER_CONFIG_MISSING`, `WORKER_CONFIG_INVALID`, `APP_KEY_INVALID`, `APP_AUTH_REJECTED`, `WORKER_FAILED` | The Worker's own setup |
 | 502 | `GITHUB_UNAVAILABLE` | GitHub failed after 3 retries (R4.37) |
-| 502 | `APP_HOOK_NOT_SYNCED` | `/app/sync` read back another URL or a different secret |
 
 Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
 `REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`.
 
 ## Registration codes
 
-The Worker's owner (the user, or an active admin of the organization) can let a hosting
+An installation admin (the personal account, or an active admin of the organization) can let a hosting
 operator register a host without a gh login or organization membership (R5.99).
 
 - `POST /hosts/codes` answers a code once. Only its SHA-256 is stored. It works for one
@@ -199,93 +185,27 @@ operator register a host without a gh login or organization membership (R5.99).
 
 A host registered with a code takes **only verification stages** (R5.102): `verify` jobs
 with `verifyStage`, in its verification slots. It gets no agent, `route`, `finish` or
-`verify` pass job, and its providers' slots are not counted in the `slots` of `/live` and
+`verify` pass job, and its providers' slots are not counted in the `slots` of
 `/status`; its verification slots are counted, it counts in the host numbers, and
 `/status` lists the stage jobs running on it. It does not make anyone a first Assignee
-this Worker serves. Its key reaches only `GET /hosts/connect`, `DELETE /hosts/self`,
+the installation serves. Its key reaches only `GET /hosts/connect`, `DELETE /hosts/self`,
 `POST /jobs/{id}/done` and `POST /jobs/{id}/token`, the last only for its own running
 stage jobs, with a narrowed token (above). It cannot wake jobs or read `/status`.
 
-When the creator runs `POST /hosts` with their gh token and the name of such a host, it
+When the creator runs `POST /hosts` with their user token and the name of such a host, it
 becomes the creator's own host with a new key, and the operator's key and sockets stop.
 
 **A lost key.** A code is spent once, so when the answer with the key is lost, a retry is
-`HOST_CODE_INVALID`. The owner revokes the host if `GET /hosts` shows it
+`HOST_CODE_INVALID`. An admin revokes the host if `GET /hosts` shows it
 (`DELETE /hosts/{user_id}/{name}`) and hands over a new code.
-
-## Live details
-
-**Warning:** the opt-in covers **every** repository registered on this Worker, private
-ones included, and **anyone** can then read those details from `/live` without a
-credential. It is off until the Worker's owner turns it on.
-
-With it on, `/live` also says what each busy slot works on (R9.57):
-
-```json
-{
-  "build": "<commit or null>",
-  "hosts": { "online": 1, "total": 1 },
-  "slots": { "claude": { "total": 2, "busy": 1 } },
-  "verification": { "total": 1, "busy": 0 },
-  "queued": 0,
-  "running": 1,
-  "jobs": [
-    { "provider": "claude", "repo": "acme/app", "issue": 5, "title": "Fix it", "stage": "shape" }
-  ]
-}
-```
-
-- `jobs` is absent when the details are off, or when the Worker is older than them.
-  `jobs: []` means that they are on and no slot is busy.
-- It holds one entry for each job that takes a slot on a connected host, in arrival
-  order, so the entries of a provider number `slots.<provider>.busy`. A provider's idle
-  slots are `total - busy`, not below 0 (a host may stop declaring a provider while a job
-  of it still runs). Queued jobs, `route`, `finish` and `verify` jobs (they take no slot) and the
-  jobs of a disconnected, silent or revoked host are not listed.
-- Each entry has `provider`, `repo` (`owner/name`), `issue` (its number) and `stage`.
-  `title` is optional. It is text that whoever can name the Issue chose, so a reader
-  must escape it.
-- Answering `/live` never calls GitHub. It shows neither a repository's offline limit nor
-  a diagnostic of it.
-
-### Turning them on and off
-
-Run these with the owner's own Cloudflare login; `<owner id>` is `NIBFIN_OWNER_ID`, as in
-the Worker's URL.
-
-- On: `npx wrangler secret put NIBFIN_LIVE_DETAILS --name nibfin-<owner id>`, with the
-  value `on`.
-- Off: `npx wrangler secret delete NIBFIN_LIVE_DETAILS --name nibfin-<owner id>`.
-
-Cloudflare keeps the secret across deployments, so it survives `gh nibfin setup` and
-`upgrade`. A change can take a moment to apply; check `/live` afterwards.
-
-### Titles
-
-A job carries no title. The Worker takes titles from the signed `issues` deliveries of
-registered repositories, whatever their action, including those that wake nothing such
-as a rename. While the details are on, it keeps one title per open Issue in the owner's
-own Worker storage; it never logs one.
-
-- An Issue with no `issues` delivery since the details were turned on is listed without
-  a title until its next one.
-- A delivery of an Issue that is closed, deleted, transferred or without a usable title
-  removes its title; a job still running on it stays listed without one. While the
-  details are off, any `issues` delivery of an Issue removes its title.
-- Unregistering a repository removes all of its titles.
-- GitHub may deliver out of order. A late delivery can show an older title, or leave
-  one of a closed Issue behind, until that Issue's next delivery or the repository's
-  unregistration. Only what is shown is affected.
 
 ## Status jobs
 
 `jobs` in `GET /status` lists every job in the queue (R5.43), so a reader can tell which
 job waits, where a running job sits and why a queued job does not start beside an idle
-slot. Every holder of a host key of this Worker can read the list, except the key of a
+slot. Every holder of a host key of the installation can read the list, except the key of a
 host registered with a code; in an organization, that is every member with a registered
-host. It is a different list from `jobs` in
-`/live`, which holds only busy slots (see "Live details"). `/live` never has a waiting
-reason.
+host.
 
 ```json
 {
@@ -345,8 +265,7 @@ Only the events and actions of `subscribedEvents` (`events.ts`) are handled:
 `issues` (`opened`, `reopened`, `closed`, `assigned`, `unassigned`, `labeled`,
 `unlabeled`), `pull_request_review` (`submitted`), `workflow_run` and `check_suite`
 (`completed`), `status` and `push`. `issues.status_changed`, `ping` and the
-`installation` events are ignored: they wake nothing, though any `issues` delivery can
-update the Issue's title for the live details. The repository must be registered. The
+`installation` events are ignored: they wake nothing. The repository must be registered. The
 payload rules are `wakeTargetOf`'s (`src/route/wake-target.ts`): an Issue, the
 Issue of a `nibfin/issue-<n>[-cd-<k>]` branch, a commit, or the repository's
 verification line (a `workflow_run` of a `workflow_dispatch` on the default branch).
@@ -354,11 +273,9 @@ A verification wake becomes a `verify` job; every other wake becomes a `route` j
 
 The job's `assignee` has three states:
 
-- a user id: an `issues` payload's first Assignee. It must be one this Worker serves,
-  or the event is ignored (R4.20, R4.22): the owner in a user Worker (a
-  collaborator's repository registered on the collaborator's own Worker included,
-  R5.58, R5.87), a user with a registered host that was not registered with a code in
-  an organization Worker;
+- a user id: an `issues` payload's first Assignee. It must be one the installation
+  serves, or the event is ignored (R4.20, R4.22): the account of a personal installation,
+  or a user with a registered host that was not registered with a code;
 - `null`: an `issues` payload with no Assignee. The job is queued so the route reports
   the missing Assignee (R3.32);
 - absent: any other wake. The route on the host reads the first Assignee.
@@ -370,7 +287,7 @@ A wake without a sender (a commit or a check) is `unconditional`.
 
 A host's `hello` may declare `"verification": <0 to 64>`, its verification slots
 (R5.94); without it the host has none, so a host of an earlier version gets no stage
-job. Any other value closes the socket like invalid `slots`. `/live` and `/status` count
+job. Any other value closes the socket like invalid `slots`. `/status` counts
 them apart from `slots`, as `verification: {total, busy}` over every connected host,
 hosted and `verifyOnly` ones included, and each host of `/status` has its own count as
 `verification`.
@@ -397,14 +314,14 @@ hosted and `verifyOnly` ones included, and each host of `/status` has its own co
   that `provider`.
 - A job with a known `assignee` runs only on that user's hosts. A job taken back
   without one runs only on the hosts of the member whose host ran it. Any other job
-  runs on any host of this Worker. None of these jobs, a `verify` pass included, runs on
+  runs on any host of the installation. None of these jobs, a `verify` pass included, runs on
   a host registered with a code or on one whose `hello` says `verifyOnly`.
 - A job is marked started before it is sent. It leaves the queue only on `done`. A
   closed socket frees nothing at once (R4.23); the host's next `hello` within the
   offline limit sends each of its started jobs again, once (R4.56): at once, or after a
   read of the job's repository when the limit is not known ("Offline limit"). With no
   host online everything waits, in order.
-- A host is connected, for dispatch, `/live` and `/status` alike, while it has an open
+- A host is connected, for dispatch and `/status` alike, while it has an open
   socket that said `hello` and is not silent (see "Sign of life"). A host that vanished
   without closing its socket gets no new job once it is silent; its registration and
   key stay, and its started jobs stay with it until they are taken back.
@@ -449,7 +366,7 @@ the time on each of its started jobs:
 
 - when a socket closes or fails (`webSocketClose`, `webSocketError`): now, or the last
   sign of life when the socket was already silent;
-- when it drops a silent socket, also while answering `/live` or `/status`: the later
+- when it drops a silent socket, also while answering `/status`: the later
   of that socket's `hello` and last sign of life;
 - otherwise, such as for a job that was already waiting when this version was
   deployed: when it first handles one of the events below and finds the host offline.
@@ -463,7 +380,7 @@ checked first while the Worker handles a webhook (ignored ones included), `POST 
 `done`, a token request or a host's `hello`, with the limits it knows at that moment.
 Where a limit is not known, the event is answered without waiting, the repository is read
 in the background, and the check runs again as soon as that read ends. A token request
-starts no read; the next other event does. `/live`, `/status` and a revoke take nothing
+starts no read; the next other event does. `/status` and a revoke take nothing
 back. With no event at all, a job stays with its offline host until the next one. A host
 whose own reconnect is the first event after the limit loses the job too.
 
@@ -571,7 +488,8 @@ order of the jobs), then the repository just pushed or registered, then the othe
 ones, in turn from the repositories of waiting jobs and the registered ones. Both lists
 go by the oldest attempt, successful or not. One event makes at most **24** requests for
 these reads, retries included, and starts a read only while 12 are left, so it stays
-within the Workers Free limit of 50 subrequests even if each were redirected once. The
+within the Workers Free limit of 50 subrequests even if each were redirected once, and
+beside the at most 24 that identify the user of a `PUT /repos` request. The
 rest waits for a later event; held back jobs that no longer fit are sent as after a failed
 read. So repositories that cannot be read (for example of a suspended installation) delay
 others by a bounded number of events: with `W` such repositories among the waiting jobs,

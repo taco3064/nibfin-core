@@ -2,7 +2,7 @@
 // here for all modules that read, write, delete or list it. No prefix or fixed key may
 // start another, so that listing one prefix never returns another's entries. Stored data
 // depends on the exact text of each.
-import { type JobRecord, subjectKey } from "./queue.ts";
+import type { JobRecord } from "./queue.ts";
 
 export const jobPrefix = "job:";
 export const jobKey = (id: string) => `${jobPrefix}${id}`;
@@ -28,13 +28,6 @@ export const codeKey = (hash: string) => `${codePrefix}${hash}`;
 export const repoPrefix = "repo:";
 /** A repository's registration; the name is matched without case, as GitHub does. */
 export const repoKey = (repo: string) => `${repoPrefix}${repo.toLowerCase()}`;
-const titlePrefix = "title:";
-/** The kept title of an Issue; the Issue's subject key follows the prefix. */
-export const titleKey = (repo: string, issue: number) =>
-  `${titlePrefix}${subjectKey({ repo, subject: { issue } })}`;
-/** The prefix of the kept titles of one repository's Issues. */
-export const repoTitlesPrefix = (repo: string) =>
-  `${titlePrefix}${repo.toLowerCase()}#`;
 export const limitPrefix = "limit:";
 /** What is kept of the reads of a repository's offline limit. */
 export const limitKey = (repo: string) => `${limitPrefix}${repo.toLowerCase()}`;

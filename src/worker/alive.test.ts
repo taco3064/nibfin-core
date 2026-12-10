@@ -6,6 +6,7 @@ import {
   call,
   checkIn,
   connect,
+  counts,
   done,
   issuePayload,
   jobIds,
@@ -13,7 +14,7 @@ import {
   webhook,
   type Worker,
 } from "./drive-worker.test.ts";
-import { type FakeSocket, fakeWorker, ownerId, userConfig } from "./fake-worker.test.ts";
+import { type FakeSocket, fakeWorker, ownerId, appConfig } from "./fake-worker.test.ts";
 import { Service } from "./service.ts";
 
 let logs: string[] = [];
@@ -46,10 +47,10 @@ const sign = (w: Worker, socket: FakeSocket) =>
 describe("worker signs of life", () => {
   const silent = { code: 4002, reason: "HOST_SILENT" };
   const online = async (w: Worker) =>
-    ((await call(w, "/live")).body.hosts as { online: number }).online;
+    ((await counts(w)).hosts as { online: number }).online;
 
-  it("drops a vanished host from live and status after the limit", async () => {
-    for (const path of ["/live", "/status"]) {
+  it("drops a vanished host from the count and status after the limit", async () => {
+    for (const read of ["count", "status"]) {
       const w = worker();
       await registerRepo(w);
       const key = await checkIn(w);
@@ -62,12 +63,12 @@ describe("worker signs of life", () => {
       assert.equal(await online(w), 1);
       assert.equal(socket.closed, undefined);
       w.deps.clock.now += 1;
-      await call(w, path, { token: key });
+      await (read === "count" ? counts(w) : call(w, "/status", { token: key }));
       assert.deepEqual(socket.closed, silent);
-      const live = await call(w, "/live");
-      assert.deepEqual(live.body.hosts, { online: 0, total: 1 });
-      assert.deepEqual(live.body.slots, {});
-      assert.equal(live.body.running, 1);
+      const live = await counts(w);
+      assert.deepEqual(live.hosts, { online: 0, total: 1 });
+      assert.deepEqual(live.slots, {});
+      assert.equal(live.running, 1);
       const status = await call(w, "/status", { token: key });
       assert.deepEqual(status.body.hosts, [
         {
@@ -108,7 +109,7 @@ describe("worker signs of life", () => {
     }
     w.deps.clock.now += 24_000;
     assert.equal(await online(w), 1);
-    const woken = new Service(w.state, userConfig, w.deps, w.sockets, null);
+    const woken = new Service(w.state, appConfig, w.deps, w.sockets);
     assert.equal(await online({ ...w, service: woken }), 1);
     assert.equal(socket.closed, undefined);
   });
@@ -128,7 +129,7 @@ describe("worker signs of life", () => {
     assert.deepEqual(gone.closed, silent);
     assert.deepEqual(jobIds(gone), []);
     assert.deepEqual(jobIds(live), [first.body.id]);
-    assert.equal((await call(w, "/live")).body.queued, 1);
+    assert.equal((await counts(w)).queued, 1);
     await done(w, key, first.body.id as string);
     assert.deepEqual(jobIds(live), [first.body.id, second.body.id]);
   });
@@ -180,7 +181,7 @@ describe("worker signs of life", () => {
     sign(w, socket);
     assert.equal(await online(w), 0);
     await webhook(w, "issues", issuePayload(1));
-    assert.equal((await call(w, "/live")).body.queued, 1);
+    assert.equal((await counts(w)).queued, 1);
     assert.equal(logs.filter((line) => line.includes("HOST_SILENT")).length, 1);
   });
 

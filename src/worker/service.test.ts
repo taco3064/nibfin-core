@@ -6,8 +6,9 @@ import {
   call,
   checkIn,
   connect,
+  counts,
   done,
-  ghToken,
+  userToken,
   issuePayload,
   jobIds,
   registerRepo,
@@ -16,10 +17,9 @@ import {
 import {
   type FakeSocket,
   fakeWorker,
-  orgConfig,
   ownerId,
   type Reply,
-  userConfig,
+  appConfig,
 } from "./fake-worker.test.ts";
 
 let logs: string[] = [];
@@ -71,10 +71,11 @@ const pem = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 const keyLine = pem.split("\n")[5];
 
 function worker(routes: Record<string, Reply | Reply[]> = {}, organization = false) {
-  const config = { ...(organization ? orgConfig : userConfig), privateKey: pem };
+  const config = { ...appConfig, privateKey: pem };
   return fakeWorker({
     routes: { "GET /user": owner, ...tokenRoutes, ...routes },
     config,
+    organization,
   });
 }
 
@@ -85,8 +86,7 @@ describe("worker webhooks", () => {
     const answer = await webhook(w, "issues", issuePayload(5));
     assert.equal(answer.status, 202);
     assert.equal(answer.body.state, "queued");
-    const queued = await call(w, "/live");
-    assert.equal(queued.body.queued, 1);
+    assert.equal((await counts(w)).queued, 1);
   });
 
   it("ignores an unregistered repository and unrelated events", async () => {
@@ -101,7 +101,7 @@ describe("worker webhooks", () => {
     const changed = { ...issuePayload(5), action: "status_changed" };
     const ignored = await webhook(w, "issues", changed);
     assert.deepEqual(ignored.body, { state: "ignored", code: "EVENT_IGNORED" });
-    assert.equal((await call(w, "/live")).body.queued, 0);
+    assert.equal((await counts(w)).queued, 0);
   });
 
   it("queues an Issue without an Assignee and ignores another user's Issue", async () => {
@@ -144,7 +144,7 @@ describe("worker delivery and ack", () => {
     const { body } = await webhook(w, "issues", issuePayload(5));
     const first = await connect(w, key);
     assert.deepEqual(jobIds(first), [body.id]);
-    assert.equal((await call(w, "/live")).body.running, 1);
+    assert.equal((await counts(w)).running, 1);
     first.closed = { code: 1006 };
     const second = await connect(w, key);
     assert.deepEqual(jobIds(second), [body.id]);
@@ -157,9 +157,9 @@ describe("worker delivery and ack", () => {
     assert.deepEqual(await done(w, key, body.id as string), acked);
     const fourth = await connect(w, key);
     assert.deepEqual(fourth.sent, []);
-    const live = await call(w, "/live");
-    assert.equal(live.body.queued, 0);
-    assert.equal(live.body.running, 0);
+    const after = await counts(w);
+    assert.equal(after.queued, 0);
+    assert.equal(after.running, 0);
   });
 
   it("keeps jobs in arrival order while no host is online", async () => {
@@ -388,7 +388,7 @@ describe("worker installation tokens", () => {
     const { body } = await webhook(w, "issues", issuePayload(5));
     const removed = await call(w, "/repos/acme/app", {
       method: "DELETE",
-      token: ghToken,
+      token: userToken,
     });
     assert.equal(removed.status, 200);
     const path = `/jobs/${body.id as string}/token`;
@@ -468,7 +468,7 @@ describe("worker secrets", () => {
     for (const secret of [
       keyLine,
       "WEBHOOK-SECRET-VALUE",
-      ghToken,
+      userToken,
       key,
       installationToken,
     ]) {
@@ -480,7 +480,7 @@ describe("worker secrets", () => {
 });
 
 describe("worker records and summaries", () => {
-  it("reports 24 hours of records and counts, and Live without names", async () => {
+  it("reports 24 hours of records and counts", async () => {
     const w = worker();
     await registerRepo(w);
     const key = await checkIn(w);
@@ -543,9 +543,7 @@ describe("worker records and summaries", () => {
       ],
       diagnostics: [],
     });
-    const live = await call(w, "/live");
-    assert.deepEqual(live.body, {
-      build: null,
+    assert.deepEqual(await counts(w), {
       hosts: { online: 1, total: 1 },
       slots: { claude: { total: 2, busy: 1 }, codex: { total: 1, busy: 0 } },
       verification: { total: 0, busy: 0 },
@@ -567,15 +565,6 @@ describe("worker records and summaries", () => {
     ]);
   });
 
-  it("reports the bundle's build commit without needing a credential", async () => {
-    const commit = "0123456789abcdef0123456789abcdef01234567";
-    const built = fakeWorker({ build: commit });
-    const live = await call(built, "/live");
-    assert.equal(live.status, 200);
-    assert.equal(live.body.build, commit);
-    assert.equal((await call(worker(), "/live")).body.build, null);
-  });
-
   it("counts a busy provider the host no longer declares", async () => {
     const w = worker();
     await registerRepo(w);
@@ -585,8 +574,7 @@ describe("worker records and summaries", () => {
     await addJob(w, key, shape);
     const hello = { type: "hello", slots: { codex: 1 } };
     await w.service.message(socket, JSON.stringify(hello));
-    const live = await call(w, "/live");
-    assert.deepEqual(live.body.slots, {
+    assert.deepEqual((await counts(w)).slots, {
       codex: { total: 1, busy: 0 },
       claude: { total: 0, busy: 1 },
     });
@@ -594,63 +582,86 @@ describe("worker records and summaries", () => {
 });
 
 describe("worker identity", () => {
-  it("gives a user Worker's host key only to its owner", async () => {
+  it("gives a personal installation's host key only to its account", async () => {
     const w = worker({ "GET /user": { status: 200, body: { id: 7, login: "bob" } } });
     const answer = await call(w, "/hosts", {
       method: "POST",
-      token: "gho_bob",
+      token: "ghu_bob",
       json: { name: "laptop" },
     });
     assert.equal(answer.status, 403);
-    assert.equal(answer.body.code, "NOT_OWNER");
+    assert.equal(answer.body.code, "NOT_IN_INSTALLATION");
     const missing = await call(w, "/hosts", { method: "POST", json: { name: "x" } });
-    assert.equal(missing.body.code, "GH_TOKEN_MISSING");
+    assert.equal(missing.body.code, "USER_TOKEN_MISSING");
     const badName = await call(worker(), "/hosts", {
       method: "POST",
-      token: ghToken,
+      token: userToken,
       json: { name: "a b" },
     });
     assert.equal(badName.body.code, "HOST_NAME_INVALID");
   });
 
-  it("gives an organization Worker's host key only to active members", async () => {
+  it("refuses any other kind of token before asking GitHub", async () => {
+    const w = worker();
+    for (const token of ["gho_x", "ghp_x", "github_pat_x", "ghs_x", "ghr_x"]) {
+      const answer = await call(w, "/repos", { token });
+      assert.equal(answer.status, 401);
+      assert.equal(answer.body.code, "USER_TOKEN_REQUIRED");
+      assert.ok(!JSON.stringify(answer.body).includes(token));
+    }
+    assert.equal(w.deps.calls.length, 0);
+    assert.equal(w.state.storage.data.size, 0);
+  });
+
+  it("refuses an unknown installation and one the token does not reach", async () => {
+    const unknown = worker({ "GET /app/installations/42": { status: 404 } });
+    const gone = await call(unknown, "/repos", { token: userToken });
+    assert.deepEqual([gone.status, gone.body.code], [404, "INSTALLATION_UNKNOWN"]);
+    // A user token of another App lists only that App's installations.
+    const other = worker({
+      "GET /user/installations": {
+        status: 200,
+        body: { installations: [{ id: 1 }] },
+      },
+    });
+    const outside = await call(other, "/repos", { token: userToken });
+    assert.equal(outside.body.code, "NOT_IN_INSTALLATION");
+  });
+
+  it("never stores or logs the user token", async () => {
+    const w = worker();
+    await registerRepo(w);
+    await checkIn(w);
+    const stored = JSON.stringify([...w.state.storage.data]);
+    assert.ok(!stored.includes(userToken));
+    assert.ok(!logs.join("").includes(userToken));
+  });
+
+  it("gives an organization's host key only to active members", async () => {
     const membership = "GET /user/memberships/orgs/acme";
     const active: Reply = { status: 200, body: { state: "active" } };
     const member = worker({ [membership]: active }, true);
     assert.ok(await checkIn(member));
-    const outsider = worker({ [membership]: { status: 404 } }, true);
-    const answer = await call(outsider, "/hosts", {
-      method: "POST",
-      token: ghToken,
-      json: { name: "laptop" },
-    });
-    assert.equal(answer.body.code, "NOT_MEMBER");
+    const pending: Reply = { status: 200, body: { state: "pending" } };
+    for (const reply of [{ status: 404 }, pending]) {
+      const outsider = worker({ [membership]: reply }, true);
+      const answer = await call(outsider, "/hosts", {
+        method: "POST",
+        token: userToken,
+        json: { name: "laptop" },
+      });
+      assert.equal(answer.body.code, "NOT_IN_INSTALLATION");
+    }
   });
 
-  it("serves a member's Issue only on that member's hosts", async () => {
-    const membership = "GET /user/memberships/orgs/acme";
-    const users: Reply[] = [
-      { status: 200, body: { id: 100, login: "ann" } },
-      { status: 200, body: { id: 7, login: "bob" } },
-    ];
-    const w = worker(
-      {
-        "GET /user": users,
-        [membership]: { status: 200, body: { state: "active" } },
-      },
-      true,
-    );
-    const ann = await checkIn(w);
-    const bob = await checkIn(w, "laptop");
+  it("serves a personal account's Issue before its first host", async () => {
+    const w = worker();
     await registerRepo(w);
-    const annSocket = await connect(w, ann);
-    const bobSocket = await connect(w, bob);
-    const bobs = await webhook(w, "issues", issuePayload(5, { assignees: [{ id: 7 }] }));
-    const stranger = issuePayload(6, { assignees: [{ id: 9 }] });
-    const strangers = await webhook(w, "issues", stranger);
-    assert.equal(strangers.body.code, "ASSIGNEE_NOT_SERVED");
-    assert.deepEqual(jobIds(bobSocket), [bobs.body.id]);
-    assert.deepEqual(annSocket.sent, []);
+    const payload = {
+      ...issuePayload(5, { assignees: [{ id: ownerId }] }),
+      repository: { full_name: "acme/app", owner: { id: ownerId } },
+    };
+    assert.equal((await webhook(w, "issues", payload)).body.state, "queued");
   });
 
   it("revokes a key at once and puts the host's jobs back in their place", async () => {
@@ -751,7 +762,7 @@ describe("worker host messages", () => {
     await w.service.message(bare, "{}");
     assert.equal(bare.closed, undefined);
     w.state.acceptWebSocket(w.sockets.pair()[1], []);
-    assert.deepEqual((await call(w, "/live")).body.hosts, { online: 0, total: 0 });
+    assert.deepEqual((await counts(w)).hosts, { online: 0, total: 0 });
   });
 
   it("needs a WebSocket upgrade to connect", async () => {
@@ -769,20 +780,25 @@ describe("worker registry and routes", () => {
       state: "registered",
       repo: "Acme/App",
     });
-    await registerRepo(w, "bob/tool");
-    const listed = await call(w, "/repos", { token: ghToken });
+    await registerRepo(w, "acme/tool");
+    const foreign = await registerRepo(w, "bob/tool");
+    assert.deepEqual(
+      [foreign.status, foreign.body.code],
+      [409, "REPO_NOT_IN_INSTALLATION"],
+    );
+    const listed = await call(w, "/repos", { token: userToken });
     assert.deepEqual(
       (listed.body.repos as Array<{ repo: string }>).map((item) => item.repo),
-      ["Acme/App", "bob/tool"],
+      ["Acme/App", "acme/tool"],
     );
     const removed = await call(w, "/repos/acme/app", {
       method: "DELETE",
-      token: ghToken,
+      token: userToken,
     });
     assert.deepEqual(removed.body, { state: "unregistered", repo: "acme/app" });
     const ignored = await webhook(w, "issues", issuePayload(1));
     assert.equal(ignored.body.code, "REPO_NOT_REGISTERED");
-    const bad = await call(w, "/repos/-x/y", { method: "PUT", token: ghToken });
+    const bad = await call(w, "/repos/-x/y", { method: "PUT", token: userToken });
     assert.equal(bad.body.code, "REPO_INVALID");
   });
 

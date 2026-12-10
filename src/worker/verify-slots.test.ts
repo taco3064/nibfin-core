@@ -5,6 +5,7 @@ import {
   call,
   checkIn,
   connect,
+  counts,
   done,
   jobIds,
   registerRepo,
@@ -169,7 +170,7 @@ describe("the Worker and verification stages", () => {
     const { body } = await stageWake(w, key);
     assert.deepEqual(jobIds(socket), [body.id]);
     assert.deepEqual(sentStages(socket), [{ stage: "test", target }]);
-    const live = (await call(w, "/live")).body;
+    const live = (await counts(w));
     assert.deepEqual(live.verification, { total: 2, busy: 1 });
     assert.deepEqual(live.slots, { claude: { total: 1, busy: 0 } });
     const status = (await call(w, "/status", { token: key })).body;
@@ -191,7 +192,7 @@ describe("the Worker and verification stages", () => {
     const socket = await connect(w, key);
     await stageWake(w, key);
     assert.deepEqual(jobIds(socket), []);
-    assert.deepEqual((await call(w, "/live")).body.verification, { total: 0, busy: 0 });
+    assert.deepEqual((await counts(w)).verification, { total: 0, busy: 0 });
   });
 
   it("closes the socket of a hello with an invalid count", async () => {

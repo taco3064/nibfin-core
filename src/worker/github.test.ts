@@ -1,28 +1,28 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { describe, it, mock } from "node:test";
-import { fakeDeps, type Reply, userConfig } from "./fake-worker.test.ts";
+import { appConfig, fakeDeps, type Reply } from "./fake-worker.test.ts";
 import {
-  appIdentity,
   appJwt,
   botOf,
-  hookConfig,
+  installationAccount,
   installationToken,
-  isActiveAdmin,
-  isActiveMember,
+  maxInstallationPages,
   maxListPages,
   maxRetries,
   maxTokenRepos,
+  membershipOf,
   pkcs8Of,
+  reachesInstallation,
   realDeps,
-  updateHookConfig,
+  stageToken,
   userOf,
 } from "./github.ts";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const pkcs1 = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 const pkcs8 = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-const config = { ...userConfig, privateKey: pkcs1 };
+const config = { ...appConfig, privateKey: pkcs1 };
 
 function decode(part: string): unknown {
   return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
@@ -119,43 +119,31 @@ describe("GitHub user and membership", () => {
 
   it("refuses a token GitHub refuses and an answer without a user", async () => {
     const refused = fakeDeps({ "GET /user": { status: 401 } });
-    await assert.rejects(userOf(refused, "t"), { status: 401, code: "GH_TOKEN_INVALID" });
+    await assert.rejects(userOf(refused, "t"), {
+      status: 401,
+      code: "USER_TOKEN_INVALID",
+    });
     for (const body of [{ id: "7", login: "b" }, null, undefined]) {
       const odd = fakeDeps({ "GET /user": { status: 200, body } });
       await assert.rejects(userOf(odd, "t"), { code: "GITHUB_UNAVAILABLE" });
     }
   });
 
-  it("is a member only with an active membership", async () => {
+  it("reads the membership, or none for a user outside the organization", async () => {
     const path = "GET /user/memberships/orgs/acme";
-    const member = (reply: { status: number; body?: unknown }) =>
-      isActiveMember(fakeDeps({ [path]: reply }), "t", "acme");
-    assert.equal(await member({ status: 200, body: { state: "active" } }), true);
-    assert.equal(await member({ status: 200, body: { state: "pending" } }), false);
+    const read = (reply: Reply) =>
+      membershipOf(fakeDeps({ [path]: reply }), "t", "acme");
+    const body = { state: "active", role: "admin" };
+    assert.deepEqual(await read({ status: 200, body }), body);
     const absent = fakeDeps({ [path]: { status: 404 } });
-    assert.equal(await isActiveMember(absent, "t", "acme"), false);
+    assert.equal(await membershipOf(absent, "t", "acme"), undefined);
     assert.equal(absent.calls.length, 1);
-  });
-
-  it("is an admin only with an active admin membership", async () => {
-    const path = "GET /user/memberships/orgs/acme";
-    const admin = (reply: { status: number; body?: unknown }) =>
-      isActiveAdmin(fakeDeps({ [path]: reply }), "t", "acme");
-    const body = (state: string, role: string) =>
-      ({ status: 200, body: { state, role } });
-    assert.equal(await admin(body("active", "admin")), true);
-    assert.equal(await admin(body("active", "member")), false);
-    assert.equal(await admin(body("active", "billing_manager")), false);
-    assert.equal(await admin(body("pending", "admin")), false);
-    assert.equal(await admin({ status: 404 }), false);
-    assert.equal(await admin({ status: 200 }), false);
-    await assert.rejects(admin({ status: 403 }), { code: "ORG_MEMBERSHIP_UNREADABLE" });
   });
 
   it("says when the token cannot read the membership", async () => {
     const path = "GET /user/memberships/orgs/acme";
     const member = (status: number) =>
-      isActiveMember(fakeDeps({ [path]: { status } }), "t", "acme");
+      membershipOf(fakeDeps({ [path]: { status } }), "t", "acme");
     await assert.rejects(member(403), {
       status: 403,
       code: "ORG_MEMBERSHIP_UNREADABLE",
@@ -163,6 +151,76 @@ describe("GitHub user and membership", () => {
     await assert.rejects(member(500), {
       code: "GITHUB_UNAVAILABLE",
     });
+  });
+});
+
+describe("installations of a user", () => {
+  const path = "GET /user/installations";
+  const listed = (ids: unknown[]): Reply =>
+    ({ status: 200, body: { installations: ids.map((id) => ({ id })) } });
+  const full = (from: number) =>
+    listed(Array.from({ length: 100 }, (_, i) => from + i));
+
+  it("reads pages until it finds the installation", async () => {
+    const deps = fakeDeps({ [path]: [full(100), listed([42])] });
+    assert.equal(await reachesInstallation(deps, "ghu_t", 42), true);
+    assert.deepEqual(deps.calls.map((call) => call.query), [
+      "?per_page=100&page=1",
+      "?per_page=100&page=2",
+    ]);
+  });
+
+  it("stops at a short page and at the page bound", async () => {
+    const short = fakeDeps({ [path]: listed([1]) });
+    assert.equal(await reachesInstallation(short, "ghu_t", 42), false);
+    assert.equal(short.calls.length, 1);
+    const long = fakeDeps({ [path]: full(100) });
+    assert.equal(await reachesInstallation(long, "ghu_t", 42), false);
+    assert.equal(long.calls.length, maxInstallationPages);
+  });
+
+  it("answers 401 for a refused token and 502 for no list", async () => {
+    const refused = fakeDeps({ [path]: { status: 401 } });
+    await assert.rejects(reachesInstallation(refused, "ghu_t", 42), {
+      status: 401,
+      code: "USER_TOKEN_INVALID",
+    });
+    const odd = fakeDeps({ [path]: { status: 200, body: {} } });
+    await assert.rejects(reachesInstallation(odd, "ghu_t", 42), {
+      code: "GITHUB_UNAVAILABLE",
+    });
+  });
+});
+
+describe("an installation's account", () => {
+  const path = "GET /app/installations/42";
+
+  it("is read with the App JWT", async () => {
+    const account = { id: 7, login: "acme", type: "Organization" };
+    const deps = fakeDeps({ [path]: { status: 200, body: { account } } });
+    assert.deepEqual(await installationAccount(deps, config, 42), account);
+    assert.match(deps.calls[0].auth ?? "", /^Bearer ey/);
+  });
+
+  it("answers 404 for an unknown installation without a retry", async () => {
+    const deps = fakeDeps({ [path]: { status: 404 } });
+    await assert.rejects(installationAccount(deps, config, 42), {
+      status: 404,
+      code: "INSTALLATION_UNKNOWN",
+    });
+    assert.equal(deps.calls.length, 1);
+  });
+
+  it("names a refused App, an outage and an answer without an account", async () => {
+    for (const [reply, code] of [
+      [{ status: 401 }, "APP_AUTH_REJECTED"],
+      [{ status: 503 }, "GITHUB_UNAVAILABLE"],
+      [{ status: 200, body: {} }, "GITHUB_UNAVAILABLE"],
+      [{ status: 200, body: { account: { id: 7, login: "a" } } }, "GITHUB_UNAVAILABLE"],
+    ] as const) {
+      const deps = fakeDeps({ [path]: reply });
+      await assert.rejects(installationAccount(deps, config, 42), { code });
+    }
   });
 });
 
@@ -204,7 +262,8 @@ describe("installation tokens", () => {
 
   it("mints for the job's repository with the App JWT", async () => {
     const deps = fakeDeps(routes(page(["acme/app"])));
-    assert.deepEqual(await installationToken(deps, config, "acme/app", ["acme/app"]), {
+    const own = await installationToken(deps, config, 42, "acme/app", ["acme/app"]);
+    assert.deepEqual(own, {
       ...token,
       slug: "nibfin-acme",
       repos: 1,
@@ -223,7 +282,7 @@ describe("installation tokens", () => {
       routes(page(["acme/Beta", "acme/app", "acme/unregistered", "acme/b", "bob/x"])),
     );
     const registered = ["acme/app", "ACME/beta", "acme/b", "other/b", "acme/gone"];
-    const minted = await installationToken(deps, config, "acme/app", registered);
+    const minted = await installationToken(deps, config, 42, "acme/app", registered);
     assert.equal(minted.repos, 3);
     assert.equal(minted.limited, undefined);
     assert.deepEqual(deps.calls.at(-1)?.body, { repositories: ["app", "b", "Beta"] });
@@ -231,11 +290,11 @@ describe("installation tokens", () => {
 
   it("keeps a job repository that is no longer registered", async () => {
     const deps = fakeDeps(routes(page(["Acme/App", "acme/b"])));
-    const minted = await installationToken(deps, config, "acme/app", ["acme/b"]);
+    const minted = await installationToken(deps, config, 42, "acme/app", ["acme/b"]);
     assert.equal(minted.repos, 2);
     assert.deepEqual(deps.calls.at(-1)?.body, { repositories: ["app", "b"] });
     const alone = fakeDeps(routes(page(["acme/app"])));
-    await installationToken(alone, config, "acme/app", []);
+    await installationToken(alone, config, 42, "acme/app", []);
     assert.deepEqual(alone.calls.at(-1)?.body, { repositories: ["app"] });
   });
 
@@ -249,7 +308,7 @@ describe("installation tokens", () => {
         },
       }),
     );
-    const minted = await installationToken(deps, config, "acme/app", [
+    const minted = await installationToken(deps, config, 42, "acme/app", [
       "acme/r1",
       "acme/r2",
     ]);
@@ -266,7 +325,7 @@ describe("installation tokens", () => {
         page(numbered(200, 50), 250),
       ]),
     );
-    const minted = await installationToken(deps, config, "acme/app", [
+    const minted = await installationToken(deps, config, 42, "acme/app", [
       "acme/r000",
       "acme/r150",
       "acme/r249",
@@ -280,7 +339,7 @@ describe("installation tokens", () => {
     });
     assert.equal(minted.limited, undefined);
     const shrunk = fakeDeps(routes([page(numbered(0, 100), 250), page([], 250)]));
-    const cut = await installationToken(shrunk, config, "acme/app", ["acme/r000"]);
+    const cut = await installationToken(shrunk, config, 42, "acme/app", ["acme/r000"]);
     assert.equal(listingCalls(shrunk).length, 2);
     assert.deepEqual(cut.limited, { installed: 250, checked: 100, kept: 2 });
   });
@@ -292,7 +351,7 @@ describe("installation tokens", () => {
         700,
       );
     const deps = fakeDeps(routes([full(1), full(2), full(3), full(4), full(5), full(6)]));
-    const minted = await installationToken(deps, config, "acme/app", [
+    const minted = await installationToken(deps, config, 42, "acme/app", [
       "acme/p1-0",
       "acme/p6-0",
     ]);
@@ -305,7 +364,8 @@ describe("installation tokens", () => {
     const all = numbered(0, 500);
     const pages = [0, 1, 2, 3, 4].map((n) => page(numbered(n * 100, 100), 500));
     const deps = fakeDeps(routes(pages));
-    const minted = await installationToken(deps, config, "acme/app", [...all].reverse());
+    const reversed = [...all].reverse();
+    const minted = await installationToken(deps, config, 42, "acme/app", reversed);
     const { repositories } = deps.calls.at(-1)?.body as { repositories: string[] };
     assert.equal(repositories.length, maxTokenRepos);
     assert.equal(repositories[0], "app");
@@ -318,11 +378,21 @@ describe("installation tokens", () => {
   it("answers 409 for a repository without the App", async () => {
     for (const reply of [{ status: 404 }, { status: 200, body: {} }]) {
       const deps = fakeDeps({ [installation]: reply });
-      await assert.rejects(installationToken(deps, config, "acme/app", []), {
+      await assert.rejects(installationToken(deps, config, 42, "acme/app", []), {
         status: 409,
         code: "APP_NOT_INSTALLED",
       });
       assert.equal(deps.calls.length, 1);
+    }
+  });
+
+  it("answers 409 for a repository of another installation", async () => {
+    const deps = fakeDeps({ [installation]: installed });
+    for (const mintToken of [
+      () => installationToken(deps, config, 43, "acme/app", []),
+      () => stageToken(deps, config, 43, "acme/app"),
+    ]) {
+      await assert.rejects(mintToken(), { status: 409, code: "APP_NOT_INSTALLED" });
     }
   });
 
@@ -331,13 +401,14 @@ describe("installation tokens", () => {
       installationToken(
         fakeDeps({ [installation]: { status: 401 } }),
         config,
+        42,
         "acme/app",
         [],
       ),
       { status: 500, code: "APP_AUTH_REJECTED" },
     );
     const refused = fakeDeps({ [installation]: installed, [mint]: { status: 401 } });
-    await assert.rejects(installationToken(refused, config, "acme/app", []), {
+    await assert.rejects(installationToken(refused, config, 42, "acme/app", []), {
       status: 500,
       code: "APP_AUTH_REJECTED",
     });
@@ -347,7 +418,7 @@ describe("installation tokens", () => {
     ];
     for (const outage of outages) {
       const deps = fakeDeps({ [installation]: installed, ...outage });
-      await assert.rejects(installationToken(deps, config, "acme/app", []), {
+      await assert.rejects(installationToken(deps, config, 42, "acme/app", []), {
         status: 502,
         code: "GITHUB_UNAVAILABLE",
         message: "Minting the token failed (500)",
@@ -357,7 +428,7 @@ describe("installation tokens", () => {
       [installation]: installed,
       [mint]: { status: 201, body: { token: "x" } },
     });
-    await assert.rejects(installationToken(empty, config, "acme/app", []), {
+    await assert.rejects(installationToken(empty, config, 42, "acme/app", []), {
       code: "GITHUB_UNAVAILABLE",
       message: "GitHub returned no token",
     });
@@ -365,7 +436,7 @@ describe("installation tokens", () => {
       [installation]: { status: 200, body: { id: 42 } },
       [mint]: { status: 201, body: token },
     });
-    await assert.rejects(installationToken(slugless, config, "acme/app", []), {
+    await assert.rejects(installationToken(slugless, config, 42, "acme/app", []), {
       status: 502,
       code: "GITHUB_UNAVAILABLE",
       message: "GitHub returned no App slug",
@@ -376,7 +447,7 @@ describe("installation tokens", () => {
   it("answers 502 with no token when the listing fails", async () => {
     for (const status of [401, 403, 500]) {
       const deps = fakeDeps(routes({ status }));
-      await assert.rejects(installationToken(deps, config, "acme/app", []), {
+      await assert.rejects(installationToken(deps, config, 42, "acme/app", []), {
         status: 502,
         code: "GITHUB_UNAVAILABLE",
         message: `Listing the installation's repositories failed (${status})`,
@@ -385,7 +456,7 @@ describe("installation tokens", () => {
       assert.equal(deps.calls.filter((c) => c.url.endsWith("access_tokens")).length, 1);
     }
     const malformed = fakeDeps(routes({ status: 200, body: { total_count: 1 } }));
-    await assert.rejects(installationToken(malformed, config, "acme/app", []), {
+    await assert.rejects(installationToken(malformed, config, 42, "acme/app", []), {
       status: 502,
       message: "GitHub returned no repository list",
     });
@@ -408,7 +479,7 @@ describe("installation tokens", () => {
       [mint]: [...retried(wide), ...retried(final)],
       [listing]: [1, 2, 3, 4, 5].flatMap((n) => retried(full(n))),
     });
-    await installationToken(deps, config, "acme/app", []);
+    await installationToken(deps, config, 42, "acme/app", []);
     // The bot read adds at most 4 more attempts: 36 of the 50 a request may make.
     assert.equal(deps.calls.length, (3 + maxListPages) * (maxRetries + 1));
     assert.ok(deps.calls.length + maxRetries + 1 <= 50);
@@ -445,88 +516,6 @@ describe("the App bot", () => {
         message: `Reading the App bot failed (${status})`,
       });
       assert.equal(deps.calls.length, 4);
-    }
-  });
-});
-
-describe("App webhook settings", () => {
-  const hook = "/app/hook/config";
-
-  it("checks the App and reads and writes its webhook with the JWT", async () => {
-    const deps = fakeDeps({
-      "GET /app": { status: 200, body: { slug: "nibfin", id: 7 } },
-      [`GET ${hook}`]: { status: 200, body: { url: "https://w/webhook", secret: "s" } },
-      [`PATCH ${hook}`]: { status: 200, body: {} },
-    });
-    assert.deepEqual(await appIdentity(deps, "JWT"), { slug: "nibfin", id: 7 });
-    assert.deepEqual(await hookConfig(deps, "JWT"), {
-      url: "https://w/webhook",
-      secret: "s",
-    });
-    await updateHookConfig(deps, "JWT", { url: "https://w/webhook", secret: "s" });
-    assert.deepEqual(
-      deps.calls.map(({ method, url, auth }) => [method, url, auth]),
-      [
-        ["GET", "/app", "Bearer JWT"],
-        ["GET", hook, "Bearer JWT"],
-        ["PATCH", hook, "Bearer JWT"],
-      ],
-    );
-    assert.deepEqual(deps.calls[2].body, { url: "https://w/webhook", secret: "s" });
-  });
-
-  it("refuses an App answer without a slug or id", async () => {
-    const bodies = [
-      { id: 7 },
-      { slug: "nibfin" },
-      { slug: 5, id: 7 },
-      { slug: "nibfin", id: "7" },
-      null,
-    ];
-    for (const body of bodies) {
-      const deps = fakeDeps({ "GET /app": { status: 200, body } });
-      await assert.rejects(appIdentity(deps, "JWT"), {
-        status: 502,
-        code: "GITHUB_UNAVAILABLE",
-        message: "GitHub returned no App slug or id",
-      });
-    }
-  });
-
-  it("reads a webhook without a URL as null", async () => {
-    for (const body of [{}, { url: 5 }, null]) {
-      const deps = fakeDeps({ [`GET ${hook}`]: { status: 200, body } });
-      assert.equal((await hookConfig(deps, "JWT")).url, null);
-    }
-  });
-
-  it("names a refused App and an outage after the retries", async () => {
-    for (const [run, what] of [
-      [
-        (deps: ReturnType<typeof fakeDeps>) => appIdentity(deps, "JWT"),
-        "Reading the App",
-      ],
-      [(deps: ReturnType<typeof fakeDeps>) => hookConfig(deps, "JWT"),
-        "Reading the App webhook"],
-      [
-        (deps: ReturnType<typeof fakeDeps>) =>
-          updateHookConfig(deps, "JWT", { url: "u", secret: "s" }),
-        "Updating the App webhook",
-      ],
-    ] as const) {
-      const refused = fakeDeps({
-        "GET /app": { status: 401 },
-        [`GET ${hook}`]: { status: 401 },
-        [`PATCH ${hook}`]: { status: 401 },
-      });
-      await assert.rejects(run(refused), { status: 500, code: "APP_AUTH_REJECTED" });
-      const down = fakeDeps();
-      await assert.rejects(run(down), {
-        status: 502,
-        code: "GITHUB_UNAVAILABLE",
-        message: `${what} failed (500)`,
-      });
-      assert.equal(down.calls.length, maxRetries + 1);
     }
   });
 });

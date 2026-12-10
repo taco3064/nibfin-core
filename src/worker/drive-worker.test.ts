@@ -1,24 +1,25 @@
 // Test support that drives a fake Worker through its routes and sockets, like a host,
 // GitHub or `gh nibfin` does. It holds no tests of its own.
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import {
   type FakeSocket,
   type fakeWorker,
+  installationId,
   type Reply,
   request,
 } from "./fake-worker.test.ts";
+import { HostSockets } from "./host-sockets.ts";
+import { listHosts } from "./hosts.ts";
 import { failure } from "./http.ts";
+import { jobPrefix } from "./keys.ts";
+import type { Job } from "./queue.ts";
 import { route } from "./routes.ts";
+import { slotCounts } from "./slot-counts.ts";
 
 export type Worker = ReturnType<typeof fakeWorker>;
 
-export const ghToken = "gho_OWNER_TOKEN";
-
-/** An App key the Worker can sign with. */
-export const appKey = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs1", format: "pem" })
-  .toString();
+export { appKey } from "./fake-worker.test.ts";
+export const userToken = "ghu_OWNER_TOKEN";
 
 /** A `.nibfin.json` holding `text`, as GitHub's contents endpoint answers it. */
 export const fileReply = (text: string): Reply => ({
@@ -66,6 +67,12 @@ async function settled(w: Worker): Promise<void> {
   }
 }
 
+/** The path of an endpoint of the fake Worker's installation. */
+const prefixed = (path: string) =>
+  path.startsWith("/installations/")
+    ? path
+    : `/installations/${installationId}${path}`;
+
 export async function call(
   w: Worker,
   path: string,
@@ -73,7 +80,7 @@ export async function call(
 ): Promise<{ status: number; body: Record<string, unknown>; response: Response }> {
   let response: Response;
   try {
-    response = await route(w.service, request(path, init));
+    response = await route(w.service, request(prefixed(path), init));
   } catch (error) {
     response = failure(error);
   }
@@ -83,14 +90,25 @@ export async function call(
   return { status: response.status, body, response };
 }
 
-export async function registerRepo(w: Worker, repo = "acme/app", token = ghToken) {
+/** The installation's hosts, slots and queue, counted as `/status` counts them. */
+export async function counts(w: Worker) {
+  const jobs = await w.state.storage.list<Job>({ prefix: jobPrefix });
+  const online = await new HostSockets(w.state, () => w.deps.now()).connected();
+  const total = (await listHosts(w.state.storage)).length;
+  return {
+    hosts: { online: online.length, total },
+    ...slotCounts([...jobs.values()], online),
+  };
+}
+
+export async function registerRepo(w: Worker, repo = "acme/app", token = userToken) {
   return call(w, `/repos/${repo}`, { method: "PUT", token });
 }
 
 export async function checkIn(
   w: Worker,
   name = "laptop",
-  token = ghToken,
+  token = userToken,
 ): Promise<string> {
   const answer = await call(w, "/hosts", { method: "POST", token, json: { name } });
   assert.equal(answer.status, 201, JSON.stringify(answer.body));

@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { aliveLimitMs } from "./alive.ts";
 import {
   addJob,
-  appKey,
   call,
   checkIn,
   connect,
+  counts,
   done,
   issuePayload,
   jobIds,
@@ -19,10 +19,9 @@ import {
 import {
   type FakeSocket,
   fakeWorker,
-  orgConfig,
   ownerId,
   type Reply,
-  userConfig,
+  appConfig,
 } from "./fake-worker.test.ts";
 import type { Job } from "./queue.ts";
 
@@ -60,7 +59,7 @@ const routes: Record<string, Reply | Reply[]> = {
 const unknown = "0f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b";
 
 const worker = () =>
-  fakeWorker({ routes, config: { ...userConfig, privateKey: appKey } });
+  fakeWorker({ routes, config: appConfig });
 
 const shape = (issue: number, assignee: number | null = ownerId) =>
   ({ repo: "acme/app", issue, stage: "shape", assignee });
@@ -147,7 +146,7 @@ describe("worker offline hosts before the limit", () => {
       w.state.signs.set(socket, sign);
       pass(w, aliveLimitMs + 1);
       if (how === "GET") {
-        await call(w, "/live");
+        await counts(w);
       } else {
         await drop(w, socket);
       }
@@ -164,7 +163,7 @@ describe("worker offline hosts before the limit", () => {
       Record<string, unknown>;
     socket.serializeAttachment({ hostId, userId, slots });
     pass(w, 5);
-    await call(w, "/live");
+    await counts(w);
     assert.equal(jobs(w)[0].offlineSince, w.deps.clock.now);
   });
 });
@@ -178,7 +177,7 @@ describe("worker offline hosts past the limit", () => {
     await drop(w, socket);
     pass(w);
     // Reading takes nothing back.
-    await call(w, "/live");
+    await counts(w);
     await call(w, "/status", { token: spare });
     assert.deepEqual(jobIds(other), []);
     await ignored(w);
@@ -304,7 +303,8 @@ describe("worker offline hosts past the limit", () => {
       body: { id, login },
     });
     const w = fakeWorker({
-      config: { ...orgConfig, privateKey: appKey },
+      config: appConfig,
+      organization: true,
       routes: {
         ...settingRoutes(),
         "GET /user": [user(1, "ann"), user(1, "ann"), user(2, "bob")],

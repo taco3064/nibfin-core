@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import {
   addJob,
-  appKey,
   call,
   checkIn,
   connect,
+  counts,
   done,
   fileReply,
-  ghToken,
+  userToken,
   jobIds,
   registerRepo,
   settingRoutes,
@@ -20,7 +20,7 @@ import {
   fakeWorker,
   ownerId,
   type Reply,
-  userConfig,
+  appConfig,
 } from "./fake-worker.test.ts";
 import { type LimitRecord, requestBudget } from "./offline-limit.ts";
 import type { Job } from "./queue.ts";
@@ -55,7 +55,7 @@ const worker = (routes: Routes = {}) =>
       ...settingRoutes(),
       ...routes,
     },
-    config: { ...userConfig, privateKey: appKey },
+    config: appConfig,
   });
 
 /** Replaces what GitHub answers for the file of `repo` from now on. */
@@ -226,7 +226,8 @@ describe("offline limit of a repository", () => {
     const signals: unknown[] = [];
     const real = w.deps.fetch;
     w.deps.fetch = (input, init) => {
-      if (!(input as string).endsWith("/user")) {
+      // The reads of the repository, not those that identify the caller.
+      if (/\/repos\/|\/access_tokens$/.test(input as string)) {
         signals.push(init?.signal);
       }
       return real(input, init);
@@ -291,7 +292,7 @@ describe("offline limit diagnostics", () => {
       assert.ok(entry.message.length <= 200);
       assert.ok(!entry.message.includes("secretvalue"));
       assert.ok(!JSON.stringify([...w.state.storage.data]).includes("secretvalue"));
-      assert.equal((await call(w, "/live")).body.diagnostics, undefined);
+      assert.equal((await counts(w)).hosts.total, 1);
       await drop(w, socket);
       pass(w, 60);
       await ping(w);
@@ -325,7 +326,7 @@ describe("offline limit diagnostics", () => {
     await push(w, "acme/App");
     const listed = await diagnostics(w, key);
     assert.deepEqual(listed.map(({ repo }) => repo), ["acme/App"]);
-    await call(w, "/repos/acme/App", { method: "DELETE", token: ghToken });
+    await call(w, "/repos/acme/App", { method: "DELETE", token: userToken });
     assert.equal(record(w), undefined);
     assert.deepEqual(await diagnostics(w, key), []);
     // A push of a repository that is not registered reads nothing.
@@ -433,7 +434,7 @@ describe("offline limit reads that fail or run", () => {
         await w.state.idle();
         assert.deepEqual(record(w)?.setting, { minutes: 7 });
       } else {
-        await call(w, "/repos/acme/app", { method: "DELETE", token: ghToken });
+        await call(w, "/repos/acme/app", { method: "DELETE", token: userToken });
         first();
         await w.state.idle();
         assert.equal(record(w), undefined);
@@ -771,7 +772,7 @@ describe("offline limit reads of many repositories", () => {
     const { w, key, id } = await running();
     pass(w, 120);
     const from = w.deps.calls.length;
-    await call(w, "/live");
+    await counts(w);
     await done(w, key, id);
     await ping(w);
     assert.equal(w.deps.calls.length, from);

@@ -1,49 +1,66 @@
-// Who asks the Nibfin Worker with a gh token, and whether that user may. The token is
-// used for this request only and is neither stored nor logged.
+// Who asks the Nibfin Worker with a user access token of the Nibfin App, and whether
+// that user may act in the installation the request names (Proposal R5.104). The token
+// is used for this request only and is never stored, logged or forwarded.
 import type { Config } from "./config.ts";
-import { type GitHubDeps, isActiveAdmin, isActiveMember, userOf } from "./github.ts";
+import {
+  type Account,
+  type GitHubDeps,
+  installationAccount,
+  membershipOf,
+  reachesInstallation,
+  userOf,
+} from "./github.ts";
 import { bearer, WorkerError } from "./http.ts";
 
+/** How a user access token of a GitHub App starts; no other kind of token does. */
+const userTokenPrefix = "ghu_";
+
 /**
- * The GitHub user of the request's gh token, who must be this Worker's owner (a user
- * Worker) or an active member (an organization Worker, R5.86). With `admin`, an
- * organization Worker takes only an active admin of the organization (R5.88).
+ * The GitHub user of the request's token and the account of `installation`. The user
+ * must be the account of a personal installation, or an active member of the
+ * organization; with `admin` an organization takes only an active admin (R5.99). A
+ * token of another kind, such as a gh login token or a personal access token, is
+ * refused before GitHub is asked anything.
  */
 export async function identify(
   config: Config,
   deps: GitHubDeps,
   request: Request,
+  installation: number,
   admin: boolean,
-): Promise<{ id: number; login: string }> {
+): Promise<{ user: { id: number; login: string }; account: Account }> {
   const token = bearer(request);
   if (token === undefined) {
-    throw new WorkerError(401, "GH_TOKEN_MISSING", "A gh token is required");
+    const message = "A user access token of the Nibfin App is required";
+    throw new WorkerError(401, "USER_TOKEN_MISSING", message);
   }
+  if (!token.startsWith(userTokenPrefix)) {
+    const message = "Only a user access token of the Nibfin App is accepted";
+    throw new WorkerError(401, "USER_TOKEN_REQUIRED", message);
+  }
+  const account = await installationAccount(deps, config, installation);
   const user = await userOf(deps, token);
-  if (!config.organization && user.id !== config.ownerId) {
-    throw new WorkerError(403, "NOT_OWNER", `${user.login} does not own this Worker`);
+  const outside = () => new WorkerError(
+    403,
+    "NOT_IN_INSTALLATION",
+    `${user.login} is not in the installation of ${account.login}`,
+  );
+  if (!(await reachesInstallation(deps, token, installation))) {
+    throw outside();
   }
-  if (
-    config.organization &&
-    admin &&
-    !(await isActiveAdmin(deps, token, config.owner))
-  ) {
-    throw new WorkerError(
-      403,
-      "NOT_ADMIN",
-      `${user.login} is not an active admin of ${config.owner}`,
-    );
+  if (account.type === "User") {
+    if (user.id !== account.id) {
+      throw outside();
+    }
+    return { user, account };
   }
-  if (
-    config.organization &&
-    !admin &&
-    !(await isActiveMember(deps, token, config.owner))
-  ) {
-    throw new WorkerError(
-      403,
-      "NOT_MEMBER",
-      `${user.login} is not an active member of ${config.owner}`,
-    );
+  const membership = await membershipOf(deps, token, account.login);
+  if (membership?.state !== "active") {
+    throw outside();
   }
-  return user;
+  if (admin && membership.role !== "admin") {
+    const message = `${user.login} is not an active admin of ${account.login}`;
+    throw new WorkerError(403, "NOT_ADMIN", message);
+  }
+  return { user, account };
 }

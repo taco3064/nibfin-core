@@ -1,4 +1,4 @@
-// The slot and job counts that `/live` and `/status` answer.
+// The slot and job counts that `/status` answers.
 import { type HostView, isStarted, type Job, stagesOnly } from "./queue.ts";
 
 /**
@@ -18,8 +18,7 @@ export function slotCounts(jobs: readonly Job[], online: readonly HostView[]) {
   }
   const onHost = (hosts: readonly HostView[], job: Job) =>
     hosts.some((host) => host.id === job.host);
-  // The jobs that take a slot on a connected host: `busy` counts them and the live
-  // details list them, so the two cannot disagree.
+  // The jobs that take a slot on a connected host.
   const busy = jobs.filter(
     (job): job is Job & { provider: string } =>
       job.provider !== undefined && onHost(working, job),
@@ -34,5 +33,5 @@ export function slotCounts(jobs: readonly Job[], online: readonly HostView[]) {
       .length,
   };
   const running = jobs.filter(isStarted).length;
-  return { slots, verification, queued: jobs.length - running, running, busy };
+  return { slots, verification, queued: jobs.length - running, running };
 }

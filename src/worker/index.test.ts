@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
 
-const { default: worker, NibfinQueue, queueName } = await import("./index.ts");
+const { default: worker, NibfinQueue } = await import("./index.ts");
 
 const secret = "WEBHOOK-SECRET-VALUE";
 
@@ -23,9 +23,6 @@ function fakeEnv() {
         },
       }),
     },
-    NIBFIN_OWNER: "ann",
-    NIBFIN_OWNER_ID: "100",
-    NIBFIN_OWNER_TYPE: "User",
     NIBFIN_APP_CLIENT_ID: "Iv1.client",
     NIBFIN_APP_PRIVATE_KEY: "KEY",
     NIBFIN_WEBHOOK_SECRET: secret,
@@ -33,17 +30,19 @@ function fakeEnv() {
   return { env, forwarded, names };
 }
 
-const body = '{"action":"opened"}';
-const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+const body = '{"action":"opened","installation":{"id":42}}';
+const sign = (text: string) =>
+  `sha256=${createHmac("sha256", secret).update(text).digest("hex")}`;
+const signature = sign(body);
 
-const webhook = (header: string | undefined, method = "POST") =>
+const webhook = (header: string | undefined, method = "POST", text = body) =>
   new Request("https://w.example/webhook", {
     method,
     headers: {
       "x-github-event": "issues",
       ...(header === undefined ? {} : { "x-hub-signature-256": header }),
     },
-    body: method === "POST" ? body : undefined,
+    body: method === "POST" ? text : undefined,
   });
 
 let logMock: ReturnType<typeof mock.method>;
@@ -61,14 +60,43 @@ describe("Worker entry", () => {
     assert.equal(typeof NibfinQueue, "function");
   });
 
-  it("forwards a correctly signed webhook to the one queue object", async () => {
+  it("forwards a signed webhook to the object of its installation", async () => {
     const { env, forwarded, names } = fakeEnv();
     const response = await worker.fetch(webhook(signature), env);
-    assert.equal(await response.text(), `to id:${queueName}`);
-    assert.deepEqual(names, [queueName]);
+    assert.equal(await response.text(), "to id:installation:42");
+    assert.deepEqual(names, ["installation:42"]);
     assert.equal(forwarded.length, 1);
+    assert.equal(new URL(forwarded[0].url).pathname, "/installations/42/webhook");
     assert.equal(await forwarded[0].text(), body);
     assert.equal(forwarded[0].headers.get("x-github-event"), "issues");
+  });
+
+  it("acknowledges and drops a webhook without an installation", async () => {
+    for (const text of [
+      "null",
+      '{"action":"opened"}',
+      '{"installation":{"id":"42"}}',
+      '{"installation":{"id":0}}',
+      '{"installation":{"id":1.5}}',
+    ]) {
+      const { env, forwarded, names } = fakeEnv();
+      const response = await worker.fetch(webhook(sign(text), "POST", text), env);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        state: "ignored",
+        code: "INSTALLATION_MISSING",
+      });
+      assert.equal(forwarded.length + names.length, 0);
+    }
+  });
+
+  it("answers 400 for a signed body that is not JSON", async () => {
+    const { env, forwarded } = fakeEnv();
+    const response = await worker.fetch(webhook(sign("{"), "POST", "{"), env);
+    assert.equal(response.status, 400);
+    const answer = (await response.json()) as { code: string };
+    assert.equal(answer.code, "WEBHOOK_PAYLOAD_INVALID");
+    assert.equal(forwarded.length, 0);
   });
 
   it("answers 401 for a missing or wrong signature and forwards nothing", async () => {
@@ -88,11 +116,50 @@ describe("Worker entry", () => {
     assert.equal(response.status, 405);
   });
 
-  it("forwards every other request as it is", async () => {
-    const { env, forwarded } = fakeEnv();
-    const request = new Request("https://w.example/live");
+  it("forwards a request to the object of the installation it names", async () => {
+    const { env, forwarded, names } = fakeEnv();
+    const request = new Request("https://w.example/installations/7/status");
     await worker.fetch(request, env);
     assert.equal(forwarded[0], request);
+    assert.deepEqual(names, ["installation:7"]);
+  });
+
+  it("answers 404 outside an installation and for a webhook under one", async () => {
+    for (const path of [
+      "/status",
+      "/hosts",
+      "/app/status",
+      "/installations/0/status",
+      "/installations/x/status",
+      "/installations/12345678901234567/status",
+      "/installations/7",
+      "/installations/7/webhook",
+    ]) {
+      const { env, names } = fakeEnv();
+      const init = { method: "POST", body };
+      const request = new Request(`https://w.example${path}`, init);
+      assert.equal((await worker.fetch(request, env)).status, 404, path);
+      assert.equal(names.length, 0, path);
+    }
+  });
+
+  it("answers /live itself with the build only", async () => {
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    const scope = globalThis as { NIBFIN_BUILD?: string };
+    const { env, names } = fakeEnv();
+    const live = async () =>
+      (await worker.fetch(new Request("https://w.example/live"), env))
+        .json() as Promise<unknown>;
+    assert.deepEqual(await live(), { build: null });
+    scope.NIBFIN_BUILD = commit;
+    try {
+      assert.deepEqual(await live(), { build: commit });
+    } finally {
+      delete scope.NIBFIN_BUILD;
+    }
+    assert.equal(names.length, 0);
+    const posted = new Request("https://w.example/live", { method: "POST" });
+    assert.equal((await worker.fetch(posted, env)).status, 404);
   });
 
   it("answers a missing setting before anything else", async () => {
@@ -103,27 +170,5 @@ describe("Worker entry", () => {
     });
     assert.equal(response.status, 500);
     assert.equal(forwarded.length, 0);
-  });
-
-  it("forwards only the App maintenance paths when the App key is missing", async () => {
-    for (const key of [undefined, ""]) {
-      const { env, forwarded } = fakeEnv();
-      const keyless = { ...env, NIBFIN_APP_PRIVATE_KEY: key };
-      for (const path of ["/app/status", "/app/sync"]) {
-        await worker.fetch(new Request(`https://w.example${path}`), keyless);
-      }
-      assert.equal(forwarded.length, 2);
-      for (const path of ["/live", "/hosts", "/repos", "/app"]) {
-        const request = new Request(`https://w.example${path}`);
-        const response = await worker.fetch(request, keyless);
-        assert.equal(response.status, 500);
-        const answer = (await response.json()) as { code: string; message: string };
-        assert.equal(answer.code, "WORKER_CONFIG_MISSING");
-        assert.equal(answer.message, "NIBFIN_APP_PRIVATE_KEY is not set");
-      }
-      const hook = await worker.fetch(webhook(signature), keyless);
-      assert.equal(hook.status, 500);
-      assert.equal(forwarded.length, 2);
-    }
   });
 });

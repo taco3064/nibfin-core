@@ -1,5 +1,6 @@
 // Fakes of the Cloudflare platform and of GitHub for the Worker's tests: storage,
 // hibernatable sockets, the Durable Object state and a scripted fetch.
+import { generateKeyPairSync } from "node:crypto";
 import type {
   AutoResponsePair,
   DurableObjectState,
@@ -128,18 +129,19 @@ export class FakeState implements DurableObjectState {
 }
 
 export const ownerId = 100;
+/** The installation the fake Worker's object belongs to. */
+export const installationId = 42;
 
-export const userConfig: Config = {
-  owner: "ann",
-  ownerId,
-  organization: false,
+/** An App key the Worker can sign with. */
+export const appKey = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ type: "pkcs1", format: "pem" })
+  .toString();
+
+export const appConfig: Config = {
   clientId: "Iv1.client",
-  privateKey: "PRIVATE-KEY-VALUE",
+  privateKey: appKey,
   webhookSecret: "WEBHOOK-SECRET-VALUE",
-  liveDetails: false,
 };
-
-export const orgConfig: Config = { ...userConfig, owner: "acme", organization: true };
 
 /** One scripted GitHub answer: a status and a JSON body, or a thrown network error. */
 export type Reply = { status: number; body?: unknown } | "network";
@@ -234,24 +236,43 @@ export class FakeResponsePair implements AutoResponsePair {
   }
 }
 
+/**
+ * What GitHub answers while the Worker identifies a user of installation `id`. Its
+ * account is named `acme`, like the owner of the tests' repositories: an organization
+ * with `organization`, otherwise the personal account of the user `ownerId`.
+ */
+export function installationRoutes(
+  organization = false,
+  id = installationId,
+): Record<string, Reply> {
+  const account = organization
+    ? { id: 900, login: "acme", type: "Organization" }
+    : { id: ownerId, login: "acme", type: "User" };
+  return {
+    [`GET /app/installations/${id}`]: { status: 200, body: { id, account } },
+    "GET /user/installations": {
+      status: 200,
+      body: { total_count: 1, installations: [{ id }] },
+    },
+  };
+}
+
 /** A Worker service over fakes, with helpers to drive it like a host or GitHub. */
 export function fakeWorker(
   options: {
     config?: Config;
     routes?: Record<string, Reply | Reply[]>;
-    build?: string;
+    /** Puts the installation on an organization instead of a user. */
+    organization?: boolean;
   } = {},
 ) {
   const state = new FakeState();
-  const deps = fakeDeps(options.routes);
+  const deps = fakeDeps({
+    ...installationRoutes(options.organization),
+    ...options.routes,
+  });
   const sockets = fakeSockets();
-  const service = new Service(
-    state,
-    options.config ?? userConfig,
-    deps,
-    sockets,
-    options.build ?? null,
-  );
+  const service = new Service(state, options.config ?? appConfig, deps, sockets);
   return { state, deps, sockets, service };
 }
 
