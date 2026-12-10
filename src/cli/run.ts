@@ -23,6 +23,7 @@ import {
 } from "../stages/job-route.ts";
 import { runHost } from "../host/cli.ts";
 import { askPerson, type CliIo, printFailure } from "./failure.ts";
+import { runImageCheck } from "./image-check.ts";
 import { lineLog, routeAfterStage, runRoute } from "./route.ts";
 import { runVerify } from "./verify.ts";
 import { runVerifyRun } from "./verify-run.ts";
@@ -225,6 +226,9 @@ export async function run(
   }
   if (args[0] === "verify-run") {
     return runVerifyRun(args.slice(1), io, deps.env);
+  }
+  if (args[0] === "image-check") {
+    return runImageCheck(args.slice(1), io);
   }
   if (args[0] === "host") {
     return runHost(args.slice(1), io);
