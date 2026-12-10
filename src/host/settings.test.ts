@@ -23,19 +23,43 @@ function refused(json: unknown, field: string) {
 }
 
 describe("parseSettings with connections", () => {
-  const acme = { id: "acme", worker: "https://acme.example/", user: 7 };
+  const acme =
+    { id: "acme", worker: "https://acme.example/", installation: 5, user: 7 };
   const parse = (extra: object) =>
     parseSettings("/h", JSON.stringify({ ...settingsJson, ...extra }));
-  const own = { worker: "https://nibfin.example.workers.dev", user: 42 };
-  const named = { id: "acme", worker: "https://acme.example", user: 7 };
+  const own =
+    { worker: "https://nibfin.example.workers.dev", installation: 123, user: 42 };
+  const named =
+    { id: "acme", worker: "https://acme.example", installation: 5, user: 7 };
 
   it("puts the default connection first, and does without one", () => {
-    const beta = { id: "beta", worker: "https://beta.example", user: 8, slotLimit: 64 };
+    const beta = {
+      id: "beta",
+      worker: "https://beta.example",
+      installation: 5,
+      user: 8,
+      slotLimit: 64,
+    };
     assert.deepEqual(parse({ slotLimit: 1, connections: [acme, beta] }).connections,
       [{ ...own, slotLimit: 1 }, named, beta]);
     assert.deepEqual(parse({ worker: undefined, connections: [acme] }).connections,
       [named]);
     assert.deepEqual(parse({ connections: [] }).connections, [own]);
+  });
+
+  it("takes several installations of one Worker", () => {
+    const other = { ...named, worker: own.worker };
+    const second = { ...other, id: "beta", installation: 6 };
+    assert.deepEqual(parse({ connections: [other, second] }).connections,
+      [own, other, second]);
+  });
+
+  it("needs an installation of every connection", () => {
+    for (const installation of [undefined, 0, 1.5, "5"]) {
+      refused({ ...settingsJson, installation }, "installation");
+      refused({ ...settingsJson, connections: [{ ...acme, installation }] },
+        "connections[0].installation");
+    }
   });
 
   it("names a malformed field", () => {
@@ -51,8 +75,10 @@ describe("parseSettings with connections", () => {
       [{ connections: [{ ...acme, slotLimit: 65 }] }, "connections[0].slotLimit"],
       [{ slotLimit: 1.5 }, "slotLimit"],
       [{ connections: [acme, { ...beta, id: "ACME" }] }, "uses an id twice"],
-      [{ connections: [acme, { ...beta, worker: acme.worker }] }, "a Worker twice"],
-      [{ connections: [{ ...acme, worker: own.worker }] }, "a Worker twice"],
+      [{ connections: [acme, { ...beta, worker: acme.worker }] },
+        "a Worker and installation twice"],
+      [{ connections: [{ ...acme, worker: own.worker, installation: 123 }] },
+        "a Worker and installation twice"],
       [{ worker: undefined, connections: [] }, "worker"],
     ] as const) {
       refused({ ...settingsJson, ...extra }, field);
@@ -73,7 +99,9 @@ describe("parseSettings", () => {
     const settings = parseSettings("/h", JSON.stringify(settingsJson));
     assert.deepEqual(settings, {
       dir: "/h",
-      connections: [{ worker: "https://nibfin.example.workers.dev", user: 42 }],
+      connections: [
+        { worker: "https://nibfin.example.workers.dev", installation: 123, user: 42 },
+      ],
       user: 42,
       name: "desk",
       image: digestImage,

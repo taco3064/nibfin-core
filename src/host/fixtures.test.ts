@@ -11,6 +11,7 @@ export const digestImage = `ghcr.io/taco3064/nibfin@sha256:${"b".repeat(64)}`;
 
 export const settingsJson = {
   worker: "https://nibfin.example.workers.dev",
+  installation: 123,
   user: 42,
   name: "desk",
   image: digestImage,

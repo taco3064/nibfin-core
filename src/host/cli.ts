@@ -167,12 +167,14 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
   const served: Served[] = [];
   const write = () => writeHostStatus(settings, served, deps.now());
   for (const { connection, key } of keyed) {
-    const { id, worker: origin } = connection;
+    const { id, installation } = connection;
+    // Every endpoint of the installation is under this prefix on the Worker's origin.
+    const base = `${connection.worker}/installations/${installation}`;
     await mkdir(join(connectionDir(dir, id), "jobs"), { recursive: true });
     await mkdir(join(connectionDir(dir, id), "logs"), { recursive: true });
     const say: LogLine = id === undefined ? log : (line) => log(`[${id}] ${line}`);
     const worker = new WorkerApi({
-      origin,
+      base,
       key,
       fetch: deps.fetch,
       wait: deps.wait,
@@ -200,7 +202,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       onChange: write,
     });
     const link: WorkerLink = new WorkerLink({
-      origin,
+      base,
       key,
       ...declaredTo(settings, pool, connection),
       ...(id === undefined ? {} : { verifyOnly: true as const }),
