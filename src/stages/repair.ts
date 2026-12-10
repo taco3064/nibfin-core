@@ -435,14 +435,15 @@ function agentDecision(handled: readonly string[]): Decision {
   };
 }
 
-const noRunner = (handled: readonly string[]) =>
+const noHost = (handled: readonly string[]) =>
   advice(
     unknownCategory,
     handled,
-    "No runner of an Assignee can run the repair agent.",
+    "No Nibfin host of an Assignee has a slot that can run the repair agent.",
     "Read the latest Nibfin comment on this Issue, fix what it names, then remove " +
-      "the `pending` label; or start a runner of an Assignee, then remove `pending` " +
-      "to have the repair agent look at the next stop.",
+      "the `pending` label; or add a slot on an Assignee's Nibfin host with " +
+      "`gh nibfin host add <claude|codex>`, then remove `pending` to have the " +
+      "repair agent look at the next stop.",
   );
 
 /**
@@ -460,7 +461,7 @@ async function handToAgent(
   const name = `${issue.owner}/${issue.repo}#${issue.number}`;
   const handled = need.record?.handled ?? [];
   const plan = dispatcher.plan();
-  const decision = plan.kind === "none" ? noRunner(handled) : agentDecision(handled);
+  const decision = plan.kind === "none" ? noHost(handled) : agentDecision(handled);
   await writeRecord(client, issue, need, decision);
   log(`${name}: repair: ${decision.text.category}, ${decision.action}`);
   if (plan.kind === "none") {

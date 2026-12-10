@@ -40,7 +40,7 @@ const codeLifetimeMs = 60 * 60 * 1000;
 
 const namePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-/** A host name as `runner add` sends it; anything else is `400 HOST_NAME_INVALID`. */
+/** A host name as `host add` sends it; anything else is `400 HOST_NAME_INVALID`. */
 export function hostName(value: unknown): string {
   if (typeof value !== "string" || !namePattern.test(value)) {
     throw new WorkerError(

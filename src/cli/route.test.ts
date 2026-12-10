@@ -677,7 +677,8 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
     assert.deepEqual(t.host.wakes, []);
     const [record] = t.issues.marked("repair");
     assert.match(record.body, /status=needs-person action=advice/);
-    assert.match(record.body, /No runner of an Assignee can run the repair agent/);
+    assert.match(record.body,
+      /No Nibfin host of an Assignee has a slot that can run the repair agent/);
     assert.equal(status(t), "needs-person");
   });
 

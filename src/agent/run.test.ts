@@ -188,10 +188,10 @@ describe("runAgent with Claude Code", () => {
       await assert.rejects(t.run(), {
         code: "AGENT_LOGIN_REQUIRED",
         exitCode: 1,
-        loginCommand: "gh nibfin login --provider claude",
+        loginCommand: "gh nibfin login claude",
         message:
           "Claude Code login is missing or expired (exit code 1). " +
-          "Run: gh nibfin login --provider claude",
+          "Run on the Nibfin host: gh nibfin login claude",
       });
       assert.equal((await t.fake.calls()).length, 1);
     });
@@ -443,7 +443,7 @@ describe("runAgent with Codex", () => {
     await assert.rejects(t.run(), {
       code: "AGENT_LOGIN_REQUIRED",
       exitCode: 1,
-      loginCommand: "gh nibfin login --provider codex",
+      loginCommand: "gh nibfin login codex",
     });
   });
 

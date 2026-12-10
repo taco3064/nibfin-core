@@ -387,13 +387,13 @@ describe("runShapeStage workspace and login", () => {
   it("asks for a new login on the Issue, then marks it resolved", async () => {
     const login = new AgentError("AGENT_LOGIN_REQUIRED", "Claude Code login expired", {
       exitCode: 1,
-      loginCommand: "gh nibfin login --provider claude",
+      loginCommand: "gh nibfin login claude",
     });
     const t = setup([login, ready("Plan"), approved]);
     assert.equal(await rejection(t.run()), login);
     const [comment] = t.issues.marked("agent-login");
     assert.match(comment.body, /the Claude Code login is missing or expired/);
-    assert.match(comment.body, /Run `gh nibfin login --provider claude` on the runner/);
+    assert.match(comment.body, /Run `gh nibfin login claude` on the Nibfin host/);
     assert.deepEqual(t.issues.marked("shape"), []);
     assert.equal(await t.run(), 0);
     assert.equal(

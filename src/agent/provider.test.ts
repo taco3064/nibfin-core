@@ -142,7 +142,7 @@ describe("providerSpecs", () => {
 
 describe("loginCommand", () => {
   it("names the provider in the re-login command", () => {
-    assert.equal(loginCommand("claude"), "gh nibfin login --provider claude");
-    assert.equal(loginCommand("codex"), "gh nibfin login --provider codex");
+    assert.equal(loginCommand("claude"), "gh nibfin login claude");
+    assert.equal(loginCommand("codex"), "gh nibfin login codex");
   });
 });

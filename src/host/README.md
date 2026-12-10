@@ -30,7 +30,7 @@ Podman are valid on the host.
 | Path | Written by | Content |
 | --- | --- | --- |
 | `settings.json` | gh-nibfin | The settings below; read once at start, so a change needs a restart (R6.26) |
-| `host-key` | gh-nibfin (`runner add`), mode 0600 | The host key of the default connection's Worker |
+| `host-key` | gh-nibfin (`host add`), mode 0600 | The host key of the default connection's Worker |
 | `host-keys/<connection id>` | the operator, mode 0600 | The host key of a named connection's Worker |
 | `status.json` | nibfin-host | The status feed below |
 | `usage.jsonl` | nibfin-host | The usage records below |
@@ -70,7 +70,7 @@ Podman are valid on the host.
   `slotLimit`. No two connections may name the same Worker and installation; several
   installations of one Worker are fine.
 - `slotLimit`, at the top level for the default connection or in a named one, is
-  optional: how many slots, Runners and verification slots together, that connection's
+  optional: how many slots, provider and verification slots together, that connection's
   jobs may hold at once, 1 to 64 (R5.98).
 - `instance` is optional and names this instance, so that hosts of one user on one
   machine keep their job containers apart (R8.30). It is 1 to 64 characters matching
@@ -101,12 +101,12 @@ an environment, an argument, a job container or a log.
 ## Connections
 
 Each connection has its own link, host key and jobs (R5.97). All of them share the
-host's slots: each provider's Runners and the verification slots.
+host's slots: each provider's slots and the verification slots.
 
 The default connection is the host owner's. Every named connection is a **hosting
 connection** for a customer's installation (R5.98). It runs only
-verification stages (R5.102): it declares no Runners and sends `"verifyOnly": true`,
-and any other job it is sent is acked with `JOB_INVALID` and never run. What each
+verification stages (R5.102): it declares no provider slots and sends
+`"verifyOnly": true`, and any other job it is sent is acked with `JOB_INVALID` and never run. What each
 connection's jobs leave behind is kept apart (R5.100): job directories, logs, the tool
 cache, the container names and the container label are its own. A container sees only its own job directory
 and its connection's tool cache. Stage containers mount no login, so no named

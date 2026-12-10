@@ -37,7 +37,7 @@ export interface NibfinConfig {
   tools: ToolVersions;
   /** Only built-in skill names, as validated against `readBuiltInSkillNames`. */
   skills: Partial<Record<RoleName, SkillSetting>>;
-  /** Only the entries of the Runner's provider are used; none selects a provider. */
+  /** Only the running slot's provider's entries are used; none selects a provider. */
   models: Partial<Record<CliProvider, ModelNames>>;
   /** Set only when the file has the key; `deliveryOf` gives what it means. */
   waitForCi?: boolean;

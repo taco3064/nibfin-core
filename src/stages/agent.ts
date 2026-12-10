@@ -135,7 +135,7 @@ function loginBody(provider: CliProvider): string {
   return [
     `Nibfin could not run the agent: the ${name} login is missing or expired.`,
     "",
-    `Run \`${loginCommand(provider)}\` on the runner host, then run the stage again.`,
+    `Run \`${loginCommand(provider)}\` on the Nibfin host, then run the stage again.`,
   ].join("\n");
 }
 
@@ -169,7 +169,7 @@ interface RunTurn {
 
 /**
  * The CLI run of a role; a missing login is reported on the Issue before it rethrows.
- * The model is the Runner's own, else the one `.nibfin.json` names for this provider
+ * The model is the Nibfin host's own, else the one `.nibfin.json` names for this provider
  * and the role's kind of work; with neither, `runAgent` applies the provider's default.
  * A resumed session gets the same model, because both sources are fixed for the Job.
  */

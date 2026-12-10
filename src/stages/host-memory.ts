@@ -48,7 +48,7 @@ export async function checkHostMemory(
     const found = available === undefined ? "unknown" : `${available} bytes`;
     const message =
       `The host has ${found} of memory available; the Job needs ${required} bytes ` +
-      "(NIBFIN_MEMORY_REQUIRED). Free memory on the runner host or lower the limit.";
+      "(NIBFIN_MEMORY_REQUIRED). Free memory on the Nibfin host or lower the limit.";
     throw new StageError("STAGE_HOST_MEMORY_LOW", message);
   }
 }

@@ -198,7 +198,7 @@ export class WorkerLink {
     }
     this.#deps.log(
       "HOST_KEY_INVALID: the Worker refused the host key; it was revoked or replaced. " +
-        "Register the host again with gh nibfin runner add",
+        "Register the host again with gh nibfin host add <claude|codex>",
     );
     this.stop();
     this.#setState("key-refused");

@@ -324,7 +324,7 @@ A stop the decision order hands to the agent (#778, R4.40) is planned before any
 record is written: `runRepair` calls the route's `planDispatch` for `stage: repair`
 with the Issue's Assignees (the first Assignee, R4.20, as for every stage):
 
-- `none` (no Assignee) → advice that no runner can run the repair agent;
+- `none` (no Assignee) → advice that no Nibfin host has a slot for the repair agent;
 - `ready` → W1, then the dispatch. A failed dispatch goes to R4.50.
 
 The repair job (`nibfin run --stage repair`, `runRepairStage`) is one of the Issue's

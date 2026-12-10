@@ -2,7 +2,7 @@
 
 Runs a role through an agent CLI. Owned by #668.
 
-## CLI runner
+## Running the agent CLI
 
 `runAgent({ provider, workspace, prompt, schema, home, model?, resume? })` runs Codex
 or Claude Code headless in `workspace` and returns
@@ -107,7 +107,7 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   subtype `error_max_structured_output_retries`, whatever its exit code, unless a
   login signal or a usage-limit rejection was seen in the same run.
 - **Failures** throw `AgentError` and keep the CLI's exit code:
-  - `AGENT_LOGIN_REQUIRED` with the re-login command `gh nibfin login --provider <p>`,
+  - `AGENT_LOGIN_REQUIRED` with the re-login command `gh nibfin login <claude|codex>`,
     when the stream reports a rejected login, or `claude auth status` /
     `codex login status` exits 1.
   - `AGENT_USAGE_LIMIT` when the provider's subscription usage limit stopped the run,

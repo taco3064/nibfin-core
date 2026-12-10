@@ -28,7 +28,7 @@ export type Provider = CliProvider | "scripted";
 export const providers: readonly CliProvider[] = ["codex", "claude"];
 
 /**
- * The providers a Job accepts from the Runner's own setting, `scripted` included.
+ * The providers a Job accepts from the Nibfin host's own setting, `scripted` included.
  * Only the stage context reads this list; nothing user-facing names it.
  */
 export const jobProviders: readonly Provider[] = [...providers, "scripted"];
@@ -197,5 +197,5 @@ export const providerSpecs: Readonly<Record<CliProvider, ProviderSpec>> = {
 
 /** The re-login command shown when a provider login is missing or expired. */
 export function loginCommand(provider: CliProvider): string {
-  return `gh nibfin login --provider ${provider}`;
+  return `gh nibfin login ${provider}`;
 }

@@ -77,9 +77,9 @@ one is invalid, not missing.
   object with the optional keys `scope`, `shape`, `deliver`, `accept`, `review` and
   `repair`. These kinds of work are a fixed list, separate from the skill names. A value
   is a model name that matches `modelPattern` in `src/agent/provider.ts`, the pattern
-  nibfin-host uses for the Runner's model: 1 to 100 letters, digits and `._:/[]-`,
+  nibfin-host uses for its own model setting: 1 to 100 letters, digits and `._:/[]-`,
   starting with a letter or digit. It goes to the CLI unchanged; Core keeps no list of
-  models. Both providers' entries are validated, and only those of the Runner's provider
+  models. Both providers' entries are validated, and only those of the provider whose slot runs the Job
   are used (see Harness in `src/stages/README.md`). `models` never selects a provider.
 - Any other key at any level is invalid, including the removed `allowedDomains` and
   `writerBackend`.

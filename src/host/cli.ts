@@ -105,7 +105,7 @@ function slotPool(settings: HostSettings): SlotPool {
   return new SlotPool(totals, limits);
 }
 
-/** What `connection`'s Worker is told now; a named connection gets no Runners. */
+/** What `connection`'s Worker is told now; a named connection gets no provider slots. */
 function declaredTo(
   settings: HostSettings,
   pool: SlotPool,

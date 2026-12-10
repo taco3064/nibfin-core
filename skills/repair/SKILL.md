@@ -43,7 +43,7 @@ that a person's action offered as one of several product outcomes makes the stop
 1. **F, operation or manual action.** A person or the host caused the stop, or only a
    person with repository or host access can clear it: `pending` added by hand without a
    reason, a manual cancel or redispatch, a protected path that needs a maintenance pull
-   request, a repository setting that contradicts the product's design, a runner host
+   request, a repository setting that contradicts the product's design, a Nibfin host
    misconfigured.
 2. **A, external and temporary.** A provider failed for a while and nothing in the Issue,
    the change or Nibfin caused it: a GitHub 5xx, a deployment that could not find an
@@ -114,8 +114,8 @@ per stop. Leaving the Issue as it is counts as an option only when it is a real 
 ## Follow-up
 
 Steps are ordered actions an engineer can take, each with a link or a command to copy. A
-machine or file outside the repository is named by a placeholder such as `<runner>` or
-`<runner directory>`, with where to find it, such as the run's log. Do not describe a step
+machine or file outside the repository is named by a placeholder such as `<Nibfin host>` or
+`<Nibfin host directory>`, with where to find it, such as the run's log. Do not describe a step
 as something Nibfin or the Dashboard will do.
 
 The last step clears the stop: remove `pending`. Two exceptions:
