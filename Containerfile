@@ -21,15 +21,16 @@ RUN npm ci
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 # The Nibfin Worker bundled by the pinned wrangler (no Cloudflare login is needed for a
-# dry run), with its config pointing at the bundle; gh nibfin setup deploys the two.
-# The bundle answers the build commit on /live (the define inserts it as a JS string
-# literal) and build.json records the same commit for gh nibfin upgrade to compare;
-# the build fails unless both hold it.
+# dry run of the config's top level), with its config pointing at the bundle; the
+# Owner's release flow deploys the two with .github/scripts/deploy-worker.sh. The bundle
+# answers the build commit on /live (the define inserts it as a JS string literal) and
+# build.json records the same commit for that script to check; the build fails unless
+# both hold it.
 COPY --from=commit /commit /tmp/nibfin-commit
 RUN commit="$(cat /tmp/nibfin-commit)" \
   && printf '%s' "$commit" | grep -Eqx '[0-9a-f]{40}' \
   && npm run build \
-  && WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run \
+  && WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --env="" \
     --config src/worker/wrangler.jsonc --outdir /src/worker-dist \
     --define "NIBFIN_BUILD:\"$commit\"" \
   && sed 's/"main": "index.ts"/"main": "index.js"/' src/worker/wrangler.jsonc \
@@ -114,11 +115,6 @@ RUN npm install --global @openai/codex @anthropic-ai/claude-code rulesync \
   && npm cache clean --force
 
 COPY --from=build /src/package.json /opt/nibfin/package.json
-# wrangler at the version package.json pins, so gh nibfin setup deploys the Worker
-# bundle of this image with the wrangler that built it.
-RUN npm install --global \
-    "wrangler@$(node -p 'require("/opt/nibfin/package.json").devDependencies.wrangler')" \
-  && npm cache clean --force
 COPY --from=build /src/node_modules /opt/nibfin/node_modules
 COPY --from=build /src/dist /opt/nibfin/dist
 COPY --from=build /src/worker-dist /opt/nibfin/worker

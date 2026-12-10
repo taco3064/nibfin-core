@@ -20,10 +20,10 @@ offline limits and the App's bot account. It keeps no account or installation re
 The single object `queue` that earlier versions used is not read.
 
 The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
-(`index.js`, `wrangler.jsonc`) and `wrangler` at the version `package.json` pins.
-Next to them, `build.json` is `{"build": "<commit>"}`: the 40-hex nibfin-core commit
-the bundle was built from, the same value the bundle answers as `build` on `/live`, so
-`gh nibfin upgrade` can tell whether a deployed Worker is behind the image (R5.93).
+(`index.js`, `wrangler.jsonc`) (R2.5), and no `wrangler`: only the Owner's release flow
+deploys the Worker (see "Deploying"), and `gh nibfin upgrade` deploys none. Next to them,
+`build.json` is `{"build": "<commit>"}`: the 40-hex nibfin-core commit the bundle was
+built from, the same value the bundle answers as `build` on `/live` (R5.93).
 `wrangler.jsonc` does not reference `build.json`, so deploying does not upload it.
 
 ## Settings
@@ -33,12 +33,63 @@ A deployment has these three settings and no owner setting; a missing one is
 
 | Name | Kind | Value |
 | --- | --- | --- |
-| `NIBFIN_APP_CLIENT_ID` | var | The App's client ID (JWT issuer) |
+| `NIBFIN_APP_CLIENT_ID` | secret | The App's client ID (JWT issuer) |
 | `NIBFIN_APP_PRIVATE_KEY` | secret | The App key, PKCS#1 as GitHub issues it, or PKCS#8 |
 | `NIBFIN_WEBHOOK_SECRET` | secret | The App's webhook secret |
 
 The binding `QUEUE` (class `NibfinQueue`, SQLite-backed) comes from `wrangler.jsonc`.
-The key and the secret exist only as Worker secrets (R1.17).
+The key and the webhook secret exist only as Worker secrets (R1.17). The client ID is no
+secret, but it is set as one too: a deploy replaces a Worker's vars and never deletes its
+secrets, so no deploy drops a setting. "Deploying" has the commands.
+
+## Deploying
+
+There are two deployments, environments of `wrangler.jsonc`, in different Cloudflare
+accounts, so end-to-end tests use none of the released service's quota (R8.39):
+
+| Target | Worker name | Account |
+| --- | --- | --- |
+| `staging` | `nibfin-worker-staging` | The test account |
+| `production` | `nibfin-worker` | The Owner's account |
+
+The release flow deploys to staging first and to production after the end-to-end gate. It
+deploys what one image digest holds, so the released Worker is the one in the verified
+image (R8.36):
+
+```sh
+npm ci
+npm run deploy:worker -- <staging|production> <image>@sha256:<digest>
+```
+
+The script (`.github/scripts/deploy-worker.sh`) needs Docker and reads
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` of the target's account from the
+environment. It deploys the image's bundle and config unchanged, and nothing unless the
+image's `org.opencontainers.image.revision` label, `build.json` and the bundle name the
+same commit. `build` on the deployed Worker's `/live` is therefore that revision.
+
+A new deployment needs its settings once, after its first deploy; until then it answers
+`500 WORKER_CONFIG_MISSING`. Each value is read from standard input, so it is never an
+argument. With the same two Cloudflare variables, for `staging` or `production`:
+
+```sh
+npx wrangler secret put NIBFIN_APP_CLIENT_ID --config src/worker/wrangler.jsonc --env <target> < client-id-file
+npx wrangler secret put NIBFIN_APP_PRIVATE_KEY --config src/worker/wrangler.jsonc --env <target> < private-key.pem
+npx wrangler secret put NIBFIN_WEBHOOK_SECRET --config src/worker/wrangler.jsonc --env <target> < webhook-secret-file
+```
+
+## Compatibility
+
+A new Worker must work with the latest released nibfin-host, as users are not asked to
+upgrade with it (R8.39). `host-compat.test.ts` drives the Worker with a record of that
+host's messages and paths, `host-protocol/*.json`: `hello`, the sign of life, the job,
+the token and `done` calls, the wake it relays, and a `stop` and its ack. **A Worker
+change must keep that test green for the latest released host.** A release that ships a
+new host replaces the record with the messages of that release.
+
+Until the first release with the shared Worker, which becomes the baseline, the record is
+of the `main` host. The per-user host of v0.1.0 is not supported: it connects without an
+installation, and its users reinstall for the shared App anyway (the Owner's decision of
+2026-12-10).
 
 ## Request shape
 
