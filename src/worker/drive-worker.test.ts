@@ -32,9 +32,9 @@ export const fileReply = (text: string): Reply => ({
 });
 
 /** Stores a limit of `repo` as read just now. */
-export function knownLimit(w: Worker, minutes = 60, repo = "acme/app"): void {
+export async function knownLimit(w: Worker, minutes = 60, repo = "acme/app") {
   const now = w.deps.clock.now;
-  w.state.storage.data.set(`limit:${repo}`, {
+  await w.storage.put(`limit:${repo}`, {
     attemptedAt: now,
     readAt: now,
     setting: { minutes },
@@ -92,9 +92,9 @@ export async function call(
 
 /** The installation's hosts, slots and queue, counted as `/status` counts them. */
 export async function counts(w: Worker) {
-  const jobs = await w.state.storage.list<Job>({ prefix: jobPrefix });
-  const online = await new HostSockets(w.state, () => w.deps.now()).connected();
-  const total = (await listHosts(w.state.storage)).length;
+  const jobs = await w.storage.list<Job>({ prefix: jobPrefix });
+  const online = await new HostSockets(w.installation, () => w.deps.now()).connected();
+  const total = (await listHosts(w.storage)).length;
   return {
     hosts: { online: online.length, total },
     ...slotCounts([...jobs.values()], online),

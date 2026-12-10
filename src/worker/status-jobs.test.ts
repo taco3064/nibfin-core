@@ -151,7 +151,7 @@ describe("status jobs", () => {
       writers: [],
       unconditional: true,
     };
-    await w.state.storage.put("job:left", left);
+    await w.storage.put("job:left", left);
     assert.deepEqual(await listed(w, key), [item(1, "shape", queued("NEXT_EVENT"))]);
     assert.deepEqual(jobIds(socket), []);
     await webhook(w, "ping", {});
@@ -203,7 +203,7 @@ describe("status jobs", () => {
     const spare = await checkIn(w, "desktop");
     await addJob(w, key, agent(1));
     // A revoke that stopped after removing the record.
-    await w.state.storage.delete(`host:${ownerId}:laptop`);
+    await w.storage.delete(`host:${ownerId}:laptop`);
     assert.deepEqual(await listed(w, spare), [item(1, "shape", lostLaptop)]);
   });
 

@@ -22,7 +22,8 @@ import {
   type Reply,
   appConfig,
 } from "./fake-worker.test.ts";
-import { type LimitRecord, requestBudget } from "./offline-limit.ts";
+import type { LimitRecord } from "./limit-index.ts";
+import { requestBudget } from "./offline-limit.ts";
 import type { Job } from "./queue.ts";
 
 let logs: string[] = [];
@@ -364,7 +365,7 @@ describe("offline limit diagnostics", () => {
     await drop(w, socket);
     pass(w, 61);
     // The limit read before the push is still fresh when the push comes.
-    w.state.storage.data.set("limit:acme/app", {
+    await w.storage.put("limit:acme/app", {
       attemptedAt: w.deps.clock.now,
       readAt: w.deps.clock.now,
       setting: { minutes: 60 },
@@ -753,7 +754,7 @@ describe("offline limit reads of many repositories", () => {
     await registerRepo(w);
     // As after an interrupted hello: held back, with the host connected.
     for (const job of jobs(w)) {
-      w.state.storage.data.set(`job:${job.id}`, { ...job, away: 90 * minute });
+      await w.storage.put(`job:${job.id}`, { ...job, away: 90 * minute });
     }
     pass(w, 2);
     const from = w.deps.calls.length;

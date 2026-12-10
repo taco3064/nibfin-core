@@ -85,6 +85,9 @@ function nameTaken(name: string): WorkerError {
   return new WorkerError(409, "HOST_NAME_TAKEN", `The host name ${name} is taken`);
 }
 
+/** The most codes one new code looks at to remove the expired ones. */
+const checkedCodes = 16;
+
 /** Stores a new registration code of `user` and returns its text once. */
 export async function createCode(
   storage: DurableObjectStorage,
@@ -92,7 +95,8 @@ export async function createCode(
   now: number,
 ): Promise<{ code: string; expiresAt: number }> {
   // No timer removes expired codes; creating one does.
-  const stored = await storage.list<CodeRecord>({ prefix: codePrefix });
+  const stored = await storage.list<CodeRecord>(
+    { prefix: codePrefix, limit: checkedCodes });
   for (const [key, record] of stored) {
     if (record.expiresAt <= now) {
       await storage.delete(key);

@@ -6,6 +6,7 @@
 // same instance.
 import type { DurableObjectState, DurableObjectStorage } from "cloudflare:workers";
 import { WorkerError } from "./http.ts";
+import { cachedStorage } from "./storage-cache.ts";
 
 export interface InstallationState extends DurableObjectState {
   /** Deletes every stored row, and refuses every later write of this instance. */
@@ -13,11 +14,12 @@ export interface InstallationState extends DurableObjectState {
 }
 
 export function installationState(ctx: DurableObjectState): InstallationState {
-  const { storage } = ctx;
+  const storage = cachedStorage(ctx.storage);
   let removed = false;
   const guarded: DurableObjectStorage = {
     get: <T>(key: string) => storage.get<T>(key),
-    list: <T>(options: { prefix: string; limit?: number }) => storage.list<T>(options),
+    list: <T>(options: Parameters<DurableObjectStorage["list"]>[0]) =>
+      storage.list<T>(options),
     delete: (key) => storage.delete(key),
     deleteAll: () => storage.deleteAll(),
     put: (key, value) => {

@@ -44,7 +44,7 @@ async function setup() {
     },
   });
   await registerRepo(w);
-  knownLimit(w);
+  await knownLimit(w);
   // The owner's own host, which never connects: its key wakes and reads `/status`.
   const key = await checkIn(w);
   const code = (await call(w, "/hosts/codes", { method: "POST", token: userToken }))
@@ -112,9 +112,9 @@ describe("a hosted host", () => {
     for (const id of [other, unknown]) {
       assert.equal((await tokenOf(w, hosted, id)).body.code, "HOST_NOT_ALLOWED");
     }
-    w.state.storage.data.set(`job:${other}`, { ...stored, host: `${ownerId}:hosted` });
+    await w.storage.put(`job:${other}`, { ...stored, host: `${ownerId}:hosted` });
     assert.equal((await tokenOf(w, hosted, other)).body.code, "HOST_NOT_ALLOWED");
-    w.state.storage.data.set(`job:${other}`, stored);
+    await w.storage.put(`job:${other}`, stored);
     assert.equal((await done(w, hosted, other)).body.code, "JOB_NOT_YOURS");
     // An id the Worker does not know is the ack of a stop.
     assert.deepEqual((await done(w, hosted, unknown)).body, { state: "done" });

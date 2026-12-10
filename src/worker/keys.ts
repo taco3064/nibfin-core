@@ -17,8 +17,14 @@ export const stopPrefix = (hostId: string) => `stop:${hostId}:`;
 export const stopKey = (hostId: string, id: string) => `${stopPrefix(hostId)}${id}`;
 /** The records of ended jobs; their keys sort by the time the job ended. */
 export const recordPrefix = "rec:";
+/** A time as keys hold it, so that they sort by it. */
+const timeKey = (at: number) => String(Math.max(0, at)).padStart(15, "0");
 export const recordKey = (record: JobRecord, id: string) =>
-  `${recordPrefix}${String(record.endedAt).padStart(15, "0")}:${id}`;
+  `${recordPrefix}${timeKey(record.endedAt)}:${id}`;
+/** The range of the records of the jobs that ended at `since` or later. */
+export const recordRange = (since: number) =>
+  // `;` follows `:`, so this end is just past every record.
+  ({ start: `${recordPrefix}${timeKey(since)}`, end: "rec;" });
 export const hostPrefix = "host:";
 /** A registered host; its id is `<user id>:<name>`. */
 export const hostKey = (id: string) => `${hostPrefix}${id}`;
@@ -42,3 +48,17 @@ export const userRepoKey = (userId: number, repo: string) =>
 export const limitPrefix = "limit:";
 /** What is kept of the reads of a repository's offline limit. */
 export const limitKey = (repo: string) => `${limitPrefix}${repo.toLowerCase()}`;
+export const duePrefix = "due:";
+/** A registered repository by when its offline limit is due to be read. */
+export const dueKey = (at: number, repo: string) =>
+  `${duePrefix}${timeKey(at)}:${repo.toLowerCase()}`;
+/** The range of the entries that are due at `now`. */
+export const dueRange = (now: number) =>
+  ({ start: duePrefix, end: `${duePrefix}${timeKey(now + 1)}` });
+export const diagPrefix = "diag:";
+/** The problem of a registered repository's setting, for the admin. */
+export const diagKey = (repo: string) => `${diagPrefix}${repo.toLowerCase()}`;
+/** The same for each user who registered the repository, by user. */
+export const diagUserPrefix = (userId: number) => `diagu:${userId}:`;
+export const diagUserKey = (userId: number, repo: string) =>
+  `${diagUserPrefix(userId)}${repo.toLowerCase()}`;
