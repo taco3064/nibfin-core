@@ -4,7 +4,7 @@ One Cloudflare Worker that serves every installation of the shared Nibfin App (P
 R1.1, R2.10). GitHub sends the App's webhooks to it; the Worker checks them, decides
 which Issue to wake, queues the work and hands it to the connected hosts of that
 installation over WebSocket (R4.54–R4.58). It also mints installation tokens for the
-hosts that cover a job's repository and the registered repositories of the same
+hosts that cover a job's repository and the repositories its user registered in the same
 installation (R4.33). It reads one setting from a repository's `.nibfin.json`: how long a
 host may be offline before its job is taken back (R7.14, "Offline limit"). It writes
 nothing to GitHub, and it keeps no delivery state: Core still decides each stage from
@@ -13,7 +13,8 @@ GitHub (R1.18, R4.35).
 Each installation has its own Durable Object (`NibfinQueue`, named
 `installation:<installation id>`), so one installation's hosts, registrations, queue and
 records are stored apart and no request for one reads another's (R2.13, R4.31). An
-object holds only what R2.12 lists: registered repositories and who registered them,
+object holds only what R2.12 lists: registered repositories and who registered them
+(under both the repository and the user),
 hosts and the SHA-256 of their keys, queued and running jobs and the 24-hour job records,
 besides the queue's own bookkeeping, unspent registration codes' hashes, what was read of
 offline limits and the App's bot account. It keeps no account or installation record.
@@ -93,7 +94,8 @@ installation, and its users reinstall for the shared App anyway (the Owner's dec
 
 ## Request shape
 
-Only two paths are at the root: `POST /webhook` and `GET /live`. **Every other endpoint
+Only three paths are at the root: `POST /webhook`, `GET /live` and `GET /installations`
+(see "Users of an installation"). **Every other endpoint
 names the installation it is for in its path**:
 `/installations/{installation_id}` followed by the path in "Endpoints", for example
 `PUT /installations/123/repos/octo/app` or `GET /installations/123/hosts/connect`. The id
@@ -106,20 +108,22 @@ further; one for an installation that registered nothing is ignored and stores n
 
 ## Credentials
 
-- **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, and
-  `/repos`. It is a user access token of the Nibfin App itself (R5.104), which starts
+- **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, `/repos`,
+  `GET /hosts`, `DELETE /hosts/{user_id}/{name}` and `GET /installations`. It is a user
+  access token of the Nibfin App itself (R5.104), which starts
   with `ghu_`. Any other token (a gh login token, a personal access token, an
   installation token) is `401 USER_TOKEN_REQUIRED` before GitHub is asked anything. The
   installation must exist (`GET /app/installations/{id}`, else
   `404 INSTALLATION_UNKNOWN`) and be one the token reaches (`GET /user/installations`,
-  which lists only this App's, at most 3 pages of 100), and the user must be the account
-  of a personal installation or an active member of the organization
-  (`GET /user/memberships/orgs/{org}`, which needs the App's organization permission
-  "Members: read"), else `403 NOT_IN_INSTALLATION`. The token is used for that request
+  which lists only this App's, at most 3 pages of 100), else `403 NOT_IN_INSTALLATION`.
+  So the account, organization members, outside collaborators and collaborators on a
+  personal account's repository all share the installation (R5.57). `PUT /repos` and
+  `GET /installations` skip the installation read. The token is used for that request
   only and never stored, logged or forwarded.
-- **admin's user token**: `POST /hosts/codes`, `GET /hosts` and
-  `DELETE /hosts/{user_id}/{name}`. The same checks, and in an organization only an
-  active admin (`role: admin`, R5.99), else `403 NOT_ADMIN`.
+- **admin's user token**: `POST /hosts/codes`. The same checks, and the user must be the
+  installation's **admin** (R5.99): the account of a personal installation, or an active
+  admin of the organization (`GET /user/memberships/orgs/{org}`, which needs the App's
+  organization permission "Members: read"), else `403 NOT_ADMIN`.
 - **host key** (`Authorization: Bearer`): every other endpoint under the installation.
   `POST /hosts` returns it once; only its SHA-256 is stored, and it is valid in that
   installation only. The key of a host registered with a code reaches only
@@ -138,11 +142,12 @@ further; one for an installation that registered nothing is ignored and stores n
 | --- | --- | --- |
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
 | `GET /live` | none | `{build}` |
+| `GET /installations` | user token | `{installations: [{id, account: {login, type}, repos, hosts}], complete}` |
 | `POST /hosts` `{name}` | user token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
 | `POST /hosts` `{name, code}` | registration code | `201 {host, key}`; the code is spent. A registered host is never replaced |
 | `POST /hosts/codes` | admin's user token | `201 {code, expires_at}` |
-| `GET /hosts` | admin's user token | `{hosts: [{user_id, name, login, code, online, created_at}]}` |
-| `DELETE /hosts/{user_id}/{name}` | admin's user token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self` |
+| `GET /hosts` | user token | `{hosts: [{user_id, name, login, code, online, created_at}]}`: the user's own, and every host for the admin |
+| `DELETE /hosts/{user_id}/{name}` | user token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self`; another user's host only for the admin, else `403 NOT_ADMIN` |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place and its stop notices are removed |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
@@ -155,21 +160,56 @@ further; one for an installation that registered nothing is ignored and stores n
 
 `build` on `/live` is the nibfin-core commit the bundle was built from (R5.93), inserted at
 build time; a bundle built without one (tests, `wrangler dev`) answers `build: null`.
-`PUT /repos/{owner}/{repo}` takes only a repository whose owner is the installation's
-account (without case), else `409 REPO_NOT_IN_INSTALLATION`.
+
+## Users of an installation
+
+Each user registers the repositories they use Nibfin in and owns their own hosts
+(R5.29, R5.35, R5.56). A registration says "this user uses Nibfin in this repository".
+`DELETE /repos` removes only the caller's, and `GET /repos` lists only the caller's
+(R5.50). A repository's events are handled while anyone has registered it. A user's
+hosts serve every repository that user registered in the installation.
+
+`PUT /repos/{owner}/{repo}` needs no admin rights (R5.87). It checks, in this order, and
+writes only when all of them pass:
+
+1. The user token reaches the installation.
+2. The user may write to the repository: `GET /repos/{owner}/{repo}` with the user token
+   answers `push`, `maintain` or `admin`. Without any of them, or on a 404, it is
+   `403 REPO_WRITE_REQUIRED`. When GitHub answers another `full_name`, as it does after
+   redirecting a renamed or moved repository, it is `409 REPO_RENAMED`, whose message
+   names the current name.
+3. The App is installed on the repository through this installation
+   (`GET /repos/{owner}/{repo}/installation`), else `409 REPO_NOT_IN_INSTALLATION`.
+
+A GitHub failure there, a 403 included (GitHub also answers it for rate limits), is
+`502 GITHUB_UNAVAILABLE` (`401 USER_TOKEN_INVALID` for a refused token), never a refusal
+about write access. One request makes at most 24 GitHub requests, retries and followed
+redirects included; a repository renamed between steps 2 and 3 can add at most 4. How
+many repositories the installation covers does not matter.
+
+`GET /installations` answers the installations of this App that the user reaches and has
+a registration or a host in, with their names, so a client need not know the ids. The
+entry reads `GET /user` and `GET /user/installations` and asks each listed
+installation's object about that user only, in id order and at most 30; `complete` is
+`false` when GitHub listed more.
+
+## Tokens
 
 `POST /jobs/{id}/token` mints a token for the job's repository plus every repository
-registered in this installation that it covers, so Core can open
-Issues and read and write `Blocked by` across them (R3.4, R3.5, R4.29, R4.33). No
-other repository is in it: not one that is installed but unregistered, nor one of
-another installation or owner. The job's own repository is always in it, also after
+the host's user registered in this installation that it covers, so Core can open
+Issues and read and write `Blocked by` across them (R3.4, R3.5, R4.29, R4.33). A job
+runs on a host of its first Assignee, so these are the Assignee's; for a job without
+one, those of the user who runs it (R5.59). No
+other repository is in it: not one that is installed but unregistered, nor one that only
+another user registered, nor one of another installation or owner. The job's own
+repository is always in it, also after
 it was unregistered while the job waited. The permissions are the App's.
 
 The Worker reads the job repository's installation with the App JWT; one that is not the
 installation in the request's path is `409 APP_NOT_INSTALLED`. It then mints a token of
 the whole installation that it uses only to list the installation's repositories
 (`GET /installation/repositories`, 100 a page) and never answers, stores or logs,
-matches the listed `full_name`s against the registrations without case, and mints
+matches the listed `full_name`s against the user's registrations without case, and mints
 the answered token with those names. A registered name the listing no longer shows
 (renamed, deleted or removed from the installation) is left out. At most 5 listing
 pages (500 repositories) are read, and a token holds at most 500 repositories (the
@@ -203,8 +243,9 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 400 | `WEBHOOK_PAYLOAD_INVALID`, `STAGE_INPUT_INVALID` | A payload that is not JSON, or misses a field its event always has |
 | 401 | `WEBHOOK_SIGNATURE_INVALID` | A missing or wrong signature; nothing is queued |
 | 401 | `HOST_KEY_INVALID`, `USER_TOKEN_MISSING`, `USER_TOKEN_REQUIRED`, `USER_TOKEN_INVALID` | A credential that is missing, of the wrong kind or refused |
-| 403 | `NOT_IN_INSTALLATION`, `ORG_MEMBERSHIP_UNREADABLE` | The token's user is not in the installation, or the App may not read the membership |
-| 403 | `NOT_ADMIN` | An endpoint for an admin, in an organization, by someone who is not an active admin |
+| 403 | `NOT_IN_INSTALLATION`, `ORG_MEMBERSHIP_UNREADABLE` | The token's user does not reach the installation, or the App may not read the membership |
+| 403 | `NOT_ADMIN` | Creating a code, or revoking another user's host, without being the admin |
+| 403 | `REPO_WRITE_REQUIRED` | Registering a repository the user may not write to or cannot see |
 | 403 | `HOST_NOT_ALLOWED` | A host registered with a code on an endpoint its key does not reach, or asking a token for anything but a verification stage running on it |
 | 403 | `JOB_NOT_YOURS` | The job is unknown, not started, or runs on another host |
 | 404 | `REPO_NOT_REGISTERED`, `NOT_FOUND` | |
@@ -212,7 +253,8 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 404 | `HOST_NOT_FOUND` | The host to revoke is not registered |
 | 409 | `HOST_NAME_TAKEN` | A registration by code with a name the code's creator already uses |
 | 409 | `APP_NOT_INSTALLED` | The App is not installed on the job's repository through this installation |
-| 409 | `REPO_NOT_IN_INSTALLATION` | Registering a repository of another account |
+| 409 | `REPO_NOT_IN_INSTALLATION` | Registering a repository this installation does not cover |
+| 409 | `REPO_RENAMED` | Registering a repository by a name GitHub redirects |
 | 426 | `UPGRADE_REQUIRED` | `/hosts/connect` without a WebSocket upgrade |
 | 500 | `WORKER_CONFIG_MISSING`, `WORKER_CONFIG_INVALID`, `APP_KEY_INVALID`, `APP_AUTH_REJECTED`, `WORKER_FAILED` | The Worker's own setup |
 | 502 | `GITHUB_UNAVAILABLE` | GitHub failed after 3 retries (R4.37) |
@@ -222,8 +264,9 @@ Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
 
 ## Registration codes
 
-An installation admin (the personal account, or an active admin of the organization) can let a hosting
-operator register a host without a gh login or organization membership (R5.99).
+An installation admin (the personal account, or an active admin of the organization) can
+let a hosting operator register a host without a user token or any access to the
+installation (R5.99).
 
 - `POST /hosts/codes` answers a code once. Only its SHA-256 is stored. It works for one
   hour and for one registration.
@@ -239,7 +282,7 @@ with `verifyStage`, in its verification slots. It gets no agent, `route`, `finis
 `verify` pass job, and its providers' slots are not counted in the `slots` of
 `/status`; its verification slots are counted, it counts in the host numbers, and
 `/status` lists the stage jobs running on it. It does not make anyone a first Assignee
-the installation serves. Its key reaches only `GET /hosts/connect`, `DELETE /hosts/self`,
+the installation serves: only a registration does. Its key reaches only `GET /hosts/connect`, `DELETE /hosts/self`,
 `POST /jobs/{id}/done` and `POST /jobs/{id}/token`, the last only for its own running
 stage jobs, with a narrowed token (above). It cannot wake jobs or read `/status`.
 
@@ -252,11 +295,19 @@ becomes the creator's own host with a new key, and the operator's key and socket
 
 ## Status jobs
 
-`jobs` in `GET /status` lists every job in the queue (R5.43), so a reader can tell which
+`jobs` in `GET /status` lists the jobs in the queue (R5.43), so a reader can tell which
 job waits, where a running job sits and why a queued job does not start beside an idle
-slot. Every holder of a host key of the installation can read the list, except the key of a
-host registered with a code; in an organization, that is every member with a registered
-host.
+slot. Every holder of a host key of the installation can read `/status`, except the key
+of a host registered with a code.
+
+**What each user sees** depends on the user of the asking host. The installation's admin
+gets everything. Anyone else gets their own `hosts`, `slots` and `verification` counted
+over those, the `jobs` and `diagnostics` of the repositories they registered, `queued`
+and `running` counting the listed jobs, and the `records` of what their own hosts ran
+(R5.60). The reasons are decided over the whole queue, so they are the same for every
+reader. For an organization the Worker reads the admin role as the App, with a token that
+may only read members (`GET /orgs/{org}/memberships/{username}`); when that fails, it
+answers as for a member and logs `ADMIN_UNREADABLE`.
 
 ```json
 {
@@ -275,7 +326,8 @@ host.
 
 - `jobs` is always present, and `[]` when the queue is empty. When it is absent, the
   Worker is older than this field.
-- It holds every job once, queued and running together, in arrival order. A job that was
+- It holds every job the reader may see once, queued and running together, in arrival
+  order. A job that was
   taken back is at its original place. The items with `state: "queued"` number `queued`
   and those with `state: "running"` number `running`.
 - Each item has `repo` (`owner/name`), either `issue` (its number) or `sha` (the commit),
@@ -290,7 +342,7 @@ host.
 | `waiting` | Meaning |
 | --- | --- |
 | `EARLIER_JOB` | Another job of the same Issue, commit or verification line is running or is ahead in the queue. That job's own item says what it waits for. |
-| `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same member. |
+| `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same user, and a job without an Assignee, or a verification stage, while no user of its repository has a host connected. |
 | `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts that declare no slots. `route`, `finish` and a `verify` pass take no slot and never have it; a verification stage job has it while no host has a free verification slot. |
 | `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
 | `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |
@@ -324,9 +376,9 @@ A verification wake becomes a `verify` job; every other wake becomes a `route` j
 
 The job's `assignee` has three states:
 
-- a user id: an `issues` payload's first Assignee. It must be one the installation
-  serves, or the event is ignored (R4.20, R4.22): the account of a personal installation,
-  or a user with a registered host that was not registered with a code;
+- a user id: an `issues` payload's first Assignee. That user must have registered the
+  repository, the account of a personal installation included, or the event is ignored
+  as `ASSIGNEE_NOT_SERVED` and nothing is queued (R4.20, R4.22);
 - `null`: an `issues` payload with no Assignee. The job is queued so the route reports
   the missing Assignee (R3.32);
 - absent: any other wake. The route on the host reads the first Assignee.
@@ -355,17 +407,19 @@ hosted and `verifyOnly` ones included, and each host of `/status` has its own co
   keeps the job's. The job keeps its place.
 - Only the oldest queued job of a subject starts, and only while none of the subject
   runs (R4.25, R4.57). Jobs of different subjects pass each other.
-- A `verify` job with `verifyStage` takes a verification slot of any connected host with
-  a free one, whoever it belongs to, a job taken back included (R5.96), and never a
-  provider's slot. Hosts registered with a code and hosts whose `hello` says
+- A `verify` job with `verifyStage` takes a free verification slot of a connected host
+  whose user registered its repository, or of a host registered with a code, a job taken
+  back included (R5.96), and never a provider's slot. A host of a user who only uses
+  other repositories never gets it. Hosts whose `hello` says
   `verifyOnly` take these jobs too.
 - `route`, `finish` and a `verify` pass are light: they start on any eligible connected host and take
   no slot (R5.70). Other stages take a slot of the first provider, in the host's
   `hello` order, with more slots than running agent jobs (R5.79); the job carries
   that `provider`.
 - A job with a known `assignee` runs only on that user's hosts. A job taken back
-  without one runs only on the hosts of the member whose host ran it. Any other job
-  runs on any host of the installation. None of these jobs, a `verify` pass included, runs on
+  without one runs only on the hosts of the user whose host ran it. Any other job
+  runs on a host of a user who registered its repository. None of these jobs, a `verify`
+  pass included, runs on
   a host registered with a code or on one whose `hello` says `verifyOnly`.
 - A job is marked started before it is sent. It leaves the queue only on `done`. A
   closed socket frees nothing at once (R4.23); the host's next `hello` within the
@@ -459,8 +513,8 @@ own host reads again. Until a held back job is taken back, its token requests an
 **Taking back.** The job returns to its original place in the queue under a **new id**,
 so nothing of the old run can be mistaken for the next one, and counts as stopped for
 the one-Writer rule (R3.44). The normal rules then start it on a connected host of the
-same member, never of another one, unless a later wake names another first Assignee
-(R4.24). The old host is an ordinary host of that member again once it reconnects and
+same user, never of another one, unless a later wake names another first Assignee
+(R4.24). The old host is an ordinary host of that user again once it reconnects and
 may get the job under its new id. When the same subject and stage is already queued,
 the two merge into one job at the earlier place (R4.36). The Worker logs
 `JOB_TAKEN_BACK {id, as, stage}`.
@@ -540,7 +594,7 @@ ones, in turn from the repositories of waiting jobs and the registered ones. Bot
 go by the oldest attempt, successful or not. One event makes at most **24** requests for
 these reads, retries included, and starts a read only while 12 are left, so it stays
 within the Workers Free limit of 50 subrequests even if each were redirected once, and
-beside the at most 24 that identify the user of a `PUT /repos` request. The
+beside the at most 24 of a `PUT /repos` request. The
 rest waits for a later event; held back jobs that no longer fit are sent as after a failed
 read. So repositories that cannot be read (for example of a suspended installation) delay
 others by a bounded number of events: with `W` such repositories among the waiting jobs,
@@ -549,7 +603,7 @@ and with `R` registered repositories each due one after at most about `R / 2` re
 `/status`.
 
 **Diagnostics.** `GET /status` answers `diagnostics` from the kept records, for every
-registered repository whose last successful read found a mistake, with or without a job
+registered repository the reader may see whose last successful read found a mistake, with or without a job
 or an offline host. It does not wait for the reads it starts, so right after an upgrade
 of the Worker it can still be empty. An entry goes away after a read of the corrected
 file, which a push starts; no redeploy is needed. Whoever can read `/status` can read
@@ -570,7 +624,7 @@ it. This is the contract that `gh nibfin status` reads:
 - `diagnostics` is always present, and `[]` when there is nothing to report. When it is
   absent, the Worker is older than this field.
 - There is at most one entry per registered repository. `repo` is the registered name,
-  and entries are in the order of `GET /repos`.
+  and entries are in the order of the repositories' names.
 - `message` is one fixed English text per code, at most 200 characters. It says what to
   correct and that 60 minutes apply. It contains nothing from the file.
 
