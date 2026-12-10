@@ -2,8 +2,8 @@
 
 nibfin-host runs on each user host and executes the jobs of that user's Nibfin
 (Proposal R5.7, R5.79, R6.33). It keeps one outbound WebSocket to a Nibfin Worker
-(`src/worker/README.md`) for each App installation it serves: its owner's, and those of
-customers it hosts for (R5.97, see "Connections"). It receives jobs and runs each one in rootless Podman from
+(`src/worker/README.md`) for each App installation it serves: every one its owner registered repositories in, and
+those of customers it hosts for (R5.97, see "Connections"). It receives jobs and runs each one in rootless Podman from
 the Nibfin image: it checks out, pulls
 the image, runs `podman run` and cleans up. Then it reports a failure on the Issue and acks the
 job. It ships in the Nibfin image as `nibfin host …`; gh-nibfin installs it as a
@@ -34,7 +34,8 @@ Podman are valid on the host.
 | `host-keys/<connection id>` | the operator, mode 0600 | The host key of a named connection's Worker |
 | `status.json` | nibfin-host | The status feed below |
 | `usage.jsonl` | nibfin-host | The usage records below |
-| `connections/<connection id>/{jobs,logs,tools}` | nibfin-host | A named connection's job directories, logs and tool cache |
+| `connections/<connection id>/{jobs,logs}` | nibfin-host | A named connection's job directories and logs |
+| `connections/<connection id>/tools` | nibfin-host | A hosting connection's tool cache |
 | `logs/<id>.log` | nibfin-host | One job's log, kept 7 days |
 | `jobs/<id>/workspace`, `jobs/<id>/out` | nibfin-host | One job's checkout and output directory, removed after its ack |
 
@@ -53,7 +54,8 @@ Podman are valid on the host.
   "limits": { "enabled": true, "memory": "3g", "memoryHigh": "2560m", "pids": 4096, "cpus": "4" },
   "slotLimit": 3,
   "connections": [
-    { "id": "acme", "worker": "https://<worker host>", "installation": 1011, "user": 456, "slotLimit": 1 }
+    { "id": "org", "kind": "own", "worker": "https://<worker host>", "installation": 1010, "user": 123 },
+    { "id": "acme", "kind": "hosting", "worker": "https://<worker host>", "installation": 1011, "user": 456, "slotLimit": 1 }
   ]
 }
 ```
@@ -66,8 +68,12 @@ Podman are valid on the host.
 - `connections` is optional and lists the **named connections**, one per further
   installation (see "Connections"). Each has an `id` (the pattern of `instance`, below,
   and unique without regard to case), the Worker's `worker` origin, the `installation`
-  id, the `user` id the host's registration there belongs to, and an optional
-  `slotLimit`. No two connections may name the same Worker and installation; several
+  id, the `user` id the host's registration there belongs to, an optional `kind` and an
+  optional `slotLimit`. gh-nibfin writes `kind`: `own` for another installation of the
+  station's user, `hosting` (also when the key is absent) for a customer's. An `own`
+  connection's `user` must equal the top-level `user`, so that a customer's installation
+  marked `own` by mistake never gets the owner's login or tool cache. Any other `kind`,
+  or an `own` connection of another user, is `HOST_SETTINGS_INVALID`. No two connections may name the same Worker and installation; several
   installations of one Worker are fine.
 - `slotLimit`, at the top level for the default connection or in a named one, is
   optional: how many slots, provider and verification slots together, that connection's
@@ -103,19 +109,34 @@ an environment, an argument, a job container or a log.
 Each connection has its own link, host key and jobs (R5.97). All of them share the
 host's slots: each provider's slots and the verification slots.
 
-The default connection is the host owner's. Every named connection is a **hosting
-connection** for a customer's installation (R5.98). It runs only
-verification stages (R5.102): it declares no provider slots and sends
-`"verifyOnly": true`, and any other job it is sent is acked with `JOB_INVALID` and never run. What each
-connection's jobs leave behind is kept apart (R5.100): job directories, logs, the tool
-cache, the container names and the container label are its own. A container sees only its own job directory
-and its connection's tool cache. Stage containers mount no login, so no named
-connection's job ever mounts or reads one. All connections still run as the host's OS
-user, in its rootless Podman and network.
+The default connection is the station owner's. A named connection is of one of two
+kinds (`kind` in `settings.json`):
 
-A named connection needs a Worker that knows `verifyOnly`. An earlier Worker gives a
+- An **own connection** serves another installation in which the station's user
+  registered repositories, such as an organization beside a personal account (R5.56).
+  Like the default connection it declares the station's provider slots and verification
+  slots, sends no `verifyOnly` and runs every kind of job. Its agent jobs use the
+  station's provider login and model, its agent and verification jobs the `nibfin-tools`
+  cache, and its builds the default connection's project images (see "Project images").
+- A **hosting connection** serves a customer's installation, registered with an
+  operator's code (R5.98, R5.99). It runs only verification stages (R5.102): it declares
+  no provider slots and sends `"verifyOnly": true`, and any other job it is sent is acked
+  with `JOB_INVALID` and never run. Its tool cache and image builds are its own too
+  (R5.100). A container of it sees only its own job directory and its connection's tool
+  cache, and mounts no login.
+
+Every named connection, own ones included, has job directories, logs, container names
+and a container label of its own. The start-up sweep and each stop find a connection's
+containers by these, so a job is reported only to the Worker that sent it. All
+connections run as the host's OS user, in its rootless Podman and network.
+
+A hosting connection needs a Worker that knows `verifyOnly`. An earlier Worker gives a
 host registered with a code no work, and may send a host registered otherwise light
 jobs, which are refused as above.
+
+Changing a connection's kind needs a restart. Its containers stay findable, as their
+label does not depend on the kind. Project images it built as a hosting connection stay
+until the official image changes.
 
 **Shared slots.** An agent job takes a slot of its provider and a verification stage job
 a verification slot; light jobs take none. A job starts at once when a slot of its kind
@@ -138,7 +159,7 @@ changes, the link sends `hello` again. With one connection and no limit it never
 - One per connection. Connects to
   `wss://<worker>/installations/<installation>/hosts/connect` and sends `hello` with
   every provider that has slots, `"verification": <verification slots>`, `"alive": true`
-  and, for a named connection, `"verifyOnly": true`; the counts are those of "Shared
+  and, for a hosting connection, which has no provider slots, `"verifyOnly": true`; the counts are those of "Shared
   slots" above.
 - Sends a protocol ping every 25 s; any pong or message counts as life. After 75 s of
   silence it drops the socket.
@@ -171,8 +192,8 @@ A job whose id is running or waiting is a replay and is ignored. `route`, `finis
 `verify` pass take no slot and start at once (R5.70, R5.74). An agent job, and a
 `verify` job with `verifyStage`, which runs one stage of the verification line, start
 when they hold a slot (see "Shared slots"); "Verification stage jobs" says how a stage
-differs. The paths below are the default connection's; a named connection has them
-under `connections/<id>/`.
+differs. The paths below are the default connection's; a named connection of either
+kind has them under `connections/<id>/`.
 
 1. A container of the job (`nibfin-job-<id>`, or a named connection's name; see Job
    containers) that still exists is re-attached: a running one is followed, an exited one
@@ -332,8 +353,9 @@ list. It never gets the Podman socket, the host key, the host settings,
   as readers that know no instance use, never selects them. A named connection's
   containers carry neither label but
   `io.github.taco3064.nibfin.connection=<user>[.<instance>]/<id>`, so no filter of the
-  host or of another connection selects them. Their tool volume is the directory
-  `connections/<id>/tools`, mounted `/nibfin/tools:z`, in place of `nibfin-tools`.
+  host or of another connection selects them. A hosting connection's tool volume is the
+  directory `connections/<id>/tools`, mounted `/nibfin/tools:z`, in place of
+  `nibfin-tools`.
 - Volumes: `jobs/<id>/out:/nibfin/out:Z` for every job; agent stages add
   `jobs/<id>/workspace:/workspace:Z`, `nibfin-home-<provider>:/nibfin/home` (the CLI's
   login, R6.12) and `nibfin-tools:/nibfin/tools`.
@@ -380,17 +402,18 @@ always use the official image.
 refused. An invalid file is `CONFIG_INVALID` (R7.2).
 
 **Name and cache.** The image is
-`localhost/nibfin-project-<scope>:<tag>`: `<scope>` is a digest of the host's or the
-named connection's label, `<tag>` of the repository, the official digest and the
-Containerfile's blob sha. Its labels `project-repo`, `project-base` and
+`localhost/nibfin-project-<scope>:<tag>`: `<scope>` is a digest of the host's label,
+which the default and own connections share, or of a hosting connection's label,
+`<tag>` of the repository, the official digest and the Containerfile's blob sha. Its labels `project-repo`, `project-base` and
 `project-containerfile` record the three. It is reused while they match; a successful
 build removes the repository's older project image, and keeps it with a log line when
 Podman refuses.
 
 **Build.** `podman build --from <official repository@digest> --pull=never` with an empty
 context. With limits on it has `--memory` and a CPU quota (podman build has no process
-limit), and a verification stage's build the lowest `--cpu-shares` (R5.95). A named
-connection builds with `--no-cache --layers=false` (R5.100).
+limit), and a verification stage's build the lowest `--cpu-shares` (R5.95). A hosting
+connection builds with `--no-cache --layers=false` (R5.100); the default and own
+connections keep the layer cache.
 
 **One build at a time.** A host builds one image at a time, in arrival order. Jobs that
 need the same image wait for one build. The 30-minute limit starts when a job's own
@@ -482,7 +505,8 @@ nibfin-host appends one line to `usage.jsonl` (R5.101):
 {"connection":"acme","job":"…","kind":"agent | verification","startedAt":"…","endedAt":"…"}
 ```
 
-`connection` is absent for the default connection. The times are the container's where it
+`connection` names a hosting connection and is absent for the default and own
+connections, whose jobs are the station owner's. The times are the container's where it
 has them, so a restart does not move them. A record holds no repository, command, output
 or credential, and light jobs have none. Lines are never pruned. A line that cannot be
 written is logged and the job goes on.

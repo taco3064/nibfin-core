@@ -29,8 +29,10 @@ describe("parseSettings with connections", () => {
     parseSettings("/h", JSON.stringify({ ...settingsJson, ...extra }));
   const own =
     { worker: "https://nibfin.example.workers.dev", installation: 123, user: 42 };
-  const named =
-    { id: "acme", worker: "https://acme.example", installation: 5, user: 7 };
+  const named = {
+    id: "acme", kind: "hosting", worker: "https://acme.example", installation: 5,
+    user: 7,
+  };
 
   it("puts the default connection first, and does without one", () => {
     const beta = {
@@ -41,7 +43,7 @@ describe("parseSettings with connections", () => {
       slotLimit: 64,
     };
     assert.deepEqual(parse({ slotLimit: 1, connections: [acme, beta] }).connections,
-      [{ ...own, slotLimit: 1 }, named, beta]);
+      [{ ...own, slotLimit: 1 }, named, { ...beta, kind: "hosting" }]);
     assert.deepEqual(parse({ worker: undefined, connections: [acme] }).connections,
       [named]);
     assert.deepEqual(parse({ connections: [] }).connections, [own]);
@@ -52,6 +54,20 @@ describe("parseSettings with connections", () => {
     const second = { ...other, id: "beta", installation: 6 };
     assert.deepEqual(parse({ connections: [other, second] }).connections,
       [own, other, second]);
+  });
+
+  it("reads each named connection's kind, hosting when it has none", () => {
+    const org = { ...acme, id: "org", kind: "own", installation: 6, user: 42 };
+    const hosting = { ...acme, kind: "hosting" };
+    assert.deepEqual(parse({ connections: [hosting, org] }).connections,
+      [own, named, { ...org, worker: named.worker }]);
+    for (const kind of ["Own", "", null, true]) {
+      refused({ ...settingsJson, connections: [{ ...acme, kind }] },
+        "connections[0].kind");
+    }
+    // Only the station's own user may have an own connection.
+    refused({ ...settingsJson, connections: [{ ...acme, kind: "own" }] },
+      "connections[0].user");
   });
 
   it("needs an installation of every connection", () => {

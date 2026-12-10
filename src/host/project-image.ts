@@ -14,7 +14,7 @@ import type { After } from "./link.ts";
 import { officialEntrypoint, projectVariables } from "./official-layout.ts";
 import { containerName, hostLabel, labelPrefix, type Podman } from "./podman.ts";
 import { verifyBuildCpuShares } from "./run-args.ts";
-import type { HostSettings } from "./settings.ts";
+import { type HostSettings, isHosting } from "./settings.ts";
 
 /** The longest a build and its check may take (R7.19). */
 export const buildLimitMs = 30 * 60 * 1000;
@@ -59,7 +59,7 @@ interface Inspected {
   };
 }
 
-/** The names and labels of one repository's image on one connection. */
+/** The names and labels of one repository's image. */
 interface Target {
   repo: string;
   repository: string;
@@ -74,7 +74,10 @@ function targetOf(job: HostJob, input: ImageInput): Target {
   const { ref, containerfile: { blob }, settings, connection } = input;
   const repo = job.repo.toLowerCase();
   const base = ref.split("@")[1];
-  const host = hostLabel(settings, connection);
+  // The station owner's connections share one image of a repository, under the default
+  // connection's label; each hosting connection has its own (R5.100).
+  const host = hostLabel(
+    settings, isHosting(settings, connection) ? connection : undefined);
   const repository = `localhost/nibfin-project-${sha256(host).slice(0, 16)}`;
   const tag = sha256(`${repo}\n${base}\n${blob}`).slice(0, 32);
   const [hostKey, hostValue] = host.split(/=(.*)/);
@@ -289,7 +292,8 @@ export class ProjectImages {
         ...Object.entries(target.labels)
           .flatMap(([key, value]) => ["--label", `${key}=${value}`]),
         ...limits,
-        ...(connection === undefined ? [] : ["--no-cache", "--layers=false"]),
+        // No layer cache is shared with or between customers.
+        ...(isHosting(settings, connection) ? ["--no-cache", "--layers=false"] : []),
         context,
       ]);
       const candidate = await this.#inspect(target.candidate);
