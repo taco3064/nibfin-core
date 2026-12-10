@@ -18,7 +18,10 @@ object holds only what R2.12 lists: registered repositories and who registered t
 hosts and the SHA-256 of their keys, queued and running jobs and the 24-hour job records,
 besides the queue's own bookkeeping, unspent registration codes' hashes, what was read of
 offline limits and the App's bot account, and whether the installation is suspended
-(`meta:suspended`). A queued or running job also keeps the Issue title of the delivery
+(`meta:suspended`). Two indexes are derived from what was read of offline limits and
+hold nothing else: the registered repositories by when they are due to be read (`due:`),
+and the problem codes of their settings, for the admin (`diag:`) and for each user who
+registered them (`diagu:`). A queued or running job also keeps the Issue title of the delivery
 that woke it, when it carried one. It keeps no account or installation record.
 The single object `queue` that earlier versions used is not read.
 
@@ -362,9 +365,83 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 426 | `UPGRADE_REQUIRED` | `/hosts/connect` without a WebSocket upgrade |
 | 500 | `WORKER_CONFIG_MISSING`, `WORKER_CONFIG_INVALID`, `APP_KEY_INVALID`, `APP_AUTH_REJECTED`, `WORKER_FAILED` | The Worker's own setup |
 | 502 | `GITHUB_UNAVAILABLE` | GitHub failed after 3 retries (R4.37) |
+| 503 | `CLOUDFLARE_QUOTA_EXCEEDED` | A Cloudflare daily limit is used up (see "Cloudflare quota") |
 
 Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
 `REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`.
+
+## Rows read
+
+A request reads only what the installation's live work needs, and nothing of another
+installation (R2.15). These are the most rows of Durable Object storage a request or event
+reads, its background reads included, in these variables:
+
+- `J`: the installation's queued and running jobs;
+- `C`: the hosts with an attached socket;
+- `G`: the registrations of the jobs' repositories;
+- `K`: the job records of the last 24 hours;
+- `L`: only what the answer lists or is built from, as named for each row.
+
+`Q = 3J + 2C + 2G + 40` is what an event that moves the queue on may read. The constant
+covers the single keys and the 4 due repositories a round takes from the due index.
+
+| Request or event | Most rows read |
+| --- | --- |
+| `POST /webhook` (every handled event), `POST /jobs`, `done`, `hosts/connect`, a socket's close or error, an invalid message, `POST /hosts`, `PUT` and `DELETE /repos` | `Q` |
+| `hello`, `DELETE /hosts/self`, `DELETE /hosts/{user_id}/{name}` | `Q + L`: the host's stop notices |
+| `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories |
+| `installation` `deleted` | 0 |
+| `POST /jobs/{id}/token` | `Q + L`: the job user's registrations, which the token covers |
+| `GET /status` | `Q + K + 8 + L`: the hosts listed, and 2 for each diagnostic of the admin's or 1 of a member's; 8 records looked at to remove old ones |
+| `GET /live` | `Q + L`: the Owner's hosts, which it counts |
+| `GET /hosts` | `C + L`: the hosts listed |
+| `GET /repos` | `L`: the caller's registrations |
+| `GET /installations` | in each installation the caller reaches, `L`: the caller's registrations and hosts |
+| `POST /hosts/codes` | 16, the codes it looks at to remove expired ones |
+
+A read of a repository's setting that finds or clears a problem also reads that
+repository's registrations, to keep the diagnostics.
+
+Records older than 24 hours, expired codes, hosts without a socket, repositories without
+jobs and other installations add nothing, unless the answer lists them. Within one
+instance of an installation's object a key, or a whole kind of keys, is read from storage
+once and then answered from memory, records excepted (`storage-cache.ts`); the ceilings
+are those of an instance that has read nothing yet.
+
+The count is 1 row for each `get`, also of a missing key, and 1 for each entry a `list`
+answers, as `rows.test.ts` counts them. Cloudflare documents that these calls are billed as
+rows read, but not how many rows each is, so how this maps to its bill is not verified.
+
+## Cloudflare quota
+
+When a daily limit of the Free plan for Durable Objects is used up, Cloudflare fails
+further calls of that kind. Such a request is answered, with a `Retry-After` header of the
+seconds until the reset:
+
+```json
+{
+  "code": "CLOUDFLARE_QUOTA_EXCEEDED",
+  "message": "Cloudflare's daily free limit is used up; it starts anew at 2026-12-11T00:00:00.000Z",
+  "quota": "durable_objects",
+  "reset_at": "2026-12-11T00:00:00.000Z"
+}
+```
+
+with status `503`. `reset_at` is the next 00:00 UTC, when Cloudflare documents that the
+daily free limits reset. Hosts and `gh nibfin` get this code on every endpoint,
+`/installations` included; `/live` still answers `{build}`. Cloudflare documents no text
+for the error, so it is recognized by the reported one (`Exceeded allowed rows read in
+Durable Objects free tier.`); any other error stays `500 WORKER_FAILED`.
+
+**The Workers request limit** (100,000 requests a day on the Free plan, reset at midnight
+UTC) is refused by Cloudflare before the Worker runs, so the Worker cannot answer with its
+code. Cloudflare documents that it then returns
+[error 1027](https://developers.cloudflare.com/workers/platform/limits/), "Worker
+exceeded free tier daily request limit", and that its 1xxx errors appear in the HTML body
+of the response. A route set to fail open bypasses the Worker instead; fail closed returns
+the 1027 page. The HTTP status of that response, and which of the two a `workers.dev`
+address does, are not documented. A client therefore recognizes this case by an answer that
+is not the Worker's JSON and names error 1027.
 
 ## Registration codes
 
@@ -540,7 +617,8 @@ hosted and `verifyOnly` ones included, and each host of `/status` has its own co
   without closing its socket gets no new job once it is silent; its registration and
   key stay, and its started jobs stay with it until they are taken back.
 - `done` keeps a record (repository, Issue or commit, stage, host, start, end,
-  result) for 24 hours (R4.58); older records are removed on the next write or read.
+  result) for 24 hours (R4.58). An older record is never read or answered; each `done`
+  and `/status` removes up to 8 of them.
 
 ## Stopped verification stages
 
@@ -694,13 +772,16 @@ A webhook, `POST /jobs` or `done` starts a round of reads when a held back job n
 a job has waited more than a minute for its offline host and its repository is due, or the
 push it brought makes a registered repository due. Every `hello` starts a round. `PUT`
 and `GET /status` start a round that reads only the repository just registered and the
-registered ones, and settles no job.
+registered ones, those of jobs among them, and settles no job.
 
 **Order and bounds.** One repository at a time: first those of the held back jobs of the
 host that said `hello`, then of other held back jobs of connected hosts (both in arrival
 order of the jobs), then the repository just pushed or registered, then the other due
-ones, in turn from the repositories of waiting jobs and the registered ones. Both lists
-go by the oldest attempt, successful or not. One event makes at most **24** requests for
+ones, in turn from the repositories of waiting jobs, by the oldest attempt, successful or
+not, and the registered ones, by how long they have been due. The registered ones are
+read from the due index, at most 4 an event: a repository is due at once when it was never
+read or was pushed since, 60 minutes after a successful read, and a minute after a failed
+one. One event makes at most **24** requests for
 these reads, retries included, and starts a read only while 12 are left, so it stays
 within the Workers Free limit of 50 subrequests even if each were redirected once, and
 beside the at most 24 of a `PUT /repos` request. The
