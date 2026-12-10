@@ -38,6 +38,7 @@ import { cloneRepository, fetchTarget } from "./checkout.ts";
 import { HostError } from "./errors.ts";
 import { removeTree } from "./files.ts";
 import { type HostJob, InvalidJob, isLight, jobReference } from "./job.ts";
+import { containerfileOf, projectImageOf } from "./job-image.ts";
 import { JobLog, logPath, pruneLogs } from "./job-log.ts";
 import { type JobSocket, type JobSocketDeps, socketName } from "./job-socket.ts";
 import {
@@ -46,6 +47,7 @@ import {
   kindOf,
   type Podman,
 } from "./podman.ts";
+import type { ProjectImages } from "./project-image.ts";
 import { runArgs } from "./run-args.ts";
 import { connectionDir, type HostSettings } from "./settings.ts";
 import { type SlotPool, verificationKind } from "./slots.ts";
@@ -70,6 +72,8 @@ export interface HostDeps {
     ): Promise<WorkerAnswer>;
   };
   podman: Podman;
+  /** The project images, shared with the host's other connections. */
+  images: ProjectImages;
   git: GitRunner;
   /**
    * A client for `token` that writes as the App bot `login` (R4.34); once `signal`
@@ -115,6 +119,11 @@ interface Entry {
   /** Why the job is held: the original cause, masked, and the next step. */
   reason?: string;
   startedAt: number;
+  /**
+   * Where the job's usage starts without a container, when it waited for a build or
+   * ran one: the wait for another job's build counts for no one (R5.101).
+   */
+  usageFrom?: number;
   token?: JobToken;
   outcome?: Outcome;
   /**
@@ -563,7 +572,7 @@ export class Host {
       return;
     }
     const { settings, connection, now } = this.#deps;
-    const startedAt = ran?.startedAt ?? entry?.startedAt ?? now();
+    const startedAt = ran?.startedAt ?? entry?.usageFrom ?? entry?.startedAt ?? now();
     try {
       appendUsage(settings.dir, {
         ...(connection === undefined ? {} : { connection }),
@@ -734,6 +743,8 @@ export class Host {
         unlessStopped(entry));
       unlessStopped(entry);
     }
+    const containerfile = await containerfileOf(job, this.#deps.git, jobDir, log);
+    unlessStopped(entry);
     const podman = this.#deps.podman;
     await pullImage(settings.image, {
       podman: podman.runner,
@@ -754,11 +765,19 @@ export class Host {
       await podman.pruneOthers(ref, (line) => log.line(line));
       unlessStopped(entry);
     }
+    // A stop does not cut off a build, which other jobs may be waiting for.
+    const { images, connection, now } = this.#deps;
+    const project = containerfile === undefined
+      ? undefined
+      : await projectImageOf(
+          images, job, { ref, containerfile, settings, connection, jobDir, log }, now,
+          (time) => (entry.usageFrom = time));
+    unlessStopped(entry);
     const socket = await this.#openSocket(entry, log);
     try {
       unlessStopped(entry);
-      const { connection } = this.#deps;
-      const args = runArgs(job, settings, jobDir, ref, provider?.model, connection);
+      const args = runArgs(
+        job, settings, jobDir, ref, provider?.model, connection, project);
       const env: Record<string, string> = {};
       if (job.verifyStage === undefined) {
         env.NIBFIN_GITHUB_TOKEN = token.token;

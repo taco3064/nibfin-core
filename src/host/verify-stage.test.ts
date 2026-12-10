@@ -75,10 +75,11 @@ describe("Host: a verification stage's container", () => {
       [...safe, "-C", workspace, "fetch", "--quiet", "--depth", "1", "--no-tags",
         "https://github.com/octo/app.git", sha],
       [...safe, "-C", workspace, "checkout", "--quiet", "--detach", "FETCH_HEAD"],
+      [...safe, "ls-tree", "HEAD", "--", ".nibfin/Containerfile"],
     ]);
     assert.deepEqual(
       h.gitCalls.map((call) => call.env.GIT_CONFIG_VALUE_0 !== undefined),
-      [false, true, false],
+      [false, true, false, false],
     );
   });
 });

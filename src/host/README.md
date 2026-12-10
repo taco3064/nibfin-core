@@ -188,9 +188,14 @@ under `connections/<id>/`.
    the token only in that Git child's environment (`gitAuthEnvironment`), no hooks and
    no credential helper. The stored URL has no credential. A failure is
    `STAGE_GIT_FAILED` with Git's error, token masked.
+   A job that may run a project image (see "Project images") then reads
+   `.nibfin/Containerfile` from this checkout and rejects an invalid one with
+   `CONFIG_INVALID`, before any Podman call.
 5. `podman pull` with 3 retries (R4.53, `STAGE_IMAGE_PULL_FAILED`); a tag is resolved
-   to `repository@digest`. Agent stages then remove the repository's other images and
-   prune dangling ones; a refusal is logged and kept.
+   to `repository@digest`. Agent stages then remove the project images built on
+   another official digest, the official repository's other images, and prune dangling
+   ones; a refusal is logged and kept. With a Containerfile, the project image is
+   then reused or built (`STAGE_IMAGE_BUILD_FAILED`).
 6. The job socket opens, then `podman run --detach` starts the container (below). A
    failed start is `HOST_CONTAINER_START_FAILED` with Podman's error. `podman logs
    --follow` streams into the job log and `podman wait` gives the exit code.
@@ -240,6 +245,8 @@ follows the steps above with these differences:
   checkout of it into `workspace`, with no hooks and no credential helper. Only the
   fetch has the token, in its environment, and no remote is stored. A failure is
   `STAGE_GIT_FAILED`.
+- Step 5: a stage with a Containerfile at `target` runs in its project image. One that
+  cannot be built fails the stage like any stage that could not start.
 - Step 6: no job socket is opened, and the container gets no token (see "Job
   containers"). The command's output goes to the job log, and its exit code is the
   stage's result. Older images are not pruned.
@@ -304,6 +311,15 @@ list. It never gets the Podman socket, the host key, the host settings,
   digits of the SHA-256 of its `connection` label below. The host finds, follows and
   removes a job's container by this name, so a job id one Worker sends, also in a
   `stop`, never reaches another connection's container.
+- Scope, shape, deliver, review and verification stage jobs of a repository with a
+  `.nibfin/Containerfile` run in its project image (R7.20). The user, working directory
+  and entrypoint stay the official image's, whatever the file changed:
+  `--user 1000:1000 --env HOME=/home/node --workdir <official WorkingDir>
+  --entrypoint '["/usr/local/bin/docker-entrypoint.sh"]'`. A job that built the image
+  also gets the label `io.github.taco3064.nibfin.build-started=<time>`, so its usage
+  counts the build, also after a restart (R5.101).
+- The mount destinations are one constant (`official-layout.ts`), which the project
+  image check compares too; a new mount must be added there.
 - Labels `io.github.taco3064.nibfin.{repo,issue,sha,job,stage,provider,verify-stage,
   verify-target}`, as far as the job has the value, and one label that marks the host:
 
@@ -349,6 +365,60 @@ list. It never gets the Podman socket, the host key, the host settings,
 
 Core in the container reads this job input from its environment (`src/stages/README.md`,
 Worker job).
+
+## Project images
+
+A repository may add what its jobs need in `.nibfin/Containerfile` (R7.18–R7.22). The
+host reads it from the commit of the job's checkout, as a Git blob. Without the file
+the official image is used. route, finish, repair, the verification pass and login
+always use the official image.
+
+**The file** is UTF-8, at most 64 KiB, and starts with `FROM nibfin`. After it only
+`RUN` without flags, `USER`, `ARG`, `LABEL` (no key under
+`io.github.taco3064.nibfin`) and `ENV` for `JAVA_HOME`, `RUSTUP_HOME`, `CARGO_HOME`,
+`GOPATH` and `PATH=$PATH:<directories>` are allowed. Heredocs and parser directives are
+refused. An invalid file is `CONFIG_INVALID` (R7.2).
+
+**Name and cache.** The image is
+`localhost/nibfin-project-<scope>:<tag>`: `<scope>` is a digest of the host's or the
+named connection's label, `<tag>` of the repository, the official digest and the
+Containerfile's blob sha. Its labels `project-repo`, `project-base` and
+`project-containerfile` record the three. It is reused while they match; a successful
+build removes the repository's older project image, and keeps it with a log line when
+Podman refuses.
+
+**Build.** `podman build --from <official repository@digest> --pull=never` with an empty
+context. With limits on it has `--memory` and a CPU quota (podman build has no process
+limit), and a verification stage's build the lowest `--cpu-shares` (R5.95). A named
+connection builds with `--no-cache --layers=false` (R5.100).
+
+**One build at a time.** A host builds one image at a time, in arrival order. Jobs that
+need the same image wait for one build. The 30-minute limit starts when a job's own
+build starts. Only the job that runs a build has it counted in its time; waiting for a
+build counts for no job (R5.101). A stop does not cut off a build, as other jobs may be
+waiting for it. After a failure or timeout the host removes the containers Podman does
+not manage itself that appeared since the build started.
+
+**Check (R7.21).** The built image must keep the official entrypoint, working directory
+and environment, apart from the allowed variables (`PATH` only appended to). Then a
+container of the official image, with both images mounted read-only and no network,
+runs `nibfin image-check`, which executes nothing of the project image. It requires:
+
+- Core, the Claude and Codex CLIs, rulesync, `node`, the entrypoint script and the
+  `#!` interpreters of these to be identical in content, type, mode and owner, and so
+  their ancestors;
+- `nibfin`, `node`, `claude`, `codex`, `rulesync` and `docker-entrypoint.sh` to be
+  found on the image's `PATH` as the official files;
+- every official `PATH` directory, mount destination and the working directory, with
+  their ancestors, to have the official type, mode, owner and link target, or to be
+  absent as officially. Their listings are not compared, and appended `PATH`
+  directories may be anything.
+
+**Failure (R7.22).** A build that fails, times out or differs is
+`STAGE_IMAGE_BUILD_FAILED`, with the last 50 lines of the output (at most 8,000
+characters). On an Issue the repair stage advises a person and retries nothing;
+removing `pending` builds again. `nibfin host log <job id>` shows the build output and
+which images the job used.
 
 ## Job socket
 

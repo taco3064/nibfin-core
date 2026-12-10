@@ -81,7 +81,7 @@ describe("Host: running a job", () => {
     assert.equal(h.gitCalls[0].env.GIT_TERMINAL_PROMPT, "0");
     assert.equal(h.gitCalls[0].cwd, jobDir);
     assert.deepEqual(h.podman.calls.map((c) => c.args[0]), [
-      "container", "pull", "image", "images", "image", "run", "logs", "wait",
+      "container", "pull", "images", "image", "images", "image", "run", "logs", "wait",
       // The container's times, for the usage record.
       "container", "rm",
     ]);
