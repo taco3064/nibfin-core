@@ -1,11 +1,13 @@
 // The Nibfin Worker's entry. One deployment serves many installations of the shared
 // App, and each installation has its own `NibfinQueue` object, so no request for one
 // reads another's rows (Proposal R2.13). The entry checks webhook signatures (R4.54)
-// with the secret only it holds, answers `/live` and a user's `/installations` itself
-// and hands every other request to the object of the installation it names.
-import { readConfig, type WorkerEnv } from "./config.ts";
+// with the secret only it holds, answers `/live` and a user's `/installations` and
+// `/installed` itself and hands every other request to the object of the installation
+// it names.
+import { liveInstallationOf, readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure, json, log, WorkerError } from "./http.ts";
+import { installed } from "./installed.ts";
 import { myInstallations } from "./my-installations.ts";
 import { installationPath, notFound } from "./routes.ts";
 import { verifySignature } from "./signature.ts";
@@ -68,6 +70,30 @@ async function webhook(
   );
 }
 
+/**
+ * What `/live` adds to the build: the summary of the Owner's installation, when one is
+ * set, and of no other. Without one it adds nothing, also when the object fails, so
+ * that the build can always be read (R5.93).
+ */
+async function liveSummaryOf(request: Request, env: WorkerEnv): Promise<object> {
+  const id = liveInstallationOf(env);
+  if (id === undefined) {
+    return {};
+  }
+  try {
+    const url = new URL(`/installations/${id}/live`, request.url);
+    const answer = await queueOf(env, id).fetch(new Request(url));
+    const summary: unknown = answer.ok ? await answer.json() : undefined;
+    if (typeof summary === "object" && summary !== null && "hosts" in summary) {
+      return summary;
+    }
+  } catch {
+    // Logged below like any other answer without a summary.
+  }
+  log("LIVE_UNAVAILABLE");
+  return {};
+}
+
 async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   const { pathname } = new URL(request.url);
   const config = readConfig(env);
@@ -75,15 +101,21 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
     return webhook(request, env, config.webhookSecret);
   }
   if (request.method === "GET" && pathname === "/live") {
-    return json(200, { build: bundleBuild() });
+    const summary = await liveSummaryOf(request, env);
+    return json(200, { build: bundleBuild(), ...summary });
+  }
+  if (request.method === "GET" && pathname === "/installed") {
+    return installed(realDeps, config, request);
   }
   if (request.method === "GET" && pathname === "/installations") {
     return myInstallations(realDeps, request, (id, mine) => queueOf(env, id).fetch(mine));
   }
   const target = installationPath(pathname);
   // A delivery reaches an object only through `/webhook`, which checks its signature,
-  // and `/mine` only from this entry, which names the user.
-  if (target === undefined || ["/webhook", "/mine"].includes(target.path)) {
+  // and `/mine` and `/live` only from this entry, which names the user or chose the
+  // installation.
+  const internal = ["/webhook", "/mine", "/live"];
+  if (target === undefined || internal.includes(target.path)) {
     throw notFound();
   }
   return queueOf(env, target.installation).fetch(request);

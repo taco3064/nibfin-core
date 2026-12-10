@@ -2,7 +2,7 @@
 // records and the answer of `/status`.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { listHosts } from "./hosts.ts";
-import { recordPrefix } from "./keys.ts";
+import { recordPrefix, suspendedKey } from "./keys.ts";
 import { jobItems } from "./job-items.ts";
 import { limitDiagnostics } from "./offline-limit.ts";
 import { type HostView, type Job, type JobRecord, recordAge } from "./queue.ts";
@@ -80,7 +80,9 @@ export async function statusAnswer(
     // Left out of the JSON, which drops an undefined value.
     .map((record) => ({ ...record, user: undefined }));
   // Decided over the whole queue, so that a reason does not depend on who asks.
-  const jobs = jobItems(queue, connected, registrants).filter(visible);
+  const suspended = (await storage.get(suspendedKey)) !== undefined;
+  const items = jobItems(queue, connected, registrants, suspended);
+  const jobs = items.filter(visible);
   const running = jobs.filter((job) => job.state === "running").length;
   const diagnostics = (await limitDiagnostics(storage)).filter(visible);
   const counted = { slots, verification, queued: jobs.length - running, running };

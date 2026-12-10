@@ -6,14 +6,19 @@
 // answer (`answers.ts`), the checks of a job's request (`job-body.ts`) and of the caller
 // (`identify.ts`), the job a host asks about and the token it may get (`job-token.ts`)
 // and the App's bot account (`bot.ts`) have their own modules.
-import type { DurableObjectState, HostSocket } from "cloudflare:workers";
+import type { HostSocket } from "cloudflare:workers";
 import { aliveMessage } from "./alive.ts";
 import { keptRecords, type Sources, statusAnswer } from "./answers.ts";
 import { keptBot } from "./bot.ts";
 import type { Config } from "./config.ts";
 import { Dispatch } from "./dispatch.ts";
 import { decideDelivery, defaultBranchPush } from "./events.ts";
-import { type GitHubDeps, installationOf, repoAccess } from "./github.ts";
+import {
+  type GitHubDeps,
+  installationAccount,
+  installationOf,
+  repoAccess,
+} from "./github.ts";
 import {
   type Attachment,
   attachmentOf,
@@ -36,34 +41,54 @@ import { bearer, json, log, readBody, WorkerError } from "./http.ts";
 import { identify, isAdminHost, reachingUser, userToken } from "./identify.ts";
 import { jobResult, wakeOfBody } from "./job-body.ts";
 import { jobToken, ownJob, tokenJob } from "./job-token.ts";
-import { hostKey, jobKey, stopKey, stopPrefix } from "./keys.ts";
+import {
+  hostKey,
+  jobKey,
+  limitKey,
+  stopKey,
+  stopPrefix,
+  suspendedKey,
+} from "./keys.ts";
+import { liveSummary, OwnerAccount } from "./live.ts";
 import { forgetLimit, markPushed, type Round, runRound } from "./offline-limit.ts";
-import { isLight, type Job, recordOf, requeued, type Wake } from "./queue.ts";
+import {
+  isLight,
+  isStarted,
+  type Job,
+  recordOf,
+  requeued,
+  type Wake,
+} from "./queue.ts";
 import {
   isRegistered,
   isRegisteredBy,
   register,
+  registrationKeys,
   repoName,
   reposOf,
   unregister,
 } from "./registry.ts";
+import type { InstallationState } from "./removal.ts";
 import type { SocketPlatform } from "./socket.ts";
 import { removeDone, stopVerification } from "./verify-stop.ts";
 
 export class Service {
-  private readonly ctx: DurableObjectState;
+  private readonly ctx: InstallationState;
   private readonly config: Config;
   private readonly deps: GitHubDeps;
   private readonly sockets: SocketPlatform;
   private readonly hostSockets: HostSockets;
   private readonly dispatch: Dispatch;
+  private readonly owner: OwnerAccount;
 
   constructor(
-    ctx: DurableObjectState,
+    ctx: InstallationState,
     config: Config,
     deps: GitHubDeps,
     sockets: SocketPlatform,
+    owner = new OwnerAccount(),
   ) {
+    this.owner = owner;
     this.ctx = ctx;
     this.config = config;
     this.deps = deps;
@@ -143,7 +168,7 @@ export class Service {
   }
 
   /** `POST /webhook`, after the Worker checked its signature. */
-  async webhook(request: Request): Promise<Response> {
+  async webhook(installation: number, request: Request): Promise<Response> {
     const eventName = request.headers.get("x-github-event") ?? "";
     const text = await request.text();
     let payload: unknown;
@@ -152,6 +177,10 @@ export class Service {
       payload = JSON.parse(text);
     } catch {
       parsed = false;
+    }
+    const followed = await this.follow(installation, eventName, payload);
+    if (followed !== undefined) {
+      return followed;
     }
     // Before the take-back, so that a push which raises a limit is not followed by a
     // take-back with the old one.
@@ -179,6 +208,112 @@ export class Service {
         (await isRegistered(this.storage, pushed));
       this.readLimitsLater(registered ? { repo: pushed } : {});
     }
+  }
+
+  /**
+   * What a delivery about the installation itself does, before anything is read or
+   * moved for it; undefined for any other delivery.
+   */
+  private async follow(
+    installation: number,
+    eventName: string,
+    payload: unknown,
+  ): Promise<Response | undefined> {
+    const { action, repositories_removed: removed } = (payload ?? {}) as {
+      action?: unknown;
+      repositories_removed?: unknown;
+    };
+    if (eventName === "installation") {
+      if (action === "deleted") {
+        return this.removeInstallation(installation);
+      }
+      if (action === "suspend" || action === "unsuspend") {
+        return this.followSuspension(installation, action === "suspend");
+      }
+      log("EVENT_IGNORED", { event: eventName });
+      return json(200, { state: "ignored", code: "EVENT_IGNORED" });
+    }
+    if (eventName === "installation_repositories" && action === "removed") {
+      return this.withdraw(Array.isArray(removed) ? removed : []);
+    }
+    return undefined;
+  }
+
+  /** Deletes everything kept for the installation and closes its hosts (R2.14). */
+  private async removeInstallation(installation: number): Promise<Response> {
+    await this.ctx.remove();
+    for (const socket of this.ctx.getWebSockets()) {
+      closeQuietly(socket, 4001, "HOST_KEY_INVALID");
+    }
+    log("INSTALLATION_REMOVED", { installation });
+    return json(200, { state: "removed" });
+  }
+
+  /**
+   * Stops or resumes dispatch as GitHub says the installation is now, so that
+   * deliveries out of order or repeated still end in the truth. When GitHub cannot be
+   * read, the delivery's action counts: `said` is whether it says suspended.
+   */
+  private async followSuspension(
+    installation: number,
+    said: boolean,
+  ): Promise<Response> {
+    let suspended = said;
+    try {
+      const { config, deps } = this;
+      const account = await installationAccount(deps, config, installation);
+      suspended = account.suspended_at !== null;
+    } catch (error) {
+      const code = error instanceof WorkerError ? error.code : "WORKER_FAILED";
+      if (code === "INSTALLATION_UNKNOWN") {
+        return this.removeInstallation(installation);
+      }
+      log("SUSPENSION_UNREADABLE", { error: code });
+    }
+    if (suspended) {
+      await this.storage.put(suspendedKey, true);
+    } else {
+      await this.storage.delete(suspendedKey);
+      await this.pump();
+    }
+    log(suspended ? "INSTALLATION_SUSPENDED" : "INSTALLATION_RESUMED");
+    return json(200, { state: suspended ? "suspended" : "resumed" });
+  }
+
+  /**
+   * Removes every registration and queued job of the repositories that left the
+   * installation (R5.61), with what was read of their offline limits. Started jobs
+   * are left to end or be taken back.
+   */
+  private async withdraw(removed: readonly unknown[]): Promise<Response> {
+    const repos = removed.flatMap((item) => {
+      const name = (item as { full_name?: unknown } | null)?.full_name;
+      const [owner, repo, ...rest] = typeof name === "string" ? name.split("/") : [];
+      try {
+        if (repo !== undefined && rest.length === 0) {
+          return [repoName(owner, repo).toLowerCase()];
+        }
+      } catch {
+        // Not a repository name, so nothing is stored under it.
+      }
+      log("REPO_UNKNOWN", { event: "installation_repositories" });
+      return [];
+    });
+    const keys: string[] = [];
+    for (const repo of repos) {
+      keys.push(...(await registrationKeys(this.storage, repo)), limitKey(repo));
+    }
+    const gone = new Set(repos);
+    for (const job of await this.dispatch.jobs()) {
+      if (!isStarted(job) && gone.has(job.repo.toLowerCase())) {
+        keys.push(jobKey(job.id));
+      }
+    }
+    // Issued without an `await` between them, so storage applies all or none.
+    await Promise.all(keys.map((key) => this.storage.delete(key)));
+    log("REPOS_WITHDRAWN", { repos: repos.length });
+    await this.pump();
+    return json(200, { state: "withdrawn", repos: repos.length });
   }
 
   /** What a delivery with a JSON payload does after the take-back. */
@@ -316,6 +451,25 @@ export class Service {
     const answer = await statusAnswer(this.sources, () => this.deps.now(), viewer);
     this.readLimitsLater({}, false);
     return json(200, answer);
+  }
+
+  /**
+   * `GET /live`, which only the Worker's entry sends: the summary of this installation
+   * (see `live.ts`), or nothing when its account cannot be read or is no user. It
+   * starts and takes back no job.
+   */
+  async live(installation: number): Promise<Response> {
+    const { config, deps } = this;
+    const account = await this.owner.read(deps, config, installation);
+    if (account?.type !== "User") {
+      if (account !== undefined) {
+        log("LIVE_INSTALLATION_NOT_PERSONAL");
+      }
+      return json(200, {});
+    }
+    const jobs = await this.dispatch.jobs();
+    const connected = await this.hostSockets.connected();
+    return json(200, await liveSummary(this.storage, jobs, connected, account.id));
   }
 
   /**

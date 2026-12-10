@@ -10,20 +10,27 @@ import { aliveMessage } from "./alive.ts";
 import { readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure } from "./http.ts";
+import { OwnerAccount } from "./live.ts";
+import { type InstallationState, installationState } from "./removal.ts";
 import { route } from "./routes.ts";
 import { Service } from "./service.ts";
 import { autoResponsePair, cloudflareSockets } from "./socket.ts";
 
 export class NibfinQueue extends DurableObject<WorkerEnv> {
+  private readonly state: InstallationState;
+  private readonly owner = new OwnerAccount();
+
   /** Lets Cloudflare answer the hosts' signs of life, so they never wake the object. */
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
+    this.state = installationState(ctx);
     ctx.setWebSocketAutoResponse(autoResponsePair(aliveMessage, aliveMessage));
   }
 
   private service(): Service {
     const config = readConfig(this.env);
-    return new Service(this.ctx, config, realDeps, cloudflareSockets);
+    const { state, owner } = this;
+    return new Service(state, config, realDeps, cloudflareSockets, owner);
   }
 
   async fetch(request: Request): Promise<Response> {

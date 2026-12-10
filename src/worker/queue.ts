@@ -57,6 +57,8 @@ export interface Wake {
    * Issue has none, and absent when it does not know.
    */
   assignee?: number | null;
+  /** The Issue's title, when the delivery that woke it carried one; untrusted text. */
+  title?: string;
   /** Event senders whose write permission the route checks (R3.56). */
   writers: string[];
   /** True when one of the merged wakes needs no permission check. */
@@ -144,6 +146,9 @@ export function merged(job: Job, wake: Wake): Job {
   if (wake.assignee !== undefined) {
     next.assignee = wake.assignee;
   }
+  if (wake.title !== undefined) {
+    next.title = wake.title;
+  }
   return next;
 }
 
@@ -185,6 +190,27 @@ export interface Start {
 export type Registrants = ReadonlyMap<string, ReadonlySet<number>>;
 
 /**
+ * The user a job that runs no verification stage belongs to: its first Assignee when
+ * known, else the user whose host it was taken back from. Undefined when it has none.
+ */
+export function jobUser(job: Job): number | undefined {
+  return typeof job.assignee === "number" ? job.assignee : job.member;
+}
+
+/**
+ * Whether `job` is one of the user `owner`'s: of a repository they registered, and a
+ * verification stage, their own or nobody's. These are the jobs a host of theirs that
+ * is no code host may run (see `eligible`).
+ */
+export function ownersJob(job: Job, owner: number, registrants: Registrants): boolean {
+  if (registrants.get(job.repo.toLowerCase())?.has(owner) !== true) {
+    return false;
+  }
+  const user = jobUser(job);
+  return job.verifyStage !== undefined || user === undefined || user === owner;
+}
+
+/**
  * Whether `host` may run `job`. A verification stage runs on a code host or on a host
  * of a user who registered the job's repository (R5.96). Any other job never runs on a
  * host that takes only stages, as every hosted one does (R5.102). Of the other hosts, a
@@ -202,7 +228,7 @@ function eligible(job: Job, host: HostView, registrants: Registrants): boolean {
   if (stagesOnly(host)) {
     return false;
   }
-  const user = typeof job.assignee === "number" ? job.assignee : job.member;
+  const user = jobUser(job);
   return user === undefined ? registered() : host.userId === user;
 }
 
@@ -218,7 +244,9 @@ export type Waiting =
   | "NO_HOST"
   | "NO_FREE_SLOT"
   | "HOST_OFFLINE"
-  | "NEXT_EVENT";
+  | "NEXT_EVENT"
+  /** The installation is suspended; the walk below never answers it. */
+  | "INSTALLATION_SUSPENDED";
 
 /**
  * What the queue rules say about one job: a queued job either has a `start` or the

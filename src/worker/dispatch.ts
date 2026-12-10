@@ -4,7 +4,7 @@ import type { DurableObjectStorage } from "cloudflare:workers";
 import type { HostSockets } from "./host-sockets.ts";
 import { hostUser } from "./hosts.ts";
 import { log } from "./http.ts";
-import { jobKey, jobPrefix, seqKey, stopKey } from "./keys.ts";
+import { jobKey, jobPrefix, seqKey, stopKey, suspendedKey } from "./keys.ts";
 import { knownLimitMs, readLimits, smallestLimitMs } from "./offline-limit.ts";
 import {
   isOfflinePastLimit,
@@ -47,8 +47,14 @@ export class Dispatch {
     return { state: "queued", id: job.id };
   }
 
-  /** Starts what `plan` allows: each job is marked started in storage, then sent. */
+  /**
+   * Starts what `plan` allows: each job is marked started in storage, then sent.
+   * Nothing starts while the installation is suspended.
+   */
   async pump(): Promise<void> {
+    if ((await this.storage.get(suspendedKey)) !== undefined) {
+      return;
+    }
     const jobs = await this.jobs();
     const hosts = await this.sockets.connected();
     const queued = jobs.filter((job) => !isStarted(job)).map((job) => job.repo);

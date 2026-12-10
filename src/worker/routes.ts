@@ -1,10 +1,10 @@
 // The HTTP routes of an installation's Durable Object, each under
 // `/installations/{installation_id}`. Only `/webhook` (already signature-checked by the
-// Worker, which alone forwards it) and `/mine` (which only the Worker sends) need no
-// credential; `POST /hosts` takes a user access token of the Nibfin App or a one-time
-// registration code, and `/repos`, `GET /hosts` and `DELETE /hosts/{user_id}/{name}`
-// such a token. `POST /hosts/codes` takes an installation admin's token, everything
-// else a host key; the key of a host registered
+// Worker, which alone forwards it) and `/mine` and `/live` (which only the Worker
+// sends) need no credential; `POST /hosts` takes a user access token of the Nibfin App
+// or a one-time registration code, and `/repos`, `GET /hosts` and
+// `DELETE /hosts/{user_id}/{name}` such a token. `POST /hosts/codes` takes an
+// installation admin's token, everything else a host key; the key of a host registered
 // with a code reaches only `/hosts/connect`, `/hosts/self` and the `token` and `done`
 // of a job, and gets a token only for a verification stage running on it.
 import type { HostRecord } from "./hosts.ts";
@@ -90,10 +90,13 @@ export async function route(service: Service, request: Request): Promise<Respons
   const repo = /^\/repos\/([^/]+)\/([^/]+)$/.exec(path);
   const hostOf = /^\/hosts\/(\d+)\/([^/]+)$/.exec(path);
   if (method === "POST" && path === "/webhook") {
-    return service.webhook(request);
+    return service.webhook(installation, request);
   }
   if (method === "GET" && path === "/mine") {
     return service.mine(Number(request.headers.get(userHeader)));
+  }
+  if (method === "GET" && path === "/live") {
+    return service.live(installation);
   }
   if (method === "POST" && path === "/hosts") {
     return service.checkIn(installation, request);
