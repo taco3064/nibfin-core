@@ -1,5 +1,6 @@
 // Test support that runs a nibfin-host `Host` over one fake world of Podman, the
 // Worker and GitHub. It holds no tests of its own.
+import { createHash } from "node:crypto";
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
@@ -9,6 +10,7 @@ import { HostError } from "./errors.ts";
 import {
   fakePodman,
   jobId,
+  manualTimers,
   otherJobId,
   type PodmanReply,
   settingsJson,
@@ -16,6 +18,7 @@ import {
 import type { HostJob } from "./job.ts";
 import type { JobSocketDeps } from "./job-socket.ts";
 import { Podman } from "./podman.ts";
+import { ProjectImages } from "./project-image.ts";
 import { Host } from "./runner.ts";
 import { parseSettings } from "./settings.ts";
 import { SlotPool, verificationKind } from "./slots.ts";
@@ -47,8 +50,12 @@ export async function harness(options: {
   connection?: string;
   /** The slots, when another harness's host shares them. */
   pool?: SlotPool;
+  /** Where the host keeps its files, when another harness's host shares it. */
+  dir?: string;
+  /** The project images, when another harness's host shares them. */
+  images?: ProjectImages;
 } = {}) {
-  const dir = await makeTempDir("host-runner-");
+  const dir = options.dir ?? await makeTempDir("host-runner-");
   const json = JSON.stringify({ ...settingsJson, ...options.settings });
   const settings = parseSettings(dir, json);
   const world = {
@@ -66,6 +73,16 @@ export async function harness(options: {
     exited: [] as unknown[],
     /** What `podman container inspect` says of a container, for its usage record. */
     inspected: {} as object,
+    /** The checkout's `.nibfin/Containerfile`, and its mode. */
+    containerfile: undefined as string | undefined,
+    containerfileMode: "100644",
+    /** A Podman command that never returns until it is aborted. */
+    hangs: undefined as string | undefined,
+    onHang: () => {},
+    /** Answers a Podman call in place of the world when it gives a reply. */
+    override: (() => undefined) as (
+      args: readonly string[],
+    ) => PodmanReply | undefined,
   };
   // Calls a test keeps unfinished: the next call of that name waits for its release.
   const gates = new Map<string, { enter: () => void; released: Promise<void> }>();
@@ -87,6 +104,10 @@ export async function harness(options: {
   };
   const answer = (args: readonly string[]): PodmanReply => {
     const name = args.at(-1)!;
+    const replaced = world.override(args);
+    if (replaced !== undefined) {
+      return replaced;
+    }
     switch (args[0]) {
       case "container":
         if (world.stateFails) {
@@ -116,6 +137,9 @@ export async function harness(options: {
         }
         return { exitCode: 0, stdout: args[1] === "inspect" ? "sha256:ddd\n" : "" };
       case "images":
+        if (args.includes("json")) {
+          return { exitCode: 0, stdout: "[]" };
+        }
         return {
           exitCode: 0,
           stdout: world.staleImage ? "eee5 ghcr.io/taco3064/nibfin" : "",
@@ -155,7 +179,14 @@ export async function harness(options: {
       if (world.removeRejects && request.args[0] === "rm") {
         throw new Error("podman cannot be started");
       }
-      return fake.run(request);
+      const status = await fake.run(request);
+      if (request.args[0] === world.hangs) {
+        world.onHang();
+        await new Promise((resolve) =>
+          request.signal!.addEventListener("abort", resolve));
+        return { exitCode: null, signal: null };
+      }
+      return status;
     },
   };
   const tokens: TokenReply[] = [];
@@ -187,6 +218,12 @@ export async function harness(options: {
     ]),
     new Map(),
   );
+  const client =
+    new Podman(podman.run, { PATH: "/bin", CONTAINER_HOST: "unix:///p.sock" });
+  const timers = manualTimers();
+  let clock = now;
+  const images = options.images ??
+    new ProjectImages({ podman: client, now: () => clock, after: timers.after });
   const host = new Host({
     settings,
     connection: options.connection,
@@ -214,13 +251,22 @@ export async function harness(options: {
         return Promise.resolve({ status: 200, body: {} });
       },
     },
-    podman: new Podman(podman.run, { PATH: "/bin", CONTAINER_HOST: "unix:///p.sock" }),
+    podman: client,
+    images,
     git: async (call) => {
       gitCalls.push(call);
       await pass("git");
+      const text = world.containerfile;
+      let stdout = "";
+      if (text !== undefined && call.args.includes("ls-tree")) {
+        const mode = world.containerfileMode;
+        stdout = `${mode} blob ${blobOf(text)}\t.nibfin/Containerfile\n`;
+      } else if (text !== undefined && call.args.includes("cat-file")) {
+        stdout = call.args.includes("-s") ? `${Buffer.byteLength(text)}\n` : text;
+      }
       return gitFails
         ? { exitCode: 128, stdout: "", stderr: "fatal: auth ghs_one failed\n" }
-        : { exitCode: 0, stdout: "", stderr: "" };
+        : { exitCode: 0, stdout, stderr: "" };
     },
     connect: async (value, login, log, signal) => {
       log("connected");
@@ -278,7 +324,7 @@ export async function harness(options: {
       };
     },
     wait: () => pass("wait"),
-    now: () => now,
+    now: () => clock,
     log: (line) => lines.push(line),
     onKeyRefused: () => {
       keyRefused += 1;
@@ -300,9 +346,16 @@ export async function harness(options: {
     setIssueAnswer: (value: typeof issueAnswer) => (issueAnswer = value),
     setConnectFails: (value: boolean) => (connectFails = value),
     keyRefused: () => keyRefused,
+    images,
+    timers,
+    setNow: (value: number) => (clock = value),
     changes: () => changes,
   };
 }
+
+/** A made-up blob sha that differs with the file's text. */
+export const blobOf = (text: string) =>
+  createHash("sha1").update(text).digest("hex");
 
 export const allArgs = (h: Awaited<ReturnType<typeof harness>>) =>
   h.podman.calls.flatMap((c) => c.args).join(" ");

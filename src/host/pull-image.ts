@@ -15,6 +15,8 @@ export interface PodmanRequest {
   env: NodeJS.ProcessEnv;
   stdout: ByteSink;
   stderr: ByteSink;
+  /** Kills podman when it aborts. */
+  signal?: AbortSignal;
 }
 
 /** Runs podman and reports its exit; rejects when it cannot be started. */
@@ -103,7 +105,7 @@ export async function pullImage(image: string, deps: PullImageDeps): Promise<voi
  * Runs `podman` from `PATH` in the current directory with empty stdin, forwarding
  * its stdout and stderr unchanged.
  */
-export const realPodman: RunPodman = ({ args, env, stdout, stderr }) =>
+export const realPodman: RunPodman = ({ args, env, stdout, stderr, signal }) =>
   runStreaming({
     command: { command: "podman", args: [] },
     args,
@@ -113,4 +115,5 @@ export const realPodman: RunPodman = ({ args, env, stdout, stderr }) =>
     stdout,
     stderr,
     onLine: () => undefined,
+    signal,
   });

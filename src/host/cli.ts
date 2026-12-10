@@ -16,6 +16,7 @@ import { type JobSocket, type JobSocketDeps, openJobSocket } from "./job-socket.
 import { type After, type Declared, type Dial, dialWebSocket, realAfter, WorkerLink }
   from "./link.ts";
 import { Podman } from "./podman.ts";
+import { ProjectImages } from "./project-image.ts";
 import { Host } from "./runner.ts";
 import {
   connectionDir,
@@ -164,6 +165,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
   const log: LogLine = (line) => void io.stdout.write(`${line}\n`);
   const pool = slotPool(settings);
   const podman = new Podman(deps.podman, deps.env);
+  const images = new ProjectImages({ podman, now: deps.now, after: deps.after });
   const served: Served[] = [];
   const write = () => writeHostStatus(settings, served, deps.now());
   for (const { connection, key } of keyed) {
@@ -190,6 +192,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       pool,
       worker,
       podman,
+      images,
       git: deps.git,
       connect: deps.connect,
       report: deps.report,

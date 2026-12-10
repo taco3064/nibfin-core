@@ -202,8 +202,13 @@ export class Podman {
         State?: { StartedAt?: unknown; FinishedAt?: unknown };
         Config?: { Labels?: Record<string, string> | null };
       }];
+      // A job that built its image counts from the build's start (R5.101).
+      const times = [
+        timeOf(config?.Labels?.[`${labelPrefix}.build-started`]),
+        timeOf(state?.StartedAt),
+      ].filter((time) => time !== undefined);
       return {
-        startedAt: timeOf(state?.StartedAt),
+        startedAt: times.length === 0 ? undefined : Math.min(...times),
         finishedAt: timeOf(state?.FinishedAt),
         kind: labelledKind(config?.Labels),
       };
@@ -251,12 +256,14 @@ export class Podman {
   }
 
   /**
-   * Removes the other images of `ref`'s repository, then prunes dangling images, as
-   * the stage template does before an agent Job. A refusal is logged and kept.
+   * Removes the project images built on another official image than `ref`, then the
+   * other images of `ref`'s repository, which can go once no project image is based
+   * on them, then prunes dangling images. A refusal is logged and kept.
    */
   async pruneOthers(ref: string, log: (line: string) => void): Promise<void> {
     const repository = repositoryOf(ref);
     try {
+      await this.#pruneStaleProjects(ref.split("@")[1], log);
       const format = ["--format", "{{.Id}}"];
       const inspected = await this.required(["image", "inspect", ...format, ref]);
       const id = inspected.trim().replace(/^sha256:/, "");
@@ -277,6 +284,27 @@ export class Podman {
       await this.required(["image", "prune", "--force"]);
     } catch (error) {
       log(`Kept older images: ${(error as Error).message}`);
+    }
+  }
+
+  async #pruneStaleProjects(
+    base: string,
+    log: (line: string) => void,
+  ): Promise<void> {
+    const label = `${labelPrefix}.project-base`;
+    const out = await this.required(
+      ["images", "--filter", `label=${label}`, "--format", "json"]);
+    const list = JSON.parse(out.trim() || "[]") as Array<{
+      Id: string;
+      Labels?: Record<string, string> | null;
+    }>;
+    const stale = new Set(
+      list.filter(({ Labels }) => Labels?.[label] !== base).map(({ Id }) => Id));
+    for (const id of stale) {
+      const removed = await this.capture(["image", "rm", id]);
+      if (removed.exitCode !== 0) {
+        log(`Kept image ${id}: podman refused to remove it`);
+      }
     }
   }
 

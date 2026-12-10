@@ -29,6 +29,8 @@ export interface StreamingRequest extends ProcessRequest {
   stdout: ByteSink;
   stderr: ByteSink;
   onLine(line: string): void;
+  /** Kills the process when it aborts. */
+  signal?: AbortSignal;
 }
 
 export interface CapturedResult {
@@ -67,6 +69,11 @@ function waitForExit(child: ChildProcess): Promise<ExitStatus> {
 export function runStreaming(request: StreamingRequest): Promise<ExitStatus> {
   const child = start(request, "pipe");
   const exit = waitForExit(child);
+  const kill = () => void child.kill("SIGKILL");
+  if (request.signal?.aborted === true) {
+    kill();
+  }
+  request.signal?.addEventListener("abort", kill, { once: true });
   // A CLI that stops reading its prompt reports that through its exit status.
   pipeline(Readable.from([request.stdin]), child.stdin!, () => undefined);
   child.stdout!.on("data", (chunk: Buffer) => request.stdout.write(chunk));
@@ -74,7 +81,7 @@ export function runStreaming(request: StreamingRequest): Promise<ExitStatus> {
   createInterface({ input: child.stdout!, crlfDelay: Infinity }).on("line", (line) => {
     request.onLine(line);
   });
-  return exit;
+  return exit.finally(() => request.signal?.removeEventListener("abort", kill));
 }
 
 export async function runCaptured(request: ProcessRequest): Promise<CapturedResult> {

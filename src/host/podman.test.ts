@@ -93,6 +93,16 @@ describe("Podman", () => {
       if (args[0] === "image" && args[1] === "inspect") {
         return ok("sha256:aaa111\n");
       }
+      if (args[0] === "images" && args.includes("json")) {
+        const label = "io.github.taco3064.nibfin.project-base";
+        const current = digestImage.split("@")[1];
+        return ok(JSON.stringify([
+          { Id: "old1", Labels: { [label]: "sha256:old" } },
+          { Id: "old1", Labels: { [label]: "sha256:old" } },
+          { Id: "busy", Labels: { [label]: "sha256:old" } },
+          { Id: "new1", Labels: { [label]: current } },
+        ]));
+      }
       if (args[0] === "images") {
         return ok([
           "aaa1 ghcr.io/taco3064/nibfin",
@@ -103,22 +113,43 @@ describe("Podman", () => {
         ].join("\n"));
       }
       if (args[1] === "rm") {
-        return args[2] === "ccc3" ? { exitCode: 2 } : ok();
+        return ["ccc3", "busy"].includes(args[2]) ? { exitCode: 2 } : ok();
       }
       return ok();
     });
     const lines: string[] = [];
     await new Podman(fake.run, {}).pruneOthers(digestImage, (line) => lines.push(line));
-    assert.deepEqual(fake.calls.map((c) => c.args.join(" ")).slice(2), [
+    // Project images of another base go first, as they keep the old image in use.
+    assert.deepEqual(fake.calls.map((c) => c.args.join(" ")).slice(1, 3),
+      ["image rm old1", "image rm busy"]);
+    assert.deepEqual(fake.calls.map((c) => c.args.join(" ")).slice(5), [
       "image rm bbb2",
       "image rm ccc3",
       "image prune --force",
     ]);
-    assert.deepEqual(lines, ["Kept image ccc3: podman refused to remove it"]);
+    assert.deepEqual(lines, [
+      "Kept image busy: podman refused to remove it",
+      "Kept image ccc3: podman refused to remove it",
+    ]);
     const failing = fakePodman(() => ({ exitCode: 125, stderr: "down\n" }));
     const failed = new Podman(failing.run, {});
     await failed.pruneOthers(digestImage, (line) => lines.push(line));
-    assert.match(lines[1], /^Kept older images: podman image inspect failed/);
+    assert.match(lines[2], /^Kept older images: podman images --filter failed/);
+    const empty = fakePodman(() => ok());
+    await new Podman(empty.run, {}).pruneOthers(digestImage, () => assert.fail());
+  });
+
+  it("counts a job that built its image from the build's start", async () => {
+    const label = "io.github.taco3064.nibfin.build-started";
+    const started = "2026-11-30T12:00:00.000Z";
+    const built = "2026-11-30T11:00:00.000Z";
+    let state: object = { StartedAt: started };
+    const fake = fakePodman(() => ok(JSON.stringify(
+      [{ State: state, Config: { Labels: { [label]: built } } }])));
+    const podman = new Podman(fake.run, {});
+    assert.equal((await podman.ran("c"))!.startedAt, Date.parse(built));
+    state = {};
+    assert.equal((await podman.ran("c"))!.startedAt, Date.parse(built));
   });
 
   it("rebuilds the jobs of exited containers from their labels", async () => {
