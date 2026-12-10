@@ -11,7 +11,8 @@ export type StageErrorCode =
   | "STAGE_REPAIR_ENDED"
   | "STAGE_CHOICE_INTERRUPTED"
   | "STAGE_BLOCKER_UNDELIVERED"
-  | "STAGE_IMAGE_PULL_FAILED";
+  | "STAGE_IMAGE_PULL_FAILED"
+  | "STAGE_IMAGE_BUILD_FAILED";
 
 /** A stage that stopped for a named reason. `cause` keeps the original error, if any. */
 export class StageError extends Error {

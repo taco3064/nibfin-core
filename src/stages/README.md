@@ -223,18 +223,22 @@ A new stop is decided in this order:
 
 1. no current comment → `not classified`, advice;
 2. no code → the repair agent;
-3. `CONFIG_INVALID` (an invalid `.nibfin/settings.json`) → advice, category `F, operation
-   or manual action` (R4.40, R4.46): fix `.nibfin/settings.json` on the default branch as
-   Core's diagnosis says, then remove `pending` with `gh nibfin resume`. The route
-   reaches the stage despite the invalid file for this code only. While the file stays
-   invalid every agent Job of the repository is refused (R7.2, `prepareStageJob` reads it
-   first), the repair Job included, so the agent could never run. It comes before any
-   `handled` check: a second stop gets the same advice (R4.47), and `handled` does not
-   change. `CONFIG_SKILL_PATH_INVALID` stays with the agent (it is thrown per role, and
-   the repair Job resolves only `repair` and `scope`), and so do `AGENT_CONFIG_INVALID`
+3. `CONFIG_INVALID` (an invalid `.nibfin/settings.json` or `.nibfin/Containerfile`,
+   whichever the diagnosis names) → advice, category `F, operation or manual action`
+   (R4.40, R4.46): fix the named file on the default branch as Core's diagnosis says,
+   then remove `pending` with `gh nibfin resume`. The route reaches the stage despite
+   the invalid file for this code only. While the settings file stays invalid every
+   agent Job of the repository is refused (R7.2, `prepareStageJob` reads it first), the
+   repair Job included, so the agent could never run. It comes before any `handled`
+   check: a second stop gets the same advice (R4.47), and `handled` does not change.
+   `CONFIG_SKILL_PATH_INVALID` stays with the agent (it is thrown per role, and the
+   repair Job resolves only `repair` and `scope`), and so do `AGENT_CONFIG_INVALID`
    (the host's CLI settings, not `.nibfin/settings.json`) and
    `AGENT_CONFIG_GENERATION_FAILED` (the code does not say whether the repository, the
    tool or the host failed);
+   Then `STAGE_IMAGE_BUILD_FAILED` (nibfin-host could not build the project image,
+   R7.22) → advice in the same category with the same quote, also before any `handled`
+   check: a person fixes the cause and removes `pending`; nothing is retried;
 4. a second `AGENT_USAGE_LIMIT` stop (the code is in the record's `handled` list) →
    advice: the second stop for that code (R4.47). The usage limit never reaches the
    agent (R4.43);
@@ -300,7 +304,8 @@ No value contains `--`. Then the visible lines (R4.49): `- Category:`, `- Reason
 (one line), `- Evidence:` (the code, a link to the cause comment named by its key,
 such as ``the `scope-request` comment``, and its run; the repair agent's evidence
 follows as nested items), `- Done:` and `- Advice:`, then the
-repair agent's options or follow-up steps. Only the `CONFIG_INVALID` advice quotes a
+repair agent's options or follow-up steps. Only the `CONFIG_INVALID` and
+`STAGE_IMAGE_BUILD_FAILED` advice quote a
 failure message: the lines inside the fence of the current `pending` comment
 (`readPendingMessage`), after the visible lines, in a `text` fence longer than any
 run of backticks in it, so it cannot close the fence or add record lines. A
