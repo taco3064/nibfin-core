@@ -1,0 +1,92 @@
+{
+  "recordedFrom": "f03bfe2b25d0c18686ea43dcfdc39bbafff811b9",
+  "hello": "{\"type\":\"hello\",\"slots\":{\"claude\":2},\"verification\":1,\"alive\":true}",
+  "alive": "{\"type\":\"alive\"}",
+  "base": "/installations/{installation}",
+  "calls": {
+    "connect": {
+      "method": "GET",
+      "path": "/hosts/connect"
+    },
+    "token": {
+      "method": "POST",
+      "path": "/jobs/{id}/token"
+    },
+    "done": {
+      "method": "POST",
+      "path": "/jobs/{id}/done",
+      "body": {
+        "result": "success"
+      }
+    },
+    "stopAck": {
+      "method": "POST",
+      "path": "/jobs/{id}/done",
+      "body": {
+        "result": "JOB_STOPPED"
+      }
+    },
+    "wake": {
+      "method": "POST",
+      "path": "/jobs",
+      "body": {
+        "repo": "acme/app",
+        "issue": 7,
+        "stage": "deliver",
+        "assignee": 100
+      }
+    },
+    "verifyWake": {
+      "method": "POST",
+      "path": "/jobs",
+      "body": {
+        "repo": "acme/app",
+        "stage": "verify",
+        "verifyStage": {
+          "stage": "test",
+          "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  },
+  "answers": {
+    "job": {
+      "type": "job",
+      "id": "0f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b",
+      "repo": "acme/app",
+      "stage": "route",
+      "writers": [
+        "ann"
+      ],
+      "unconditional": false
+    },
+    "issueJob": {
+      "issue": 5,
+      "assignee": 100
+    },
+    "agentJob": {
+      "provider": "claude"
+    },
+    "verifyJob": {
+      "verifyStage": {
+        "stage": "test",
+        "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "token": {
+      "token": "ghs_x",
+      "expires_at": "2026-11-30T10:00:00Z",
+      "bot": {
+        "login": "nibfin-acme[bot]",
+        "id": 7
+      }
+    },
+    "done": {
+      "state": "done"
+    },
+    "stop": {
+      "type": "stop",
+      "id": "0f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b"
+    }
+  }
+}
