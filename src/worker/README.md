@@ -23,6 +23,9 @@ hold nothing else: the registered repositories by when they are due to be read (
 and the problem codes of their settings, for the admin (`diag:`) and for each user who
 registered them (`diagu:`). A queued or running job also keeps the Issue title of the delivery
 that woke it, when it carried one. It keeps no account or installation record.
+For the usage counts it also keeps the last day it counted (`meta:counted`); the counts
+themselves, numbers only, are in one more object of the class, named `usage` (see "Usage
+counts").
 The single object `queue` that earlier versions used is not read.
 
 The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
@@ -110,8 +113,9 @@ installation, and its users reinstall for the shared App anyway (the Owner's dec
 
 ## Request shape
 
-Only four paths are at the root: `POST /webhook`, `GET /live`, `GET /installations`
-(see "Users of an installation") and `GET /installed` (see "Installation read-back"). **Every other endpoint
+Only five paths are at the root: `POST /webhook`, `GET /live`, `GET /installations`
+(see "Users of an installation"), `GET /installed` (see "Installation read-back") and
+`GET /usage` (see "Usage counts"). **Every other endpoint
 names the installation it is for in its path**:
 `/installations/{installation_id}` followed by the path in "Endpoints", for example
 `PUT /installations/123/repos/octo/app` or `GET /installations/123/hosts/connect`. The id
@@ -125,8 +129,8 @@ further; one for an installation that registered nothing is ignored and stores n
 ## Credentials
 
 - **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, `/repos`,
-  `GET /hosts`, `DELETE /hosts/{user_id}/{name}`, `GET /installations` and
-  `GET /installed`. It is a user
+  `GET /hosts`, `DELETE /hosts/{user_id}/{name}`, `GET /installations`,
+  `GET /installed` and `GET /usage`. It is a user
   access token of the Nibfin App itself (R5.104), which starts
   with `ghu_`. Any other token (a gh login token, a personal access token, an
   installation token) is `401 USER_TOKEN_REQUIRED` before GitHub is asked anything. The
@@ -152,7 +156,8 @@ further; one for an installation that registered nothing is ignored and stores n
 
 ## Endpoints
 
-`/webhook`, `/live`, `/installations` and `/installed` are at the root; every other path below comes after
+`/webhook`, `/live`, `/installations`, `/installed` and `/usage` are at the root; every
+other path below comes after
 `/installations/{installation_id}`.
 
 | Method and path | Credential | Answer |
@@ -160,6 +165,7 @@ further; one for an installation that registered nothing is ignored and stores n
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
 | `GET /live` | none | `{build}`, with the fields of "Live summary" when one is shown |
 | `GET /installed?account=&repo=` | user token | see "Installation read-back" |
+| `GET /usage?from=&to=` | the App owner's user token | see "Usage counts" |
 | `GET /installations` | user token | `{installations: [{id, account: {login, type}, repos, hosts}], complete}` |
 | `POST /hosts` `{name}` | user token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
 | `POST /hosts` `{name, code}` | registration code | `201 {host, key}`; the code is spent. A registered host is never replaced |
@@ -250,6 +256,65 @@ other query is `400 QUERY_INVALID`.
 One request makes at most 28 GitHub requests, retries included, asks no installation's
 object and stores nothing.
 
+## Usage counts
+
+The Worker counts how much it is used, in numbers only (R2.16): one count for each
+installation and UTC day, and one total for each day over all installations. Both hold:
+
+- `jobs`: the runs that ended with a record, that is, reported `done` or stopped, counted
+  on the UTC day they ended;
+- `stages`: those runs by stage;
+- `succeeded` and `failed`: the runs whose result is `success`, and all others
+  (`JOB_STOPPED` included);
+- `repos` and `hosts`: the distinct repositories and hosts of those runs. A total adds up
+  the numbers of the installations.
+
+A run taken back from an offline host, or queued again by a revoke, counts only once its
+rerun ends. A run still in progress when the App is removed, or one that never ends, is
+not counted. A run that crosses midnight counts on the day it ends.
+
+**When a day is counted.** An installation's object counts a day from the job records it
+keeps anyway, at its first request on a later day, however much later that is, or when the
+App is removed. There is no timer (R1.15), so a quiet installation is counted at its next
+request. A count that cannot be written (`USAGE_COUNT_FAILED`) is tried again at the next
+request. A day is dropped (`USAGE_DAY_DROPPED`) only when writing its count fails at a
+request made more than 48 hours after the day started.
+
+**What is stored.** The `usage` object holds only numbers, keyed by day and installation
+id: no repository, host, user or Issue is named.
+
+**Retention.** Each installation's daily counts are kept **400 days**, also after the App
+is removed from the account: they stop growing on the removal day and stay until their
+retention ends. The totals over all installations are never deleted. Counts expire by
+day: the first count written on a later day deletes every installation's counts of the
+days that have passed 400 days. A count that old is not stored (`USAGE_DAY_EXPIRED`).
+
+**Reading.** Only the Owner reads the counts: the user account that owns the Nibfin App,
+as `GET /app` names it, never a setting. `GET /usage?from=YYYY-MM-DD&to=YYYY-MM-DD` takes
+the user access token of that account and covers at most 31 days; any other query is
+`400 QUERY_INVALID`. Anyone else, and an App owned by an organization or enterprise, is
+`403 NOT_APP_OWNER`, before any count is read. It is an Owner-only maintenance request
+bounded by its date range, not an installation request (R2.15).
+
+```json
+{
+  "from": "2026-12-09",
+  "to": "2026-12-10",
+  "totals": [
+    { "day": "2026-12-10", "jobs": 3, "stages": { "shape": 1, "deliver": 2 },
+      "succeeded": 2, "failed": 1, "repos": 2, "hosts": 2 }
+  ],
+  "counts": [
+    { "day": "2026-12-10", "installation": 123, "jobs": 3,
+      "stages": { "shape": 1, "deliver": 2 }, "succeeded": 2, "failed": 1, "repos": 2,
+      "hosts": 2 }
+  ]
+}
+```
+
+Days are in order, and installations in id order within a day. A day without a count (no
+run ended, or the day was dropped) is absent.
+
 ## Removal
 
 - **The App is removed** (`installation` `deleted`): every stored row of the installation
@@ -257,7 +322,10 @@ object and stores nothing.
   and running jobs with their titles, stop notices, records, offline limits, the bot and
   the suspension flag), and its hosts' sockets close with `4001 HOST_KEY_INVALID`. Nothing
   of it can be read afterwards, and a request still waiting for GitHub writes nothing
-  back (`404 INSTALLATION_UNKNOWN`) (R2.14). The answer is `{state: "removed"}`.
+  back (`404 INSTALLATION_UNKNOWN`) (R2.14). The answer is `{state: "removed"}`. Only
+  the daily usage counts stay, until their retention ends (see "Usage counts"); the days
+  not yet counted, the removal day included, are counted first, and removal goes on when
+  that fails.
 - **A repository leaves the installation** (`installation_repositories` `removed`): every
   user's registration of it, its queued jobs and what was read of its offline limit are
   removed (R5.61). Its started jobs end or are taken back as usual; they get no token.
@@ -352,6 +420,7 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 401 | `HOST_KEY_INVALID`, `USER_TOKEN_MISSING`, `USER_TOKEN_REQUIRED`, `USER_TOKEN_INVALID` | A credential that is missing, of the wrong kind or refused |
 | 403 | `NOT_IN_INSTALLATION`, `ORG_MEMBERSHIP_UNREADABLE` | The token's user does not reach the installation, or the App may not read the membership |
 | 403 | `NOT_ADMIN` | Creating a code, or revoking another user's host, without being the admin |
+| 403 | `NOT_APP_OWNER` | Reading the usage counts without owning the App |
 | 403 | `REPO_WRITE_REQUIRED` | Registering a repository the user may not write to or cannot see |
 | 403 | `HOST_NOT_ALLOWED` | A host registered with a code on an endpoint its key does not reach, or asking a token for anything but a verification stage running on it |
 | 403 | `JOB_NOT_YOURS` | The job is unknown, not started, or runs on another host |
@@ -368,7 +437,8 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 503 | `CLOUDFLARE_QUOTA_EXCEEDED` | A Cloudflare daily limit is used up (see "Cloudflare quota") |
 
 Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
-`REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`.
+`REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`. The
+usage counts log `USAGE_COUNT_FAILED`, `USAGE_DAY_DROPPED` and `USAGE_DAY_EXPIRED`.
 
 ## Rows read
 
@@ -399,10 +469,20 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 | `GET /installations` | in each installation the caller reaches, `L`: the caller's registrations and hosts |
 | `POST /hosts/codes` | 16, the codes it looks at to remove expired ones |
 
+**Usage counts** add to these:
+
+- every request of an installation: 1 row, `meta:counted`, once for each instance;
+- the first request after a day with jobs: 1 row to find that day, and its job records,
+  for each day not yet counted;
+- `installation` `deleted`: the same for each day not yet counted, today included;
+- the `usage` object, for each count: 2 rows (the count and the total) and the expiry
+  marker, plus the rows of a day that expires;
+- `GET /usage`: the totals and counts of its range, and no installation's rows.
+
 A read of a repository's setting that finds or clears a problem also reads that
 repository's registrations, to keep the diagnostics.
 
-Records older than 24 hours, expired codes, hosts without a socket, repositories without
+Records older than 24 hours (once their day is counted), expired codes, hosts without a socket, repositories without
 jobs and other installations add nothing, unless the answer lists them. Within one
 instance of an installation's object a key, or a whole kind of keys, is read from storage
 once and then answered from memory, records excepted (`storage-cache.ts`); the ceilings
@@ -617,8 +697,11 @@ hosted and `verifyOnly` ones included, and each host of `/status` has its own co
   without closing its socket gets no new job once it is silent; its registration and
   key stay, and its started jobs stay with it until they are taken back.
 - `done` keeps a record (repository, Issue or commit, stage, host, start, end,
-  result) for 24 hours (R4.58). An older record is never read or answered; each `done`
-  and `/status` removes up to 8 of them.
+  result) for 24 hours (R4.58). An older record is never answered. It is kept only until
+  its day is counted or dropped (see "Usage counts"): at the installation's first request
+  after the day ends, or, when the count cannot be written, at the first request more than
+  48 hours after the day started. After that each `done` and `/status` removes up to 8
+  old records.
 
 ## Stopped verification stages
 
