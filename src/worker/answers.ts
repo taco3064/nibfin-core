@@ -1,5 +1,5 @@
-// What the Nibfin Worker answers about its jobs: the 24 hours of job records, and the
-// answers of `/live` and `/status`.
+// What the Nibfin Worker answers about an installation's jobs: the 24 hours of job
+// records and the answer of `/status`.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { listHosts } from "./hosts.ts";
 import { recordPrefix } from "./keys.ts";
@@ -7,7 +7,6 @@ import { jobItems } from "./job-items.ts";
 import { limitDiagnostics } from "./offline-limit.ts";
 import { type HostView, type Job, type JobRecord, recordAge } from "./queue.ts";
 import { slotCounts } from "./slot-counts.ts";
-import { busyDetails } from "./titles.ts";
 
 /** Where an answer reads the Worker's state from. */
 export interface Sources {
@@ -38,29 +37,6 @@ async function counts(sources: Sources) {
   const jobs = await sources.jobs();
   const online = await sources.connected();
   return { online, jobs, ...slotCounts(jobs, online) };
-}
-
-/**
- * The body of `GET /live`: the bundle's build commit and counts. Only with `details`,
- * which the owner opts into, `jobs` also names the repository, Issue and stage of each
- * busy slot. A host or Runner name, host id or job id is never answered.
- */
-export async function liveAnswer(
-  sources: Sources,
-  build: string | null,
-  details: boolean | undefined,
-) {
-  const hosts = await listHosts(sources.storage);
-  const { online, slots, verification, queued, running, busy } = await counts(sources);
-  return {
-    build,
-    hosts: { online: online.length, total: hosts.length },
-    slots,
-    verification,
-    queued,
-    running,
-    ...(details ? { jobs: await busyDetails(sources.storage, busy) } : {}),
-  };
 }
 
 /**

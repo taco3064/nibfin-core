@@ -4,12 +4,11 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import {
   addJob,
-  appKey,
   call,
   checkIn,
   connect,
   done,
-  ghToken,
+  userToken,
   issuePayload,
   jobIds,
   registerRepo,
@@ -20,10 +19,9 @@ import {
 import {
   type FakeSocket,
   fakeWorker,
-  orgConfig,
   ownerId,
   type Reply,
-  userConfig,
+  appConfig,
 } from "./fake-worker.test.ts";
 import type { Job } from "./queue.ts";
 
@@ -41,7 +39,7 @@ const owner: Reply = { status: 200, body: { id: ownerId, login: "ann" } };
 const worker = () =>
   fakeWorker({
     routes: { "GET /user": owner, ...settingRoutes() },
-    config: { ...userConfig, privateKey: appKey },
+    config: appConfig,
   });
 
 /** The limit of a repository that sets none. */
@@ -221,7 +219,7 @@ describe("status jobs", () => {
     const items = answer.body.jobs as Array<Record<string, unknown>>;
     assert.deepEqual(items, [item(1, "route", onLaptop)]);
     const text = JSON.stringify(answer.body);
-    for (const secret of [key, ghToken, `${ownerId}:laptop`, ...jobIds(socket)]) {
+    for (const secret of [key, userToken, `${ownerId}:laptop`, ...jobIds(socket)]) {
       assert.ok(!text.includes(secret as string));
     }
   });
@@ -237,7 +235,8 @@ describe("status jobs", () => {
     const user = (id: number, login: string): Reply =>
       ({ status: 200, body: { id, login } });
     const w = fakeWorker({
-      config: { ...orgConfig, privateKey: appKey },
+      config: appConfig,
+      organization: true,
       routes: {
         ...settingRoutes(),
         "GET /user": [user(1, "ann"), user(1, "ann"), user(2, "bob")],

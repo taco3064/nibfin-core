@@ -1,8 +1,8 @@
-// The Worker's GitHub calls, with plain fetch: who a gh token belongs to, whether it is
-// an active organization member or admin, installation tokens signed with the App key
-// for the registered repositories of one installation, the offline limit a repository
-// sets in its `.nibfin.json`, the App's bot account and the App's own webhook settings.
-// Error text never carries a token, the JWT, the key or a secret.
+// The Worker's GitHub calls, with plain fetch: who a user access token belongs to, which
+// installations it reaches and its organization membership, an installation's account,
+// installation tokens signed with the App key for the registered repositories of one
+// installation, the offline limit a repository sets in its `.nibfin.json` and the App's
+// bot account. Error text never carries a token, the JWT, the key or a secret.
 import {
   defaultOfflineRequeueMinutes,
   offlineRequeueOf,
@@ -105,21 +105,21 @@ async function call(
 }
 
 /** Which credential a failed call used, to name a 401 after it. */
-type Caller = "gh" | "app" | "installation";
+type Caller = "user" | "app" | "installation";
 
 /**
- * The answer to a call that failed: a gh token GitHub refused is
- * `401 GH_TOKEN_INVALID`, an App JWT it refused `500 APP_AUTH_REJECTED` (the Worker's
+ * The answer to a call that failed: a user token GitHub refused is
+ * `401 USER_TOKEN_INVALID`, an App JWT it refused `500 APP_AUTH_REJECTED` (the Worker's
  * client ID or key is wrong), anything else, including an installation token the
  * Worker has just minted, `502 GITHUB_UNAVAILABLE`.
  */
-function unavailable(what: string, error: unknown, caller: Caller = "gh"): WorkerError {
+function unavailable(what: string, error: unknown, caller: Caller = "user"): WorkerError {
   const status = error instanceof CallFailed ? error.status : 0;
   if (status === 401 && caller === "app") {
     return new WorkerError(500, "APP_AUTH_REJECTED", "GitHub did not accept the App");
   }
-  if (status === 401 && caller === "gh") {
-    return new WorkerError(401, "GH_TOKEN_INVALID", "GitHub did not accept the token");
+  if (status === 401 && caller === "user") {
+    return new WorkerError(401, "USER_TOKEN_INVALID", "GitHub did not accept the token");
   }
   return new WorkerError(502, "GITHUB_UNAVAILABLE", `${what} failed (${status})`);
 }
@@ -130,7 +130,7 @@ function record(data: unknown): Record<string, unknown> {
     : {};
 }
 
-/** The GitHub user a gh token belongs to. */
+/** The GitHub user a user access token belongs to. */
 export async function userOf(
   deps: GitHubDeps,
   token: string,
@@ -149,11 +149,11 @@ export async function userOf(
 }
 
 /**
- * The gh token's user's membership of `org` (`state` `active` or `pending`, `role`
+ * The token user's membership of `org` (`state` `active` or `pending`, `role`
  * `admin`, `member` or `billing_manager`), or undefined for none (404). A token that
  * may not read it is `403 ORG_MEMBERSHIP_UNREADABLE`.
  */
-async function membershipOf(
+export async function membershipOf(
   deps: GitHubDeps,
   token: string,
   org: string,
@@ -167,7 +167,7 @@ async function membershipOf(
       throw new WorkerError(
         403,
         "ORG_MEMBERSHIP_UNREADABLE",
-        `The token cannot read its membership of ${org} (read:org)`,
+        `The App cannot read the membership of ${org} (organization permission Members)`,
       );
     }
     throw unavailable("Reading the membership", error);
@@ -179,23 +179,85 @@ async function membershipOf(
   return { state, role };
 }
 
-/** Whether the gh token's user is an active member of `org` (R5.86). */
-export async function isActiveMember(
+/**
+ * Pages of `GET /user/installations` read to find one installation, 100 a page. With
+ * the other reads that identify a caller and their retries this stays, beside the
+ * offline-limit reads of the same event, within 50 subrequests.
+ */
+export const maxInstallationPages = 3;
+
+/**
+ * Whether the token's user reaches installation `id`. GitHub answers this only for a
+ * user access token of the App that asks, and lists only that App's installations.
+ */
+export async function reachesInstallation(
   deps: GitHubDeps,
   token: string,
-  org: string,
+  id: number,
 ): Promise<boolean> {
-  return (await membershipOf(deps, token, org))?.state === "active";
+  for (let page = 1; page <= maxInstallationPages; page += 1) {
+    const path = `/user/installations?per_page=${perPage}&page=${page}`;
+    let answer: Answer;
+    try {
+      answer = await call(deps, { method: "GET", path, auth: token });
+    } catch (error) {
+      throw unavailable("Listing the user's installations", error);
+    }
+    const { installations } = record(answer.data);
+    if (!Array.isArray(installations)) {
+      const message = "GitHub returned no installation list";
+      throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
+    }
+    if (installations.some((item) => record(item).id === id)) {
+      return true;
+    }
+    if (installations.length < perPage) {
+      break;
+    }
+  }
+  return false;
 }
 
-/** Whether the gh token's user is an active admin of `org` (R5.80, R5.88). */
-export async function isActiveAdmin(
+/** The user or organization an installation is on. */
+export interface Account {
+  id: number;
+  login: string;
+  /** `User` for a personal installation. */
+  type: string;
+}
+
+/**
+ * The account of installation `id`, read with the App JWT
+ * (`GET /app/installations/{id}`). An installation the App does not have is
+ * `404 INSTALLATION_UNKNOWN`.
+ */
+export async function installationAccount(
   deps: GitHubDeps,
-  token: string,
-  org: string,
-): Promise<boolean> {
-  const membership = await membershipOf(deps, token, org);
-  return membership?.state === "active" && membership.role === "admin";
+  config: Config,
+  id: number,
+): Promise<Account> {
+  const jwt = await appJwt(config, deps.now());
+  const path = `/app/installations/${id}`;
+  let answer: Answer;
+  try {
+    answer = await call(deps, { method: "GET", path, auth: jwt }, true);
+  } catch (error) {
+    throw unavailable("Reading the installation", error, "app");
+  }
+  if (answer.status === 404) {
+    const message = "The App has no such installation";
+    throw new WorkerError(404, "INSTALLATION_UNKNOWN", message);
+  }
+  const { id: accountId, login, type } = record(record(answer.data).account);
+  if (
+    typeof accountId !== "number" ||
+    typeof login !== "string" ||
+    typeof type !== "string"
+  ) {
+    const message = "GitHub returned no installation account";
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
+  }
+  return { id: accountId, login, type };
 }
 
 function base64url(bytes: Uint8Array): string {
@@ -393,9 +455,15 @@ async function installedRepos(
 
 /**
  * The App's installation on `repo`, with the JWT that read it and the repository's
- * name. A repository the App is not installed on is `409 APP_NOT_INSTALLED`.
+ * name. A repository the App is not installed on, or is installed on through another
+ * installation than `expected`, is `409 APP_NOT_INSTALLED`.
  */
-async function installationOf(deps: GitHubDeps, config: Config, repo: string) {
+async function installationOf(
+  deps: GitHubDeps,
+  config: Config,
+  expected: number,
+  repo: string,
+) {
   const [owner, name] = repo.split("/");
   const jwt = await appJwt(config, deps.now());
   const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
@@ -410,7 +478,11 @@ async function installationOf(deps: GitHubDeps, config: Config, repo: string) {
     throw unavailable("Reading the installation", error, "app");
   }
   const { id, app_slug: slug } = record(installation.data);
-  if (installation.status === 404 || typeof id !== "number") {
+  if (
+    installation.status === 404 ||
+    typeof id !== "number" ||
+    id !== expected
+  ) {
     const message = `The App is not installed on ${repo}`;
     throw new WorkerError(409, "APP_NOT_INSTALLED", message);
   }
@@ -421,8 +493,8 @@ async function installationOf(deps: GitHubDeps, config: Config, repo: string) {
 }
 
 /**
- * An installation token of the App for `repo` (`owner/name`) and every repository in
- * `registered` (the Worker's registered `owner/name` values) that the same
+ * A token of `installation` for `repo` (`owner/name`) and every repository in
+ * `registered` (that installation's registered `owner/name` values) that the same
  * installation covers, and for no other repository (R4.33). `repo` itself is always
  * included, even when it is no longer registered. A repository the App is not
  * installed on is `409 APP_NOT_INSTALLED`. The App's slug comes from the same
@@ -437,10 +509,11 @@ async function installationOf(deps: GitHubDeps, config: Config, repo: string) {
 export async function installationToken(
   deps: GitHubDeps,
   config: Config,
+  installation: number,
   repo: string,
   registered: string[],
 ): Promise<InstallationToken> {
-  const { name, jwt, id, slug } = await installationOf(deps, config, repo);
+  const { name, jwt, id, slug } = await installationOf(deps, config, installation, repo);
   const listing = await mint(deps, jwt, id);
   const { total, seen, repos } = await installedRepos(deps, listing.token);
   const wanted = new Set(registered.map((value) => value.toLowerCase()));
@@ -475,9 +548,10 @@ export async function installationToken(
 export async function stageToken(
   deps: GitHubDeps,
   config: Config,
+  installation: number,
   repo: string,
 ): Promise<InstallationToken> {
-  const { name, jwt, id, slug } = await installationOf(deps, config, repo);
+  const { name, jwt, id, slug } = await installationOf(deps, config, installation, repo);
   const permissions = { contents: "read", statuses: "write" } as const;
   const minted = await mint(deps, jwt, id, { repositories: [name], permissions });
   return { ...minted, slug, repos: 1 };
@@ -583,137 +657,4 @@ export async function botOf(deps: GitHubDeps, token: string, slug: string): Prom
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App bot");
   }
   return { login, id };
-}
-
-/** The App's webhook URL and secret as GitHub holds them. */
-export interface HookConfig {
-  url: string | null;
-  /** Only for comparing inside the Worker; never answered or logged. */
-  secret: unknown;
-}
-
-/** The App's public identity as `GET /app` reports it. */
-export interface AppIdentity {
-  slug: string;
-  id: number;
-}
-
-/**
- * Reads the App itself with `jwt` (`GET /app`), which proves GitHub accepts the key,
- * and returns its slug and id: a refusal is `500 APP_AUTH_REJECTED`, and an answer
- * without a string slug or a numeric id is `502 GITHUB_UNAVAILABLE`.
- */
-export async function appIdentity(deps: GitHubDeps, jwt: string): Promise<AppIdentity> {
-  let answer: Answer;
-  try {
-    answer = await call(deps, { method: "GET", path: "/app", auth: jwt });
-  } catch (error) {
-    throw unavailable("Reading the App", error, "app");
-  }
-  const { slug, id } = record(answer.data);
-  if (typeof slug !== "string" || typeof id !== "number") {
-    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App slug or id");
-  }
-  return { slug, id };
-}
-
-function hookOf(data: unknown): HookConfig {
-  const { url, secret } = record(data);
-  return { url: typeof url === "string" ? url : null, secret };
-}
-
-/** Whether the App is installed on an account, and on which repositories when it is. */
-export type AppInstallation =
-  | { installed: false }
-  | {
-      installed: true;
-      repository_selection: string;
-      /** The accepted permissions, each name mapped to `read`, `write` or `admin`. */
-      permissions: Record<string, string>;
-      /** The events the installation is subscribed to. */
-      events: string[];
-    };
-
-/**
- * Reads the App's installation on a user account or organization with `jwt`
- * (`GET /users/{login}/installation` or `GET /orgs/{login}/installation`, which only
- * the App JWT can read). GitHub's 404 means the App is not installed there.
- */
-export async function appInstallation(
-  deps: GitHubDeps,
-  jwt: string,
-  account: { login: string; organization: boolean },
-): Promise<AppInstallation> {
-  const kind = account.organization ? "orgs" : "users";
-  const path = `/${kind}/${encodeURIComponent(account.login)}/installation`;
-  let answer: Answer;
-  try {
-    answer = await call(deps, { method: "GET", path, auth: jwt }, true);
-  } catch (error) {
-    throw unavailable("Reading the App installation", error, "app");
-  }
-  if (answer.status === 404) {
-    return { installed: false };
-  }
-  const { id, repository_selection: selection, permissions, events } = record(
-    answer.data,
-  );
-  if (
-    typeof id !== "number" ||
-    typeof selection !== "string" ||
-    !isStringMap(permissions) ||
-    !isStringList(events)
-  ) {
-    const message = "GitHub returned no App installation";
-    throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
-  }
-  return { installed: true, repository_selection: selection, permissions, events };
-}
-
-/** A plain object whose every value is a string. */
-function isStringMap(value: unknown): value is Record<string, string> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.values(value).every((item) => typeof item === "string")
-  );
-}
-
-/** An array of strings. */
-function isStringList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-/** The App's webhook settings (`GET /app/hook/config`). */
-export async function hookConfig(deps: GitHubDeps, jwt: string): Promise<HookConfig> {
-  let answer: Answer;
-  try {
-    answer = await call(deps, { method: "GET", path: "/app/hook/config", auth: jwt });
-  } catch (error) {
-    throw unavailable("Reading the App webhook", error, "app");
-  }
-  return hookOf(answer.data);
-}
-
-/**
- * Sets the App's webhook URL and secret (`PATCH /app/hook/config`), leaving its
- * content type and TLS setting as they are. Writing the same values again changes
- * nothing, so the call's retries are safe (R1.12).
- */
-export async function updateHookConfig(
-  deps: GitHubDeps,
-  jwt: string,
-  hook: { url: string; secret: string },
-): Promise<void> {
-  try {
-    await call(deps, {
-      method: "PATCH",
-      path: "/app/hook/config",
-      auth: jwt,
-      body: { url: hook.url, secret: hook.secret },
-    });
-  } catch (error) {
-    throw unavailable("Updating the App webhook", error, "app");
-  }
 }

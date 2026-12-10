@@ -49,17 +49,18 @@ export async function tokenJob(
  * `stageToken`).
  */
 export async function jobToken(
-  { storage, config, deps }: {
+  { storage, config, deps, installation }: {
     storage: DurableObjectStorage;
     config: Config;
     deps: GitHubDeps;
+    installation: number;
   },
   host: HostRecord,
   job: Job,
 ) {
   if (host.code === true) {
-    return stageToken(deps, config, job.repo);
+    return stageToken(deps, config, installation, job.repo);
   }
   const registered = (await listRepos(storage)).map(({ repo }) => repo);
-  return installationToken(deps, config, job.repo, registered);
+  return installationToken(deps, config, installation, job.repo, registered);
 }

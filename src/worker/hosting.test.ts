@@ -4,19 +4,19 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import {
   addJob,
-  appKey,
   call,
   checkIn,
   connect,
+  counts,
   done,
-  ghToken,
+  userToken,
   jobIds,
   knownLimit,
   registerRepo,
   settingRoutes,
   type Worker,
 } from "./drive-worker.test.ts";
-import { fakeWorker, ownerId, userConfig } from "./fake-worker.test.ts";
+import { fakeWorker, ownerId, appConfig } from "./fake-worker.test.ts";
 
 let logMock: ReturnType<typeof mock.method>;
 
@@ -33,7 +33,7 @@ const mint = "POST /app/installations/42/access_tokens";
 
 async function setup() {
   const w = fakeWorker({
-    config: { ...userConfig, privateKey: appKey },
+    config: appConfig,
     routes: {
       ...settingRoutes(),
       "GET /user": { status: 200, body: { id: ownerId, login: "ann" } },
@@ -47,7 +47,7 @@ async function setup() {
   knownLimit(w);
   // The owner's own host, which never connects: its key wakes and reads `/status`.
   const key = await checkIn(w);
-  const code = (await call(w, "/hosts/codes", { method: "POST", token: ghToken }))
+  const code = (await call(w, "/hosts/codes", { method: "POST", token: userToken }))
     .body.code as string;
   const registered = await call(w, "/hosts", {
     method: "POST",
@@ -140,7 +140,7 @@ describe("a hosted host", () => {
       const id = await stageWake(w, key);
       assert.deepEqual(jobIds(socket), [id]);
       const counted = { slots: {}, verification: { total: 2, busy: 1 } };
-      const live = (await call(w, "/live")).body;
+      const live = (await counts(w));
       assert.deepEqual(
         { slots: live.slots, verification: live.verification }, counted);
       const status = (await call(w, "/status", { token: key })).body;
@@ -181,6 +181,6 @@ describe("hello again on an open socket", () => {
     assert.equal(socket.closed, undefined);
     await w.service.message(socket, hello(0));
     await w.state.idle();
-    assert.deepEqual((await call(w, "/live")).body.verification, { total: 0, busy: 1 });
+    assert.deepEqual((await counts(w)).verification, { total: 0, busy: 1 });
   });
 });

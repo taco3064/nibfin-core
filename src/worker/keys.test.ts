@@ -22,8 +22,6 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.codeKey("ab"), "code:ab");
   assert.equal(keys.repoPrefix, "repo:");
   assert.equal(keys.repoKey("Own/Repo"), "repo:own/repo");
-  assert.equal(keys.titleKey("Own/Repo", 3), "title:own/repo#3");
-  assert.equal(keys.repoTitlesPrefix("Own/Repo"), "title:own/repo#");
   assert.equal(keys.limitPrefix, "limit:");
   assert.equal(keys.limitKey("Own/Repo"), "limit:own/repo");
 });
@@ -40,7 +38,6 @@ test("no prefix or fixed key starts another", () => {
     [keys.keyIndex(""), ["keyIndex"]],
     [keys.codePrefix, ["codePrefix", "codeKey"]],
     [keys.repoPrefix, ["repoPrefix", "repoKey"]],
-    [upToColon(keys.repoTitlesPrefix("o/r")), ["titleKey", "repoTitlesPrefix"]],
     [keys.limitPrefix, ["limitPrefix", "limitKey"]],
   ];
   // A new export must be listed above, so that its text is compared too.

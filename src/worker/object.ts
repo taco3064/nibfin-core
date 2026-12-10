@@ -1,25 +1,18 @@
-// The Nibfin Worker's single Durable Object, `NibfinQueue`: every request and host
-// message goes through it, so changes to the queue never interleave.
+// The Nibfin Worker's Durable Object, `NibfinQueue`, one for each App installation:
+// every request and host message of the installation goes through it, so changes to
+// its queue never interleave and it holds no other installation's data.
 import {
   DurableObject,
   type DurableObjectState,
   type HostSocket,
 } from "cloudflare:workers";
 import { aliveMessage } from "./alive.ts";
-import { keyOptional, readConfig, type WorkerEnv } from "./config.ts";
+import { readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure } from "./http.ts";
 import { route } from "./routes.ts";
 import { Service } from "./service.ts";
 import { autoResponsePair, cloudflareSockets } from "./socket.ts";
-
-/**
- * The commit this bundle was built from, or null for a bundle built without one; the
- * `typeof` check keeps the missing global from throwing a ReferenceError.
- */
-function bundleBuild(): string | null {
-  return typeof NIBFIN_BUILD === "string" ? NIBFIN_BUILD : null;
-}
 
 export class NibfinQueue extends DurableObject<WorkerEnv> {
   /** Lets Cloudflare answer the hosts' signs of life, so they never wake the object. */
@@ -28,16 +21,14 @@ export class NibfinQueue extends DurableObject<WorkerEnv> {
     ctx.setWebSocketAutoResponse(autoResponsePair(aliveMessage, aliveMessage));
   }
 
-  /** The service for a request to `path`; host messages read the strict settings. */
-  private service(path = ""): Service {
-    const config = readConfig(this.env, keyOptional(path));
-    return new Service(this.ctx, config, realDeps, cloudflareSockets, bundleBuild());
+  private service(): Service {
+    const config = readConfig(this.env);
+    return new Service(this.ctx, config, realDeps, cloudflareSockets);
   }
 
   async fetch(request: Request): Promise<Response> {
     try {
-      const { pathname } = new URL(request.url);
-      return await route(this.service(pathname), request);
+      return await route(this.service(), request);
     } catch (error) {
       return failure(error);
     }
