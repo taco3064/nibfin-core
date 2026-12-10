@@ -280,7 +280,7 @@ export class ProjectImages {
       before = new Set(await this.#externalContainers());
       const context = join(input.jobDir, "build");
       await mkdir(context, { recursive: true });
-      const file = join(input.jobDir, "Containerfile");
+      const file = join(context, "Containerfile");
       await writeFile(file, input.containerfile.text);
       const limits = buildLimits(job, settings);
       await step("podman build", [
