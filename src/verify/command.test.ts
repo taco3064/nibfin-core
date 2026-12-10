@@ -58,6 +58,19 @@ describe("the command of a run stage", () => {
     ]]);
   });
 
+  it("passes the toolchain variables of the job's image to the command", async () => {
+    const dirs = await checkout(stage("env"));
+    const output: string[] = [];
+    const sink = { write: (chunk: Uint8Array | string) => output.push(String(chunk)) };
+    const env = { PATH: process.env.PATH, CARGO_HOME: "/opt/cargo", JAVA_HOME: "/jdk" };
+    await runStageCommand(
+      { stage: "test", ...dirs, env, stdout: sink, stderr: sink },
+      { readConfig: readNibfinConfig, prepareTools: () => Promise.resolve([]) },
+    );
+    assert.match(output.join(""), /^CARGO_HOME=\/opt\/cargo$/m);
+    assert.match(output.join(""), /^JAVA_HOME=\/jdk$/m);
+  });
+
   it("gives the exit code of a failing command", async () => {
     assert.equal((await run(stage("echo no; exit 3"))).code, 3);
   });

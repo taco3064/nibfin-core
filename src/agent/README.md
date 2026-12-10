@@ -18,7 +18,8 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Only the CLI reads its login there; Nibfin never
   opens credential files.
 - **Environment.** The CLI, its login-status command and rulesync get only `PATH`,
-  `HOME`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, the proxy variables (`HTTP_PROXY`,
+  `HOME`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, `JAVA_HOME`,
+  `RUSTUP_HOME`, `CARGO_HOME`, `GOPATH`, the proxy variables (`HTTP_PROXY`,
   `HTTPS_PROXY`, `NO_PROXY` and their lowercase forms) and the config-home variable.
   Stage credentials such as `GITHUB_TOKEN` and `GH_TOKEN` never reach them.
   Claude Code's run and login-status command also get
