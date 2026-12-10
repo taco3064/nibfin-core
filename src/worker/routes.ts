@@ -24,7 +24,7 @@ export function installationPath(
     : { installation: Number(match[1]), path: match[2] };
 }
 
-/** What the request does with the installation's jobs, or undefined for an unknown one. */
+/** What the request does with the installation's jobs; undefined for an unknown one. */
 function jobRoute(
   service: Service,
   request: Request,
