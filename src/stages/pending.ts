@@ -53,8 +53,10 @@ export const temporaryCodes: ReadonlySet<string> = new Set([
  */
 export const configInvalidCode: ConfigErrorCode = "CONFIG_INVALID";
 
-/** A `.nibfin/settings.json` skill entry names a path Core will not read (Proposal R7.7).
- *  */
+/**
+ * A `.nibfin/settings.json` skill entry names a path Core will not read (Proposal
+ * R7.7).
+ */
 const skillPathInvalidCode: ConfigErrorCode = "CONFIG_SKILL_PATH_INVALID";
 
 /** The next step after a rejected skill path (Proposal R1.14). */
