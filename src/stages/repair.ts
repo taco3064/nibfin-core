@@ -210,11 +210,45 @@ function fencedText(text: string): string {
 }
 
 /**
+ * Core's diagnosis of a stop, quoted from the `pending` comment's fence, never from a
+ * `scope-request` comment's text; without that fence it points to the run.
+ */
+function quotedDiagnosis(pending: PendingComment): string {
+  const message =
+    pending.key === pendingCommentKey ? readPendingMessage(pending.body) : undefined;
+  const link = `[the \`${pending.key}\` comment](${pending.url})`;
+  return message === undefined
+    ? `Core's diagnosis is not quoted here; it is in the log of the run linked ` +
+        `from ${link}.`
+    : `Core's diagnosis from ${link}:\n\n${fencedText(message)}`;
+}
+
+/**
+ * The advice for a project image that could not be built (R7.22): a person fixes the
+ * cause, and nothing is retried by itself.
+ */
+function imageBuildFailed(
+  number: number,
+  pending: PendingComment,
+  handled: readonly string[],
+): Decision {
+  return advice(
+    categoryOf("F"),
+    handled,
+    "The image of `.nibfin/Containerfile` could not be built (R7.22).",
+    "Fix `.nibfin/Containerfile` on the default branch, or the cause Core's " +
+      "diagnosis below names, then remove `pending` with " +
+      `\`gh nibfin resume ${number}\` (or remove the \`pending\` label).`,
+    keepPending,
+    quotedDiagnosis(pending),
+  );
+}
+
+/**
  * The advice for an invalid `.nibfin/settings.json` (R4.46, R7.2). Core refuses every
  * agent Job of the repository while the file stays invalid, the repair agent's too, so
- * the code decides it. The details quote Core's diagnosis from the `pending` comment's
- * fence, never a `scope-request` comment's text; without that fence they point to the
- * run.
+ * the code decides it. `.nibfin/Containerfile` is a settings file too, so the advice
+ * names the file the diagnosis is about.
  */
 function configInvalid(
   number: number,
@@ -223,23 +257,19 @@ function configInvalid(
 ): Decision {
   const message =
     pending.key === pendingCommentKey ? readPendingMessage(pending.body) : undefined;
-  const link = `[the \`${pending.key}\` comment](${pending.url})`;
-  const details =
-    message === undefined
-      ? `Core's diagnosis is not quoted here; it is in the log of the run linked ` +
-        `from ${link}.`
-      : `Core's diagnosis from ${link}:\n\n${fencedText(message)}`;
+  const settingsFile = message?.startsWith(".nibfin/Containerfile ") === true
+    ? ".nibfin/Containerfile"
+    : configFileName;
   return advice(
     categoryOf("F"),
     handled,
-    `\`${configFileName}\` is invalid, so Core refuses every agent Job of this ` +
+    `\`${settingsFile}\` is invalid, so Core refuses every agent Job of this ` +
       "repository, the repair agent's included (R7.2).",
-    `Fix \`${configFileName}\` on the default branch as Core's diagnosis below says, ` +
-      "then " +
-      `remove \`pending\` with \`gh nibfin resume ${number}\` ` +
+    `Fix \`${settingsFile}\` on the default branch as Core's diagnosis below says, ` +
+      `then remove \`pending\` with \`gh nibfin resume ${number}\` ` +
       "(or remove the `pending` label).",
     keepPending,
-    details,
+    quotedDiagnosis(pending),
   );
 }
 
@@ -332,6 +362,9 @@ function decide(
   // Before any `handled` check, so a second stop gets the same advice (R4.47).
   if (code === configInvalidCode) {
     return configInvalid(number, pending, handled);
+  }
+  if (code === "STAGE_IMAGE_BUILD_FAILED") {
+    return imageBuildFailed(number, pending, handled);
   }
   if (code === usageLimitCode && handled.includes(code)) {
     return advice(
@@ -558,8 +591,9 @@ async function resumeRerun(
 /**
  * Runs the repair stage for `need`. A new stop is decided in order: no current
  * cause comment → advice (`not classified`); `CONFIG_INVALID` (an invalid
- * `.nibfin/settings.json`, first or second stop) → advice with Core's quoted diagnosis
- * (`configInvalid`); a second `AGENT_USAGE_LIMIT` →
+ * `.nibfin/settings.json` or `.nibfin/Containerfile`, first or second stop) → advice
+ * with Core's quoted diagnosis (`configInvalid`); `STAGE_IMAGE_BUILD_FAILED` (first or
+ * second stop) → advice with the same quote; a second `AGENT_USAGE_LIMIT` →
  * advice (R4.47); `AGENT_USAGE_LIMIT` → wait when its reset is ISO 8601 UTC and one
  * minute after it lies within `jobLimitMinutes` of the Job's start, else advice
  * (R4.43); the temporary sentence for a code with fewer than `maxAutomaticReruns`
