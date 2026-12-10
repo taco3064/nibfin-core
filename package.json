@@ -12,6 +12,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "deploy:worker": "sh .github/scripts/deploy-worker.sh",
     "check": "tsc -p tsconfig.json && eslint . && knip --production",
     "lint:fix": "eslint . --fix",
     "test": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-exclude=\"src/**/*.test.ts\" --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 \"src/**/*.test.ts\""

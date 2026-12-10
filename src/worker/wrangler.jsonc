@@ -1,5 +1,8 @@
-// The shared Nibfin Worker. Whoever deploys it sets the three App settings listed in
-// README.md; the image ships this file with the bundled entry.
+// The shared Nibfin Worker. The Owner's release flow deploys this file, as the Nibfin
+// image ships it beside the bundled entry, with .github/scripts/deploy-worker.sh, to
+// the environment `staging` or `production`, each in its own Cloudflare account
+// (CLOUDFLARE_ACCOUNT_ID names it, so no account is written here). README.md lists the
+// three App settings a deployment needs.
 {
   "name": "nibfin-worker",
   "main": "index.ts",
@@ -8,5 +11,20 @@
     "bindings": [{ "name": "QUEUE", "class_name": "NibfinQueue" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["NibfinQueue"] }],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // An environment does not inherit `durable_objects`, so each one repeats it.
+  "env": {
+    "staging": {
+      "name": "nibfin-worker-staging",
+      "durable_objects": {
+        "bindings": [{ "name": "QUEUE", "class_name": "NibfinQueue" }]
+      }
+    },
+    "production": {
+      "name": "nibfin-worker",
+      "durable_objects": {
+        "bindings": [{ "name": "QUEUE", "class_name": "NibfinQueue" }]
+      }
+    }
+  }
 }
