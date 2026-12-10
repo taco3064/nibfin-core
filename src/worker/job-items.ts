@@ -7,16 +7,22 @@ import {
   type HostView,
   isStarted,
   type Job,
+  type Registrants,
   subjectFields,
 } from "./queue.ts";
 
 /**
- * Every job in arrival order, given the connected `hosts`. Each item is built field by
+ * Every job in arrival order, given the connected `hosts` and who registered the
+ * queued jobs' repositories. Each item is built field by
  * field, so nothing else a job holds, such as its id, host id, Assignee or writers, can
  * reach the answer. The fields are documented in `README.md`.
  */
-export function jobItems(jobs: readonly Job[], hosts: readonly HostView[]) {
-  return decide(jobs, hosts).map(({ job, start, waiting }) => {
+export function jobItems(
+  jobs: readonly Job[],
+  hosts: readonly HostView[],
+  registrants: Registrants,
+) {
+  return decide(jobs, hosts, registrants).map(({ job, start, waiting }) => {
     const { repo, subject, stage } = job;
     const reason = start === undefined ? waiting : "NEXT_EVENT" as const;
     const running = isStarted(job);

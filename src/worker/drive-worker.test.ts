@@ -101,8 +101,27 @@ export async function counts(w: Worker) {
   };
 }
 
+/**
+ * Registers `repo` for the token's user. The one check that this installation covers it
+ * is answered here, so that a test may script the reads of the repository's settings,
+ * which ask the same path, with other installations or failures.
+ */
 export async function registerRepo(w: Worker, repo = "acme/app", token = userToken) {
-  return call(w, `/repos/${repo}`, { method: "PUT", token });
+  const real = w.deps.fetch;
+  let checked = false;
+  w.deps.fetch = (input, init) => {
+    if (checked || !(input as string).endsWith(`/repos/${repo}/installation`)) {
+      return real(input, init);
+    }
+    checked = true;
+    const body = { id: installationId, app_slug: "nibfin-acme" };
+    return Promise.resolve(Response.json(body));
+  };
+  try {
+    return await call(w, `/repos/${repo}`, { method: "PUT", token });
+  } finally {
+    w.deps.fetch = real;
+  }
 }
 
 export async function checkIn(

@@ -6,6 +6,7 @@ import { recordPrefix } from "./keys.ts";
 import { jobItems } from "./job-items.ts";
 import { limitDiagnostics } from "./offline-limit.ts";
 import { type HostView, type Job, type JobRecord, recordAge } from "./queue.ts";
+import { registrantsOf, reposOf } from "./registry.ts";
 import { slotCounts } from "./slot-counts.ts";
 
 /** Where an answer reads the Worker's state from. */
@@ -33,20 +34,37 @@ export async function keptRecords(
   return kept;
 }
 
-async function counts(sources: Sources) {
-  const jobs = await sources.jobs();
-  const online = await sources.connected();
-  return { online, jobs, ...slotCounts(jobs, online) };
+/** Who reads `/status`: the user of the asking host, and whether they are the admin. */
+export interface Viewer {
+  userId: number;
+  admin: boolean;
 }
 
 /**
  * The body of `GET /status`: hosts with slots and busy counts, the queue's counts, each
  * of its jobs with its host and waiting reason, the records of the 24 hours before
- * `now()` and the diagnostics of the repositories' offline limits.
+ * `now()` and the diagnostics of the repositories' offline limits. The admin gets all
+ * of it. Another user gets their own hosts and the slots of those, the jobs and
+ * diagnostics of the repositories they registered (R5.43) and the records of what their
+ * hosts ran (R5.60).
  */
-export async function statusAnswer(sources: Sources, now: () => number) {
-  const { online, slots, verification, queued, running, jobs } = await counts(sources);
-  const hosts = (await listHosts(sources.storage)).map((host) => {
+export async function statusAnswer(
+  sources: Sources,
+  now: () => number,
+  { userId, admin }: Viewer,
+) {
+  const { storage } = sources;
+  const queue = await sources.jobs();
+  const connected = await sources.connected();
+  const registrants = await registrantsOf(storage, queue.map((job) => job.repo));
+  const own = new Set(
+    (await reposOf(storage, userId)).map(({ repo }) => repo.toLowerCase()),
+  );
+  const visible = ({ repo }: { repo: string }) => admin || own.has(repo.toLowerCase());
+  const online = connected.filter((host) => admin || host.userId === userId);
+  const { slots, verification } = slotCounts(queue, online);
+  const listed = await listHosts(storage, admin ? undefined : userId);
+  const hosts = listed.map((host) => {
     const view = online.find((item) => item.id === host.id);
     return {
       name: host.name,
@@ -54,12 +72,17 @@ export async function statusAnswer(sources: Sources, now: () => number) {
       online: view !== undefined,
       slots: Object.fromEntries(view?.slots ?? []),
       verification: view?.verification ?? 0,
-      busy: jobs.filter((job) => job.host === host.id).length,
+      busy: queue.filter((job) => job.host === host.id).length,
     };
   });
-  const records = await keptRecords(sources.storage, now());
-  const items = jobItems(jobs, online);
-  const diagnostics = await limitDiagnostics(sources.storage);
-  const counted = { slots, verification, queued, running };
-  return { hosts, ...counted, jobs: items, records, diagnostics };
+  const records = (await keptRecords(storage, now()))
+    .filter((record) => admin || record.user === userId)
+    // Left out of the JSON, which drops an undefined value.
+    .map((record) => ({ ...record, user: undefined }));
+  // Decided over the whole queue, so that a reason does not depend on who asks.
+  const jobs = jobItems(queue, connected, registrants).filter(visible);
+  const running = jobs.filter((job) => job.state === "running").length;
+  const diagnostics = (await limitDiagnostics(storage)).filter(visible);
+  const counted = { slots, verification, queued: jobs.length - running, running };
+  return { hosts, ...counted, jobs, records, diagnostics };
 }

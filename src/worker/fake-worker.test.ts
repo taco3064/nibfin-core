@@ -29,8 +29,13 @@ export class FakeStorage implements DurableObjectStorage {
     return Promise.resolve(this.data.delete(key));
   }
 
-  list<T>({ prefix }: { prefix: string }): Promise<Map<string, T>> {
-    const keys = [...this.data.keys()].filter((key) => key.startsWith(prefix)).sort();
+  list<T>(
+    { prefix, limit = Infinity }: { prefix: string; limit?: number },
+  ): Promise<Map<string, T>> {
+    const keys = [...this.data.keys()]
+      .filter((key) => key.startsWith(prefix))
+      .sort()
+      .slice(0, limit);
     return Promise.resolve(
       new Map(keys.map((key) => [key, structuredClone(this.data.get(key)) as T])),
     );
@@ -157,9 +162,13 @@ export interface FetchCall {
 
 /**
  * A fetch answering by `METHOD path` from `routes`; a list is answered in order, its
- * last entry repeating. Unknown routes answer 500.
+ * last entry repeating. A route not listed is asked of `otherwise`, and an unknown one
+ * answers 500.
  */
-export function fakeFetch(routes: Record<string, Reply | Reply[]>) {
+export function fakeFetch(
+  routes: Record<string, Reply | Reply[]>,
+  otherwise: (key: string) => Reply | undefined = () => undefined,
+) {
   const calls: FetchCall[] = [];
   const used = new Map<string, number>();
   const fetch = (input: string | URL | Request, init?: RequestInit) => {
@@ -174,7 +183,7 @@ export function fakeFetch(routes: Record<string, Reply | Reply[]>) {
       auth: headers.get("authorization"),
       body: init?.body === undefined ? undefined : JSON.parse(init.body as string),
     });
-    const listed = routes[key] ?? { status: 500 };
+    const listed = routes[key] ?? otherwise(key) ?? { status: 500 };
     const replies = Array.isArray(listed) ? listed : [listed];
     const index = used.get(key) ?? 0;
     used.set(key, index + 1);
@@ -191,8 +200,9 @@ export function fakeFetch(routes: Record<string, Reply | Reply[]>) {
 export function fakeDeps(
   routes: Record<string, Reply | Reply[]> = {},
   start = 1_000_000,
+  otherwise?: (key: string) => Reply | undefined,
 ): GitHubDeps & { calls: FetchCall[]; waits: number[]; clock: { now: number } } {
-  const { fetch, calls } = fakeFetch(routes);
+  const { fetch, calls } = fakeFetch(routes, otherwise);
   const waits: number[] = [];
   const clock = { now: start };
   return {
@@ -257,6 +267,21 @@ export function installationRoutes(
   };
 }
 
+/**
+ * What GitHub answers while the Worker checks a `PUT /repos` of any repository: the
+ * user may write to it and installation `id` covers it.
+ */
+export const writableRepo = (id = installationId) => (key: string): Reply | undefined => {
+  const match = /^GET \/repos\/([^/]+)\/([^/]+)(\/installation)?$/.exec(key);
+  if (match === null) {
+    return undefined;
+  }
+  const body = match[3] === undefined
+    ? { full_name: `${match[1]}/${match[2]}`, permissions: { push: true } }
+    : { id, app_slug: "nibfin-acme" };
+  return { status: 200, body };
+};
+
 /** A Worker service over fakes, with helpers to drive it like a host or GitHub. */
 export function fakeWorker(
   options: {
@@ -267,10 +292,11 @@ export function fakeWorker(
   } = {},
 ) {
   const state = new FakeState();
-  const deps = fakeDeps({
+  const routes = {
     ...installationRoutes(options.organization),
     ...options.routes,
-  });
+  };
+  const deps = fakeDeps(routes, undefined, writableRepo());
   const sockets = fakeSockets();
   const service = new Service(state, options.config ?? appConfig, deps, sockets);
   return { state, deps, sockets, service };

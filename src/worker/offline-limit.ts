@@ -14,7 +14,7 @@ import { type GitHubDeps, maxRetries, settingReader } from "./github.ts";
 import { log, WorkerError } from "./http.ts";
 import { limitKey, limitPrefix } from "./keys.ts";
 import { isStarted, type Job, longestOfflineMs } from "./queue.ts";
-import { listRepos, type Registration } from "./registry.ts";
+import { registeredRepos } from "./registry.ts";
 
 const minute = 60 * 1000;
 
@@ -125,12 +125,12 @@ const corrections: Record<OfflineRequeueProblem, string> = {
 
 /**
  * What is wrong with the setting of each registered repository whose last successful
- * read found a mistake, in the order of the registrations. A message is fixed text and
- * holds nothing of the file.
+ * read found a mistake, in the order of the repositories' names. A message is fixed
+ * text and holds nothing of the file.
  */
 export async function limitDiagnostics(storage: DurableObjectStorage) {
   const records = await readLimits(storage);
-  return (await listRepos(storage)).flatMap(({ repo }) => {
+  return (await registeredRepos(storage)).flatMap((repo) => {
     const setting = records.get(repoKey(repo))?.setting;
     if (setting === undefined || !("problem" in setting)) {
       return [];
@@ -169,7 +169,7 @@ interface View {
   jobs: Job[];
   online: ReadonlySet<string>;
   records: Map<string, LimitRecord>;
-  registered: Registration[];
+  registered: string[];
   now: number;
 }
 
@@ -180,7 +180,7 @@ async function look(round: Round): Promise<View> {
     jobs: (await round.jobs()).sort((a, b) => a.seq - b.seq),
     online,
     records: await readLimits(round.storage),
-    registered: await listRepos(round.storage),
+    registered: await registeredRepos(round.storage),
     now: round.deps.now(),
   };
 }
@@ -216,7 +216,7 @@ function isDue(view: View, key: string): boolean {
   if (unknown && view.jobs.filter(waits(view)).some(of(key))) {
     return true;
   }
-  return view.registered.some(({ repo }) => repoKey(repo) === key) &&
+  return view.registered.some((repo) => repoKey(repo) === key) &&
     (readAt === undefined || view.now - readAt > staleMs);
 }
 
@@ -327,7 +327,7 @@ async function readRound(round: Round): Promise<void> {
   const waiting = settling === undefined ? [] : reposOf(start.jobs.filter(waits(start)));
   const lists = [
     byAttempt(start, waiting),
-    byAttempt(start, start.registered.map(({ repo }) => repo)),
+    byAttempt(start, start.registered),
   ];
 
   let used = 0;

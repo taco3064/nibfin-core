@@ -1,6 +1,7 @@
-// Registration by a one-time code and what the Worker's owner does with hosts (R5.99):
-// create a code, see every registered host and find the one to revoke. The Durable
-// Object (`service.ts`) checks who asks and does the revoke itself.
+// Registration by a one-time code and what users do with registered hosts: an
+// installation's admin creates a code (R5.99), and a user lists their own hosts and
+// finds one to revoke, which for the admin may be any (R5.29). The Durable Object
+// (`service.ts`) checks who asks and does the revoke itself.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import {
   checkIn,
@@ -46,12 +47,16 @@ export async function newCode(
   return json(201, { code, expires_at });
 }
 
-/** Every registered host; `online` holds the ids of the connected ones. */
+/**
+ * Every registered host, or with `userId` only that user's; `online` holds the ids of
+ * the connected ones.
+ */
 export async function hostList(
   storage: DurableObjectStorage,
   online: ReadonlySet<string>,
+  userId?: number,
 ): Promise<Response> {
-  const hosts = (await listHosts(storage)).map((host) => ({
+  const hosts = (await listHosts(storage, userId)).map((host) => ({
     user_id: host.userId,
     name: host.name,
     login: host.login,

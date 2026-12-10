@@ -59,8 +59,13 @@ function job(seq: number, repo: string, extra: Partial<Job> = {}): Job {
   };
 }
 
+/** Every host's user, as a registrant of each job's repository. */
+const everyone = (jobs: readonly Job[], hosts: readonly HostView[]) =>
+  new Map(jobs.map((item) =>
+    [item.repo.toLowerCase(), new Set(hosts.map(({ userId }) => userId))]));
+
 const outcomes = (jobs: Job[], hosts: HostView[]) =>
-  decide(jobs, hosts).map(({ start, waiting }) =>
+  decide(jobs, hosts, everyone(jobs, hosts)).map(({ start, waiting }) =>
     start === undefined ? waiting : [start.host, start.provider]);
 
 describe("verification slots", () => {

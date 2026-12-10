@@ -22,8 +22,8 @@ export interface HostRecord {
   createdAt: number;
   /**
    * Set when the host was registered with a one-time code, by someone who need not be
-   * the owner or a member: it gets only verification stages and counts for no user.
-   * `userId` and `login` are then those of the code's creator.
+   * a user of the installation: it gets only verification stages. `userId` and `login`
+   * are then those of the code's creator.
    */
   code?: true;
 }
@@ -197,6 +197,11 @@ export async function removeHost(
   await storage.delete(hostKey(host.id));
 }
 
-export async function listHosts(storage: DurableObjectStorage): Promise<HostRecord[]> {
-  return [...(await storage.list<HostRecord>({ prefix: hostPrefix })).values()];
+/** Every registered host, or with `userId` only that user's. */
+export async function listHosts(
+  storage: DurableObjectStorage,
+  userId?: number,
+): Promise<HostRecord[]> {
+  const prefix = userId === undefined ? hostPrefix : `${hostPrefix}${userId}:`;
+  return [...(await storage.list<HostRecord>({ prefix })).values()];
 }

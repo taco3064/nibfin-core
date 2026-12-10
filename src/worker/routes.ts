@@ -1,13 +1,15 @@
 // The HTTP routes of an installation's Durable Object, each under
 // `/installations/{installation_id}`. Only `/webhook` (already signature-checked by the
-// Worker, which alone forwards it) needs no credential; `POST /hosts` takes a user
-// access token of the Nibfin App or a one-time registration code and `/repos` such a
-// token. `POST /hosts/codes`, `GET /hosts` and `DELETE /hosts/{user_id}/{name}` take an
-// installation admin's token, everything else a host key; the key of a host registered
+// Worker, which alone forwards it) and `/mine` (which only the Worker sends) need no
+// credential; `POST /hosts` takes a user access token of the Nibfin App or a one-time
+// registration code, and `/repos`, `GET /hosts` and `DELETE /hosts/{user_id}/{name}`
+// such a token. `POST /hosts/codes` takes an installation admin's token, everything
+// else a host key; the key of a host registered
 // with a code reaches only `/hosts/connect`, `/hosts/self` and the `token` and `done`
 // of a job, and gets a token only for a verification stage running on it.
 import type { HostRecord } from "./hosts.ts";
 import { WorkerError } from "./http.ts";
+import { userHeader } from "./my-installations.ts";
 import type { Service } from "./service.ts";
 
 export function notFound(): WorkerError {
@@ -35,10 +37,10 @@ function jobRoute(
   const { method } = request;
   const job = /^\/jobs\/([0-9a-f-]{36})\/(done|token)$/.exec(path);
   if (method === "POST" && path === "/jobs") {
-    return () => service.addJob(installation, request);
+    return () => service.addJob(request);
   }
   if (method === "GET" && path === "/status") {
-    return () => service.status();
+    return () => service.status(installation, host);
   }
   if (method === "POST" && job !== null) {
     return job[2] === "done"
@@ -89,6 +91,9 @@ export async function route(service: Service, request: Request): Promise<Respons
   const hostOf = /^\/hosts\/(\d+)\/([^/]+)$/.exec(path);
   if (method === "POST" && path === "/webhook") {
     return service.webhook(request);
+  }
+  if (method === "GET" && path === "/mine") {
+    return service.mine(Number(request.headers.get(userHeader)));
   }
   if (method === "POST" && path === "/hosts") {
     return service.checkIn(installation, request);

@@ -582,15 +582,20 @@ describe("worker records and summaries", () => {
 });
 
 describe("worker identity", () => {
-  it("gives a personal installation's host key only to its account", async () => {
-    const w = worker({ "GET /user": { status: 200, body: { id: 7, login: "bob" } } });
-    const answer = await call(w, "/hosts", {
+  it("gives a host key to any user who reaches the installation", async () => {
+    const bob: Reply = { status: 200, body: { id: 7, login: "bob" } };
+    const w = worker({ "GET /user": bob });
+    assert.ok(await checkIn(w, "laptop", "ghu_bob"));
+    const outside = worker({
+      "GET /user": bob,
+      "GET /user/installations": { status: 200, body: { installations: [] } },
+    });
+    const answer = await call(outside, "/hosts", {
       method: "POST",
       token: "ghu_bob",
       json: { name: "laptop" },
     });
-    assert.equal(answer.status, 403);
-    assert.equal(answer.body.code, "NOT_IN_INSTALLATION");
+    assert.deepEqual([answer.status, answer.body.code], [403, "NOT_IN_INSTALLATION"]);
     const missing = await call(w, "/hosts", { method: "POST", json: { name: "x" } });
     assert.equal(missing.body.code, "USER_TOKEN_MISSING");
     const badName = await call(worker(), "/hosts", {
@@ -637,24 +642,7 @@ describe("worker identity", () => {
     assert.ok(!logs.join("").includes(userToken));
   });
 
-  it("gives an organization's host key only to active members", async () => {
-    const membership = "GET /user/memberships/orgs/acme";
-    const active: Reply = { status: 200, body: { state: "active" } };
-    const member = worker({ [membership]: active }, true);
-    assert.ok(await checkIn(member));
-    const pending: Reply = { status: 200, body: { state: "pending" } };
-    for (const reply of [{ status: 404 }, pending]) {
-      const outsider = worker({ [membership]: reply }, true);
-      const answer = await call(outsider, "/hosts", {
-        method: "POST",
-        token: userToken,
-        json: { name: "laptop" },
-      });
-      assert.equal(answer.body.code, "NOT_IN_INSTALLATION");
-    }
-  });
-
-  it("serves a personal account's Issue before its first host", async () => {
+  it("serves a registered user's Issue before their first host", async () => {
     const w = worker();
     await registerRepo(w);
     const payload = {
@@ -775,13 +763,16 @@ describe("worker host messages", () => {
 
 describe("worker registry and routes", () => {
   it("registers, lists and removes repositories for the owner", async () => {
-    const w = worker();
+    const w = worker({ "GET /repos/bob/tool/installation": { status: 404 } });
     assert.deepEqual((await registerRepo(w, "Acme/App")).body, {
       state: "registered",
       repo: "Acme/App",
     });
     await registerRepo(w, "acme/tool");
-    const foreign = await registerRepo(w, "bob/tool");
+    const foreign = await call(w, "/repos/bob/tool", {
+      method: "PUT",
+      token: userToken,
+    });
     assert.deepEqual(
       [foreign.status, foreign.body.code],
       [409, "REPO_NOT_IN_INSTALLATION"],

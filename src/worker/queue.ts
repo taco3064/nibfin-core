@@ -2,10 +2,11 @@
 // job at a time per Issue, commit or repository's verification line, in arrival order
 // (R4.25, R4.57); duplicate wakes merge (R4.36); light jobs never wait for agent
 // slots (R5.70); slots count per provider (R5.79); a job that runs a verification
-// stage takes a verification slot of any member's host instead (R5.94, R5.96); a job
-// whose host stays offline past the limit is taken back for another host of the same
-// member (R4.23, R4.62), with the limit its repository sets (R7.14). The Durable
-// Object stores and sends what they plan (`dispatch.ts`).
+// stage takes a verification slot instead, of a host of a user who registered its
+// repository or of a code host (R5.94, R5.96); a job whose host stays offline past the
+// limit is taken back for another host of the same user (R4.23, R4.62), with the limit
+// its repository sets (R7.14). The Durable Object stores and sends what they plan
+// (`dispatch.ts`).
 
 import type { VerifyStageName } from "../verify/line.ts";
 
@@ -178,19 +179,31 @@ export interface Start {
 }
 
 /**
- * Whether `host` may run `job`, which is not a verification stage. A host that takes
- * only stages, as every hosted one does (R5.102), runs none. Of the other hosts, a job
- * whose first Assignee is known runs only on that
- * user's hosts, and a job taken back without one only on the hosts of the member whose
- * host ran it. Any other job runs on any of them; they all belong to the Worker's owner
- * (a user Worker) or to members (an organization Worker).
+ * The users who registered each repository, by its name in lower case. A repository
+ * without an entry has none.
  */
-function eligible(job: Job, host: HostView): boolean {
+export type Registrants = ReadonlyMap<string, ReadonlySet<number>>;
+
+/**
+ * Whether `host` may run `job`. A verification stage runs on a code host or on a host
+ * of a user who registered the job's repository (R5.96). Any other job never runs on a
+ * host that takes only stages, as every hosted one does (R5.102). Of the other hosts, a
+ * job whose first Assignee is known runs only on that user's hosts, and a job taken
+ * back without one only on the hosts of the user whose host ran it. Any other job
+ * runs only on a host of a user who registered its repository, so that its token covers
+ * nothing of a user of other repositories only (R5.59).
+ */
+function eligible(job: Job, host: HostView, registrants: Registrants): boolean {
+  const registered = () =>
+    registrants.get(job.repo.toLowerCase())?.has(host.userId) === true;
+  if (job.verifyStage !== undefined) {
+    return host.hosted === true || registered();
+  }
   if (stagesOnly(host)) {
     return false;
   }
   const user = typeof job.assignee === "number" ? job.assignee : job.member;
-  return user === undefined || host.userId === user;
+  return user === undefined ? registered() : host.userId === user;
 }
 
 const slotKey = (host: string, provider: string) => `${host}\n${provider}`;
@@ -224,10 +237,14 @@ interface Decision {
  * jobs of the same subject never pass it. Across subjects jobs pass each other: a light
  * job takes any eligible host and no slot, and an agent job takes the first provider, in
  * the host's declared order, that has more slots than running agent jobs. A job that
- * runs a verification stage takes a verification slot of any host, hosted ones
- * included, whoever it belongs to (R5.96), and never a provider's slot.
+ * runs a verification stage takes a verification slot of an eligible host, hosted ones
+ * included, and never a provider's slot.
  */
-export function decide(jobs: readonly Job[], hosts: readonly HostView[]): Decision[] {
+export function decide(
+  jobs: readonly Job[],
+  hosts: readonly HostView[],
+  registrants: Registrants,
+): Decision[] {
   const ordered = [...jobs].sort((a, b) => a.seq - b.seq);
   const used = new Map<string, number>();
   /** The verification stages each host runs. */
@@ -257,9 +274,7 @@ export function decide(jobs: readonly Job[], hosts: readonly HostView[]): Decisi
     }
     seen.add(subject);
     const hostStage = job.verifyStage !== undefined;
-    const candidates = hostStage
-      ? hosts
-      : hosts.filter((host) => eligible(job, host));
+    const candidates = hosts.filter((host) => eligible(job, host, registrants));
     if (candidates.length === 0) {
       return { job, waiting: "NO_HOST" };
     }
@@ -289,8 +304,13 @@ export function decide(jobs: readonly Job[], hosts: readonly HostView[]): Decisi
 }
 
 /** The jobs to start now on the connected `hosts`, in arrival order (see `decide`). */
-export function plan(jobs: readonly Job[], hosts: readonly HostView[]): Start[] {
-  return decide(jobs, hosts).flatMap(({ start }) => (start === undefined ? [] : [start]));
+export function plan(
+  jobs: readonly Job[],
+  hosts: readonly HostView[],
+  registrants: Registrants,
+): Start[] {
+  return decide(jobs, hosts, registrants)
+    .flatMap(({ start }) => (start === undefined ? [] : [start]));
 }
 
 /** A job back in the queue at its original place, as when its host is revoked. */
@@ -345,6 +365,11 @@ export interface JobRecord {
   sha?: string;
   stage: Stage;
   host: string;
+  /**
+   * The user whose host ran the job, who with the installation's admin may read the
+   * record (R5.60). It is never answered.
+   */
+  user: number;
   startedAt: number;
   endedAt: number;
   result: string;
@@ -353,12 +378,18 @@ export interface JobRecord {
 /** How long job records are kept. */
 export const recordAge = 24 * 60 * 60 * 1000;
 
-export function recordOf(job: Job, host: string, result: string, now: number): JobRecord {
+export function recordOf(
+  job: Job,
+  host: { name: string; userId: number },
+  result: string,
+  now: number,
+): JobRecord {
   return {
     repo: job.repo,
     ...subjectFields(job.subject),
     stage: job.stage,
-    host,
+    host: host.name,
+    user: host.userId,
     startedAt: job.startedAt ?? now,
     endedAt: now,
     result,

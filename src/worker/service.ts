@@ -13,7 +13,7 @@ import { keptBot } from "./bot.ts";
 import type { Config } from "./config.ts";
 import { Dispatch } from "./dispatch.ts";
 import { decideDelivery, defaultBranchPush } from "./events.ts";
-import { type GitHubDeps, installationAccount } from "./github.ts";
+import { type GitHubDeps, installationOf, repoAccess } from "./github.ts";
 import {
   type Attachment,
   attachmentOf,
@@ -33,13 +33,20 @@ import {
   removeHost,
 } from "./hosts.ts";
 import { bearer, json, log, readBody, WorkerError } from "./http.ts";
-import { identify } from "./identify.ts";
+import { identify, isAdminHost, reachingUser, userToken } from "./identify.ts";
 import { jobResult, wakeOfBody } from "./job-body.ts";
 import { jobToken, ownJob, tokenJob } from "./job-token.ts";
 import { hostKey, jobKey, stopKey, stopPrefix } from "./keys.ts";
 import { forgetLimit, markPushed, type Round, runRound } from "./offline-limit.ts";
 import { isLight, type Job, recordOf, requeued, type Wake } from "./queue.ts";
-import { isRegistered, listRepos, register, repoName, unregister } from "./registry.ts";
+import {
+  isRegistered,
+  isRegisteredBy,
+  register,
+  repoName,
+  reposOf,
+  unregister,
+} from "./registry.ts";
 import type { SocketPlatform } from "./socket.ts";
 import { removeDone, stopVerification } from "./verify-stop.ts";
 
@@ -71,25 +78,17 @@ export class Service {
   }
 
   /** Who the request's user token belongs to in `installation` (see `identify.ts`). */
-  private identify(installation: number, request: Request, admin = false) {
-    return identify(this.config, this.deps, request, installation, admin);
+  private identify(
+    installation: number,
+    request: Request,
+    options?: { admin: boolean },
+  ) {
+    return identify(this.config, this.deps, request, installation, options);
   }
 
   /** The host of the request's host key. */
   async host(request: Request): Promise<HostRecord> {
     return hostOfKey(this.storage, bearer(request));
-  }
-
-  /**
-   * Whether this installation serves `userId` as an Issue's first Assignee: the user
-   * has a host here, or is the account `accountId` of a personal installation. A host
-   * registered with a code belongs to its operator, so it counts for no user. An
-   * organization's `accountId` is no user's id.
-   */
-  private async isAccepted(userId: number, accountId?: number): Promise<boolean> {
-    return userId === accountId || (await listHosts(this.storage)).some(
-      (host) => host.userId === userId && host.code !== true,
-    );
   }
 
   /** Starts what the queue allows on the connected hosts. */
@@ -184,13 +183,9 @@ export class Service {
 
   /** What a delivery with a JSON payload does after the take-back. */
   private async wake(eventName: string, payload: unknown): Promise<Response> {
-    // A personal installation covers only its account's own repositories.
-    const owner = (payload as { repository?: { owner?: { id?: unknown } } } | null)
-      ?.repository?.owner?.id;
-    const accountId = typeof owner === "number" ? owner : undefined;
     const decision = await decideDelivery(eventName, payload, {
       isRegistered: (repo) => isRegistered(this.storage, repo),
-      isAccepted: (userId) => this.isAccepted(userId, accountId),
+      isAccepted: (userId, repo) => isRegisteredBy(this.storage, repo, userId),
     });
     if (decision.state === "ignored") {
       const { code, repo } = decision;
@@ -213,33 +208,28 @@ export class Service {
 
   /**
    * `POST /jobs`: Core's wake of an Issue after a stage (R4.32), or of a
-   * repository's verification job. The repository must be
-   * registered; an agent job needs a first Assignee this Worker serves, and a job
-   * with any other known first Assignee is ignored (R4.20, R4.22).
+   * repository's verification job. The repository must be registered; an agent job
+   * needs a first Assignee who registered it, and a job with any other known first
+   * Assignee is ignored (R4.20, R4.22).
    */
-  async addJob(installation: number, request: Request): Promise<Response> {
+  async addJob(request: Request): Promise<Response> {
     const body = await readBody(request);
     await this.dispatch.takeBack();
     try {
-      return await this.wakeIssue(installation, body);
+      return await this.wakeIssue(body);
     } finally {
       this.readLimitsLater({});
     }
   }
 
-  private async wakeIssue(
-    installation: number,
-    body: Record<string, unknown>,
-  ): Promise<Response> {
+  private async wakeIssue(body: Record<string, unknown>): Promise<Response> {
     const wake = wakeOfBody(body);
     const { repo, stage, assignee } = wake;
     if (!(await isRegistered(this.storage, repo))) {
       throw new WorkerError(404, "REPO_NOT_REGISTERED", `${repo} is not registered`);
     }
     const knownUser = typeof assignee === "number";
-    // The account is read from GitHub only for an assignee without a host here.
-    const served = knownUser && ((await this.isAccepted(assignee)) ||
-      (await installationAccount(this.deps, this.config, installation)).id === assignee);
+    const served = knownUser && (await isRegisteredBy(this.storage, repo, assignee));
     if ((knownUser || !isLight(stage)) && !served) {
       log("ASSIGNEE_NOT_SERVED", { repo, stage });
       return json(200, { state: "ignored", code: "ASSIGNEE_NOT_SERVED" });
@@ -272,7 +262,7 @@ export class Service {
     }
     const job = await ownJob(this.storage, host, id);
     const now = this.deps.now();
-    const record = recordOf(job, host.name, result, now);
+    const record = recordOf(job, host, result, now);
     await removeDone(this.storage, job, record, now);
     await keptRecords(this.storage, now);
     log("JOB_DONE", { id, stage: job.stage, result });
@@ -282,8 +272,8 @@ export class Service {
 
   /**
    * `POST /jobs/{id}/token`: an installation token for a job that runs on this host,
-   * covering the job's repository and the repositories registered in this installation,
-   * and no other repository (R4.33), with the App's
+   * covering the job's repository and the repositories the host's user registered in
+   * this installation, and no other repository (R4.33), with the App's
    * bot account (R4.60). A host registered with a code gets one only for a
    * verification stage, narrowed to what that does (see `stageToken`). The token is
    * neither stored nor logged.
@@ -315,11 +305,15 @@ export class Service {
   }
 
   /**
-   * `GET /status` (see `statusAnswer`). It starts and takes back no job. The reads of
-   * offline limits it starts in the background show in a later answer.
+   * `GET /status` (see `statusAnswer`), as far as the host's user may see it. It starts
+   * and takes back no job. The reads of offline limits it starts in the background show
+   * in a later answer.
    */
-  async status(): Promise<Response> {
-    const answer = await statusAnswer(this.sources, () => this.deps.now());
+  async status(installation: number, host: HostRecord): Promise<Response> {
+    const { config, deps } = this;
+    const admin = await isAdminHost(config, deps, installation, host);
+    const viewer = { userId: host.userId, admin };
+    const answer = await statusAnswer(this.sources, () => this.deps.now(), viewer);
     this.readLimitsLater({}, false);
     return json(200, answer);
   }
@@ -344,19 +338,21 @@ export class Service {
 
   /** `POST /hosts/codes`, for an installation admin. */
   async createHostCode(installation: number, request: Request): Promise<Response> {
-    const { user } = await this.identify(installation, request, true);
+    const { user } = await this.identify(installation, request, { admin: true });
     return newCode(this.storage, user, this.deps.now());
   }
 
-  /** `GET /hosts`: every registered host, for an installation admin. */
+  /** `GET /hosts`: the user's own hosts, and for the admin every registered host. */
   async hosts(installation: number, request: Request): Promise<Response> {
-    await this.identify(installation, request, true);
-    return hostList(this.storage, await this.hostSockets.onlineIds());
+    const { user, isAdmin } = await this.identify(installation, request);
+    const owner = (await isAdmin()) ? undefined : user.id;
+    return hostList(this.storage, await this.hostSockets.onlineIds(), owner);
   }
 
   /**
-   * `DELETE /hosts/{user_id}/{name}`: an installation admin revokes any of its hosts,
-   * with the same effects as the host revoking itself (R5.99).
+   * `DELETE /hosts/{user_id}/{name}`: a user revokes their own host, and the
+   * installation's admin any of its hosts, with the same effects as the host revoking
+   * itself (R5.99).
    */
   async revokeHost(
     installation: number,
@@ -364,12 +360,16 @@ export class Service {
     userId: string,
     name: string,
   ): Promise<Response> {
-    await this.identify(installation, request, true);
+    const { user, isAdmin } = await this.identify(installation, request);
+    if (userId !== String(user.id) && !(await isAdmin())) {
+      const message = `${user.login} may revoke only their own hosts`;
+      throw new WorkerError(403, "NOT_ADMIN", message);
+    }
     return this.revoke(await namedHost(this.storage, userId, name));
   }
 
   /**
-   * `DELETE /hosts/self` and an admin's revoke: revokes the host's key at once
+   * `DELETE /hosts/self` and a user's or admin's revoke: revokes the host's key at once
    * (R6.33), closes its sockets, puts its unfinished jobs back at their original place
    * in the queue and drops its stop notices.
    */
@@ -481,7 +481,12 @@ export class Service {
     this.readLimitsLater({ hostId });
   }
 
-  /** `PUT /repos/{owner}/{repo}`: registers a repository (`init`, R5.87). */
+  /**
+   * `PUT /repos/{owner}/{repo}`: records that the user uses Nibfin in the repository
+   * (`init`, R5.35). The user must reach the installation and may write to the
+   * repository under that very name (admin rights are not needed, R5.87), and the
+   * installation must cover it. Nothing is written unless all of that holds.
+   */
   async register(
     installation: number,
     request: Request,
@@ -489,20 +494,47 @@ export class Service {
     name: string,
   ): Promise<Response> {
     const repo = repoName(owner, name);
-    const { user, account } = await this.identify(installation, request);
-    if (owner.toLowerCase() !== account.login.toLowerCase()) {
-      const message = `${repo} does not belong to ${account.login}`;
-      throw new WorkerError(409, "REPO_NOT_IN_INSTALLATION", message);
-    }
-    await register(this.storage, repo, user.login, this.deps.now());
+    const token = userToken(request);
+    const user = await reachingUser(this.deps, token, installation);
+    await this.checkRepo(installation, token, repo);
+    await register(this.storage, repo, user, this.deps.now());
     log("REPO_REGISTERED", { repo });
     this.readLimitsLater({ repo }, false);
     return json(200, { state: "registered", repo });
   }
 
+  /** Refuses a `repo` the user token may not register in `installation`. */
+  private async checkRepo(
+    installation: number,
+    token: string,
+    repo: string,
+  ): Promise<void> {
+    const access = await repoAccess(this.deps, token, repo);
+    // A renamed repository is registered under its current name only, as no webhook
+    // carries the old one.
+    if (access !== undefined && access.fullName.toLowerCase() !== repo.toLowerCase()) {
+      const message = `${repo} is now ${access.fullName}`;
+      throw new WorkerError(409, "REPO_RENAMED", message);
+    }
+    if (access?.writable !== true) {
+      const message = `Write access to ${repo} is required`;
+      throw new WorkerError(403, "REPO_WRITE_REQUIRED", message);
+    }
+    try {
+      await installationOf(this.deps, this.config, installation, repo);
+    } catch (error) {
+      if (error instanceof WorkerError && error.code === "APP_NOT_INSTALLED") {
+        const message = `This installation does not cover ${repo}`;
+        throw new WorkerError(409, "REPO_NOT_IN_INSTALLATION", message);
+      }
+      throw error;
+    }
+  }
+
   /**
-   * `DELETE /repos/{owner}/{repo}`: stops new wakes and removes what was read of the
-   * repository's offline limit; queued jobs stay.
+   * `DELETE /repos/{owner}/{repo}`: removes the user's own registration. Once nobody's
+   * is left, new wakes stop and what was read of the repository's offline limit is
+   * removed; queued jobs stay.
    */
   async unregister(
     installation: number,
@@ -511,20 +543,32 @@ export class Service {
     name: string,
   ): Promise<Response> {
     const repo = repoName(owner, name);
-    await this.identify(installation, request);
-    await unregister(this.storage, repo);
-    await forgetLimit(this.storage, repo);
+    const { user } = await this.identify(installation, request);
+    if (!(await unregister(this.storage, repo, user.id))) {
+      await forgetLimit(this.storage, repo);
+    }
     log("REPO_UNREGISTERED", { repo });
     return json(200, { state: "unregistered", repo });
   }
 
+  /** `GET /repos`: the user's own registrations (R5.50). */
   async repos(installation: number, request: Request): Promise<Response> {
-    await this.identify(installation, request);
-    const repos = (await listRepos(this.storage)).map(({ repo, by, at }) => ({
+    const { user } = await this.identify(installation, request);
+    const repos = (await reposOf(this.storage, user.id)).map(({ repo, by, at }) => ({
       repo,
       by,
       at,
     }));
     return json(200, { repos });
+  }
+
+  /**
+   * `GET /mine`, which only the Worker's entry sends, with the user it identified: the
+   * repositories and host names that user has in this installation.
+   */
+  async mine(userId: number): Promise<Response> {
+    const repos = (await reposOf(this.storage, userId)).map(({ repo }) => repo);
+    const hosts = (await listHosts(this.storage, userId)).map(({ name }) => name);
+    return json(200, { repos, hosts });
   }
 }

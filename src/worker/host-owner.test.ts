@@ -94,20 +94,19 @@ describe("worker registration codes", () => {
     }
   });
 
-  it("refuses every owner endpoint to anyone else", async () => {
+  it("keeps the admin's endpoints from anyone else", async () => {
     const other = userWorker({ status: 200, body: { id: 5, login: "bob" } });
     const member = orgWorker("member");
-    const refused = [[other, "NOT_IN_INSTALLATION"], [member, "NOT_ADMIN"]] as const;
-    for (const [w, code] of refused) {
+    for (const w of [other, member]) {
       const answers = [
         await call(w, "/hosts/codes", { method: "POST", token: userToken }),
-        await call(w, "/hosts", { token: userToken }),
-        await revoke(w, `${ownerId}/laptop`),
+        await revoke(w, `${ownerId + 1}/laptop`),
       ];
       for (const answer of answers) {
         assert.equal(answer.status, 403);
-        assert.equal(answer.body.code, code);
+        assert.equal(answer.body.code, "NOT_ADMIN");
       }
+      assert.deepEqual(await listHosts(w), []);
       assert.equal(w.state.storage.data.size, 0);
     }
     const none = await call(userWorker(), "/hosts/codes", { method: "POST" });
@@ -250,19 +249,15 @@ describe("worker hosts registered with a code", () => {
     assert.deepEqual((await call(w, "/status", { token: key })).body.slots, slots);
   });
 
-  it("makes nobody an accepted Assignee in an organization", async () => {
+  it("makes nobody an accepted Assignee", async () => {
     const w = orgWorker();
     await registerRepo(w);
     await hostedKey(w);
-    const ignored = await webhook(w, "issues", issuePayload(1, {
-      assignees: [{ id: ownerId, login: "ann" }],
+    // A code host is not a registration of its Assignee.
+    const other = await webhook(w, "issues", issuePayload(1, {
+      assignees: [{ id: 7, login: "bob" }],
     }));
-    assert.equal(ignored.body.code, "ASSIGNEE_NOT_SERVED");
-    await checkIn(w);
-    const queued = await webhook(w, "issues", issuePayload(1, {
-      assignees: [{ id: ownerId, login: "ann" }],
-    }));
-    assert.equal(queued.body.state, "queued");
+    assert.equal(other.body.code, "ASSIGNEE_NOT_SERVED");
   });
 
   it("reaches only its own connection, its stages and revoke", async () => {

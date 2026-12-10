@@ -8,6 +8,7 @@ import "./fake-cloudflare.test.ts";
 import { jobIds, settingRoutes, userToken } from "./drive-worker.test.ts";
 import {
   appKey,
+  fakeDeps,
   type FakeSocket,
   fakeWorker,
   installationRoutes,
@@ -16,6 +17,7 @@ import {
   request,
 } from "./fake-worker.test.ts";
 import { failure } from "./http.ts";
+import { myInstallations } from "./my-installations.ts";
 import { route } from "./routes.ts";
 
 const { default: entry } = await import("./index.ts");
@@ -206,20 +208,91 @@ describe("one Worker, many installations", () => {
     assert.equal(d.object(44).state.storage.data.size, 0);
   });
 
-  it("reads the account only for an assignee who has no host", async () => {
+  it("serves only a registered Assignee, without reading GitHub", async () => {
     const d = deployment();
     const key = await d.setUp(42);
-    const reads = () => d.object(42).deps.calls.filter((call) =>
-      call.url === "/app/installations/42").length;
     const send = (assignee: number) => d.send("/installations/42/jobs", {
       method: "POST",
       token: key,
       json: { repo: "acme/app", issue: 1, stage: "shape", assignee },
     });
-    const before = reads();
-    assert.equal((await send(ownerId)).body.state, "queued");
-    assert.equal(reads(), before);
+    const before = d.object(42).deps.calls.length;
     assert.equal((await send(7)).body.code, "ASSIGNEE_NOT_SERVED");
-    assert.equal(reads(), before + 1);
+    assert.equal(d.object(42).deps.calls.length, before);
+    assert.equal((await send(ownerId)).body.state, "queued");
+  });
+});
+
+describe("a user's installations", () => {
+  /** GitHub for the entry's own reads: the user and the installations they reach. */
+  function reaches(ids: number[]) {
+    return mock.method(globalThis, "fetch", (input: string) => {
+      const { pathname } = new URL(input);
+      const installations = ids.map((id) =>
+        ({ id, account: { login: `acme${id}`, type: "User" } }));
+      return Promise.resolve(Response.json(pathname === "/user"
+        ? { id: ownerId, login: "ann" }
+        : { installations }));
+    });
+  }
+
+  it("lists only those holding the user's registrations or hosts", async () => {
+    const d = deployment();
+    await d.setUp(43);
+    const github = reaches([44, 43]);
+    try {
+      const answer = await d.send("/installations", { token: userToken });
+      assert.deepEqual(answer.body, {
+        installations: [{
+          id: 43,
+          account: { login: "acme43", type: "User" },
+          repos: ["acme/app"],
+          hosts: ["laptop"],
+        }],
+        complete: true,
+      });
+    } finally {
+      github.mock.restore();
+    }
+  });
+
+  it("asks at most 30 installations and says when there are more", async () => {
+    const d = deployment();
+    const github = reaches(Array.from({ length: 31 }, (_, i) => 100 + i));
+    try {
+      const answer = await d.send("/installations", { token: userToken });
+      assert.deepEqual(answer.body, { installations: [], complete: false });
+      assert.equal(github.mock.callCount(), 2);
+    } finally {
+      github.mock.restore();
+    }
+  });
+
+  it("needs a user token, and nobody else may ask an installation", async () => {
+    const d = deployment();
+    const none = await d.send("/installations");
+    assert.equal(none.body.code, "USER_TOKEN_MISSING");
+    const mine = await d.send("/installations/42/mine", {
+      headers: { "x-nibfin-user": String(ownerId) },
+    });
+    assert.equal(mine.status, 404);
+  });
+
+  it("fails when an installation cannot be read or GitHub names no account", async () => {
+    const deps = (installations: unknown[]) => fakeDeps({
+      "GET /user": { status: 200, body: { id: ownerId, login: "ann" } },
+      "GET /user/installations": { status: 200, body: { installations } },
+    });
+    const asked = () => request("/installations", { token: userToken });
+    const failing = () => Promise.resolve(new Response(null, { status: 500 }));
+    await assert.rejects(
+      myInstallations(
+        deps([{ id: 42, account: { login: "a", type: "User" } }]), asked(), failing),
+      { code: "WORKER_FAILED" },
+    );
+    await assert.rejects(
+      myInstallations(deps([{ id: 42 }]), asked(), failing),
+      { code: "GITHUB_UNAVAILABLE" },
+    );
   });
 });

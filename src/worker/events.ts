@@ -1,6 +1,6 @@
 // A verified webhook delivery turned into a wake (R4.55): only the events in
 // `subscribedEvents`, only for registered repositories, by the payload rules of
-// `wakeTargetOf`, and only when the Issue's first Assignee is one this Worker serves
+// `wakeTargetOf`, and only when the Issue's first Assignee registered the repository
 // (R4.20, R4.22).
 import { issueOfBranch } from "../github/branches.ts";
 import {
@@ -41,8 +41,8 @@ interface DeliveryPayload extends WakePayload {
 /** What the wake needs to know of this Worker. */
 export interface DeliveryContext {
   isRegistered: (repo: string) => Promise<boolean>;
-  /** Whether this Worker serves the user as an Issue's first Assignee. */
-  isAccepted: (userId: number) => Promise<boolean>;
+  /** Whether the user, as an Issue's first Assignee, registered the repository. */
+  isAccepted: (userId: number, repo: string) => Promise<boolean>;
 }
 
 export type DeliveryDecision =
@@ -134,10 +134,10 @@ export function defaultBranchPush(eventName: string, value: unknown): string | u
  * What a verified delivery wakes: an Issue route job (from `{ issue }`, or from the
  * Issue of a `nibfin/issue-*` branch), a commit route job (`{ sha }`), the
  * repository's verify job (a dispatched run on the default branch), or nothing,
- * with the code saying why. An `issues` payload with a first Assignee this Worker
- * does not serve wakes nothing (R4.22); an empty Assignee list still wakes, so the
- * route reports the missing Assignee (R3.32). A payload without a field its event
- * always has is `400 STAGE_INPUT_INVALID`.
+ * with the code saying why. An `issues` payload with a first Assignee who did not
+ * register the repository wakes nothing (R4.22); an empty Assignee list still wakes,
+ * so the route reports the missing Assignee (R3.32). A payload without a field its
+ * event always has is `400 STAGE_INPUT_INVALID`.
  */
 export async function decideDelivery(
   eventName: string,
@@ -168,7 +168,7 @@ export async function decideDelivery(
     return ignored("WAKE_NO_ISSUE", repo);
   }
   const assignee = firstAssignee(eventName, payload);
-  if (typeof assignee === "number" && !(await context.isAccepted(assignee))) {
+  if (typeof assignee === "number" && !(await context.isAccepted(assignee, repo))) {
     return ignored("ASSIGNEE_NOT_SERVED", repo);
   }
   const wake: Wake = {

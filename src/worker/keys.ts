@@ -26,8 +26,17 @@ export const codePrefix = "code:";
 /** An unspent registration code, by its hash. */
 export const codeKey = (hash: string) => `${codePrefix}${hash}`;
 export const repoPrefix = "repo:";
-/** A repository's registration; the name is matched without case, as GitHub does. */
-export const repoKey = (repo: string) => `${repoPrefix}${repo.toLowerCase()}`;
+/**
+ * The prefix of a repository's registrations, one for each user; the name is matched
+ * without case, as GitHub does. No name holds a `:`, so it matches no other repository.
+ */
+export const repoRegistrants = (repo: string) => `${repoPrefix}${repo.toLowerCase()}:`;
+export const repoKey = (repo: string, userId: number) =>
+  `${repoRegistrants(repo)}${userId}`;
+/** The prefix of the same registrations by user. */
+export const userRepoPrefix = (userId: number) => `reg:${userId}:`;
+export const userRepoKey = (userId: number, repo: string) =>
+  `${userRepoPrefix(userId)}${repo.toLowerCase()}`;
 export const limitPrefix = "limit:";
 /** What is kept of the reads of a repository's offline limit. */
 export const limitKey = (repo: string) => `${limitPrefix}${repo.toLowerCase()}`;
