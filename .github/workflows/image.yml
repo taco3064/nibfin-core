@@ -193,11 +193,13 @@ jobs:
   # The owner's host upgrades as soon as this deploy finished, instead of waiting
   # for someone to run gh nibfin upgrade. The key may only run the upgrade script
   # on that host (authorized_keys command=); it gets the Cloudflare token on stdin
-  # and upgrades detached, so this job ends at once. Skipped without the secrets.
+  # and upgrades detached, so this job ends at once. Skipped without the secrets,
+  # and while the repository variable NIBFIN_VPS_UPGRADE is "off" (the host stays on
+  # its current version until the shared Worker is switched on, #966 and #974).
   vps:
     name: Upgrade the owner's host
     needs: merge
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && vars.NIBFIN_VPS_UPGRADE != 'off'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
