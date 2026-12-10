@@ -33,6 +33,7 @@ import { readRouteInput } from "./route.ts";
 import type { RunDeps } from "./run.ts";
 import { ConfigError } from "../config/errors.ts";
 import { parseRepairRecord, recordApplies } from "../stages/repair-record.ts";
+import { configFileName } from "../config/file-name.ts";
 
 /** The environment of the route job of acme/app#1; `job` overrides its fields. */
 const jobEnv = (job: Record<string, unknown> = {}) => ({
@@ -550,10 +551,10 @@ describe("nibfin route --issue runs the repair stage", () => {
   });
 });
 
-describe("nibfin route --issue with an invalid .nibfin.json", () => {
-  const configPath = "GET /repos/acme/app/contents/.nibfin.json";
+describe("nibfin route --issue with an invalid .nibfin/settings.json", () => {
+  const configPath = "GET /repos/acme/app/contents/.nibfin/settings.json";
 
-  /** An Issue with `scope` stopped on `error`, whose `.nibfin.json` is invalid. */
+  /** An Issue with `scope` stopped on `error`, with invalid settings. */
   async function stoppedInvalid(error: unknown, overrides: Partial<FakeIssue> = {}) {
     const t = routeDeps({ labels: ["scope"], ...overrides });
     const issue = { owner: "acme", repo: "app", number: 1 };
@@ -563,7 +564,8 @@ describe("nibfin route --issue with an invalid .nibfin.json", () => {
     return t;
   }
 
-  const invalid = () => new ConfigError("CONFIG_INVALID", ".nibfin.json is invalid: x");
+  const invalid = () =>
+    new ConfigError("CONFIG_INVALID", `${configFileName} is invalid: x`);
 
   it("writes the CONFIG_INVALID record and keeps pending, then stays quiet", async () => {
     const t = await stoppedInvalid(invalid());
@@ -574,7 +576,7 @@ describe("nibfin route --issue with an invalid .nibfin.json", () => {
     const [record] = t.issues.marked("repair");
     assert.match(record.body, /- Category: F, operation or manual action/);
     assert.match(record.body, /gh nibfin resume 1/);
-    assert.match(record.body, /\.nibfin\.json is invalid/);
+    assert.match(record.body, /\.nibfin\/settings\.json is invalid/);
     assert.equal(t.issues.marked("pending").length, 1);
     const before = record.body;
     const writes = t.issues.github.writes().length;

@@ -5,7 +5,7 @@ R1.1, R2.10). GitHub sends the App's webhooks to it; the Worker checks them, dec
 which Issue to wake, queues the work and hands it to the connected hosts of that
 installation over WebSocket (R4.54–R4.58). It also mints installation tokens for the
 hosts that cover a job's repository and the repositories its user registered in the same
-installation (R4.33). It reads one setting from a repository's `.nibfin.json`: how long a
+installation (R4.33). It reads one setting from a repository's `.nibfin/settings.json`: how long a
 host may be offline before its job is taken back (R7.14, "Offline limit"). It writes
 nothing to GitHub, and it keeps no delivery state: Core still decides each stage from
 GitHub (R1.18, R4.35).
@@ -815,19 +815,23 @@ Other versions:
 ## Offline limit
 
 A repository sets its limit with `offlineRequeueMinutes` at the top level of its
-`.nibfin.json`: a whole number of minutes, 1 or more, with no upper bound (R7.14). The
+`.nibfin/settings.json`: a whole number of minutes, 1 or more, with no upper bound (R7.14). The
 Worker reads the file on the repository's **default branch** and looks at this key only,
 so other mistakes in the file do not disable a valid value. A missing file, setting,
 repository or App installation means 60 minutes. An invalid value, or a file that
 cannot be used, means 60 minutes and a diagnostic.
 
 **Reading.** The Worker reads the repository's installation with the App JWT, mints a
-token that may only read Contents (`permissions: {contents: "read"}`) and reads
-`GET /repos/{owner}/{repo}/contents/.nibfin.json`. The token is kept in memory for one
-round of reads, reused for repositories of the same installation, and never answered,
-stored or logged. An expected 404 is an answer; every other failure is retried as usual
-(R4.37, R4.39), and each of these requests ends after 10 s. A failed read is logged as
-`OFFLINE_LIMIT_READ_FAILED {repo, error}`; `error` is a code from the table above.
+token that may only read Contents (`permissions: {contents: "read"}`) and reads `GET
+/repos/{owner}/{repo}/contents/.nibfin/settings.json`. On a 404 it reads
+`contents/.nibfin.json`, the old place, once with the same token: a 404 there too means
+60 minutes, and anything else there means 60 minutes and `CONFIG_MOVED`; the old file's
+content is never used (R7.2). One read makes at most 4 calls. The token is kept in memory
+for one round of reads, reused for repositories of the same installation, and never
+answered, stored or logged. An expected 404 is an answer; every other failure is retried
+as usual (R4.37, R4.39), and each of these requests ends after 10 s. A failed read is
+logged as `OFFLINE_LIMIT_READ_FAILED {repo, error}`; `error` is a code from the table
+above.
 
 **What is kept.** One record per repository: when it was last attempted and last read
 successfully, and the minutes or problem code of that read; while an attempt runs, also
@@ -865,7 +869,7 @@ not, and the registered ones, by how long they have been due. The registered one
 read from the due index, at most 4 an event: a repository is due at once when it was never
 read or was pushed since, 60 minutes after a successful read, and a minute after a failed
 one. One event makes at most **24** requests for
-these reads, retries included, and starts a read only while 12 are left, so it stays
+these reads, retries included, and starts a read only while 16 are left, so it stays
 within the Workers Free limit of 50 subrequests even if each were redirected once, and
 beside the at most 24 of a `PUT /repos` request. The
 rest waits for a later event; held back jobs that no longer fit are sent as after a failed
@@ -888,7 +892,7 @@ it. This is the contract that `gh nibfin status` reads:
     {
       "repo": "acme/app",
       "code": "OFFLINE_REQUEUE_INVALID",
-      "message": "offlineRequeueMinutes in .nibfin.json must be a whole number of minutes, 1 or more. The default of 60 minutes applies."
+      "message": "offlineRequeueMinutes in .nibfin/settings.json must be a whole number of minutes, 1 or more. The default of 60 minutes applies."
     }
   ]
 }
@@ -904,10 +908,11 @@ it. This is the contract that `gh nibfin status` reads:
 | `code` | Meaning |
 | --- | --- |
 | `OFFLINE_REQUEUE_INVALID` | The value is not a whole number of 1 or more. |
-| `CONFIG_NOT_JSON` | `.nibfin.json` is not valid JSON. |
+| `CONFIG_NOT_JSON` | `.nibfin/settings.json` is not valid JSON. |
 | `CONFIG_NOT_OBJECT` | The file is JSON, but its top level is not an object. |
-| `CONFIG_NOT_FILE` | `.nibfin.json` is not a regular file in the repository. |
+| `CONFIG_NOT_FILE` | `.nibfin/settings.json` is not a regular file in the repository. |
 | `CONFIG_TOO_LARGE` | The file is larger than GitHub answers inline (1 MB). |
+| `CONFIG_MOVED` | Only the old root `.nibfin.json` is there; move it to `.nibfin/settings.json`. |
 
 A code never changes its meaning. A later version may add codes, so a reader shows the
 `message` of an unknown one.

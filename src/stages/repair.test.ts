@@ -46,6 +46,7 @@ import {
   recordApplies,
   scopeRequestCommentKey,
 } from "./repair-record.ts";
+import { configFileName } from "../config/file-name.ts";
 
 const issue = { owner: "acme", repo: "app", number: 1 };
 const url = "https://example.test/runs/900";
@@ -317,17 +318,18 @@ describe("runRepair", () => {
     );
   });
 
-  describe("an invalid .nibfin.json (CONFIG_INVALID)", () => {
-    const diagnosis = ".nibfin.json is invalid: $.skills must be an object";
+  describe("an invalid .nibfin/settings.json (CONFIG_INVALID)", () => {
+    const diagnosis = ".nibfin/settings.json is invalid: $.skills must be an object";
     const invalid = (message = diagnosis) => new ConfigError("CONFIG_INVALID", message);
     const reason =
-      "- Reason: `.nibfin.json` is invalid, so Core refuses every agent Job of this " +
-      "repository, the repair agent's included (R7.2).\n";
+      "- Reason: `.nibfin/settings.json` is invalid, so Core refuses every agent " +
+      "Job of this repository, the repair agent's included (R7.2).\n";
     const commentUrl = (id: number) =>
       `https://github.com/acme/app/issues/1#issuecomment-${id}`;
     const advice =
-      "- Advice: Fix `.nibfin.json` on the default branch as Core's diagnosis below " +
-      "says, then remove `pending` with `gh nibfin resume 1` (or remove the `pending` " +
+      "- Advice: Fix `.nibfin/settings.json` on the default branch as Core's " +
+      "diagnosis below says, then remove `pending` with `gh nibfin resume 1` " +
+      "(or remove the `pending` " +
       "label).";
 
     it("advises from the code alone, quoting the diagnosis (R4.40, R4.46)", async () => {
@@ -899,8 +901,8 @@ describe("the comment that explains the current stop", () => {
     assert.ok(!issues.main.labels.includes("pending"));
   });
 
-  it("never quotes a Scope comment's text for an invalid .nibfin.json", async () => {
-    const error = new ConfigError("CONFIG_INVALID", ".nibfin.json is invalid");
+  it("never quotes a Scope comment's text for invalid settings", async () => {
+    const error = new ConfigError("CONFIG_INVALID", ".nibfin/settings.json is invalid");
     const text = `${person}\n\n${pendingBody(error, url)}`;
     const issues = scopeIssue();
     await scopeStop(issues, text, pendingCauseOf(error, url));
@@ -933,7 +935,8 @@ describe("the comment that explains the current stop", () => {
 });
 
 describe("readConfigInvalidRepair", () => {
-  const invalid = () => new ConfigError("CONFIG_INVALID", ".nibfin.json is invalid: x");
+  const invalid = () =>
+    new ConfigError("CONFIG_INVALID", `${configFileName} is invalid: x`);
 
   it("tolerates a current CONFIG_INVALID stop, with its need", async () => {
     const issues = await stopped(invalid());

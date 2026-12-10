@@ -313,7 +313,7 @@ describe("readRoute: the route", () => {
       issues.github.calls.map((call) => `${call.method} ${call.path}`),
       [
         "GET /repos/acme/app",
-        "GET /repos/acme/app/contents/.nibfin.json",
+        "GET /repos/acme/app/contents/.nibfin/settings.json",
         "POST /graphql",
       ],
     );

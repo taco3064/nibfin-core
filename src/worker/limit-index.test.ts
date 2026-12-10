@@ -75,7 +75,7 @@ describe("the diagnostics index", () => {
     const real = w.deps.fetch;
     const clean = (fileReply("{}") as { body: unknown }).body;
     w.deps.fetch = (input, init) =>
-      fixed && (input as string).endsWith(".nibfin.json")
+      fixed && (input as string).endsWith("/.nibfin/settings.json")
         ? Promise.resolve(Response.json(clean))
         : real(input, init);
     await registerRepo(w);

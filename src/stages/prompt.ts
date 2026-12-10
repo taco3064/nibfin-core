@@ -10,8 +10,8 @@ export interface StageRole {
   /** The skill whose text the role follows. */
   skill: RoleName;
   /**
-   * The kind of work whose `.nibfin.json` model the role uses. The skill cannot tell:
-   * Investigation and the pull request review both follow `shape`.
+   * The kind of work whose `.nibfin/settings.json` model the role uses. The skill cannot
+   * tell: Investigation and the pull request review both follow `shape`.
    */
   work: ModelWork;
   /** The role may not change the workspace: `HEAD` and the worktree stay as they were. */

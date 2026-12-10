@@ -528,7 +528,7 @@ async function startRun(
     const message = "NIBFIN_WORKSPACE must have the base branch checked out";
     throw new StageError("STAGE_INPUT_INVALID", message);
   }
-  // Read from the base checkout, the one whose `.nibfin.json` the agents use.
+  // Read from the base checkout, the one whose `.nibfin/settings.json` the agents use.
   const protectedSet = await protectedPaths(job.config, context.workspace);
   const prepared = await prepareBranch(git, {
     base,

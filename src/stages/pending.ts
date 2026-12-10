@@ -31,6 +31,7 @@ import {
   scopeRequestCommentKey,
 } from "./repair-record.ts";
 import { unconfirmed } from "./shape-wrong.ts";
+import { configFileName } from "../config/file-name.ts";
 
 export { pendingCommentKey } from "./repair-record.ts";
 
@@ -46,18 +47,20 @@ export const temporaryCodes: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * An invalid `.nibfin.json`: while it stays invalid Core refuses every agent Job of the
- * repository, the repair agent's included, so the repair stage advises a person itself.
+ * An invalid `.nibfin/settings.json`: while it stays invalid Core refuses every agent
+ * Job of the repository, the repair agent's included, so the repair stage advises a
+ * person itself.
  */
 export const configInvalidCode: ConfigErrorCode = "CONFIG_INVALID";
 
-/** A `.nibfin.json` skill entry names a path Core will not read (Proposal R7.7). */
+/** A `.nibfin/settings.json` skill entry names a path Core will not read (Proposal R7.7).
+ *  */
 const skillPathInvalidCode: ConfigErrorCode = "CONFIG_SKILL_PATH_INVALID";
 
 /** The next step after a rejected skill path (Proposal R1.14). */
 const skillPathStep =
-  "Fix or remove the `.nibfin.json` skill entry the message names on the default " +
-  "branch, then remove the `pending` label.";
+  `Fix or remove the \`${configFileName}\` skill entry the message names on the ` +
+  "default branch, then remove the `pending` label.";
 
 /** GitHub answered and refused a write, e.g. a body it will not take. */
 const rejectedCode = "GITHUB_WRITE_REJECTED";

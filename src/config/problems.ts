@@ -1,4 +1,4 @@
-// How the checks of `.nibfin.json` report what is wrong: every problem is one
+// How the checks of `.nibfin/settings.json` report what is wrong: every problem is one
 // `<JSON path>: <message>` line, collected so the file's mistakes are listed together.
 import { isRecord } from "../agent/json.ts";
 

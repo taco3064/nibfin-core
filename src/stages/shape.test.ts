@@ -80,7 +80,7 @@ describe("runShapeStage eligibility", () => {
 
   it("rejects the Job on a ConfigError before any role runs", async () => {
     const t = setup([]);
-    const error = new ConfigError("CONFIG_INVALID", ".nibfin.json is invalid");
+    const error = new ConfigError("CONFIG_INVALID", ".nibfin/settings.json is invalid");
     t.fake.deps.readNibfinConfig = () => Promise.reject(error);
     assert.equal(await rejection(t.run()), error);
     assert.deepEqual(t.fake.runs, []);
@@ -140,7 +140,7 @@ describe("runShapeStage publication", () => {
     assert.equal(await t.run(), 0);
     assert.deepEqual(seen, [
       "GET /repos/acme/app",
-      "GET /repos/acme/app/contents/.nibfin.json",
+      "GET /repos/acme/app/contents/.nibfin/settings.json",
       "POST /graphql",
     ]);
   });

@@ -21,7 +21,7 @@ export type Worker = ReturnType<typeof fakeWorker>;
 export { appKey } from "./fake-worker.test.ts";
 export const userToken = "ghu_OWNER_TOKEN";
 
-/** A `.nibfin.json` holding `text`, as GitHub's contents endpoint answers it. */
+/** A `.nibfin/settings.json` holding `text`, as GitHub's contents endpoint answers it. */
 export const fileReply = (text: string): Reply => ({
   status: 200,
   body: {
@@ -41,7 +41,7 @@ export async function knownLimit(w: Worker, minutes = 60, repo = "acme/app") {
   });
 }
 
-/** What GitHub answers while the Worker reads the `.nibfin.json` of `repo`. */
+/** What GitHub answers while the Worker reads the `.nibfin/settings.json` of `repo`. */
 export function settingRoutes(
   repo = "acme/app",
   file: Reply | Reply[] = { status: 404 },
@@ -56,7 +56,8 @@ export function settingRoutes(
       status: 201,
       body: { token: "ghs_x", expires_at: "2026-11-30T10:00:00Z" },
     },
-    [`GET /repos/${repo}/contents/.nibfin.json`]: file,
+    [`GET /repos/${repo}/contents/.nibfin/settings.json`]: file,
+    [`GET /repos/${repo}/contents/.nibfin.json`]: { status: 404 },
   };
 }
 

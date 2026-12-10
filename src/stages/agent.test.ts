@@ -635,7 +635,8 @@ describe("the model of a role's run", () => {
 
   it("keeps the base checkout's model for a resume after the file changes", async () => {
     const dir = await makeCommittedWorkspace("stage-model-base-");
-    const file = join(dir, ".nibfin.json");
+    await mkdir(join(dir, ".nibfin"), { recursive: true });
+    const file = join(dir, ".nibfin", "settings.json");
     const configured = (model: string) =>
       writeFile(file, JSON.stringify({ models: { claude: { accept: model } } }));
     await configured("sonnet");

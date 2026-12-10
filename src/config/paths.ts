@@ -12,8 +12,10 @@ export interface FileProblem {
   cause?: unknown;
 }
 
+/** A path through a regular file is absent too, as GitHub's contents API answers it. */
 function isAbsent(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException).code === "ENOENT";
+  const { code } = error as NodeJS.ErrnoException;
+  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 /**

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { ConfigError } from "./errors.ts";
+import { configFileName } from "./file-name.ts";
 import { makeTempDir } from "./fixtures.test.ts";
 import { parseNibfinConfig, readNibfinConfig } from "./schema.ts";
 
@@ -23,7 +24,7 @@ function problemsOf(value: unknown): string[] {
     assert.ok(error instanceof ConfigError);
     assert.equal(error.code, "CONFIG_INVALID");
     const [heading, ...lines] = error.message.split("\n");
-    assert.equal(heading, ".nibfin.json is invalid:");
+    assert.equal(heading, ".nibfin/settings.json is invalid:");
     return lines.map((line) => line.replace(/^- /, ""));
   }
   assert.fail("expected CONFIG_INVALID");
@@ -77,7 +78,7 @@ describe("parseNibfinConfig", () => {
       (error: unknown) =>
         error instanceof ConfigError &&
         error.code === "CONFIG_INVALID" &&
-        error.message.startsWith(".nibfin.json is not valid JSON: ") &&
+        error.message.startsWith(".nibfin/settings.json is not valid JSON: ") &&
         error.cause instanceof SyntaxError,
     );
   });
@@ -262,7 +263,9 @@ describe("parseNibfinConfig", () => {
 
 describe("readNibfinConfig", () => {
   async function workspace(): Promise<string> {
-    return mkdtemp(join(root, "workspace-"));
+    const dir = await mkdtemp(join(root, "workspace-"));
+    await mkdir(join(dir, ".nibfin"));
+    return dir;
   }
 
   async function rejection(dir: string): Promise<ConfigError> {
@@ -285,13 +288,13 @@ describe("readNibfinConfig", () => {
 
   it("reads and validates the workspace file", async () => {
     const dir = await workspace();
-    await writeFile(join(dir, ".nibfin.json"), '{"tools":{"node":"22.15.0"}}');
+    await writeFile(join(dir, configFileName), '{"tools":{"node":"22.15.0"}}');
     assert.deepEqual(await readNibfinConfig(dir), {
       tools: { node: "22.15.0" },
       skills: {},
       models: {},
     });
-    await writeFile(join(dir, ".nibfin.json"), '{"writerBackend":"codex"}');
+    await writeFile(join(dir, configFileName), '{"writerBackend":"codex"}');
     assert.equal((await rejection(dir)).code, "CONFIG_INVALID");
   });
 
@@ -299,12 +302,12 @@ describe("readNibfinConfig", () => {
     const dir = await workspace();
     const skill = { mode: "extend", path: "scope.md" };
     await writeFile(
-      join(dir, ".nibfin.json"),
+      join(dir, configFileName),
       JSON.stringify({ skills: { scope: skill } }),
     );
     assert.deepEqual((await readNibfinConfig(dir)).skills, { scope: skill });
     const plan = JSON.stringify({ skills: { plan: skill } });
-    await writeFile(join(dir, ".nibfin.json"), plan);
+    await writeFile(join(dir, configFileName), plan);
     const error = await rejection(dir);
     assert.equal(error.code, "CONFIG_INVALID");
     const known = "accept, deliver, repair, scope, shape";
@@ -321,7 +324,7 @@ describe("readNibfinConfig", () => {
     await writeFile(join(builtInDir, "plan", "SKILL.md"), "# Plan\n");
     const skill = { mode: "override", path: "plan.md" };
     await writeFile(
-      join(dir, ".nibfin.json"),
+      join(dir, configFileName),
       JSON.stringify({ skills: { plan: skill } }),
     );
     assert.deepEqual((await readNibfinConfig(dir, { builtInDir })).skills, {
@@ -333,13 +336,13 @@ describe("readNibfinConfig", () => {
     const dir = await workspace();
     await mkdir(join(dir, "config"));
     await writeFile(join(dir, "config", "nibfin.json"), '{"tools":{"go":"1.20"}}');
-    await symlink(join("config", "nibfin.json"), join(dir, ".nibfin.json"));
+    await symlink(join("..", "config", "nibfin.json"), join(dir, configFileName));
     assert.deepEqual((await readNibfinConfig(dir)).tools, { go: "1.20" });
   });
 
   it("reads through a workspace path that is itself a symlink", async () => {
     const dir = await workspace();
-    await writeFile(join(dir, ".nibfin.json"), "{}");
+    await writeFile(join(dir, configFileName), "{}");
     const alias = join(root, `alias-${Date.now()}`);
     await symlink(dir, alias, "dir");
     assert.deepEqual(await readNibfinConfig(alias), noSettings);
@@ -349,32 +352,66 @@ describe("readNibfinConfig", () => {
     const dir = await workspace();
     const outside = join(root, `outside-${Date.now()}.json`);
     await writeFile(outside, "{}");
-    await symlink(outside, join(dir, ".nibfin.json"));
+    await symlink(outside, join(dir, configFileName));
     const error = await rejection(dir);
     assert.equal(error.code, "CONFIG_INVALID");
-    assert.equal(error.message, ".nibfin.json resolves outside the workspace");
+    assert.equal(error.message, ".nibfin/settings.json resolves outside the workspace");
   });
 
   it("rejects a dangling symlink instead of using the defaults", async () => {
     const dir = await workspace();
-    await symlink("missing.json", join(dir, ".nibfin.json"));
+    await symlink("missing.json", join(dir, configFileName));
     const error = await rejection(dir);
     assert.equal(error.code, "CONFIG_INVALID");
-    assert.equal(error.message, ".nibfin.json is a symlink to a missing file");
+    assert.equal(error.message, ".nibfin/settings.json is a symlink to a missing file");
   });
 
   it("rejects a directory", async () => {
     const dir = await workspace();
-    await mkdir(join(dir, ".nibfin.json"));
+    await mkdir(join(dir, configFileName));
     const error = await rejection(dir);
-    assert.equal(error.message, ".nibfin.json is not a regular file");
+    assert.equal(error.message, ".nibfin/settings.json is not a regular file");
   });
 
   it("rejects a path that cannot be resolved and keeps the cause", async () => {
     const dir = await workspace();
-    await symlink(".nibfin.json", join(dir, ".nibfin.json"));
+    await symlink("settings.json", join(dir, configFileName));
     const error = await rejection(dir);
-    assert.equal(error.message, ".nibfin.json cannot be resolved");
+    assert.equal(error.message, ".nibfin/settings.json cannot be resolved");
     assert.ok(error.cause instanceof Error);
+  });
+
+  describe("readNibfinConfig and the old root .nibfin.json", () => {
+    const moved =
+      ".nibfin.json in the repository root is no longer read; " +
+      "move it to .nibfin/settings.json.";
+
+    it("rejects a repository that has only the old file", async () => {
+      const dir = await workspace();
+      await writeFile(join(dir, ".nibfin.json"), '{"tools":{"node":"22.15.0"}}');
+      const error = await rejection(dir);
+      assert.equal(error.code, "CONFIG_INVALID");
+      assert.equal(error.message, moved);
+    });
+
+    it("rejects an old name that is a symlink to nothing", async () => {
+      const dir = await workspace();
+      await symlink("missing.json", join(dir, ".nibfin.json"));
+      assert.equal((await rejection(dir)).message, moved);
+    });
+
+    it("ignores the old file beside the new one", async () => {
+      const dir = await workspace();
+      await writeFile(join(dir, ".nibfin.json"), "not JSON");
+      await writeFile(join(dir, configFileName), '{"tools":{"go":"1.20"}}');
+      assert.deepEqual((await readNibfinConfig(dir)).tools, { go: "1.20" });
+    });
+
+    it("gives the defaults when .nibfin is a regular file", async () => {
+      const dir = await workspace();
+      await rm(join(dir, ".nibfin"), { recursive: true });
+      await writeFile(join(dir, ".nibfin"), "");
+      assert.deepEqual(await readNibfinConfig(dir), noSettings);
+    });
   });
 });

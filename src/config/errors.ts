@@ -2,8 +2,8 @@ export type ConfigErrorCode =
   "CONFIG_INVALID" | "CONFIG_SKILL_PATH_INVALID" | "TOOL_INSTALL_FAILED";
 
 /**
- * A `.nibfin.json` that rejects the Job: an invalid file, an unsafe skill path or a
- * tool that could not be installed. `cause` keeps the original error, if any.
+ * A `.nibfin/settings.json` that rejects the Job: an invalid file, an unsafe skill path
+ * or a tool that could not be installed. `cause` keeps the original error, if any.
  */
 export class ConfigError extends Error {
   readonly code: ConfigErrorCode;

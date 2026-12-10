@@ -54,7 +54,7 @@ const failures: Error[] = [
   new AgentError("AGENT_USAGE_LIMIT", "usage limit", { usageLimitReset: "18:00" }),
   new AgentError("AGENT_CONFIG_GENERATION_FAILED", "rulesync failed", {}),
   new AgentError("AGENT_CONFIG_INVALID", "bad", {}),
-  new ConfigError("CONFIG_INVALID", "bad .nibfin.json"),
+  new ConfigError("CONFIG_INVALID", "bad .nibfin/settings.json"),
   new ConfigError("CONFIG_SKILL_PATH_INVALID", "bad skill"),
   new ConfigError("TOOL_INSTALL_FAILED", "no node"),
 ];
@@ -332,8 +332,8 @@ describe("the next step for a rejected skill path", () => {
   const message = '$.skills.deliver.path "x.md" does not exist';
   const error = new ConfigError("CONFIG_SKILL_PATH_INVALID", message);
   const step =
-    "Fix or remove the `.nibfin.json` skill entry the message names on the default " +
-    "branch, then remove the `pending` label.";
+    "Fix or remove the `.nibfin/settings.json` skill entry the message names on the " +
+    "default branch, then remove the `pending` label.";
   const ending = `\n\n${step}\n\nRemove the \`pending\` label to continue.`;
 
   it("follows the quoted diagnostic and leaves what Core reads unchanged", () => {
@@ -368,13 +368,13 @@ describe("readPendingMessage", () => {
   const invalid = (message: string) => new ConfigError("CONFIG_INVALID", message);
 
   it("reads the fenced failure message whole, fence lines in it included", () => {
-    const message = ".nibfin.json is invalid:\n```\n- Code: `X`\n```text\nend";
+    const message = ".nibfin/settings.json is invalid:\n```\n- Code: `X`\n```text\nend";
     assert.equal(readPendingMessage(pendingBody(invalid(message), url)), message);
     assert.equal(readPendingMessage(pendingBody(invalid(""), url)), "");
   });
 
   it("is undefined without a fence (the run-log form)", () => {
-    const body = pendingBody(invalid(".nibfin.json is invalid"), url, false);
+    const body = pendingBody(invalid(".nibfin/settings.json is invalid"), url, false);
     assert.equal(readPendingMessage(body), undefined);
     assert.equal(readPendingMessage("```text\nno closing fence"), undefined);
     assert.equal(readPendingMessage("```\nclosing only\n```text"), undefined);

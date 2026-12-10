@@ -27,6 +27,7 @@ import {
   type RepairNeed,
   shapeNextAction,
 } from "../stages/index.ts";
+import { configFileName } from "../config/file-name.ts";
 
 export { routeEvent, type RouteTarget } from "./event-issues.ts";
 
@@ -125,11 +126,11 @@ async function nextFor(
 }
 
 /**
- * Reads the Issue snapshot. When `.nibfin.json` is invalid (`CONFIG_INVALID`) and
- * the Issue is open, in Nibfin's flow, unpaused and has `pending` whose current
- * cause code is `CONFIG_INVALID`, the delivery mode cannot be read but the repair
- * stage decides that stop from its code alone, so it returns the route state for it
- * instead. Every other case rethrows the original error (Proposal R7.2).
+ * Reads the Issue snapshot. When `.nibfin/settings.json` is invalid (`CONFIG_INVALID`)
+ * and the Issue is open, in Nibfin's flow, unpaused and has `pending` whose current cause
+ * code is `CONFIG_INVALID`, the delivery mode cannot be read but the repair stage decides
+ * that stop from its code alone, so it returns the route state for it instead. Every
+ * other case rethrows the original error (Proposal R7.2).
  */
 async function readSnapshotOrConfigInvalidStop(
   client: ActingClient,
@@ -154,7 +155,7 @@ async function readSnapshotOrConfigInvalidStop(
       throw error;
     }
     log(
-      ".nibfin.json is invalid and the stop is CONFIG_INVALID: read the route " +
+      `${configFileName} is invalid and the stop is CONFIG_INVALID: read the route ` +
         "without the delivery mode to run the repair stage.",
     );
     return {

@@ -230,15 +230,15 @@ function routes(caller: Caller): Record<string, Reply> {
       status: 200,
       body: { total_count: 1, repositories: [{ full_name: "acme/app" }] },
     },
-    "GET /repos/acme/app/contents/.nibfin.json": fileReply("{}"),
+    "GET /repos/acme/app/contents/.nibfin/settings.json": fileReply("{}"),
   };
 }
 
 const writable = writableRepo();
 
-/** Every repository may be registered, and none has a `.nibfin.json`. */
+/** Every repository may be registered, and none has a `.nibfin/settings.json`. */
 const otherwise = (key: string): Reply | undefined =>
-  key.endsWith("/contents/.nibfin.json") ? { status: 404 } : writable(key);
+  key.endsWith("/contents/.nibfin/settings.json") ? { status: 404 } : writable(key);
 
 /** The installation measured; the others of a world are 1000 and up. */
 const measured = 42;

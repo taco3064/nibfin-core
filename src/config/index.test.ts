@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ConfigError } from "./errors.ts";
 import * as config from "./index.ts";
-import { configFileName, toolNames } from "./schema.ts";
+import { configFileName } from "./file-name.ts";
+import { toolNames } from "./schema.ts";
 import { defaultToolExecutables } from "./tools.ts";
 
 test("the config module exports its public API", () => {
@@ -11,7 +12,7 @@ test("the config module exports its public API", () => {
     "readNibfinConfig",
     "resolveRoleSkill",
   ]);
-  assert.equal(configFileName, ".nibfin.json");
+  assert.equal(configFileName, ".nibfin/settings.json");
   assert.deepEqual(toolNames, ["node", "python", "go"]);
   assert.deepEqual(defaultToolExecutables, {
     tar: { command: "tar", args: [] },

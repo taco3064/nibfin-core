@@ -119,7 +119,7 @@ change a file only to fix its comments.
 
 - Never modify your own execution policy or Secrets, nor the protected paths:
   `.github/workflows/`, `.nibfin.json`, `.nibfin/`, `.rulesync/`, the CODEOWNERS files
-  GitHub reads, and every role skill file the base branch's `.nibfin.json` names (wherever
+  GitHub reads, and every role skill file the base branch's `.nibfin/settings.json` names (wherever
   it lies). The Deliver stage stops a branch that changes one of these protected paths
   before the push. If the Shape needs a change to one of these protected paths, stop and
   report the path and why; those changes use a separately authorized maintenance route.

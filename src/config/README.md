@@ -1,13 +1,13 @@
 # `src/config`
 
-Reads the repository's `.nibfin.json`, resolves its role skills and installs its
+Reads the repository's `.nibfin/settings.json`, resolves its role skills and installs its
 declared tools. Owned by #669.
 
 ## Errors
 
 `ConfigError { code, cause }` rejects the Job. `cause` keeps the original error.
 
-- `CONFIG_INVALID`: `.nibfin.json` is not JSON, breaks the schema (the message lists
+- `CONFIG_INVALID`: `.nibfin/settings.json` is not JSON, breaks the schema (the message lists
   every problem with its JSON path), or does not resolve to a regular file inside the
   workspace.
 - `CONFIG_SKILL_PATH_INVALID`: a skill path is unsafe or unusable; the message names the
@@ -16,12 +16,18 @@ declared tools. Owned by #669.
 
 ## Schema
 
-`readNibfinConfig(workspace, { builtInDir? })` reads `<workspace>/.nibfin.json`;
+`readNibfinConfig(workspace, { builtInDir? })` reads
+`<workspace>/.nibfin/settings.json`;
 `parseNibfinConfig(text, skillNames)` validates text against the given skill names,
 which `readNibfinConfig` discovers from `builtInDir` (see Role skills). A missing
 file gives `{ tools: {}, skills: {}, models: {} }`: no tools, the built-in skills and no
 models. A symlink is followed only when it stays inside the real workspace; a dangling
-one is invalid, not missing.
+one is invalid, not missing. A path through a regular file, as when `.nibfin` is a file,
+is missing.
+
+The old root `.nibfin.json` is never read (Proposal R7.2). With the new file present it
+has no effect. With only the old one, the settings are `CONFIG_INVALID` with a message
+telling to move it to `.nibfin/settings.json`.
 
 ```json
 {
@@ -93,9 +99,11 @@ mode, and which stages" as a `Delivery`: `{ mode: "traditional" }`, or
 - `deliveryOf(config)` is for a caller that holds the parsed config, such as a stage
   with its base checkout's.
 - `readDeliveryAt(client, repo, sha, { builtInDir? })` is for a caller without a
-  checkout, such as the route. It reads `.nibfin.json` at `sha` through the GitHub API
+  checkout, such as the route. It reads `.nibfin/settings.json` at `sha` through the GitHub API
   and validates the whole file as a Job does. The caller passes a commit of the default
-  branch; this is not checked. A 404 gives the defaults. An answer that is not a
+  branch; this is not checked. A 404 is followed by one read of the old root
+  `.nibfin.json`: a 404 there gives the defaults, anything else there is
+  `CONFIG_INVALID`. An answer that is not a
   regular file, or a file too large for GitHub to return, is `CONFIG_INVALID`. Any
   other failed read is `GITHUB_READ_FAILED`, never the defaults.
 

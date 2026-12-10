@@ -51,8 +51,8 @@ const tokenRoutes: Record<string, Reply> = {
     status: 200,
     body: { login: "nibfin-acme[bot]", id: 7 },
   },
-  "GET /repos/acme/app/contents/.nibfin.json": { status: 404 },
-  "GET /repos/acme/lib/contents/.nibfin.json": { status: 404 },
+  "GET /repos/acme/app/contents/.nibfin/settings.json": { status: 404 },
+  "GET /repos/acme/lib/contents/.nibfin/settings.json": { status: 404 },
 };
 
 /** A Worker whose `GET /user` answers by the token, as GitHub does. */
