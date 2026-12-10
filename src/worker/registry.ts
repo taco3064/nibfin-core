@@ -70,6 +70,16 @@ export async function unregister(
   return isRegistered(storage, repo);
 }
 
+/** The keys of every user's registration of `repo`, for the caller to delete. */
+export async function registrationKeys(
+  storage: DurableObjectStorage,
+  repo: string,
+): Promise<string[]> {
+  const prefix = repoRegistrants(repo);
+  const rows = await storage.list<Registration>({ prefix });
+  return [...rows].flatMap(([key, { userId }]) => [key, userRepoKey(userId, repo)]);
+}
+
 export async function isRegisteredBy(
   storage: DurableObjectStorage,
   repo: string,

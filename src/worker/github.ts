@@ -1,9 +1,10 @@
 // The Worker's GitHub calls, with plain fetch: who a user access token belongs to, which
-// installations it reaches, what its user may do in a repository and organization
-// memberships (read with the user token or as the App), an installation's account,
-// installation tokens signed with the App key for the registered repositories of one
-// installation, the offline limit a repository sets in its `.nibfin.json` and the App's
-// bot account. Error text never carries a token, the JWT, the key or a secret.
+// installations it reaches, what they accepted of the App and which repositories they
+// cover, what its user may do in a repository and organization memberships (read with
+// the user token or as the App), an installation's account, installation tokens signed
+// with the App key for the registered repositories of one installation, the offline
+// limit a repository sets in its `.nibfin.json` and the App's bot account. Error text
+// never carries a token, the JWT, the key or a secret.
 import {
   defaultOfflineRequeueMinutes,
   offlineRequeueOf,
@@ -292,20 +293,45 @@ export async function reachesInstallation(
   return false;
 }
 
-/** An installation the token's user reaches, with the account it is on. */
-export interface Reached {
+/**
+ * An installation the token's user reaches: the account it is on and what it has
+ * accepted of the App.
+ */
+export interface UserInstallation {
   id: number;
   account: { login: string; type: string };
+  permissions: Record<string, string>;
+  events: string[];
+  /** The installation's settings page, where its admin accepts new permissions. */
+  htmlUrl: string;
+  repositorySelection: string;
+}
+
+const textOf = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** The entries of `data` that hold text, as GitHub names permission levels. */
+function textValues(data: unknown): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(record(data))
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+  );
+}
+
+function texts(data: unknown): string[] {
+  return Array.isArray(data)
+    ? data.filter((item): item is string => typeof item === "string")
+    : [];
 }
 
 /** Every installation of the App the token's user reaches, as far as the pages go. */
 export async function userInstallations(
   deps: GitHubDeps,
   token: string,
-): Promise<Reached[]> {
-  const reached: Reached[] = [];
+): Promise<UserInstallation[]> {
+  const reached: UserInstallation[] = [];
   for await (const installations of installationPages(deps, token)) {
-    for (const { id, account } of installations) {
+    for (const item of installations) {
+      const { id, account } = item;
       const { login, type } = record(account);
       if (
         typeof id !== "number" ||
@@ -315,10 +341,87 @@ export async function userInstallations(
         const message = "GitHub returned no installation account";
         throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
       }
-      reached.push({ id, account: { login, type } });
+      reached.push({
+        id,
+        account: { login, type },
+        permissions: textValues(item.permissions),
+        events: texts(item.events),
+        htmlUrl: textOf(item.html_url),
+        repositorySelection: textOf(item.repository_selection),
+      });
     }
   }
   return reached;
+}
+
+/**
+ * Which of the repositories `asked` (`owner/name`) installation `id` covers and the
+ * token's user has explicit access to, matched without case. `complete` is false when
+ * the pages read did not hold every repository and an asked one was not among them.
+ */
+export async function coveredRepos(
+  deps: GitHubDeps,
+  token: string,
+  id: number,
+  asked: readonly string[],
+): Promise<{ repos: string[]; complete: boolean }> {
+  const missing = new Map(asked.map((repo) => [repo.toLowerCase(), repo]));
+  const repos: string[] = [];
+  let total = 0;
+  let seen = 0;
+  for (let page = 1; page <= maxInstallationPages && missing.size > 0; page += 1) {
+    const query = `per_page=${perPage}&page=${page}`;
+    const path = `/user/installations/${id}/repositories?${query}`;
+    let answer: Answer;
+    try {
+      answer = await call(deps, { method: "GET", path, auth: token });
+    } catch (error) {
+      throw unavailable("Listing the installation's repositories", error);
+    }
+    const { total_count: count, repositories } = record(answer.data);
+    if (typeof count !== "number" || !Array.isArray(repositories)) {
+      const message = "GitHub returned no repository list";
+      throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
+    }
+    total = count;
+    seen += repositories.length;
+    for (const item of repositories) {
+      const key = textOf(record(item).full_name).toLowerCase();
+      const found = missing.get(key);
+      if (found !== undefined) {
+        repos.push(found);
+        missing.delete(key);
+      }
+    }
+    if (repositories.length < perPage) {
+      break;
+    }
+  }
+  return { repos, complete: missing.size === 0 || seen >= total };
+}
+
+/** The permissions and events the App's registration asks for now (`GET /app`). */
+export async function appRegistration(
+  deps: GitHubDeps,
+  config: Config,
+): Promise<{ permissions: Record<string, string>; events: string[] }> {
+  const jwt = await appJwt(config, deps.now());
+  let answer: Answer;
+  try {
+    answer = await call(deps, { method: "GET", path: "/app", auth: jwt });
+  } catch (error) {
+    throw unavailable("Reading the App", error, "app");
+  }
+  const { permissions, events } = record(answer.data);
+  if (
+    typeof permissions !== "object" ||
+    permissions === null ||
+    !Array.isArray(events)
+  ) {
+    const message = "GitHub returned no App permissions";
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
+  }
+  return { permissions: textValues(permissions), events: texts(events) };
 }
 
 /** The user or organization an installation is on. */
@@ -330,15 +433,15 @@ export interface Account {
 }
 
 /**
- * The account of installation `id`, read with the App JWT
- * (`GET /app/installations/{id}`). An installation the App does not have is
- * `404 INSTALLATION_UNKNOWN`.
+ * The account of installation `id` and since when it is suspended (null when it is
+ * not), read with the App JWT (`GET /app/installations/{id}`). An installation the
+ * App does not have is `404 INSTALLATION_UNKNOWN`.
  */
 export async function installationAccount(
   deps: GitHubDeps,
   config: Config,
   id: number,
-): Promise<Account> {
+): Promise<Account & { suspended_at: string | null }> {
   const jwt = await appJwt(config, deps.now());
   const path = `/app/installations/${id}`;
   let answer: Answer;
@@ -351,7 +454,8 @@ export async function installationAccount(
     const message = "The App has no such installation";
     throw new WorkerError(404, "INSTALLATION_UNKNOWN", message);
   }
-  const { id: accountId, login, type } = record(record(answer.data).account);
+  const { account, suspended_at: suspended } = record(answer.data);
+  const { id: accountId, login, type } = record(account);
   if (
     typeof accountId !== "number" ||
     typeof login !== "string" ||
@@ -360,7 +464,8 @@ export async function installationAccount(
     const message = "GitHub returned no installation account";
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
   }
-  return { id: accountId, login, type };
+  const since = typeof suspended === "string" ? suspended : null;
+  return { id: accountId, login, type, suspended_at: since };
 }
 
 function base64url(bytes: Uint8Array): string {

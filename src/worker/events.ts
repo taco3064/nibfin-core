@@ -35,7 +35,7 @@ export const subscribedEvents: Readonly<Record<string, readonly string[] | "any"
 /** What the Worker reads of a delivery besides `WakePayload`. */
 interface DeliveryPayload extends WakePayload {
   repository?: WakePayload["repository"] & { full_name?: string };
-  issue?: WakePayload["issue"] & { assignees?: unknown };
+  issue?: WakePayload["issue"] & { assignees?: unknown; title?: unknown };
 }
 
 /** What the wake needs to know of this Worker. */
@@ -86,6 +86,19 @@ function firstAssignee(
     ? (first as { id?: unknown }).id
     : undefined;
   return typeof id === "number" ? id : undefined;
+}
+
+/** The longest Issue title a job keeps; GitHub allows no longer one. */
+const maxTitle = 256;
+
+/** The Issue's title, when the payload is about that very Issue and has one. */
+function issueTitle(payload: DeliveryPayload, subject: Subject): string | undefined {
+  const issue = payload.issue as { number?: unknown; title?: unknown } | undefined;
+  const title = issue?.title;
+  const own = "issue" in subject && issue?.number === subject.issue;
+  const usable = typeof title === "string" && title.trim() !== "" &&
+    title.length <= maxTitle;
+  return own && usable ? title : undefined;
 }
 
 function wakeTarget(eventName: string, payload: DeliveryPayload, repo: string) {
@@ -180,6 +193,10 @@ export async function decideDelivery(
   };
   if (assignee !== undefined) {
     wake.assignee = assignee;
+  }
+  const title = issueTitle(payload, subject);
+  if (title !== undefined) {
+    wake.title = title;
   }
   return { state: "wake", wake };
 }

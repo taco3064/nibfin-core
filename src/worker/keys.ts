@@ -8,6 +8,8 @@ export const jobPrefix = "job:";
 export const jobKey = (id: string) => `${jobPrefix}${id}`;
 /** The last arrival order given to a job. */
 export const seqKey = "meta:seq";
+/** Set while the installation is suspended; no job of it starts meanwhile. */
+export const suspendedKey = "meta:suspended";
 /** The App's bot account, kept with the slug it was looked up for. */
 export const botKey = "meta:bot";
 /** The prefix of a host's stop notices, one for each job it must stop. */

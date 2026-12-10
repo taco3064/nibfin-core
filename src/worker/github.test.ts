@@ -198,8 +198,14 @@ describe("an installation's account", () => {
   it("is read with the App JWT", async () => {
     const account = { id: 7, login: "acme", type: "Organization" };
     const deps = fakeDeps({ [path]: { status: 200, body: { account } } });
-    assert.deepEqual(await installationAccount(deps, config, 42), account);
+    const read = await installationAccount(deps, config, 42);
+    assert.deepEqual(read, { ...account, suspended_at: null });
     assert.match(deps.calls[0].auth ?? "", /^Bearer ey/);
+    const since = "2026-12-10T00:00:00Z";
+    const body = { account, suspended_at: since };
+    const suspended = fakeDeps({ [path]: { status: 200, body } });
+    const answer = await installationAccount(suspended, config, 42);
+    assert.equal(answer.suspended_at, since);
   });
 
   it("answers 404 for an unknown installation without a retry", async () => {

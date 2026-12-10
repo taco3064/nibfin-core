@@ -9,6 +9,7 @@ import type {
 } from "cloudflare:workers";
 import type { Config } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
+import { installationState } from "./removal.ts";
 import { Service } from "./service.ts";
 import type { SocketPlatform } from "./socket.ts";
 
@@ -27,6 +28,11 @@ export class FakeStorage implements DurableObjectStorage {
 
   delete(key: string): Promise<boolean> {
     return Promise.resolve(this.data.delete(key));
+  }
+
+  deleteAll(): Promise<void> {
+    this.data.clear();
+    return Promise.resolve();
   }
 
   list<T>(
@@ -298,7 +304,8 @@ export function fakeWorker(
   };
   const deps = fakeDeps(routes, undefined, writableRepo());
   const sockets = fakeSockets();
-  const service = new Service(state, options.config ?? appConfig, deps, sockets);
+  const service = new Service(
+    installationState(state), options.config ?? appConfig, deps, sockets);
   return { state, deps, sockets, service };
 }
 

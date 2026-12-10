@@ -11,6 +11,7 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.jobKey("x"), "job:x");
   assert.equal(keys.seqKey, "meta:seq");
   assert.equal(keys.botKey, "meta:bot");
+  assert.equal(keys.suspendedKey, "meta:suspended");
   assert.equal(keys.stopPrefix("7:box"), "stop:7:box:");
   assert.equal(keys.stopKey("7:box", "x"), "stop:7:box:x");
   assert.equal(keys.recordPrefix, "rec:");
@@ -35,6 +36,7 @@ test("no prefix or fixed key starts another", () => {
     [keys.jobPrefix, ["jobPrefix", "jobKey"]],
     [keys.seqKey, ["seqKey"]],
     [keys.botKey, ["botKey"]],
+    [keys.suspendedKey, ["suspendedKey"]],
     [upToColon(keys.stopPrefix("h")), ["stopPrefix", "stopKey"]],
     [upToColon(keys.recordKey(record, "x")), ["recordPrefix", "recordKey"]],
     [keys.hostPrefix, ["hostPrefix", "hostKey"]],

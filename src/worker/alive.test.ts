@@ -15,6 +15,7 @@ import {
   type Worker,
 } from "./drive-worker.test.ts";
 import { type FakeSocket, fakeWorker, ownerId, appConfig } from "./fake-worker.test.ts";
+import { installationState } from "./removal.ts";
 import { Service } from "./service.ts";
 
 let logs: string[] = [];
@@ -109,7 +110,8 @@ describe("worker signs of life", () => {
     }
     w.deps.clock.now += 24_000;
     assert.equal(await online(w), 1);
-    const woken = new Service(w.state, appConfig, w.deps, w.sockets);
+    const woken = new Service(
+      installationState(w.state), appConfig, w.deps, w.sockets);
     assert.equal(await online({ ...w, service: woken }), 1);
     assert.equal(socket.closed, undefined);
   });

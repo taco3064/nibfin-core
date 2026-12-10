@@ -12,20 +12,23 @@ import {
 } from "./queue.ts";
 
 /**
- * Every job in arrival order, given the connected `hosts` and who registered the
- * queued jobs' repositories. Each item is built field by
- * field, so nothing else a job holds, such as its id, host id, Assignee or writers, can
- * reach the answer. The fields are documented in `README.md`.
+ * Every job in arrival order, given the connected `hosts`, who registered the queued
+ * jobs' repositories and whether the installation is suspended. Each item is built
+ * field by field, so nothing else a job holds, such as its id, host id, Assignee,
+ * title or writers, can reach the answer. The fields are documented in `README.md`.
  */
 export function jobItems(
   jobs: readonly Job[],
   hosts: readonly HostView[],
   registrants: Registrants,
+  suspended: boolean,
 ) {
   return decide(jobs, hosts, registrants).map(({ job, start, waiting }) => {
     const { repo, subject, stage } = job;
-    const reason = start === undefined ? waiting : "NEXT_EVENT" as const;
     const running = isStarted(job);
+    const next = start === undefined ? waiting : "NEXT_EVENT" as const;
+    // Dispatch starts nothing of a suspended installation, whatever else holds.
+    const reason = suspended && !running ? "INSTALLATION_SUSPENDED" as const : next;
     return {
       repo,
       ...subjectFields(subject),
