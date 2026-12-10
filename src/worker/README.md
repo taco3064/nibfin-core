@@ -17,7 +17,9 @@ object holds only what R2.12 lists: registered repositories and who registered t
 (under both the repository and the user),
 hosts and the SHA-256 of their keys, queued and running jobs and the 24-hour job records,
 besides the queue's own bookkeeping, unspent registration codes' hashes, what was read of
-offline limits and the App's bot account. It keeps no account or installation record.
+offline limits and the App's bot account, and whether the installation is suspended
+(`meta:suspended`). A queued or running job also keeps the Issue title of the delivery
+that woke it, when it carried one. It keeps no account or installation record.
 The single object `queue` that earlier versions used is not read.
 
 The Nibfin image ships the bundle and its config in `/opt/nibfin/worker/`
@@ -42,6 +44,15 @@ The binding `QUEUE` (class `NibfinQueue`, SQLite-backed) comes from `wrangler.js
 The key and the webhook secret exist only as Worker secrets (R1.17). The client ID is no
 secret, but it is set as one too: a deploy replaces a Worker's vars and never deletes its
 secrets, so no deploy drops a setting. "Deploying" has the commands.
+
+One more setting is optional and not secret: `NIBFIN_LIVE_INSTALLATION`, the id of the
+Owner's installation, whose slots `/live` summarizes (see "Live summary"). It is set as a
+secret too, so that a deploy keeps it. A value that is no installation id (a positive
+integer of at most 16 digits) counts as unset and logs `LIVE_INSTALLATION_INVALID`.
+
+**Once it is set, `/live` shows to anyone the repository names and Issue titles of the
+Owner's busy slots in that installation, private repositories included.** It never shows
+those of the installation's other users. An organization's installation gives no summary.
 
 ## Deploying
 
@@ -76,6 +87,8 @@ argument. With the same two Cloudflare variables, for `staging` or `production`:
 npx wrangler secret put NIBFIN_APP_CLIENT_ID --config src/worker/wrangler.jsonc --env <target> < client-id-file
 npx wrangler secret put NIBFIN_APP_PRIVATE_KEY --config src/worker/wrangler.jsonc --env <target> < private-key.pem
 npx wrangler secret put NIBFIN_WEBHOOK_SECRET --config src/worker/wrangler.jsonc --env <target> < webhook-secret-file
+# Optional:
+npx wrangler secret put NIBFIN_LIVE_INSTALLATION --config src/worker/wrangler.jsonc --env <target> < installation-id-file
 ```
 
 ## Compatibility
@@ -94,8 +107,8 @@ installation, and its users reinstall for the shared App anyway (the Owner's dec
 
 ## Request shape
 
-Only three paths are at the root: `POST /webhook`, `GET /live` and `GET /installations`
-(see "Users of an installation"). **Every other endpoint
+Only four paths are at the root: `POST /webhook`, `GET /live`, `GET /installations`
+(see "Users of an installation") and `GET /installed` (see "Installation read-back"). **Every other endpoint
 names the installation it is for in its path**:
 `/installations/{installation_id}` followed by the path in "Endpoints", for example
 `PUT /installations/123/repos/octo/app` or `GET /installations/123/hosts/connect`. The id
@@ -109,7 +122,8 @@ further; one for an installation that registered nothing is ignored and stores n
 ## Credentials
 
 - **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, `/repos`,
-  `GET /hosts`, `DELETE /hosts/{user_id}/{name}` and `GET /installations`. It is a user
+  `GET /hosts`, `DELETE /hosts/{user_id}/{name}`, `GET /installations` and
+  `GET /installed`. It is a user
   access token of the Nibfin App itself (R5.104), which starts
   with `ghu_`. Any other token (a gh login token, a personal access token, an
   installation token) is `401 USER_TOKEN_REQUIRED` before GitHub is asked anything. The
@@ -135,13 +149,14 @@ further; one for an installation that registered nothing is ignored and stores n
 
 ## Endpoints
 
-`/webhook` and `/live` are at the root; every other path below comes after
+`/webhook`, `/live`, `/installations` and `/installed` are at the root; every other path below comes after
 `/installations/{installation_id}`.
 
 | Method and path | Credential | Answer |
 | --- | --- | --- |
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
-| `GET /live` | none | `{build}` |
+| `GET /live` | none | `{build}`, with the fields of "Live summary" when one is shown |
+| `GET /installed?account=&repo=` | user token | see "Installation read-back" |
 | `GET /installations` | user token | `{installations: [{id, account: {login, type}, repos, hosts}], complete}` |
 | `POST /hosts` `{name}` | user token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
 | `POST /hosts` `{name, code}` | registration code | `201 {host, key}`; the code is spent. A registered host is never replaced |
@@ -160,6 +175,95 @@ further; one for an installation that registered nothing is ignored and stores n
 
 `build` on `/live` is the nibfin-core commit the bundle was built from (R5.93), inserted at
 build time; a bundle built without one (tests, `wrangler dev`) answers `build: null`.
+
+## Live summary
+
+With `NIBFIN_LIVE_INSTALLATION` set, `GET /live` also answers a read-only summary of that
+one installation, in the shape the website's Live Worker reads (R9.57):
+
+```json
+{
+  "build": "<commit>",
+  "hosts": { "online": 1, "total": 2 },
+  "slots": { "claude": { "total": 2, "busy": 1 } },
+  "verification": { "total": 1, "busy": 0 },
+  "queued": 1,
+  "running": 1,
+  "jobs": [
+    { "provider": "claude", "repo": "octo/app", "issue": 5, "title": "Add a page",
+      "stage": "deliver" }
+  ]
+}
+```
+
+It covers only the installation's account user, the Owner:
+
+- `hosts`, `slots` and `verification`: the Owner's own hosts, those registered with a code
+  the Owner created included.
+- `queued`, `running` and `jobs`: only jobs of repositories the Owner registered that are
+  the Owner's (the first Assignee, or the user whose host a job was taken back from), have
+  no Assignee, or are verification stages. A running one counts only on an Owner's host.
+  Another user's job is never counted or listed, also in a repository both registered.
+- `jobs` lists each busy provider slot, in arrival order. `title` is absent when the
+  Worker has none. It is untrusted text: a reader escapes it.
+
+No host, slot, job or user id or name is in it, and nothing of another installation.
+Answering starts and takes back no job. The account is read from GitHub once for each
+instance of the installation's object and kept in memory; after a failed read no new one
+is made for 60 seconds. The answer is `{build}` alone when no summary can be given: no
+setting, an organization's installation (`LIVE_INSTALLATION_NOT_PERSONAL`), a failed read
+or a failed object (`LIVE_UNAVAILABLE`).
+
+## Installation read-back
+
+`GET /installed?account=<login>&repo=<owner/name>[&repo=…]` tells `gh nibfin` what an
+installation looks like to the calling user (R5.40, R5.80). `account` may be left out when
+every `repo` has the same owner, and `repo` may be left out; at most 30 are accepted. Any
+other query is `400 QUERY_INVALID`.
+
+```json
+{
+  "account": "octo",
+  "installed": true,
+  "installation": { "id": 123, "account": { "login": "octo", "type": "User" },
+    "repository_selection": "selected" },
+  "repos": ["octo/app"],
+  "complete": true,
+  "pending": { "permissions": { "members": "read" }, "events": ["push"] },
+  "accept_url": "https://github.com/settings/installations/123"
+}
+```
+
+- An account whose installation the token does not reach (at most 3 pages of 100 are read)
+  answers `{account, installed: false}`.
+- `repos` holds the asked repositories that the installation covers and the user has
+  explicit access to (`GET /user/installations/{id}/repositories`, at most 3 pages of
+  100). `complete` is `false` when an asked one was not found and not every repository
+  was read.
+- `pending` holds what the App asks for now (`GET /app`) and the installation has not
+  accepted. `accept_url`, the installation's settings page, where its admin accepts it,
+  is present only when something is pending.
+
+One request makes at most 28 GitHub requests, retries included, asks no installation's
+object and stores nothing.
+
+## Removal
+
+- **The App is removed** (`installation` `deleted`): every stored row of the installation
+  is deleted at once (hosts and their key hashes, registration codes, registrations, queued
+  and running jobs with their titles, stop notices, records, offline limits, the bot and
+  the suspension flag), and its hosts' sockets close with `4001 HOST_KEY_INVALID`. Nothing
+  of it can be read afterwards, and a request still waiting for GitHub writes nothing
+  back (`404 INSTALLATION_UNKNOWN`) (R2.14). The answer is `{state: "removed"}`.
+- **A repository leaves the installation** (`installation_repositories` `removed`): every
+  user's registration of it, its queued jobs and what was read of its offline limit are
+  removed (R5.61). Its started jobs end or are taken back as usual; they get no token.
+  The answer is `{state: "withdrawn", repos}`.
+- **Suspension** (`installation` `suspend` and `unsuspend`): the Worker reads the
+  installation from GitHub and follows what it says, so deliveries out of order still end
+  in the truth; when it cannot be read, the delivery's action counts. While suspended no
+  job starts, and queued jobs, hosts and registrations are kept. The answer is
+  `{state: "suspended"}` or `{state: "resumed"}`.
 
 ## Users of an installation
 
@@ -238,7 +342,7 @@ Every failure answers `{code, message}` with its status, and every log line is
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `BODY_INVALID`, `JOB_INVALID`, `HOST_NAME_INVALID`, `REPO_INVALID` | A malformed request |
+| 400 | `BODY_INVALID`, `JOB_INVALID`, `HOST_NAME_INVALID`, `REPO_INVALID`, `QUERY_INVALID` | A malformed request |
 | 401 | `HOST_CODE_INVALID` | A registration code that is unknown, spent or expired |
 | 400 | `WEBHOOK_PAYLOAD_INVALID`, `STAGE_INPUT_INVALID` | A payload that is not JSON, or misses a field its event always has |
 | 401 | `WEBHOOK_SIGNATURE_INVALID` | A missing or wrong signature; nothing is queued |
@@ -345,6 +449,7 @@ answers as for a member and logs `ADMIN_UNREADABLE`.
 | `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same user, and a job without an Assignee, or a verification stage, while no user of its repository has a host connected. |
 | `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts that declare no slots. `route`, `finish` and a `verify` pass take no slot and never have it; a verification stage job has it while no host has a free verification slot. |
 | `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
+| `INSTALLATION_SUSPENDED` | The installation is suspended, so no job starts. Every queued job has it, before any other reason. |
 | `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |
 
 A code never changes its meaning. A later version may add codes, so a reader shows an
@@ -352,7 +457,7 @@ unknown one as it is.
 
 The codes are decided by the walk over the queue that starts jobs (see "Queue"), so they
 cannot disagree with it. A running job has `HOST_OFFLINE` or no reason. For a queued
-job, the first that holds, in this order, is its reason: `EARLIER_JOB` (also when no host
+job of an installation that is not suspended, the first that holds, in this order, is its reason: `EARLIER_JOB` (also when no host
 is connected), `NO_HOST`, `NO_FREE_SLOT`, and otherwise `NEXT_EVENT`.
 
 Reading `/status` starts, takes back, merges, reorders and removes no job, and calls
@@ -367,8 +472,12 @@ limit"). A held back job whose host is connected is listed as running, with no
 Only the events and actions of `subscribedEvents` (`events.ts`) are handled:
 `issues` (`opened`, `reopened`, `closed`, `assigned`, `unassigned`, `labeled`,
 `unlabeled`), `pull_request_review` (`submitted`), `workflow_run` and `check_suite`
-(`completed`), `status` and `push`. `issues.status_changed`, `ping` and the
-`installation` events are ignored: they wake nothing. The repository must be registered. The
+(`completed`), `status` and `push`. `issues.status_changed` and `ping` are ignored: they
+wake nothing. `installation` (`deleted`, `suspend`, `unsuspend`) and
+`installation_repositories` (`removed`) wake nothing either: they remove or stop what is
+described in "Removal", and their other actions are ignored. A job woken by a delivery
+about its Issue keeps that Issue's title, the latest one winning; hosts and `/status`
+never get it. For a wake, the repository must be registered. The
 payload rules are `wakeTargetOf`'s (`src/route/wake-target.ts`): an Issue, the
 Issue of a `nibfin/issue-<n>[-cd-<k>]` branch, a commit, or the repository's
 verification line (a `workflow_run` of a `workflow_dispatch` on the default branch).
