@@ -2,11 +2,11 @@
 // records and the answer of `/status`.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { listHosts } from "./hosts.ts";
-import { recordPrefix, suspendedKey } from "./keys.ts";
+import { recordPrefix, recordRange, suspendedKey } from "./keys.ts";
 import { jobItems } from "./job-items.ts";
 import { limitDiagnostics } from "./offline-limit.ts";
 import { type HostView, type Job, type JobRecord, recordAge } from "./queue.ts";
-import { registrantsOf, reposOf } from "./registry.ts";
+import { registrantsOf } from "./registry.ts";
 import { slotCounts } from "./slot-counts.ts";
 
 /** Where an answer reads the Worker's state from. */
@@ -17,21 +17,29 @@ export interface Sources {
   connected: () => Promise<HostView[]>;
 }
 
-/** The records of the last 24 hours, removing older ones (no timer does it). */
-export async function keptRecords(
+/** The most records one request looks at to remove the old ones. */
+const pruned = 8;
+
+/** The records of the last 24 hours; no older record is read. */
+export async function recentRecords(
   storage: DurableObjectStorage,
   now: number,
 ): Promise<JobRecord[]> {
-  const stored = await storage.list<JobRecord>({ prefix: recordPrefix });
-  const kept: JobRecord[] = [];
-  for (const [key, record] of stored) {
+  const found = await storage.list<JobRecord>(recordRange(now - recordAge));
+  return [...found.values()];
+}
+
+/** Removes some of the records older than 24 hours (no timer does it). */
+export async function pruneRecords(
+  storage: DurableObjectStorage,
+  now: number,
+): Promise<void> {
+  const oldest = await storage.list<JobRecord>({ prefix: recordPrefix, limit: pruned });
+  for (const [key, record] of oldest) {
     if (record.endedAt < now - recordAge) {
       await storage.delete(key);
-    } else {
-      kept.push(record);
     }
   }
-  return kept;
 }
 
 /** Who reads `/status`: the user of the asking host, and whether they are the admin. */
@@ -57,10 +65,10 @@ export async function statusAnswer(
   const queue = await sources.jobs();
   const connected = await sources.connected();
   const registrants = await registrantsOf(storage, queue.map((job) => job.repo));
-  const own = new Set(
-    (await reposOf(storage, userId)).map(({ repo }) => repo.toLowerCase()),
-  );
-  const visible = ({ repo }: { repo: string }) => admin || own.has(repo.toLowerCase());
+  // The registrants of every job's repository say whose jobs the reader sees, without
+  // reading the reader's other registrations.
+  const visible = ({ repo }: { repo: string }) =>
+    admin || registrants.get(repo.toLowerCase())?.has(userId) === true;
   const online = connected.filter((host) => admin || host.userId === userId);
   const { slots, verification } = slotCounts(queue, online);
   const listed = await listHosts(storage, admin ? undefined : userId);
@@ -75,7 +83,9 @@ export async function statusAnswer(
       busy: queue.filter((job) => job.host === host.id).length,
     };
   });
-  const records = (await keptRecords(storage, now()))
+  const time = now();
+  await pruneRecords(storage, time);
+  const records = (await recentRecords(storage, time))
     .filter((record) => admin || record.user === userId)
     // Left out of the JSON, which drops an undefined value.
     .map((record) => ({ ...record, user: undefined }));
@@ -84,7 +94,7 @@ export async function statusAnswer(
   const items = jobItems(queue, connected, registrants, suspended);
   const jobs = items.filter(visible);
   const running = jobs.filter((job) => job.state === "running").length;
-  const diagnostics = (await limitDiagnostics(storage)).filter(visible);
+  const diagnostics = await limitDiagnostics(storage, { userId, admin });
   const counted = { slots, verification, queued: jobs.length - running, running };
   return { hosts, ...counted, jobs, records, diagnostics };
 }

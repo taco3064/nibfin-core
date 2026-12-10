@@ -58,12 +58,12 @@ const push = (w: Worker, after: string, ref = "main", repo = "acme/app") =>
   });
 
 /** A started job that runs `stage` of `target` on host `laptop`, as stored. */
-function started(
+async function started(
   w: Worker,
   stage?: Stage,
   id = "0f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b",
   seq = 1,
-): Job {
+): Promise<Job> {
   const job: Job = {
     id,
     seq,
@@ -77,8 +77,8 @@ function started(
     startedAt: 5,
     ...(stage === undefined ? {} : { verifyStage: { stage, target } }),
   };
-  w.state.storage.data.set(`job:${id}`, job);
-  w.state.storage.data.set("meta:seq", seq);
+  await w.storage.put(`job:${id}`, job);
+  await w.storage.put("meta:seq", seq);
   return job;
 }
 
@@ -87,7 +87,7 @@ async function setup(stage?: Stage) {
   await registerRepo(w);
   const key = await checkIn(w);
   const socket = await connect(w, key);
-  const job = started(w, stage);
+  const job = await started(w, stage);
   return { w, key, socket, job };
 }
 
@@ -115,7 +115,7 @@ describe("a default branch push during a verification stage on a host", () => {
 
   it("queues the pass first in line when no arrival order is stored", async () => {
     const { w } = await setup("test");
-    w.state.storage.data.delete("meta:seq");
+    await w.storage.delete("meta:seq");
     await push(w, newer);
     assert.equal(jobs(w).find((job) => job.stage === "verify")!.seq, 1);
   });
@@ -133,7 +133,7 @@ describe("a default branch push during a verification stage on a host", () => {
     const w = fakeWorker({ routes });
     await registerRepo(w);
     const key = await checkIn(w);
-    started(w, "test");
+    await started(w, "test");
     // With no host connected the pass stays queued.
     await push(w, newer);
     const [pass] = jobs(w).filter((job) => job.stage === "verify");
@@ -143,7 +143,7 @@ describe("a default branch push during a verification stage on a host", () => {
 
   it("queues one pass for two jobs stopped by one push", async () => {
     const { w, socket, job } = await setup("test");
-    const second = started(w, "e2e", "1f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b", 2);
+    const second = await started(w, "e2e", "1f8b6a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b", 2);
     await push(w, newer);
     assert.deepEqual(stops(socket).sort(), [job.id, second.id]);
     assert.equal(jobs(w).filter((item) => item.stage === "verify").length, 1);

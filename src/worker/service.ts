@@ -8,7 +8,7 @@
 // and the App's bot account (`bot.ts`) have their own modules.
 import type { HostSocket } from "cloudflare:workers";
 import { aliveMessage } from "./alive.ts";
-import { keptRecords, type Sources, statusAnswer } from "./answers.ts";
+import { pruneRecords, type Sources, statusAnswer } from "./answers.ts";
 import { keptBot } from "./bot.ts";
 import type { Config } from "./config.ts";
 import { Dispatch } from "./dispatch.ts";
@@ -44,13 +44,18 @@ import { jobToken, ownJob, tokenJob } from "./job-token.ts";
 import {
   hostKey,
   jobKey,
-  limitKey,
   stopKey,
   stopPrefix,
   suspendedKey,
 } from "./keys.ts";
 import { liveSummary, OwnerAccount } from "./live.ts";
-import { forgetLimit, markPushed, type Round, runRound } from "./offline-limit.ts";
+import {
+  forgetLimit,
+  limitKeys,
+  markPushed,
+  type Round,
+  runRound,
+} from "./offline-limit.ts";
 import {
   isLight,
   isStarted,
@@ -301,7 +306,10 @@ export class Service {
     });
     const keys: string[] = [];
     for (const repo of repos) {
-      keys.push(...(await registrationKeys(this.storage, repo)), limitKey(repo));
+      keys.push(
+        ...(await registrationKeys(this.storage, repo)),
+        ...(await limitKeys(this.storage, repo)),
+      );
     }
     const gone = new Set(repos);
     for (const job of await this.dispatch.jobs()) {
@@ -399,7 +407,7 @@ export class Service {
     const now = this.deps.now();
     const record = recordOf(job, host, result, now);
     await removeDone(this.storage, job, record, now);
-    await keptRecords(this.storage, now);
+    await pruneRecords(this.storage, now);
     log("JOB_DONE", { id, stage: job.stage, result });
     await this.pump();
     return json(200, { state: "done" });

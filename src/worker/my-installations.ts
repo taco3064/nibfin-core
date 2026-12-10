@@ -3,7 +3,7 @@
 // installations the user reaches are asked, each only about that user (R2.13), and
 // nothing is stored.
 import { type GitHubDeps, userInstallations, userOf } from "./github.ts";
-import { json, WorkerError } from "./http.ts";
+import { json, quotaCode, WorkerError } from "./http.ts";
 import { userToken } from "./identify.ts";
 
 /** Carries the identified user to an object; only the entry builds such a request. */
@@ -32,6 +32,12 @@ export async function myInstallations(
     const headers = { [userHeader]: String(user.id) };
     const answer = await ask(id, new Request(url, { headers }));
     if (!answer.ok) {
+      // A used up quota is told as the object told it, with when it recovers.
+      const body = await answer.clone().json().catch(() => undefined) as
+        { code?: unknown } | undefined;
+      if (body?.code === quotaCode) {
+        return answer;
+      }
       const message = "An installation could not be read";
       throw new WorkerError(500, "WORKER_FAILED", message);
     }

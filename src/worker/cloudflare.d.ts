@@ -32,7 +32,10 @@ declare module "cloudflare:workers" {
     delete(key: string): Promise<boolean>;
     /** Atomically removes everything the object stored. */
     deleteAll(): Promise<void>;
-    list<T>(options: { prefix: string; limit?: number }): Promise<Map<string, T>>;
+    /** In key order; `start` is inclusive and `end` exclusive. */
+    list<T>(
+      options: { prefix?: string; limit?: number; start?: string; end?: string },
+    ): Promise<Map<string, T>>;
   }
 
   export interface DurableObjectState {

@@ -15,33 +15,46 @@ import type { SocketPlatform } from "./socket.ts";
 
 export class FakeStorage implements DurableObjectStorage {
   readonly data = new Map<string, unknown>();
+  /**
+   * The rows read and written: one for each `get`, also of a missing key, each entry a
+   * `list` answers, each `put` and `delete` and each row `deleteAll` removes.
+   */
+  readonly rows = { read: 0, written: 0 };
 
   get<T>(key: string): Promise<T | undefined> {
+    this.rows.read += 1;
     const value = this.data.get(key);
     return Promise.resolve(value === undefined ? undefined : structuredClone(value) as T);
   }
 
   put(key: string, value: unknown): Promise<void> {
+    this.rows.written += 1;
     this.data.set(key, structuredClone(value));
     return Promise.resolve();
   }
 
   delete(key: string): Promise<boolean> {
+    this.rows.written += 1;
     return Promise.resolve(this.data.delete(key));
   }
 
   deleteAll(): Promise<void> {
+    this.rows.written += this.data.size;
     this.data.clear();
     return Promise.resolve();
   }
 
   list<T>(
-    { prefix, limit = Infinity }: { prefix: string; limit?: number },
+    { prefix = "", start = "", end, limit = Infinity }: Parameters<
+      DurableObjectStorage["list"]
+    >[0],
   ): Promise<Map<string, T>> {
     const keys = [...this.data.keys()]
-      .filter((key) => key.startsWith(prefix))
+      .filter((key) => key.startsWith(prefix) && key >= start &&
+        (end === undefined || key < end))
       .sort()
       .slice(0, limit);
+    this.rows.read += keys.length;
     return Promise.resolve(
       new Map(keys.map((key) => [key, structuredClone(this.data.get(key)) as T])),
     );
@@ -304,9 +317,12 @@ export function fakeWorker(
   };
   const deps = fakeDeps(routes, undefined, writableRepo());
   const sockets = fakeSockets();
+  const installation = installationState(state);
   const service = new Service(
-    installationState(state), options.config ?? appConfig, deps, sockets);
-  return { state, deps, sockets, service };
+    installation, options.config ?? appConfig, deps, sockets);
+  // What a test seeds goes through `storage`, as the Worker keeps what it has read.
+  const { storage } = installation;
+  return { state, installation, storage, deps, sockets, service };
 }
 
 export const request = (

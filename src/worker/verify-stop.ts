@@ -1,9 +1,9 @@
 // What a push to the default branch does to the verification stages that hosts run, and
 // the pass over the line the Worker queues itself when such a job leaves the queue.
 import type { DurableObjectStorage } from "cloudflare:workers";
-import { listHosts } from "./hosts.ts";
+import type { HostRecord } from "./hosts.ts";
 import { log } from "./http.ts";
-import { jobKey, jobPrefix, recordKey, seqKey, stopKey } from "./keys.ts";
+import { hostKey, jobKey, jobPrefix, recordKey, seqKey, stopKey } from "./keys.ts";
 import {
   isStarted,
   type Job,
@@ -108,12 +108,13 @@ export async function stopVerification(
   }
   const stopped = stale.filter(isStarted);
   const dropped = stale.filter((job) => !isStarted(job));
-  const hosts = new Map((await listHosts(storage)).map((host) => [host.id, host]));
+  // A started job names its host, and revoking a host queues its jobs again.
+  const hosts = new Map(await Promise.all(stopped.map(async ({ host }) =>
+    [host!, (await storage.get<HostRecord>(hostKey(host!)))!] as const)));
   const pass = await continuationPass(storage, jobs, stale[0].repo, now);
   // Issued without an `await` between them, so storage applies all or none.
   const writes = pass.writes();
   for (const job of stopped) {
-    // A started job names its host, and revoking a host queues its jobs again.
     const host = job.host!;
     const record = recordOf(job, hosts.get(host)!, "JOB_STOPPED", now);
     writes.push(

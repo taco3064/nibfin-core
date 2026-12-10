@@ -175,7 +175,7 @@ describe("worker registration codes", () => {
 
   it("takes no name that a job of a removed host still points at", async () => {
     const w = userWorker();
-    w.state.storage.data.set("job:left", { id: "left", host: `${ownerId}:hosted` });
+    await w.storage.put("job:left", { id: "left", host: `${ownerId}:hosted` });
     const answer = await byCode(w, await newCode(w));
     assert.equal(answer.body.code, "HOST_NAME_TAKEN");
   });
@@ -200,7 +200,7 @@ describe("worker hosts registered with a code", () => {
   async function setup() {
     const w = userWorker();
     await registerRepo(w);
-    knownLimit(w);
+    await knownLimit(w);
     // An ordinary host that never connects: its key wakes Issues and reads `/status`.
     const key = await checkIn(w);
     return { w, key, hosted: await hostedKey(w) };
@@ -296,7 +296,7 @@ describe("worker owner host list and revoke", () => {
   it("revokes one host as the host itself would", async () => {
     const w = userWorker();
     await registerRepo(w);
-    knownLimit(w);
+    await knownLimit(w);
     const key = await checkIn(w);
     const other = await checkIn(w, "desktop");
     const socket = await connect(w, key);

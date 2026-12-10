@@ -10,9 +10,9 @@ import {
   closeQuietly,
   jobMessage,
 } from "./host-messages.ts";
-import { listHosts } from "./hosts.ts";
+import type { HostRecord } from "./hosts.ts";
 import { log } from "./http.ts";
-import { jobKey, jobPrefix } from "./keys.ts";
+import { hostKey, jobKey, jobPrefix } from "./keys.ts";
 import { type HostView, isStarted, type Job } from "./queue.ts";
 
 /** The close code for a silent socket; a host that is alive after all dials again. */
@@ -98,9 +98,11 @@ export class HostSockets {
    * from its record, never from the socket.
    */
   async connected(): Promise<HostView[]> {
-    const registered = new Map(
-      (await listHosts(this.ctx.storage)).map((host) => [host.id, host]),
-    );
+    // Only the records of the hosts on the sockets, not of every registered host.
+    const ids = new Set(this.attached().flatMap(({ attachment }) =>
+      attachment.slots === undefined ? [] : [attachment.hostId]));
+    const registered = new Map(await Promise.all([...ids].map(async (id) =>
+      [id, await this.ctx.storage.get<HostRecord>(hostKey(id))] as const)));
     const hosts = new Map<string, HostView>();
     const lost = new Map<string, number>();
     for (const { socket, attachment } of this.attached()) {

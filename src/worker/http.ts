@@ -15,10 +15,18 @@ export class WorkerError extends Error {
 }
 
 /** A JSON answer that no cache keeps. */
-export function json(status: number, body: unknown): Response {
+export function json(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      ...headers,
+    },
   });
 }
 
@@ -27,12 +35,44 @@ export function log(code: string, fields: Record<string, string | number> = {}):
   console.log(JSON.stringify({ code, ...fields }));
 }
 
+/** The code of the answer when a Cloudflare daily free limit is used up. */
+export const quotaCode = "CLOUDFLARE_QUOTA_EXCEEDED";
+
 /**
- * The answer to a failed request: a `WorkerError` with its own status and code, and
- * any other error as `500 WORKER_FAILED` without its message, which nothing here
- * controls.
+ * Whether `error` is Cloudflare refusing a Durable Objects call because a daily limit
+ * of the free plan is used up. Cloudflare documents that such calls fail but not with
+ * which text; this is the reported one,
+ * `Exceeded allowed rows read in Durable Objects free tier.`
  */
-export function failure(error: unknown): Response {
+export function isQuotaError(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith("Exceeded allowed ") &&
+    error.message.includes(" in Durable Objects free tier");
+}
+
+/** The free plan's daily limits start anew at 00:00 UTC. */
+function quotaAnswer(now: number): Response {
+  const day = new Date(now);
+  const reset = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1);
+  const reset_at = new Date(reset).toISOString();
+  const message =
+    `Cloudflare's daily free limit is used up; it starts anew at ${reset_at}`;
+  log(quotaCode, { status: 503 });
+  return json(
+    503,
+    { code: quotaCode, message, quota: "durable_objects", reset_at },
+    { "retry-after": String(Math.ceil((reset - now) / 1000)) },
+  );
+}
+
+/**
+ * The answer to a failed request: a `WorkerError` with its own status and code, a used
+ * up quota as `503` with its reset time, and any other error as `500 WORKER_FAILED`
+ * without its message, which nothing here controls.
+ */
+export function failure(error: unknown, now = Date.now()): Response {
+  if (isQuotaError(error)) {
+    return quotaAnswer(now);
+  }
   if (error instanceof WorkerError) {
     log(error.code, { status: error.status });
     return json(error.status, { code: error.code, message: error.message });

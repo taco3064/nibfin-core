@@ -5,7 +5,7 @@ import type { HostSockets } from "./host-sockets.ts";
 import { hostUser } from "./hosts.ts";
 import { log } from "./http.ts";
 import { jobKey, jobPrefix, seqKey, stopKey, suspendedKey } from "./keys.ts";
-import { knownLimitMs, readLimits, smallestLimitMs } from "./offline-limit.ts";
+import { knownLimitMs, readLimitsOf, smallestLimitMs } from "./offline-limit.ts";
 import {
   isOfflinePastLimit,
   isStarted,
@@ -31,6 +31,11 @@ export class Dispatch {
 
   async jobs(): Promise<Job[]> {
     return [...(await this.storage.list<Job>({ prefix: jobPrefix })).values()];
+  }
+
+  /** What is kept of the limits of the repositories of the started `jobs`. */
+  private limitsOf(jobs: readonly Job[]) {
+    return readLimitsOf(this.storage, jobs.filter(isStarted).map((job) => job.repo));
   }
 
   /** Merges `wake` into its queued job (R4.36) or queues it at the end. */
@@ -84,7 +89,7 @@ export class Dispatch {
     // First, because it records the hosts of the silent sockets it drops.
     const online = await this.sockets.onlineIds();
     const jobs = await this.jobs();
-    const limits = await readLimits(this.storage);
+    const limits = await this.limitsOf(jobs);
     const now = this.now();
     let taken = false;
     for (const job of jobs.filter(isStarted)) {
@@ -152,8 +157,9 @@ export class Dispatch {
    */
   async release(wanted: (job: Job) => boolean): Promise<void> {
     const online = await this.sockets.onlineIds();
-    const limits = await readLimits(this.storage);
-    for (const job of await this.jobs()) {
+    const jobs = await this.jobs();
+    const limits = await this.limitsOf(jobs);
+    for (const job of jobs) {
       const held = job.away !== undefined && online.has(job.host!) && wanted(job);
       if (held && knownLimitMs(limits, job.repo, this.now()) === undefined) {
         const next = { ...job };
@@ -170,9 +176,10 @@ export class Dispatch {
    * until its repository is read.
    */
   async hostBack(hostId: string): Promise<void> {
-    const limits = await readLimits(this.storage);
+    const jobs = await this.jobs();
+    const limits = await this.limitsOf(jobs);
     const now = this.now();
-    for (const job of await this.jobs()) {
+    for (const job of jobs) {
       if (job.host === hostId && job.offlineSince !== undefined) {
         const online = { ...job };
         delete online.offlineSince;

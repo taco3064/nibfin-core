@@ -1,0 +1,481 @@
+// The rows a request reads stay within the ceilings `README.md` states under "Rows read"
+// and do not grow with the installation's history or with other installations. Each
+// route and event runs on a cold instance in two worlds: (a) a small installation, and
+// (b) the same live work beside a long history of its own and 50 other installations.
+// A listing of a whole kind of keys reads the extra rows of (b) and fails here.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { fileReply } from "./drive-worker.test.ts";
+import {
+  appConfig,
+  fakeDeps,
+  FakeSocket,
+  fakeSockets,
+  FakeState,
+  installationRoutes,
+  ownerId,
+  type Reply,
+  request,
+  writableRepo,
+} from "./fake-worker.test.ts";
+import { hashKey } from "./hosts.ts";
+import {
+  codeKey,
+  diagKey,
+  diagUserKey,
+  dueKey,
+  hostKey,
+  jobKey,
+  keyIndex,
+  limitKey,
+  recordKey,
+  repoKey,
+  seqKey,
+  stopKey,
+  userRepoKey,
+} from "./keys.ts";
+import { myInstallations } from "./my-installations.ts";
+import type { Job, JobRecord } from "./queue.ts";
+import { installationState } from "./removal.ts";
+import { route } from "./routes.ts";
+import { Service } from "./service.ts";
+
+let logMock: ReturnType<typeof mock.method>;
+beforeEach(() => {
+  logMock = mock.method(console, "log", () => {});
+});
+afterEach(() => logMock.mock.restore());
+
+const now = 200_000_000;
+const hour = 60 * 60 * 1000;
+const admin = { id: ownerId, login: "acme", host: `${ownerId}:laptop`, key: "key-admin" };
+const member = { id: 2, login: "bob", host: "2:desk", key: "key-member" };
+type Caller = typeof admin;
+
+const runningId = "00000000-0000-4000-8000-000000000001";
+const stageId = "00000000-0000-4000-8000-000000000002";
+
+type Data = Array<[string, unknown]>;
+
+function registration(repo: string, user: { id: number; login: string }): Data {
+  const value = { repo, userId: user.id, by: user.login, at: 1 };
+  return [[repoKey(repo, user.id), value], [userRepoKey(user.id, repo), value]];
+}
+
+async function registeredHost(userId: number, name: string, key: string): Promise<Data> {
+  const id = `${userId}:${name}`;
+  const keyHash = await hashKey(key);
+  const host = { id, userId, login: `u${userId}`, name, keyHash, createdAt: 1 };
+  return [[hostKey(id), host], [keyIndex(keyHash), id]];
+}
+
+/** A registered repository whose limit was read just now, perhaps with a problem. */
+function limit(repo: string, users: number[], problem: boolean): Data {
+  const setting = problem ? { problem: "CONFIG_NOT_JSON" } : { minutes: 60 };
+  const dueAt = now + hour;
+  const found = { repo, code: "CONFIG_NOT_JSON" };
+  const diagnosed: Data = problem
+    ? [[diagKey(repo), found],
+        ...users.map((id): [string, unknown] => [diagUserKey(id, repo), found])]
+    : [];
+  return [
+    [limitKey(repo), { attemptedAt: now, readAt: now, setting, dueAt }],
+    [dueKey(dueAt, repo), repo],
+    ...diagnosed,
+  ];
+}
+
+function job(id: string, seq: number, extra: Partial<Job>): [string, Job] {
+  const base: Job = {
+    id, seq, queuedAt: 1, repo: "acme/app", subject: { issue: seq }, stage: "shape",
+    writers: [], unconditional: true,
+  };
+  return [jobKey(id), { ...base, ...extra }];
+}
+
+function record(endedAt: number, user: number, id: string): [string, JobRecord] {
+  const value: JobRecord = {
+    repo: "acme/app", issue: 1, stage: "route", host: "laptop", user,
+    startedAt: endedAt, endedAt, result: "done",
+  };
+  return [recordKey(value, id), value];
+}
+
+/**
+ * A registered repository due to be read since `dueAt`, as a registration leaves it.
+ */
+function due(repo: string, dueAt: number): Data {
+  return [
+    ...registration(repo, admin),
+    [limitKey(repo), { dueAt }],
+    [dueKey(dueAt, repo), repo],
+  ];
+}
+
+/** What both worlds share: the live work, and as many rows as the bounded reads take. */
+async function live(): Promise<Data> {
+  const data: Data = [
+    ...await registeredHost(admin.id, "laptop", admin.key),
+    ...await registeredHost(member.id, "desk", member.key),
+    ...registration("acme/app", admin),
+    ...registration("acme/app", member),
+    ...registration("acme/lib", admin),
+    ...limit("acme/app", [admin.id, member.id], false),
+    ...limit("acme/lib", [admin.id], true),
+    job(runningId, 1, { host: admin.host, startedAt: now, provider: "claude" }),
+    job(stageId, 2, {
+      host: member.host, startedAt: now, stage: "verify", subject: { verify: true },
+      verifyStage: { stage: "test", target: "a".repeat(40) },
+    }),
+    job("00000000-0000-4000-8000-000000000003", 3, { assignee: admin.id }),
+    job("00000000-0000-4000-8000-000000000004", 4,
+      { repo: "acme/lib", assignee: admin.id }),
+    // As many due repositories as one round takes from the due index.
+    ...[0, 1, 2, 3].flatMap((i) => due(`acme/due${i}`, 0)),
+    [seqKey, 4],
+    [stopKey(admin.host, "old"), "old"],
+    ["meta:bot", { slug: "nibfin-acme", login: "nibfin-acme[bot]", id: 7 }],
+  ];
+  // As many records and codes as one request looks at to remove old ones.
+  for (let i = 0; i < 8; i += 1) {
+    data.push(record(now - 1000 - i, i % 2 === 0 ? admin.id : member.id, `new${i}`));
+  }
+  for (let i = 0; i < 16; i += 1) {
+    const value = { userId: admin.id, login: admin.login, expiresAt: now + hour };
+    data.push([codeKey(`m${String(i).padStart(2, "0")}`), value]);
+  }
+  return data;
+}
+
+/** History, and data no measured request is about. */
+async function history(): Promise<Data> {
+  const data: Data = [];
+  for (let i = 0; i < 300; i += 1) {
+    data.push(record(now - 48 * hour - i, admin.id, `old${i}`));
+  }
+  for (let i = 0; i < 40; i += 1) {
+    const user = [admin, member, { id: 3, login: "cat" }][i % 3];
+    data.push(...await registeredHost(user.id, `spare${i}`, `spare-key-${i}`));
+    const repo = `acme/idle${i}`;
+    data.push(...registration(repo, user), ...limit(repo, [user.id], i % 4 === 0));
+    // Due too, but for less long than the shared ones.
+    data.push(...due(`acme/late${i}`, 1));
+    data.push([stopKey(`${user.id}:spare${i}`, "gone"), "gone"]);
+  }
+  for (let i = 0; i < 100; i += 1) {
+    const value = { userId: admin.id, login: admin.login, expiresAt: 1 };
+    data.push([codeKey(`z${i}`), value]);
+  }
+  return data;
+}
+
+const callers = [admin, member];
+
+interface World {
+  data: Data;
+  /** Other installations' data, none of which a request may read. */
+  others: Data[];
+}
+
+async function worlds(): Promise<{ small: World; large: World }> {
+  const shared = await live();
+  const extra = await history();
+  const other = [...shared, ...extra];
+  return {
+    small: { data: shared, others: [] },
+    large: {
+      data: [...shared, ...extra],
+      others: Array.from({ length: 50 }, () => other),
+    },
+  };
+}
+
+/** The installation as a cold instance finds it, with its hosts' sockets attached. */
+function stateOf(data: Data): FakeState {
+  const state = new FakeState();
+  for (const [key, value] of data) {
+    state.storage.data.set(key, value);
+  }
+  for (const caller of callers) {
+    const socket = new FakeSocket();
+    socket.serializeAttachment({
+      hostId: caller.host, userId: caller.id, slots: [["claude", 2]],
+      verification: 1, helloAt: now,
+    });
+    state.acceptWebSocket(socket, [caller.host]);
+  }
+  return state;
+}
+
+function routes(caller: Caller): Record<string, Reply> {
+  return {
+    ...installationRoutes(),
+    "GET /user": { status: 200, body: { id: caller.id, login: caller.login } },
+    "GET /repos/acme/app/installation":
+      { status: 200, body: { id: 42, app_slug: "nibfin-acme" } },
+    "POST /app/installations/42/access_tokens":
+      { status: 201, body: { token: "ghs_x", expires_at: "2026-11-30T10:00:00Z" } },
+    "GET /installation/repositories": {
+      status: 200,
+      body: { total_count: 1, repositories: [{ full_name: "acme/app" }] },
+    },
+    "GET /repos/acme/app/contents/.nibfin.json": fileReply("{}"),
+  };
+}
+
+const writable = writableRepo();
+
+/** Every repository may be registered, and none has a `.nibfin.json`. */
+const otherwise = (key: string): Reply | undefined =>
+  key.endsWith("/contents/.nibfin.json") ? { status: 404 } : writable(key);
+
+interface Run {
+  service: Service;
+  state: FakeState;
+  caller: Caller;
+}
+
+type Event = (run: Run) => Promise<unknown>;
+
+const path = (end: string) => `/installations/42${end}`;
+
+const ok = (event: (run: Run) => Request): Event => async (run) => {
+  const answer = await route(run.service, event(run));
+  assert.ok(answer.status < 300, `${answer.status} ${await answer.text()}`);
+};
+
+const asUser = (method: string, end: string, json?: unknown): Event =>
+  ok(() => request(path(end), { method, token: "ghu_x", json }));
+
+const asHost = (method: string, end: string, json?: unknown): Event =>
+  ok(({ caller }) => request(path(end), {
+    method, token: caller.key, json, headers: { upgrade: "websocket" },
+  }));
+
+const delivery = (event: string, payload: unknown): Event =>
+  ok(() => request(path("/webhook"), {
+    method: "POST", headers: { "x-github-event": event }, body: JSON.stringify(payload),
+  }));
+
+const repository = { full_name: "acme/app", default_branch: "main" };
+const socketOf = (run: Run) => run.state.getWebSockets(run.caller.host)[0];
+
+/** What the answer itself lists or is built from, in rows, in a world. */
+interface Listed {
+  /** Hosts: the caller's own, and for the admin every one. */
+  hosts: number;
+  ownHosts: number;
+  /** The caller's registrations. */
+  registrations: number;
+  /** Diagnostics shown: for the admin 2 rows each, for a member 1. */
+  diagnostics: number;
+}
+
+function listedIn(data: Data, caller: Caller): Listed {
+  const keys = data.map(([key]) => key);
+  const count = (prefix: string) => keys.filter((key) => key.startsWith(prefix)).length;
+  const isAdmin = caller === admin;
+  return {
+    hosts: count(isAdmin ? "host:" : `host:${caller.id}:`),
+    ownHosts: count(`host:${caller.id}:`),
+    registrations: count(`reg:${caller.id}:`),
+    diagnostics: isAdmin ? 2 * count("diag:") : count(`diagu:${caller.id}:`),
+  };
+}
+
+/** The variables of the README's formulas. */
+const jobs = 4;
+const connected = 2;
+const registrantsOfJobs = 3;
+const recentRecords = 8;
+/** The stop notices of the asking host. */
+const stops = 1;
+
+/** The README's ceiling of an event that moves the queue on, `Q`. */
+const queue = 3 * jobs + 2 * connected + 2 * registrantsOfJobs + 40;
+
+interface Case {
+  name: string;
+  event: Event;
+  /** The rows the answer lists or is built from. */
+  lists?: (listed: Listed) => number;
+  ceiling: (listed: Listed) => number;
+  as?: Caller[];
+}
+
+const moving = (name: string, event: Event, as?: Caller[]): Case =>
+  ({ name, event, ceiling: () => queue, as });
+
+const cases: Case[] = [
+  moving("issues", delivery("issues", {
+    action: "labeled", repository, label: { name: "scope" }, sender: { login: "x" },
+    issue: { number: 9, assignees: [{ id: ownerId }], labels: [{ name: "scope" }] },
+  }), [admin]),
+  moving("pull_request_review", delivery("pull_request_review", {
+    action: "submitted", repository, sender: { login: "x" },
+    review: { state: "approved" },
+    pull_request: { head: { ref: "nibfin/issue-1", repo: repository } },
+  }), [admin]),
+  moving("workflow_run", delivery("workflow_run", {
+    action: "completed", repository, sender: { login: "x" },
+    workflow_run: {
+      head_branch: "nibfin/issue-1", head_sha: "b".repeat(40), event: "push",
+    },
+  }), [admin]),
+  moving("check_suite", delivery("check_suite", {
+    action: "completed", repository, check_suite: { head_branch: "nibfin/issue-1" },
+  }), [admin]),
+  moving("status", delivery("status", {
+    repository, sha: "b".repeat(40), state: "success",
+  }), [admin]),
+  moving("push", delivery("push", {
+    repository, ref: "refs/heads/main", after: "c".repeat(40),
+  }), [admin]),
+  moving("ping", delivery("ping", {}), [admin]),
+  moving("suspend", delivery("installation", { action: "suspend" }), [admin]),
+  moving("unsuspend", delivery("installation", { action: "unsuspend" }), [admin]),
+  moving("deleted", delivery("installation", { action: "deleted" }), [admin]),
+  moving("repositories removed", delivery("installation_repositories", {
+    action: "removed", repositories_removed: [{ full_name: "acme/lib" }],
+  }), [admin]),
+  moving("POST /jobs",
+    asHost("POST", "/jobs", { repo: "acme/app", issue: 9, stage: "finish" })),
+  moving("done", (run) => asHost("POST",
+    `/jobs/${run.caller === admin ? runningId : stageId}/done`,
+    { result: "done" })(run)),
+  {
+    name: "token",
+    event: (run) => asHost("POST",
+      `/jobs/${run.caller === admin ? runningId : stageId}/token`)(run),
+    lists: ({ registrations }) => registrations,
+    ceiling: ({ registrations }) => queue + registrations,
+  },
+  {
+    name: "hello",
+    event: (run) => run.service.message(socketOf(run),
+      JSON.stringify({ type: "hello", slots: { claude: 2 }, verification: 1 })),
+    ceiling: () => queue + stops,
+  },
+  moving("invalid message", (run) => run.service.message(socketOf(run), "{}")),
+  moving("close", (run) => run.service.closed(socketOf(run))),
+  moving("connect", asHost("GET", "/hosts/connect")),
+  {
+    name: "revoke self",
+    event: asHost("DELETE", "/hosts/self"),
+    ceiling: () => queue + stops,
+  },
+  {
+    name: "revoke by user",
+    event: (run) => asUser("DELETE",
+      `/hosts/${run.caller.id}/${run.caller === admin ? "laptop" : "desk"}`)(run),
+    ceiling: () => queue + stops,
+  },
+  {
+    name: "status",
+    event: asHost("GET", "/status"),
+    lists: ({ hosts, diagnostics }) => hosts + diagnostics,
+    ceiling: ({ hosts, diagnostics }) =>
+      queue + recentRecords + 8 + hosts + diagnostics,
+  },
+  {
+    name: "live",
+    event: asHost("GET", "/live"),
+    // The Owner's own hosts, counted in the summary.
+    lists: ({ ownHosts }) => ownHosts,
+    ceiling: ({ ownHosts }) => queue + ownHosts,
+    as: [admin],
+  },
+  {
+    name: "GET /hosts",
+    event: asUser("GET", "/hosts"),
+    lists: ({ hosts }) => hosts,
+    ceiling: ({ hosts }) => connected + hosts,
+  },
+  {
+    name: "GET /repos",
+    event: asUser("GET", "/repos"),
+    lists: ({ registrations }) => registrations,
+    ceiling: ({ registrations }) => registrations,
+  },
+  moving("POST /hosts", asUser("POST", "/hosts", { name: "new" })),
+  moving("POST /hosts with a code", async (run) => {
+    const code = "nibfinreg_x";
+    run.state.storage.data.set(codeKey(await hashKey(code)),
+      { userId: ownerId, login: "acme", expiresAt: now + hour });
+    await asUser("POST", "/hosts", { name: "hosted", code })(run);
+  }, [admin]),
+  {
+    name: "POST /hosts/codes",
+    event: asUser("POST", "/hosts/codes"),
+    // The codes one request looks at to remove expired ones.
+    ceiling: () => 16,
+    as: [admin],
+  },
+  moving("PUT /repos", asUser("PUT", "/repos/acme/app")),
+  moving("DELETE /repos", asUser("DELETE", "/repos/acme/app")),
+];
+
+/** The rows `event` reads on a cold instance of `world`, its background work included. */
+async function rowsRead(world: World, event: Event, caller: Caller): Promise<number> {
+  const state = stateOf(world.data);
+  const others = world.others.map(stateOf);
+  const deps = fakeDeps(routes(caller), now, otherwise);
+  const service =
+    new Service(installationState(state), appConfig, deps, fakeSockets());
+  await event({ service, state, caller });
+  await state.idle();
+  assert.ok(others.every(({ storage }) => storage.rows.read === 0));
+  return state.storage.rows.read;
+}
+
+describe("the rows a request reads", () => {
+  for (const { name, event, lists, ceiling, as = callers } of cases) {
+    for (const caller of as) {
+      const who = caller === admin ? "admin" : "member";
+      it(`stay within the ceiling: ${name} (${who})`, async () => {
+        const { small, large } = await worlds();
+        const listed = [small, large].map(({ data }) => listedIn(data, caller));
+        const read = [
+          await rowsRead(small, event, caller),
+          await rowsRead(large, event, caller),
+        ];
+        const seen = `read ${read.join(" and ")}`;
+        assert.ok(read[0] <= ceiling(listed[0]), `${seen}, small`);
+        assert.ok(read[1] <= ceiling(listed[1]), `${seen}, large`);
+        const grown = lists === undefined ? 0 : lists(listed[1]) - lists(listed[0]);
+        assert.ok(read[1] - read[0] <= grown, `${seen}, grown by more than ${grown}`);
+      });
+    }
+  }
+
+  it("of /installations are the caller's own where they reach", async () => {
+    for (const caller of callers) {
+      const { small, large } = await worlds();
+      const read = [];
+      for (const world of [small, large]) {
+        const state = stateOf(world.data);
+        const others = world.others.map(stateOf);
+        const account = { id: ownerId, login: "acme", type: "User" };
+        const deps = fakeDeps({
+          ...routes(caller),
+          "GET /user/installations": {
+            status: 200,
+            body: { total_count: 1, installations: [{ id: 42, account }] },
+          },
+        }, now);
+        const service =
+          new Service(installationState(state), appConfig, deps, fakeSockets());
+        await myInstallations(deps, request("/installations", { token: "ghu_x" }),
+          (_, mine) => route(service, mine));
+        assert.ok(others.every(({ storage }) => storage.rows.read === 0));
+        read.push(state.storage.rows.read);
+      }
+      const listed = [small, large].map(({ data }) => {
+        const keys = data.map(([key]) => key);
+        return keys.filter((key) => key.startsWith(`reg:${caller.id}:`) ||
+          key.startsWith(`host:${caller.id}:`)).length;
+      });
+      assert.deepEqual(read, listed);
+    }
+  });
+});

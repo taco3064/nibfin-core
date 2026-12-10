@@ -6,12 +6,14 @@
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { WorkerError } from "./http.ts";
 import {
+  diagUserKey,
+  limitKey,
   repoKey,
-  repoPrefix,
   repoRegistrants,
   userRepoKey,
   userRepoPrefix,
 } from "./keys.ts";
+import { type LimitRecord, registrationWrites } from "./limit-index.ts";
 
 export interface Registration {
   /** `owner/name` as it was registered. */
@@ -40,11 +42,23 @@ export async function register(
   now: number,
 ): Promise<void> {
   const registration: Registration = { repo, userId: user.id, by: user.login, at: now };
-  // Issued without an `await` between them, so storage applies both or neither.
+  const read = await storage.get<LimitRecord>(limitKey(repo));
+  // Issued without an `await` between them, so storage applies all or none.
   await Promise.all([
     storage.put(repoKey(repo, user.id), registration),
     storage.put(userRepoKey(user.id, repo), registration),
+    ...registrationWrites(storage, repo, user.id, read),
   ]);
+}
+
+/** A name `repo` is registered with, read from one registration. */
+export async function registeredName(
+  storage: DurableObjectStorage,
+  repo: string,
+): Promise<string | undefined> {
+  const prefix = repoRegistrants(repo);
+  const [first] = (await storage.list<Registration>({ prefix, limit: 1 })).values();
+  return first?.repo;
 }
 
 /** Whether any user has registered `repo`. */
@@ -52,8 +66,16 @@ export async function isRegistered(
   storage: DurableObjectStorage,
   repo: string,
 ): Promise<boolean> {
+  return (await registeredName(storage, repo)) !== undefined;
+}
+
+/** Every user's registration of `repo`. */
+export async function registrationsOf(
+  storage: DurableObjectStorage,
+  repo: string,
+): Promise<Registration[]> {
   const prefix = repoRegistrants(repo);
-  return (await storage.list({ prefix, limit: 1 })).size > 0;
+  return [...(await storage.list<Registration>({ prefix })).values()];
 }
 
 /** Removes the user's registration of `repo` and says whether any other one is left. */
@@ -66,6 +88,7 @@ export async function unregister(
   await Promise.all([
     storage.delete(repoKey(repo, userId)),
     storage.delete(userRepoKey(userId, repo)),
+    storage.delete(diagUserKey(userId, repo)),
   ]);
   return isRegistered(storage, repo);
 }
@@ -75,9 +98,11 @@ export async function registrationKeys(
   storage: DurableObjectStorage,
   repo: string,
 ): Promise<string[]> {
-  const prefix = repoRegistrants(repo);
-  const rows = await storage.list<Registration>({ prefix });
-  return [...rows].flatMap(([key, { userId }]) => [key, userRepoKey(userId, repo)]);
+  return (await registrationsOf(storage, repo)).flatMap(({ userId }) => [
+    repoKey(repo, userId),
+    userRepoKey(userId, repo),
+    diagUserKey(userId, repo),
+  ]);
 }
 
 export async function isRegisteredBy(
@@ -100,9 +125,8 @@ export async function registrantsOf(
   for (const repo of repos) {
     const key = repo.toLowerCase();
     if (!found.has(key)) {
-      const prefix = repoRegistrants(repo);
-      const rows = await storage.list<Registration>({ prefix });
-      found.set(key, new Set([...rows.values()].map(({ userId }) => userId)));
+      const rows = await registrationsOf(storage, repo);
+      found.set(key, new Set(rows.map(({ userId }) => userId)));
     }
   }
   return found;
@@ -115,13 +139,4 @@ export async function reposOf(
 ): Promise<Registration[]> {
   const prefix = userRepoPrefix(userId);
   return [...(await storage.list<Registration>({ prefix })).values()];
-}
-
-/** Every repository someone registered, each once. */
-export async function registeredRepos(storage: DurableObjectStorage): Promise<string[]> {
-  const rows = await storage.list<Registration>({ prefix: repoPrefix });
-  const names = new Map(
-    [...rows.values()].map(({ repo }) => [repo.toLowerCase(), repo]),
-  );
-  return [...names.values()];
 }

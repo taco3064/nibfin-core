@@ -255,7 +255,7 @@ describe("worker offline hosts past the limit", () => {
     await token(w, spare, unknown);
     assert.deepEqual(jobs(w).map((job) => job.id), [id]);
     assert.equal(w.deps.calls.length, calls);
-    knownLimit(w);
+    await knownLimit(w);
     await token(w, spare, unknown);
     assert.ok(!jobs(w).some((job) => job.id === id));
   });
@@ -264,7 +264,7 @@ describe("worker offline hosts past the limit", () => {
     const { w, key, socket, id } = await running();
     await drop(w, socket);
     pass(w);
-    knownLimit(w);
+    await knownLimit(w);
     assert.deepEqual((await done(w, key, id)).body, { state: "done" });
     assert.deepEqual(notices(w), []);
     assert.equal(jobs(w).length, 1);
@@ -334,8 +334,8 @@ describe("worker offline hosts past the limit", () => {
   it("refuses a token for a job taken back while GitHub answered", async () => {
     const { w, key, id } = await running();
     const fetch = w.deps.fetch;
-    w.deps.fetch = (input, init) => {
-      w.state.storage.data.delete(`job:${id}`);
+    w.deps.fetch = async (input, init) => {
+      await w.storage.delete(`job:${id}`);
       return fetch(input, init);
     };
     const answer = await token(w, key, id);
@@ -361,7 +361,7 @@ describe("worker offline hosts past the limit", () => {
     await drop(w, socket);
     pass(w);
     await ignored(w);
-    w.state.storage.data.set(`stop:${ownerId}:laptop-2:other`, "other");
+    await w.storage.put(`stop:${ownerId}:laptop-2:other`, "other");
     await call(w, "/hosts/self", { method: "DELETE", token: key });
     assert.deepEqual(notices(w), [`stop:${ownerId}:laptop-2:other`]);
   });

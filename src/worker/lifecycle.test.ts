@@ -221,8 +221,8 @@ describe("installation_repositories", () => {
     const started = await addJob(w, key, agent(1));
     const queued = await addJob(w, key, agent(2));
     const other = await addJob(w, key, agent(3, "acme/lib"));
-    knownLimit(w);
-    knownLimit(w, 60, "acme/lib");
+    await knownLimit(w);
+    await knownLimit(w, 60, "acme/lib");
 
     const answer = await webhook(w, "installation_repositories", removed("Acme/App"));
     assert.deepEqual(answer.body, { state: "withdrawn", repos: 1 });

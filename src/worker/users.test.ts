@@ -190,7 +190,7 @@ describe("an owner and a collaborator in one installation", () => {
 
   it("see only their own hosts, jobs and diagnostics unless admin", async () => {
     const { w, ann, bob } = await team();
-    w.state.storage.data.set("limit:acme/lib", {
+    await w.storage.put("limit:acme/lib", {
       readAt: w.deps.clock.now,
       attemptedAt: w.deps.clock.now,
       setting: { problem: "CONFIG_NOT_JSON" },

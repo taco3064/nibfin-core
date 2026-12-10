@@ -28,6 +28,16 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.userRepoKey(7, "Own/Repo"), "reg:7:own/repo");
   assert.equal(keys.limitPrefix, "limit:");
   assert.equal(keys.limitKey("Own/Repo"), "limit:own/repo");
+  assert.deepEqual(keys.recordRange(42),
+    { start: "rec:000000000000042", end: "rec;" });
+  assert.equal(keys.duePrefix, "due:");
+  assert.equal(keys.dueKey(42, "Own/Repo"), "due:000000000000042:own/repo");
+  assert.deepEqual(keys.dueRange(42),
+    { start: "due:", end: "due:000000000000043" });
+  assert.equal(keys.diagPrefix, "diag:");
+  assert.equal(keys.diagKey("Own/Repo"), "diag:own/repo");
+  assert.equal(keys.diagUserPrefix(7), "diagu:7:");
+  assert.equal(keys.diagUserKey(7, "Own/Repo"), "diagu:7:own/repo");
 });
 
 test("no prefix or fixed key starts another", () => {
@@ -38,13 +48,17 @@ test("no prefix or fixed key starts another", () => {
     [keys.botKey, ["botKey"]],
     [keys.suspendedKey, ["suspendedKey"]],
     [upToColon(keys.stopPrefix("h")), ["stopPrefix", "stopKey"]],
-    [upToColon(keys.recordKey(record, "x")), ["recordPrefix", "recordKey"]],
+    [upToColon(keys.recordKey(record, "x")),
+      ["recordPrefix", "recordKey", "recordRange"]],
     [keys.hostPrefix, ["hostPrefix", "hostKey"]],
     [keys.keyIndex(""), ["keyIndex"]],
     [keys.codePrefix, ["codePrefix", "codeKey"]],
     [keys.repoPrefix, ["repoPrefix", "repoKey", "repoRegistrants"]],
     [upToColon(keys.userRepoPrefix(7)), ["userRepoPrefix", "userRepoKey"]],
     [keys.limitPrefix, ["limitPrefix", "limitKey"]],
+    [keys.duePrefix, ["duePrefix", "dueKey", "dueRange"]],
+    [keys.diagPrefix, ["diagPrefix", "diagKey"]],
+    [upToColon(keys.diagUserPrefix(7)), ["diagUserPrefix", "diagUserKey"]],
   ];
   // A new export must be listed above, so that its text is compared too.
   assert.deepEqual(

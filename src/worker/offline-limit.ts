@@ -11,21 +11,37 @@ import {
 } from "../config/offline-requeue.ts";
 import type { Config } from "./config.ts";
 import { type GitHubDeps, maxRetries, settingReader } from "./github.ts";
-import { log, WorkerError } from "./http.ts";
-import { limitKey, limitPrefix } from "./keys.ts";
+import { isQuotaError, log, quotaCode, WorkerError } from "./http.ts";
+import {
+  diagKey,
+  diagPrefix,
+  diagUserPrefix,
+  dueKey,
+  dueRange,
+  limitKey,
+} from "./keys.ts";
+import {
+  type Diagnosis,
+  diagnosisWrites,
+  type LimitRecord,
+  limitWrites,
+  problemOf,
+  spacingMs,
+  staleMs,
+  underWayMs,
+} from "./limit-index.ts";
 import { isStarted, type Job, longestOfflineMs } from "./queue.ts";
-import { registeredRepos } from "./registry.ts";
+import {
+  isRegistered,
+  registeredName,
+  registrantsOf,
+  registrationsOf,
+} from "./registry.ts";
 
 const minute = 60 * 1000;
 
 /** For how long after it began a successful read tells the limit. */
 const knownMs = 10 * minute;
-/** When a registered repository is read again, to notice a push that never came. */
-const staleMs = 60 * minute;
-/** For how long an attempt that did not end counts as under way. */
-const underWayMs = 3 * minute;
-/** The least time between two attempts, except for held back jobs and pushes. */
-const spacingMs = minute;
 /** The smallest limit a repository can set: a shorter offline period is within all. */
 export const smallestLimitMs = minute;
 
@@ -37,33 +53,25 @@ export const requestBudget = 24;
 /** The most requests one read makes: 3 calls with all their attempts. */
 const readCost = 3 * (1 + maxRetries);
 
-/** What is kept of the reads of one repository: never file content and no token. */
-export interface LimitRecord {
-  /** When the last attempt began, successful or not. */
-  attemptedAt?: number;
-  /** The id of that attempt while it has not ended. */
-  attempt?: string;
-  /** Set with `attempt` when its round only stores and so settles no job. */
-  storesOnly?: true;
-  /** When the last successful read began; absent after a push since. */
-  readAt?: number;
-  /** What that read found. It outlives a push until the next successful read. */
-  setting?: OfflineRequeueSetting;
-  /** Set by a push until the next attempt, which is due at once. */
-  pushed?: true;
-}
+/** The most due registered repositories one round takes from the due index. */
+const dueCount = 4;
 
 /** A repository's name as its record is looked up: without case. */
 const repoKey = (repo: string) => repo.toLowerCase();
 
-/** The kept records, by repository name in lower case. */
-export async function readLimits(
+/** What is kept of each of `repos`, by repository name in lower case. */
+export async function readLimitsOf(
   storage: DurableObjectStorage,
+  repos: Iterable<string>,
 ): Promise<Map<string, LimitRecord>> {
-  const stored = await storage.list<LimitRecord>({ prefix: limitPrefix });
-  return new Map(
-    [...stored].map(([key, record]) => [key.slice(limitPrefix.length), record]),
-  );
+  const found = new Map<string, LimitRecord>();
+  for (const key of new Set([...repos].map(repoKey))) {
+    const record = await storage.get<LimitRecord>(limitKey(key));
+    if (record !== undefined) {
+      found.set(key, record);
+    }
+  }
+  return found;
 }
 
 /**
@@ -100,14 +108,27 @@ export async function markPushed(
   delete outdated.attempt;
   delete outdated.storesOnly;
   delete outdated.readAt;
-  await storage.put(limitKey(repo), outdated);
+  const name = await registeredName(storage, repo);
+  await Promise.all(limitWrites(storage, repo, outdated, name));
+}
+
+/** The keys of what is kept of `repo`'s limit, for the caller to delete. */
+export async function limitKeys(
+  storage: DurableObjectStorage,
+  repo: string,
+): Promise<string[]> {
+  const { dueAt } = (await storage.get<LimitRecord>(limitKey(repo))) ?? {};
+  const due = dueAt === undefined ? [] : [dueKey(dueAt, repo)];
+  return [limitKey(repo), diagKey(repo), ...due];
 }
 
 export async function forgetLimit(
   storage: DurableObjectStorage,
   repo: string,
 ): Promise<void> {
-  await storage.delete(limitKey(repo));
+  const keys = await limitKeys(storage, repo);
+  // Issued without an `await` between them, so storage applies all or none.
+  await Promise.all(keys.map((key) => storage.delete(key)));
 }
 
 const applies = `The default of ${defaultOfflineRequeueMinutes} minutes applies.`;
@@ -123,21 +144,36 @@ const corrections: Record<OfflineRequeueProblem, string> = {
   CONFIG_TOO_LARGE: ".nibfin.json is too large; make it 1 MB or smaller.",
 };
 
-/**
- * What is wrong with the setting of each registered repository whose last successful
- * read found a mistake, in the order of the repositories' names. A message is fixed
- * text and holds nothing of the file.
- */
-export async function limitDiagnostics(storage: DurableObjectStorage) {
-  const records = await readLimits(storage);
-  return (await registeredRepos(storage)).flatMap((repo) => {
-    const setting = records.get(repoKey(repo))?.setting;
-    if (setting === undefined || !("problem" in setting)) {
-      return [];
+/** The registered repositories with a problem, as the admin sees them. */
+async function everyDiagnosis(storage: DurableObjectStorage): Promise<Diagnosis[]> {
+  const rows = await storage.list<Diagnosis>({ prefix: diagPrefix });
+  const found: Diagnosis[] = [];
+  for (const diagnosis of rows.values()) {
+    if (await isRegistered(storage, diagnosis.repo)) {
+      found.push(diagnosis);
     }
-    const code = setting.problem;
-    return [{ repo, code, message: `${corrections[code]} ${applies}` }];
-  });
+  }
+  return found;
+}
+
+/**
+ * What is wrong with the setting of each registered repository the reader may see whose
+ * last successful read found a mistake, in the order of the repositories' names. A
+ * message is fixed text and holds nothing of the file.
+ */
+export async function limitDiagnostics(
+  storage: DurableObjectStorage,
+  { userId, admin }: { userId: number; admin: boolean },
+) {
+  const found = admin
+    ? await everyDiagnosis(storage)
+    : [...(await storage.list<Diagnosis>({ prefix: diagUserPrefix(userId) })).values()];
+  // The order of the registrations' keys, where a `:` ends the name.
+  const order = ({ repo }: Diagnosis) => `${repoKey(repo)}:`;
+  return found
+    .sort((a, b) => (order(a) < order(b) ? -1 : 1))
+    .map(({ repo, code }) =>
+      ({ repo, code, message: `${corrections[code]} ${applies}` }));
 }
 
 /** How a round settles jobs with what it has read. */
@@ -169,20 +205,45 @@ interface View {
   jobs: Job[];
   online: ReadonlySet<string>;
   records: Map<string, LimitRecord>;
-  registered: string[];
+  /** Of the repositories of the jobs and those asked for, the registered ones. */
+  registered: Set<string>;
   now: number;
 }
 
-async function look(round: Round): Promise<View> {
+/** Reads what concerns the repositories of the jobs and the `others` asked for. */
+async function look(round: Round, others: readonly string[]): Promise<View> {
+  const { storage } = round;
   // First, because it records the hosts of the silent sockets it drops.
   const online = await round.connected();
-  return {
-    jobs: (await round.jobs()).sort((a, b) => a.seq - b.seq),
-    online,
-    records: await readLimits(round.storage),
-    registered: await registeredRepos(round.storage),
-    now: round.deps.now(),
-  };
+  const jobs = (await round.jobs()).sort((a, b) => a.seq - b.seq);
+  const queued = jobs.map((job) => job.repo);
+  const records = await readLimitsOf(storage, [...queued, ...others]);
+  const registrants = await registrantsOf(storage, queued);
+  const registered = new Set(
+    [...registrants].flatMap(([key, users]) => (users.size > 0 ? [key] : [])));
+  for (const repo of others) {
+    if (!registrants.has(repoKey(repo)) && await isRegistered(storage, repo)) {
+      registered.add(repoKey(repo));
+    }
+  }
+  return { jobs, online, records, registered, now: round.deps.now() };
+}
+
+/**
+ * The registered repositories that are due at `now`, the longest due first. An entry
+ * of a repository nobody registered any more is removed.
+ */
+async function dueRepos(storage: DurableObjectStorage, now: number): Promise<string[]> {
+  const rows = await storage.list<string>({ ...dueRange(now), limit: dueCount });
+  const found: string[] = [];
+  for (const [key, repo] of rows) {
+    if (await isRegistered(storage, repo)) {
+      found.push(repo);
+    } else {
+      await storage.delete(key);
+    }
+  }
+  return found;
 }
 
 const isHeld = (job: Job) => isStarted(job) && job.away !== undefined;
@@ -216,7 +277,7 @@ function isDue(view: View, key: string): boolean {
   if (unknown && view.jobs.filter(waits(view)).some(of(key))) {
     return true;
   }
-  return view.registered.some((repo) => repoKey(repo) === key) &&
+  return view.registered.has(key) &&
     (readAt === undefined || view.now - readAt > staleMs);
 }
 
@@ -298,14 +359,16 @@ function isCalledFor(view: View, pushed: string | undefined): boolean {
  * Reads the repositories of a round one at a time, in this order: for the held back
  * jobs of the `hello`'s host, then of other connected hosts, then the repository the
  * event pushed or registered, then the other due ones, in turn from the repositories of
- * waiting jobs and the registered ones, each list by the oldest attempt. A round that
- * only stores takes the event's repository and the registered ones. An attempt moves a
- * repository to the end of its list even when it fails, so repositories that cannot be
- * read delay the others by a bounded number of events.
+ * waiting jobs, by the oldest attempt, and the registered ones, by how long they have
+ * been due. A round that only stores takes the event's repository and the registered
+ * ones, those of jobs among them. An attempt moves a repository to the end of its list
+ * even when it fails, so repositories that cannot be read delay the others by a
+ * bounded number of events.
  */
 async function readRound(round: Round): Promise<void> {
   const { storage, deps, settling } = round;
-  const start = await look(round);
+  const pushed = round.repo === undefined ? [] : [round.repo];
+  const start = await look(round, pushed);
   const called = round.hostId !== undefined || isCalledFor(start, round.repo);
   if (settling !== undefined && !called) {
     return;
@@ -324,10 +387,14 @@ async function readRound(round: Round): Promise<void> {
   if (round.repo !== undefined) {
     first.push({ repo: round.repo, kind: "due" });
   }
-  const waiting = settling === undefined ? [] : reposOf(start.jobs.filter(waits(start)));
+  // A round that only stores has no held back jobs to read for first, so it takes the
+  // registered repositories of the jobs here, whether or not the due index names them.
+  const waiting = settling === undefined
+    ? reposOf(start.jobs).filter((repo) => start.registered.has(repoKey(repo)))
+    : reposOf(start.jobs.filter(waits(start)));
   const lists = [
     byAttempt(start, waiting),
-    byAttempt(start, start.registered),
+    await dueRepos(storage, start.now),
   ];
 
   let used = 0;
@@ -347,7 +414,7 @@ async function readRound(round: Round): Promise<void> {
     }
     // Only storage is awaited from here until the attempt is stored, so no other
     // event can come in between and claim the same read.
-    const view = await look(round);
+    const view = await look(round, [candidate.repo]);
     if (!isNeeded(round, view, candidate, earlier)) {
       return "skipped";
     }
@@ -367,7 +434,8 @@ async function readRound(round: Round): Promise<void> {
     if (settling === undefined) {
       claimed.storesOnly = true;
     }
-    await storage.put(limitKey(key), claimed);
+    const name = await registeredName(storage, key);
+    await Promise.all(limitWrites(storage, key, claimed, name));
 
     let setting: OfflineRequeueSetting | undefined;
     let failed = "";
@@ -383,13 +451,23 @@ async function readRound(round: Round): Promise<void> {
     }
     delete record.attempt;
     delete record.storesOnly;
+    const previous = problemOf(record.setting);
     if (setting === undefined) {
       log("OFFLINE_LIMIT_READ_FAILED", { repo: candidate.repo, error: failed });
     } else {
       record.setting = setting;
       record.readAt = began;
     }
-    await storage.put(limitKey(key), record);
+    // A read without a problem, as before, writes no diagnosis.
+    const diagnosed = setting !== undefined &&
+      (previous !== undefined || problemOf(setting) !== undefined);
+    const registrations = diagnosed ? await registrationsOf(storage, key) : [];
+    const registered = await registeredName(storage, key);
+    // Issued without an `await` between them, so storage applies all or none.
+    await Promise.all([
+      ...limitWrites(storage, key, record, registered),
+      ...(diagnosed ? diagnosisWrites(storage, registrations, setting!) : []),
+    ]);
     if (settling !== undefined) {
       await settling.pass();
       if (setting === undefined) {
@@ -427,7 +505,8 @@ export async function runRound(round: Round): Promise<void> {
   try {
     await readRound(round);
   } catch (error) {
-    const name = error instanceof Error ? error.name : typeof error;
+    const other = error instanceof Error ? error.name : typeof error;
+    const name = isQuotaError(error) ? quotaCode : other;
     log("OFFLINE_LIMIT_ROUND_FAILED", { error: name });
   }
 }

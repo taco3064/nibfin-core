@@ -157,7 +157,7 @@ describe("/live", () => {
     const key = await checkIn(w);
     await webhook(w, "issues", assigned(1, "Titled"));
     const [job] = [...(await w.state.storage.list<Job>({ prefix: "job:" })).values()];
-    await w.state.storage.put(`job:${job.id}`, { ...job, stage: "shape" });
+    await w.storage.put(`job:${job.id}`, { ...job, stage: "shape" });
     await connect(w, key);
     assert.deepEqual((await live(w)).jobs, [{
       provider: "claude",
