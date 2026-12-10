@@ -28,15 +28,17 @@ export interface Limits {
 }
 
 /**
- * One Worker this host serves. The default connection (the top-level `worker` and
- * `user`) has no `id`. A named one, an entry of `connections`, is a hosting
- * connection: it takes only verification stages and keeps its own files (R5.100,
- * R5.102).
+ * One App installation this host serves through its Worker. The default connection (the
+ * top-level `worker`, `installation` and `user`) has no `id`. A named one, an entry
+ * of `connections`, is a hosting connection: it takes only verification stages and
+ * keeps its own files (R5.100, R5.102).
  */
 export interface ConnectionSettings {
   id?: string;
   /** The Worker's origin, always `https:`. */
   worker: string;
+  /** The Nibfin App installation the host's registration at that Worker belongs to. */
+  installation: number;
   /** The GitHub user id the host's registration at that Worker belongs to. */
   user: number;
   /** How many slots, of any kind, its jobs may hold at once (R5.98). */
@@ -122,6 +124,13 @@ function userId(value: unknown, field: string): number {
   return value as number;
 }
 
+function installationId(value: unknown, field: string): number {
+  if (!Number.isSafeInteger(value) || (value as number) < 1) {
+    throw invalid(field, "is not a GitHub App installation id");
+  }
+  return value as number;
+}
+
 function slotLimitOf(value: unknown, field: string): { slotLimit?: number } {
   if (value === undefined) {
     return {};
@@ -141,6 +150,7 @@ function namedConnection(value: unknown, index: number): ConnectionSettings {
   return {
     id: text(value.id, `${field}.id`, namePattern),
     worker: workerOrigin(value.worker, `${field}.worker`),
+    installation: installationId(value.installation, `${field}.installation`),
     user: userId(value.user, `${field}.user`),
     ...slotLimitOf(value.slotLimit, `${field}.slotLimit`),
   };
@@ -149,7 +159,7 @@ function namedConnection(value: unknown, index: number): ConnectionSettings {
 /**
  * The default connection, if the file names a `worker` or no other connection, then
  * the entries of `connections`. Ids differ even without case, as they name
- * directories, and no two connections share a Worker.
+ * directories, and no two connections share both a Worker and an installation.
  */
 function connectionList(
   value: Record<string, unknown>,
@@ -164,15 +174,21 @@ function connectionList(
   const list = value.worker === undefined && named.length > 0
     ? named
     : [
-        { worker: workerOrigin(value.worker, "worker"), user, ...limit },
+        {
+          worker: workerOrigin(value.worker, "worker"),
+          installation: installationId(value.installation, "installation"),
+          user,
+          ...limit,
+        },
         ...named,
       ];
   const ids = named.map(({ id }) => id!.toLowerCase());
   if (new Set(ids).size !== ids.length) {
     throw invalid("connections", "uses an id twice");
   }
-  if (new Set(list.map(({ worker }) => worker)).size !== list.length) {
-    throw invalid("connections", "names a Worker twice");
+  const served = list.map((one) => `${one.worker} ${one.installation}`);
+  if (new Set(served).size !== list.length) {
+    throw invalid("connections", "names a Worker and installation twice");
   }
   return list;
 }

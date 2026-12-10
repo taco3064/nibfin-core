@@ -37,8 +37,8 @@ export class WorkerCallError extends HostError {
 }
 
 export interface WorkerApiDeps {
-  /** The Worker's https origin. */
-  origin: string;
+  /** The installation's URL on the Worker: its https origin and path prefix. */
+  base: string;
   key: string;
   fetch: typeof fetch;
   wait: Wait;
@@ -78,7 +78,7 @@ export class WorkerApi {
     signal: AbortSignal | undefined,
   ): Promise<WorkerAnswer> {
     const timeout = AbortSignal.timeout(callTimeoutMs);
-    const response = await this.#deps.fetch(`${this.#deps.origin}${path}`, {
+    const response = await this.#deps.fetch(`${this.#deps.base}${path}`, {
       method,
       headers: {
         authorization: `Bearer ${this.#deps.key}`,

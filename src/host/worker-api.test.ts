@@ -8,7 +8,7 @@ function api(...replies: Reply[]) {
   const waits: number[] = [];
   const lines: string[] = [];
   const worker = new WorkerApi({
-    origin: "https://w.example",
+    base: "https://w.example",
     key: "host-key-1",
     fetch: fake.fetch,
     wait: (seconds) => {
@@ -78,7 +78,7 @@ describe("WorkerApi", () => {
       const fake = fakeFetch(new Error("a"), new Error("never"));
       const waits: number[] = [];
       const worker = new WorkerApi({
-        origin: "https://w.example",
+        base: "https://w.example",
         key: "k",
         fetch: (input, init) => {
           if (when === "during a try") {

@@ -1,9 +1,9 @@
 # nibfin-host
 
 nibfin-host runs on each user host and executes the jobs of that user's Nibfin
-(Proposal R5.7, R5.79, R6.33). It keeps one outbound WebSocket to each Nibfin Worker it
-serves (`src/worker/README.md`): its owner's, and those of customers it hosts for
-(R5.97, see "Connections"). It receives jobs and runs each one in rootless Podman from
+(Proposal R5.7, R5.79, R6.33). It keeps one outbound WebSocket to a Nibfin Worker
+(`src/worker/README.md`) for each App installation it serves: its owner's, and those of
+customers it hosts for (R5.97, see "Connections"). It receives jobs and runs each one in rootless Podman from
 the Nibfin image: it checks out, pulls
 the image, runs `podman run` and cleans up. Then it reports a failure on the Issue and acks the
 job. It ships in the Nibfin image as `nibfin host …`; gh-nibfin installs it as a
@@ -43,6 +43,7 @@ Podman are valid on the host.
 ```json
 {
   "worker": "https://<worker host>",
+  "installation": 789,
   "user": 123,
   "instance": "optional",
   "name": "<host name>",
@@ -52,19 +53,22 @@ Podman are valid on the host.
   "limits": { "enabled": true, "memory": "3g", "memoryHigh": "2560m", "pids": 4096, "cpus": "4" },
   "slotLimit": 3,
   "connections": [
-    { "id": "acme", "worker": "https://<their worker>", "user": 456, "slotLimit": 1 }
+    { "id": "acme", "worker": "https://<worker host>", "installation": 1011, "user": 456, "slotLimit": 1 }
   ]
 }
 ```
 
-- `worker` is the Worker's `https:` origin; `user` is the GitHub user id this
-  instance runs for (R5.75). Together they are the **default connection**. `user` is
-  always required; `worker` may be absent only when `connections` is not empty.
-- `connections` is optional and lists the **named connections**, one per further Worker
-  (see "Connections"). Each has an `id` (the pattern of `instance`, below, and unique
-  without regard to case), the Worker's `worker` origin, the `user` id the host's
-  registration at that Worker belongs to, and an optional `slotLimit`. No two
-  connections may name one Worker.
+- `worker` is the Worker's `https:` origin (R2.11); `installation` is the id of the Nibfin
+  App installation, a positive integer; `user` is the GitHub user id this instance runs
+  for (R5.75). Together they are the **default connection**. `user` is always required;
+  `worker` may be absent only when `connections` is not empty, and `installation` is
+  required with it.
+- `connections` is optional and lists the **named connections**, one per further
+  installation (see "Connections"). Each has an `id` (the pattern of `instance`, below,
+  and unique without regard to case), the Worker's `worker` origin, the `installation`
+  id, the `user` id the host's registration there belongs to, and an optional
+  `slotLimit`. No two connections may name the same Worker and installation; several
+  installations of one Worker are fine.
 - `slotLimit`, at the top level for the default connection or in a named one, is
   optional: how many slots, Runners and verification slots together, that connection's
   jobs may hold at once, 1 to 64 (R5.98).
@@ -90,7 +94,8 @@ Podman are valid on the host.
   `HOST_KEY_INVALID`.
 
 Each host key is read into memory only. It is sent only as `Authorization` to its own
-connection's `worker` origin, with redirects refused, and never reaches another Worker,
+connection's `worker` origin, under `/installations/<installation>`, with redirects
+refused, and never reaches another Worker or installation,
 an environment, an argument, a job container or a log.
 
 ## Connections
@@ -99,7 +104,7 @@ Each connection has its own link, host key and jobs (R5.97). All of them share t
 host's slots: each provider's Runners and the verification slots.
 
 The default connection is the host owner's. Every named connection is a **hosting
-connection** for a customer who has their own App and Worker (R5.98). It runs only
+connection** for a customer's installation (R5.98). It runs only
 verification stages (R5.102): it declares no Runners and sends `"verifyOnly": true`,
 and any other job it is sent is acked with `JOB_INVALID` and never run. What each
 connection's jobs leave behind is kept apart (R5.100): job directories, logs, the tool
@@ -130,7 +135,8 @@ changes, the link sends `hello` again. With one connection and no limit it never
 
 ## Worker link
 
-- One per connection. Connects to `wss://<worker>/hosts/connect` and sends `hello` with
+- One per connection. Connects to
+  `wss://<worker>/installations/<installation>/hosts/connect` and sends `hello` with
   every provider that has slots, `"verification": <verification slots>`, `"alive": true`
   and, for a named connection, `"verifyOnly": true`; the counts are those of "Shared
   slots" above.

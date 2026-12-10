@@ -43,8 +43,8 @@ export const realAfter: After = (ms, fn) => {
 export type LinkState = "connecting" | "connected" | "key-refused";
 
 export interface LinkDeps {
-  /** The Worker's https origin. */
-  origin: string;
+  /** The installation's URL on the Worker: its https origin and path prefix. */
+  base: string;
   key: string;
   /** The slots declared until `redeclare` says otherwise. */
   providers: readonly ProviderSettings[];
@@ -220,7 +220,7 @@ export class WorkerLink {
     }
     const generation = ++this.#generation;
     const current = () => generation === this.#generation && !this.#stopped;
-    const url = `${this.#deps.origin.replace(/^http/, "ws")}/hosts/connect`;
+    const url = `${this.#deps.base.replace(/^http/, "ws")}/hosts/connect`;
     this.#setState("connecting");
     this.#connection = this.#deps.dial(url, this.#deps.key, {
       open: () => current() && this.#opened(),

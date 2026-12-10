@@ -34,7 +34,7 @@ function harness() {
   const stops: string[] = [];
   let events = 0;
   const link = new WorkerLink({
-    origin: "https://w.example",
+    base: "https://w.example",
     key: "k1",
     verificationSlots: 1,
     providers: [

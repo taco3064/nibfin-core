@@ -144,7 +144,8 @@ describe("nibfin host run", () => {
     const running = runHost(["run"], h.io, deps(dir, {
       fetch: fetch.fetch,
       dial: (url, key, connectionEvents) => {
-        assert.equal(url, "wss://nibfin.example.workers.dev/hosts/connect");
+        assert.equal(url,
+          "wss://nibfin.example.workers.dev/installations/123/hosts/connect");
         assert.equal(key, "key-1");
         events = connectionEvents;
         return { send: (text) => sent.push(text), ping: () => {}, terminate: () => {} };
@@ -189,7 +190,7 @@ describe("nibfin host run", () => {
     }
     assert.equal((await status()).worker.state, "key-refused");
     assert.equal(fetch.requests[0].url,
-      `https://nibfin.example.workers.dev/jobs/${jobId}/done`);
+      `https://nibfin.example.workers.dev/installations/123/jobs/${jobId}/done`);
     stop!();
     assert.equal(await running, 0);
     assert.deepEqual(exits, [0]);
@@ -276,7 +277,13 @@ describe("nibfin host run with a named connection", () => {
       "settings.json": JSON.stringify({
         ...settingsJson,
         connections: [
-          { id: "acme", worker: "https://acme.example", user: 7, slotLimit: 3 },
+          {
+            id: "acme",
+            worker: "https://acme.example",
+            installation: 5,
+            user: 7,
+            slotLimit: 3,
+          },
         ],
       }),
       "host-key": "key-own\n",
@@ -311,8 +318,8 @@ describe("nibfin host run with a named connection", () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.deepEqual(keys, [
-      "key-own wss://nibfin.example.workers.dev/hosts/connect",
-      "key-acme wss://acme.example/hosts/connect",
+      "key-own wss://nibfin.example.workers.dev/installations/123/hosts/connect",
+      "key-acme wss://acme.example/installations/5/hosts/connect",
     ]);
     const own = links.get("key-own")!;
     const acme = links.get("key-acme")!;
@@ -361,7 +368,9 @@ describe("nibfin host run with a named connection", () => {
       "settings.json": JSON.stringify({
         ...settingsJson,
         worker: undefined,
-        connections: [{ id: "acme", worker: "https://acme.example", user: 7 }],
+        connections: [
+          { id: "acme", worker: "https://acme.example", installation: 5, user: 7 },
+        ],
       }),
       "host-keys/acme": "key-acme\n",
     });
