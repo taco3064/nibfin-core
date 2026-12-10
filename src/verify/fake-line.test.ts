@@ -169,7 +169,7 @@ export function fakeLine(config = line()) {
   route(`GET ${base}`, () => ({
     data: { default_branch: "main", owner: world.owner },
   }));
-  routes.set(`GET ${base}/contents/.nibfin.json`, configFile(config));
+  routes.set(`GET ${base}/contents/.nibfin/settings.json`, configFile(config));
   route(`GET ${base}/git/ref/heads/main`, () => ({
     data: { object: { sha: world.commits[0] } },
   }));

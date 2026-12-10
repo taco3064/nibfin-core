@@ -19,8 +19,8 @@ function readInput(args: readonly string[], env: NodeJS.ProcessEnv) {
 /**
  * `nibfin verify-run`: runs one `run` stage's command and exits with its exit code,
  * which decides whether the stage passed. A failure before the command, such as an
- * invalid `.nibfin.json` or a tool that cannot be installed, is printed with its code
- * and exits 1.
+ * invalid `.nibfin/settings.json` or a tool that cannot be installed, is printed with its
+ * code and exits 1.
  */
 export async function runVerifyRun(
   args: readonly string[],

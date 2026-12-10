@@ -33,7 +33,7 @@ true`; a stale one falls to rule 4) → `deliver review`; `review` whose PR has 
 
 `readRoute` also gives `repair`: for an Issue that derives `ineligible (pending)`,
 its repair need (`readRepairNeed`, see "Repair stage" in `src/stages`), else `null`.
-`continueAfterStage` ignores it. An invalid `.nibfin.json` (`CONFIG_INVALID`) is
+`continueAfterStage` ignores it. An invalid `.nibfin/settings.json` (`CONFIG_INVALID`) is
 tolerated only to find the repair need of a `pending` Issue whose current cause code
 is `CONFIG_INVALID`: the route is then `null` with that need, so the repair stage
 runs; every other Issue still fails with the diagnostic (R7.2). `nibfin route --issue` runs `runRepair` when the
@@ -176,7 +176,7 @@ acting through its installation) or has admin or write permission; otherwise it 
   of their blockers is delivered (the stages' `wakeDownstream` also wakes an Issue
   whose remaining blockers include one closed without `delivered`). A failed read sets
   `pending` on the closed Issue.
-- Under after-merge verification (`.nibfin.json` without `waitForCi: true`, Proposal
+- Under after-merge verification (`.nibfin/settings.json` without `waitForCi: true`, Proposal
   R3.31) the merge itself delivers: `--sha` maps no Issue and exits 0, and `cdWaiters`
   (below) wakes nobody. When the repository declares a verification line
   (`src/verify`) and the commit is the default branch head, it wakes the `verify` job

@@ -158,7 +158,7 @@ separate from REST. `queryGraphql(client, operation, query, variables)` turns Gr
 `errors` into `GITHUB_READ_FAILED` and a missing `data` into an incomplete answer.
 
 `readIssueSnapshot(client, repo, n, deps?)` first reads the repository's delivery mode
-(`snapshot.delivery`, Proposal R3.58) from `.nibfin.json` on the default branch
+(`snapshot.delivery`, Proposal R3.58) from `.nibfin/settings.json` on the default branch
 (`readDeliveryMode` in `src/config`; the read cache shares it within a Job):
 `traditional` (`waitForCi: true`) or `verify-after-merge` (the default). An invalid
 file fails the snapshot with `CONFIG_INVALID` and a failed read with

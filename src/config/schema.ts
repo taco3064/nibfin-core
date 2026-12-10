@@ -1,13 +1,18 @@
-import { readFile, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { type CliProvider, modelPattern, providers } from "../agent/provider.ts";
 import { readDeliverySettings, type VerifyStages } from "./delivery.ts";
 import { ConfigError, messageOf } from "./errors.ts";
+import {
+  configFileName,
+  legacyConfigFileName,
+  movedConfigMessage,
+} from "./file-name.ts";
 import { offlineRequeueKey } from "./offline-requeue.ts";
 import { resolveWorkspaceFile } from "./paths.ts";
 import { checkKeys, childPath, objectAt, type Problems } from "./problems.ts";
 import { readBuiltInSkillNames } from "./skills.ts";
 
-export const configFileName = ".nibfin.json";
 export const toolNames = ["node", "python", "go"] as const;
 export const skillModes = ["extend", "override"] as const;
 /**
@@ -165,7 +170,7 @@ const topKeys = [
 ];
 
 /**
- * Validates `.nibfin.json` text; every problem is listed with its JSON path. The
+ * Validates `.nibfin/settings.json` text; every problem is listed with its JSON path. The
  * `skills` keys must be among `skillNames`, the built-in skills.
  * `offlineRequeueMinutes` is allowed but neither checked nor returned: only the
  * Nibfin Worker uses it, and an invalid value means its default there (Proposal
@@ -206,9 +211,10 @@ export function parseNibfinConfig(
 }
 
 /**
- * Reads the workspace's `.nibfin.json`. A missing file gives the defaults: no tools,
- * the built-in skills and no models. The file must resolve to a regular file inside
- * the workspace. The skill names it accepts are discovered from `options.builtInDir`
+ * Reads the workspace's `.nibfin/settings.json`. A missing file gives the defaults: no
+ * tools, the built-in skills and no models, unless the old root `.nibfin.json` is there,
+ * which is `CONFIG_INVALID`. The file must resolve to a regular file inside the
+ * workspace. The skill names it accepts are discovered from `options.builtInDir`
  * (Core's own `skills/` by default).
  */
 export async function readNibfinConfig(
@@ -218,6 +224,14 @@ export async function readNibfinConfig(
   const root = await realpath(workspace);
   const found = await resolveWorkspaceFile(root, configFileName);
   if (found === undefined) {
+    // The old file is never read: only that something has its name counts.
+    const old = await lstat(join(root, legacyConfigFileName)).then(
+      () => true,
+      () => false,
+    );
+    if (old) {
+      throw new ConfigError("CONFIG_INVALID", movedConfigMessage);
+    }
     return { tools: {}, skills: {}, models: {} };
   }
   if (!("path" in found)) {

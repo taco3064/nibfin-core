@@ -83,9 +83,9 @@ function listedPull(
 }
 
 const repositoryPath = /^\/repos\/[^/]+\/[^/]+$/;
-const configPath = /^\/repos\/[^/]+\/[^/]+\/contents\/\.nibfin\.json$/;
+const configPath = /^\/repos\/[^/]+\/[^/]+\/contents\/\.nibfin\/settings\.json$/;
 
-/** The contents API's answer for a `.nibfin.json` that holds `text`. */
+/** The contents API's answer for a `.nibfin/settings.json` that holds `text`. */
 export const configFile = (text: string): FakeResponse => ({
   data: {
     type: "file",
@@ -96,11 +96,12 @@ export const configFile = (text: string): FakeResponse => ({
 
 /** Makes acme/app deliver by after-merge verification, whatever it holds besides. */
 export function verifyAfterMerge(github: FakeGitHub, text = "{}"): void {
-  github.routes.set("GET /repos/acme/app/contents/.nibfin.json", configFile(text));
+  const route = "GET /repos/acme/app/contents/.nibfin/settings.json";
+  github.routes.set(route, configFile(text));
 }
 
 /**
- * What an unrouted read of a repository or its `.nibfin.json` answers: default branch
+ * What an unrouted read of a repository or its settings file answers: default branch
  * `main` and the traditional delivery mode, so tests of CI and CD need no routes for
  * the mode. A test of after-merge verification routes the file itself.
  */
@@ -123,7 +124,7 @@ export function deliveryDefault(request: FakeRequest): FakeResponse | undefined 
  * (a handler may return `undefined` to leave a request to the REST routes). An
  * unrouted `GET …/pulls/{n}` answers with that pull request as a list answered it,
  * mergeable unless the list item says otherwise. `GET /rate_limit` answers with no limit
- * exhausted unless a route replaces it, and an unrouted repository or `.nibfin.json`
+ * exhausted unless a route replaces it, and an unrouted repository or settings file
  * read gives the traditional delivery mode (`deliveryDefault`).
  */
 export function fakeGitHub(routes: Record<string, Route> = {}): FakeGitHub {

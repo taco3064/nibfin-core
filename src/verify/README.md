@@ -53,7 +53,7 @@ no status.
 - A status write that fails, or a request that cannot be written, fails the job with
   that code. The target keeps its status, so the next wake continues the same round.
   A round belongs to no Issue, so the Worker's job record and the job log are then the
-  only report. An invalid `.nibfin.json` fails the job with `CONFIG_INVALID`.
+  only report. An invalid `.nibfin/settings.json` fails the job with `CONFIG_INVALID`.
 
 ## `run` stages
 
@@ -76,7 +76,7 @@ host writes the result on the target (`src/host/README.md`, "Verification stage 
   dropped it, so the pass asks for it again. An interruption is never a failure.
 
 Inside the job container, `nibfin verify-run --stage <stage>` reads `verify.<stage>.run`
-from the checkout's `.nibfin.json` (the only script that file may be a source of, R7.1),
+from the checkout's `.nibfin/settings.json` (the only script that file may be a source of, R7.1),
 installs its `tools` (R7.3) and runs the command with `/bin/sh -c` in the checkout. The
 command gets no `NIBFIN_*` variable or token. Its exit code is the command's; a failure
 before it, such as `CONFIG_INVALID` or `TOOL_INSTALL_FAILED`, exits 1.

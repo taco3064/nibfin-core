@@ -334,7 +334,8 @@ describe("readIssueSnapshot by delivery mode (#919)", () => {
     const github = scenario({});
     const snapshot = await readIssueSnapshot(github.client, repo, 1);
     assert.equal(snapshot.delivery, "traditional");
-    const read = github.calls.find((call) => call.path.endsWith("/.nibfin.json"));
+    const read = github.calls.find(
+      (call) => call.path.endsWith("/.nibfin/settings.json"));
     assert.equal(read?.query.get("ref"), "main");
   });
 
@@ -345,7 +346,7 @@ describe("readIssueSnapshot by delivery mode (#919)", () => {
     assert.ok(config instanceof ConfigError);
     assert.equal(config.code, "CONFIG_INVALID");
     const broken = scenario({});
-    broken.routes.set("GET /repos/acme/app/contents/.nibfin.json", failure(500));
+    broken.routes.set("GET /repos/acme/app/contents/.nibfin/settings.json", failure(500));
     const error = await rejection(readIssueSnapshot(broken.client, repo, 1));
     assert.ok(error instanceof GitHubError);
     assert.equal(error.code, "GITHUB_READ_FAILED");

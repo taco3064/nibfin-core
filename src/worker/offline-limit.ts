@@ -1,9 +1,10 @@
 // The offline limit each repository sets with `offlineRequeueMinutes` in its
-// `.nibfin.json` (Proposal R7.14): what the Worker keeps of its last read, when it
-// reads again and in which order, and the diagnostic of a setting it cannot use.
-// Reads happen only in the background of an event the Worker handles; no timer, alarm
-// or poll exists (R1.15, R4.63). `README.md` documents the rules.
+// `.nibfin/settings.json` (Proposal R7.14): what the Worker keeps of its last read, when
+// it reads again and in which order, and the diagnostic of a setting it cannot use. Reads
+// happen only in the background of an event the Worker handles; no timer, alarm or poll
+// exists (R1.15, R4.63). `README.md` documents the rules.
 import type { DurableObjectStorage } from "cloudflare:workers";
+import { configFileName, movedConfigMessage } from "../config/file-name.ts";
 import {
   defaultOfflineRequeueMinutes,
   type OfflineRequeueProblem,
@@ -50,8 +51,8 @@ export const smallestLimitMs = minute;
  * may make 50 subrequests, so even with every request redirected once they stay within.
  */
 export const requestBudget = 24;
-/** The most requests one read makes: 3 calls with all their attempts. */
-const readCost = 3 * (1 + maxRetries);
+/** The most requests one read makes: 4 calls with all their attempts. */
+const readCost = 4 * (1 + maxRetries);
 
 /** The most due registered repositories one round takes from the due index. */
 const dueCount = 4;
@@ -136,12 +137,13 @@ const applies = `The default of ${defaultOfflineRequeueMinutes} minutes applies.
 /** What to correct, for each code; the codes are part of the `GET /status` contract. */
 const corrections: Record<OfflineRequeueProblem, string> = {
   OFFLINE_REQUEUE_INVALID:
-    "offlineRequeueMinutes in .nibfin.json must be a whole number of minutes, " +
-    "1 or more.",
-  CONFIG_NOT_JSON: ".nibfin.json is not valid JSON; correct its syntax.",
-  CONFIG_NOT_OBJECT: "The top level of .nibfin.json must be a JSON object.",
-  CONFIG_NOT_FILE: ".nibfin.json must be a regular file in the repository.",
-  CONFIG_TOO_LARGE: ".nibfin.json is too large; make it 1 MB or smaller.",
+    `offlineRequeueMinutes in ${configFileName} must be a whole number of ` +
+    "minutes, 1 or more.",
+  CONFIG_NOT_JSON: `${configFileName} is not valid JSON; correct its syntax.`,
+  CONFIG_NOT_OBJECT: `The top level of ${configFileName} must be a JSON object.`,
+  CONFIG_NOT_FILE: `${configFileName} must be a regular file in the repository.`,
+  CONFIG_TOO_LARGE: `${configFileName} is too large; make it 1 MB or smaller.`,
+  CONFIG_MOVED: movedConfigMessage,
 };
 
 /** The registered repositories with a problem, as the admin sees them. */

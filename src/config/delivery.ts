@@ -1,13 +1,19 @@
-// The one definition of `waitForCi` and `verify` in `.nibfin.json`: how a repository's
-// work is delivered and what is verified after a merge (Proposal R3.58, R7.15, R7.16).
-// The values of `verify` are data only; nothing here runs a command or a workflow.
+// The one definition of `waitForCi` and `verify` in `.nibfin/settings.json`: how a
+// repository's work is delivered and what is verified after a merge (Proposal R3.58,
+// R7.15, R7.16). The values of `verify` are data only; nothing here runs a command or a
+// workflow.
 import type { GitHubClient } from "../github/client.ts";
 import { absentProbe, readOptional } from "../github/errors.ts";
 import type { Repo } from "../github/repo.ts";
 import { readDefaultBranch } from "../github/workflow-dispatch.ts";
 import { ConfigError } from "./errors.ts";
+import {
+  configFileName,
+  legacyConfigFileName,
+  movedConfigMessage,
+} from "./file-name.ts";
 import { checkKeys, describe, objectAt, type Problems } from "./problems.ts";
-import { configFileName, type NibfinConfig, parseNibfinConfig } from "./schema.ts";
+import { type NibfinConfig, parseNibfinConfig } from "./schema.ts";
 import { readBuiltInSkillNames } from "./skills.ts";
 
 /** One verification stage: an existing workflow, or a command for a Nibfin host. */
@@ -136,11 +142,12 @@ export function deliveryOf(config: NibfinConfig): Delivery {
 }
 
 /**
- * The delivery of `.nibfin.json` at `sha`, read through the GitHub API and validated
- * as a Job validates it. `sha` is a commit or a branch name (the contents API's `ref`
- * takes either; a branch gives its current file). The caller passes one it knows is
- * on the default branch; this does not check that. No file gives the defaults. A
- * failed read is `GITHUB_READ_FAILED`, never the defaults; a file a Job would reject is
+ * The delivery of `.nibfin/settings.json` at `sha`, read through the GitHub API and
+ * validated as a Job validates it. `sha` is a commit or a branch name (the contents API's
+ * `ref` takes either; a branch gives its current file). The caller passes one it knows is
+ * on the default branch; this does not check that. No file gives the defaults, unless the
+ * old root `.nibfin.json` is there, which is `CONFIG_INVALID`. A failed read is
+ * `GITHUB_READ_FAILED`, never the defaults; a file a Job would reject is
  * `CONFIG_INVALID`.
  */
 export async function readDeliveryAt(
@@ -150,15 +157,19 @@ export async function readDeliveryAt(
   options: { builtInDir?: string } = {},
 ): Promise<Delivery> {
   const where = `${repo.owner}/${repo.repo} at ${sha}`;
-  const response = await readOptional(`read ${configFileName} of ${where}`, () =>
-    client.request("GET /repos/{owner}/{repo}/contents/{path}", {
-      ...repo,
-      path: configFileName,
-      ref: sha,
-      request: absentProbe,
-    }),
-  );
+  const readFileAt = (path: string) =>
+    readOptional(`read ${path} of ${where}`, () =>
+      client.request("GET /repos/{owner}/{repo}/contents/{path}", {
+        ...repo,
+        path,
+        ref: sha,
+        request: absentProbe,
+      }));
+  const response = await readFileAt(configFileName);
   if (response === undefined) {
+    if (await readFileAt(legacyConfigFileName) !== undefined) {
+      throw new ConfigError("CONFIG_INVALID", movedConfigMessage);
+    }
     return deliveryOf({ tools: {}, skills: {}, models: {} });
   }
   const file = response.data;
@@ -179,9 +190,9 @@ export async function readDeliveryAt(
 }
 
 /**
- * The delivery mode of `repo`, from `.nibfin.json` on its default branch, for callers
- * with or without a checkout. A Job client's read cache shares the two requests until
- * its next write, so repeated calls in one Job do not read GitHub again.
+ * The delivery mode of `repo`, from `.nibfin/settings.json` on its default branch, for
+ * callers with or without a checkout. A Job client's read cache shares the up to three
+ * requests until its next write, so repeated calls in one Job do not read GitHub again.
  */
 export async function readDeliveryMode(
   client: GitHubClient,

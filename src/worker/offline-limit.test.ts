@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 const minute = 60 * 1000;
-const contents = (repo = "acme/app") => `/repos/${repo}/contents/.nibfin.json`;
+const contents = (repo = "acme/app") => `/repos/${repo}/contents/.nibfin/settings.json`;
 const setting = (minutes: unknown) =>
   fileReply(JSON.stringify({ offlineRequeueMinutes: minutes }));
 const down: Reply = { status: 502 };
@@ -213,7 +213,7 @@ describe("offline limit of a repository", () => {
     assert.deepEqual(mints.map(({ body }) => body), [
       { permissions: { contents: "read" } },
     ]);
-    const files = calls.filter(({ url }) => url.endsWith(".nibfin.json"));
+    const files = calls.filter(({ url }) => url.endsWith("/.nibfin/settings.json"));
     assert.deepEqual(files.map(({ query, auth }) => [query, auth]), [
       ["", "Bearer ghs_x"],
       ["", "Bearer ghs_x"],
@@ -234,7 +234,7 @@ describe("offline limit of a repository", () => {
       return real(input, init);
     };
     await registerRepo(w);
-    assert.equal(signals.length, 3);
+    assert.equal(signals.length, 4);
     assert.ok(signals.every((signal) => signal instanceof AbortSignal));
   });
 
@@ -303,6 +303,41 @@ describe("offline limit diagnostics", () => {
       assert.equal(taken(w, id), true);
     });
   }
+
+  const oldFile = "/repos/acme/app/contents/.nibfin.json";
+  const onlyOld = (old: Reply) =>
+    ({ ...settingRoutes(), [`GET ${oldFile}`]: old });
+  const paths = (w: Worker) => w.deps.calls.map(({ url }) => url);
+
+  it("reports a repository with only the old file, without using it", async () => {
+    const w = worker(onlyOld(setting(5)));
+    await registerRepo(w);
+    const key = await checkIn(w);
+    assert.deepEqual(await diagnostics(w, key), [{
+      repo: "acme/app",
+      code: "CONFIG_MOVED",
+      message: ".nibfin.json in the repository root is no longer read; move it to " +
+        ".nibfin/settings.json. The default of 60 minutes applies.",
+    }]);
+    assert.ok(paths(w).includes(oldFile));
+  });
+
+  it("never asks for the old file beside the new one", async () => {
+    const w = worker({
+      ...onlyOld(setting(0)),
+      ...{ [`GET ${contents()}`]: setting(5) },
+    });
+    await registerRepo(w);
+    assert.deepEqual(record(w)?.setting, { minutes: 5 });
+    assert.ok(!paths(w).includes(oldFile));
+  });
+
+  it("takes a failed read of the old file for a failed read", async () => {
+    const w = worker(onlyOld(down));
+    await registerRepo(w);
+    assert.equal(record(w)?.readAt, undefined);
+    assert.ok(logs.at(-1)?.includes("OFFLINE_LIMIT_READ_FAILED"));
+  });
 
   it("takes an answer that is no file for a failed read", async () => {
     for (const body of [{}, { type: "file", encoding: "base64" }, "text"]) {
@@ -590,7 +625,7 @@ describe("offline limit at a reconnect", () => {
     const { w, key, socket } = host;
     await drop(w, socket);
     pass(w, minutes);
-    const reads = hold(w, ".nibfin.json");
+    const reads = hold(w, ".nibfin/settings.json");
     const back = await openSocket(w, key);
     await hello(w, back, { claude: 2 });
     const first = await reads.next();

@@ -8,12 +8,13 @@ import { defaultRunDeps } from "../cli/run.ts";
 import { readNibfinConfig } from "../config/index.ts";
 import { type CommandDeps, runStageCommand } from "./command.ts";
 
-/** A checkout with `config` as its `.nibfin.json`, and an empty tool cache. */
+/** A checkout with `config` as its `.nibfin/settings.json`, and an empty tool cache. */
 async function checkout(config: object) {
   const root = await makeTempDir("verify-command-");
   const workspace = join(root, "workspace");
   await mkdir(workspace);
-  await writeFile(join(workspace, ".nibfin.json"), JSON.stringify(config));
+  await mkdir(join(workspace, ".nibfin"));
+  await writeFile(join(workspace, ".nibfin", "settings.json"), JSON.stringify(config));
   return { workspace, toolCache: join(root, "tools") };
 }
 

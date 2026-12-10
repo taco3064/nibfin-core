@@ -1,7 +1,7 @@
-// The one definition of `offlineRequeueMinutes` in `.nibfin.json`: how long a host may
-// stay offline before the Nibfin Worker takes its job back (Proposal R4.23, R7.14).
-// Core's config check and the Worker both use it, so it imports nothing from Node,
-// which the Worker bundle does not run on.
+// The one definition of `offlineRequeueMinutes` in `.nibfin/settings.json`: how long a
+// host may stay offline before the Nibfin Worker takes its job back (Proposal R4.23,
+// R7.14). Core's config check and the Worker both use it, so it imports nothing from
+// Node, which the Worker bundle does not run on.
 import { isRecord } from "../agent/json.ts";
 
 export const offlineRequeueKey = "offlineRequeueMinutes";
@@ -15,16 +15,17 @@ export type OfflineRequeueProblem =
   | "CONFIG_NOT_JSON"
   | "CONFIG_NOT_OBJECT"
   | "CONFIG_NOT_FILE"
-  | "CONFIG_TOO_LARGE";
+  | "CONFIG_TOO_LARGE"
+  | "CONFIG_MOVED";
 
 export type OfflineRequeueSetting =
   | { minutes: number }
   | { problem: OfflineRequeueProblem };
 
 /**
- * The setting in the text of `.nibfin.json`: its minutes, the default when the key is
- * absent, or what is wrong. No other key is looked at, so another mistake in the file
- * does not disable the setting. Nothing of the file is repeated, not even in the
+ * The setting in the text of `.nibfin/settings.json`: its minutes, the default when the
+ * key is absent, or what is wrong. No other key is looked at, so another mistake in the
+ * file does not disable the setting. Nothing of the file is repeated, not even in the
  * message of a parse error, which quotes its input.
  */
 export function offlineRequeueOf(text: string): OfflineRequeueSetting {

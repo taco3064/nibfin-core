@@ -177,6 +177,7 @@ describe("status jobs", () => {
       "/app/installations/42",
       "/repos/acme/app/installation",
       "/app/installations/42/access_tokens",
+      "/repos/acme/app/contents/.nibfin/settings.json",
       "/repos/acme/app/contents/.nibfin.json",
     ]);
 

@@ -34,7 +34,7 @@ function problemsOf(value: unknown): string[] {
     assert.ok(error instanceof ConfigError);
     assert.equal(error.code, "CONFIG_INVALID");
     const [heading, ...lines] = error.message.split("\n");
-    assert.equal(heading, ".nibfin.json is invalid:");
+    assert.equal(heading, ".nibfin/settings.json is invalid:");
     return lines.map((line) => line.replace(/^- /, ""));
   }
   assert.fail("expected CONFIG_INVALID");
@@ -212,7 +212,12 @@ describe("readDeliveryAt", () => {
     assert.deepEqual(requests, [
       [
         "GET /repos/{owner}/{repo}/contents/{path}",
-        { ...repo, path: ".nibfin.json", ref: sha, request: { absent404: true } },
+        {
+          ...repo,
+          path: ".nibfin/settings.json",
+          ref: sha,
+          request: { absent404: true },
+        },
       ],
     ]);
   });
@@ -222,9 +227,45 @@ describe("readDeliveryAt", () => {
     assert.deepEqual(await readDeliveryAt(client, repo, sha), { mode: "traditional" });
   });
 
-  it("gives the defaults when there is no file", async () => {
-    assert.deepEqual(await delivery(failing(404).client), {
-      mode: "verify-after-merge",
+  const notFound = () => {
+    throw Object.assign(new Error("failed"), { status: 404, response: { data: {} } });
+  };
+
+  /** Answers the reads in turn, the last answer for any further one. */
+  function inTurn(...answers: (() => unknown)[]) {
+    let next = 0;
+    return answering(() => answers[Math.min(next++, answers.length - 1)]());
+  }
+
+  const pathsOf = (requests: unknown[][]) =>
+    requests.map(([, parameters]) => (parameters as { path: string }).path);
+  const bothPaths = [".nibfin/settings.json", ".nibfin.json"];
+
+  it("gives the defaults when neither the file nor the old one is there", async () => {
+    const { client, requests } = inTurn(notFound);
+    assert.deepEqual(await delivery(client), { mode: "verify-after-merge" });
+    assert.deepEqual(pathsOf(requests), bothPaths);
+  });
+
+  it("rejects a repository with only the old file, whatever it is", async () => {
+    for (const old of [fileOf('{"waitForCi": true}'), () => []]) {
+      const { client, requests } = inTurn(notFound, old);
+      await rejectsConfig(
+        client,
+        /^\.nibfin\.json in .* is no longer read; move it to \.nibfin\/settings\.json\.$/,
+      );
+      assert.deepEqual(pathsOf(requests), bothPaths);
+    }
+  });
+
+  it("never takes a failed read of the old file for the defaults", async () => {
+    const { client } = inTurn(notFound, () => {
+      throw Object.assign(new Error("failed"), { status: 500, response: { data: {} } });
+    });
+    await assert.rejects(delivery(client), (error: unknown) => {
+      assert.ok(error instanceof GitHubError);
+      assert.equal(error.code, "GITHUB_READ_FAILED");
+      return true;
     });
   });
 

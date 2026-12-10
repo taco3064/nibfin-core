@@ -3,13 +3,14 @@
 // cover, what its user may do in a repository and organization memberships (read with
 // the user token or as the App), an installation's account, installation tokens signed
 // with the App key for the registered repositories of one installation, the offline
-// limit a repository sets in its `.nibfin.json` and the App's bot account. Error text
-// never carries a token, the JWT, the key or a secret.
+// limit a repository sets in its `.nibfin/settings.json` and the App's bot account. Error
+// text never carries a token, the JWT, the key or a secret.
 import {
   defaultOfflineRequeueMinutes,
   offlineRequeueOf,
   type OfflineRequeueSetting,
 } from "../config/offline-requeue.ts";
+import { configFileName, legacyConfigFileName } from "../config/file-name.ts";
 import type { Config } from "./config.ts";
 import { WorkerError } from "./http.ts";
 
@@ -789,9 +790,9 @@ export async function stageToken(
 export const settingTimeoutMs = 10_000;
 
 /**
- * What a repository's `.nibfin.json` answer means for the offline limit. A directory,
- * a submodule or a symlink GitHub does not follow is no regular file. A file too large
- * to be answered inline has the encoding `none`; an empty file does not.
+ * What a repository's `.nibfin/settings.json` answer means for the offline limit. A
+ * directory, a submodule or a symlink GitHub does not follow is no regular file. A file
+ * too large to be answered inline has the encoding `none`; an empty file does not.
  */
 function settingOfContents(data: unknown): OfflineRequeueSetting {
   if (Array.isArray(data)) {
@@ -815,13 +816,14 @@ function settingOfContents(data: unknown): OfflineRequeueSetting {
 
 /**
  * A reader of the offline limit that repositories (`owner/name`) set in the
- * `.nibfin.json` of their default branch (R7.14). Without the App's installation on a
- * repository, or without the file, the default applies. Anything else GitHub does not
- * answer throws, so a failed read is never taken for a setting.
+ * `.nibfin/settings.json` of their default branch (R7.14). Without the App's installation
+ * on a repository, or without the file, the default applies. Anything else GitHub does
+ * not answer throws, so a failed read is never taken for a setting.
  *
  * Each read uses a token that may only read Contents. The reader keeps it in memory and
  * reuses it for the repositories of the same installation; it is never answered, stored
- * or logged. One read makes at most 3 calls.
+ * or logged. One read makes at most 4 calls: a repository without the settings file is
+ * also asked for the old root file, to tell its owner to move it.
  */
 export function settingReader(
   deps: GitHubDeps,
@@ -856,8 +858,14 @@ export function settingReader(
       token = (await mint(deps, jwt, id, options)).token;
       tokens.set(id, token);
     }
-    const file = await read("contents/.nibfin.json", token, "installation");
-    return file.status === 404 ? absent : settingOfContents(file.data);
+    const contents = (file: string) =>
+      read(`contents/${file}`, token, "installation");
+    const file = await contents(configFileName);
+    if (file.status !== 404) {
+      return settingOfContents(file.data);
+    }
+    const old = await contents(legacyConfigFileName);
+    return old.status === 404 ? absent : { problem: "CONFIG_MOVED" };
   };
 }
 

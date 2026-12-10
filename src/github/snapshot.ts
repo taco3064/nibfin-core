@@ -32,7 +32,7 @@ export interface BranchState extends Omit<BranchProbe, "pullRequests"> {
 export type DeliveryMode = "traditional" | "verify-after-merge";
 
 export interface IssueSnapshot {
-  /** The mode the default branch's `.nibfin.json` gives. */
+  /** The mode the default branch's `.nibfin/settings.json` gives. */
   delivery: DeliveryMode;
   issue: IssueRef & {
     state: "open" | "closed";
@@ -84,7 +84,7 @@ export const defaultSnapshotReaders: SnapshotReaders = {
  * branch's open pull request (REST), and the base branch around a red merge of the
  * current branch (`readBaseCd`). Under `verify-after-merge` no CI, CD or base branch
  * is read (all `null`). Every list is read in full; any failed read fails the whole
- * snapshot with `GITHUB_READ_FAILED`, and an invalid `.nibfin.json` with
+ * snapshot with `GITHUB_READ_FAILED`, and an invalid `.nibfin/settings.json` with
  * `CONFIG_INVALID`.
  */
 export async function readIssueSnapshot(

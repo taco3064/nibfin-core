@@ -41,6 +41,7 @@ import { StageError } from "./errors.ts";
 import { categoryOf } from "./repair-roles.ts";
 import { keepChoice } from "./choice.ts";
 import { unconfirmed } from "./shape-wrong.ts";
+import { configFileName } from "../config/file-name.ts";
 
 /** The comment that explains the current stop (`currentCause`), as REST reads it. */
 export interface PendingComment {
@@ -98,9 +99,9 @@ export async function readRepairNeed(
 }
 
 /**
- * For the route of an Issue with `pending` while `.nibfin.json` is invalid: whether
- * the stop is a current `CONFIG_INVALID` cause that the code alone decides (not from
- * a failed repair stage, and needing no `resume`). `tolerated` carries the repair
+ * For the route of an Issue with `pending` while `.nibfin/settings.json` is invalid:
+ * whether the stop is a current `CONFIG_INVALID` cause that the code alone decides (not
+ * from a failed repair stage, and needing no `resume`). `tolerated` carries the repair
  * need (`null` when a record already covers the stop); `null` means not tolerated.
  */
 export async function readConfigInvalidRepair(
@@ -209,10 +210,11 @@ function fencedText(text: string): string {
 }
 
 /**
- * The advice for an invalid `.nibfin.json` (R4.46, R7.2). Core refuses every agent Job
- * of the repository while the file stays invalid, the repair agent's too, so the code
- * decides it. The details quote Core's diagnosis from the `pending` comment's fence,
- * never a `scope-request` comment's text; without that fence they point to the run.
+ * The advice for an invalid `.nibfin/settings.json` (R4.46, R7.2). Core refuses every
+ * agent Job of the repository while the file stays invalid, the repair agent's too, so
+ * the code decides it. The details quote Core's diagnosis from the `pending` comment's
+ * fence, never a `scope-request` comment's text; without that fence they point to the
+ * run.
  */
 function configInvalid(
   number: number,
@@ -230,9 +232,10 @@ function configInvalid(
   return advice(
     categoryOf("F"),
     handled,
-    "`.nibfin.json` is invalid, so Core refuses every agent Job of this repository, " +
-      "the repair agent's included (R7.2).",
-    "Fix `.nibfin.json` on the default branch as Core's diagnosis below says, then " +
+    `\`${configFileName}\` is invalid, so Core refuses every agent Job of this ` +
+      "repository, the repair agent's included (R7.2).",
+    `Fix \`${configFileName}\` on the default branch as Core's diagnosis below says, ` +
+      "then " +
       `remove \`pending\` with \`gh nibfin resume ${number}\` ` +
       "(or remove the `pending` label).",
     keepPending,
@@ -555,7 +558,7 @@ async function resumeRerun(
 /**
  * Runs the repair stage for `need`. A new stop is decided in order: no current
  * cause comment → advice (`not classified`); `CONFIG_INVALID` (an invalid
- * `.nibfin.json`, first or second stop) → advice with Core's quoted diagnosis
+ * `.nibfin/settings.json`, first or second stop) → advice with Core's quoted diagnosis
  * (`configInvalid`); a second `AGENT_USAGE_LIMIT` →
  * advice (R4.47); `AGENT_USAGE_LIMIT` → wait when its reset is ISO 8601 UTC and one
  * minute after it lies within `jobLimitMinutes` of the Job's start, else advice

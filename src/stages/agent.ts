@@ -69,8 +69,8 @@ export const defaultStageDeps: StageDeps = {
 };
 
 /**
- * One Job: its context, client, `.nibfin.json`, tool `PATH` entries and the extra
- * variables for the agent CLI's run.
+ * One Job: its context, client, `.nibfin/settings.json`, tool `PATH` entries and the
+ * extra variables for the agent CLI's run.
  */
 export interface StageJob {
   readonly context: JobContext;
@@ -93,10 +93,10 @@ export function issueOf(context: Pick<JobContext, "repo" | "issue">): IssueRef {
 /**
  * Right before a stage's first agent run, while the workspace still holds the base
  * checkout: checks the host's available memory (`STAGE_HOST_MEMORY_LOW`), reads
- * `.nibfin.json` (a `ConfigError` rejects the Job as is), resolves the text of each
- * of `skills` from that same checkout, and installs the tools once for the Job. A
- * branch or PR head checked out later never supplies a role's instructions.
- * Playwright's browser downloads go to `ms-playwright` in the tool cache.
+ * `.nibfin/settings.json` (a `ConfigError` rejects the Job as is), resolves the text of
+ * each of `skills` from that same checkout, and installs the tools once for the Job. A
+ * branch or PR head checked out later never supplies a role's instructions. Playwright's
+ * browser downloads go to `ms-playwright` in the tool cache.
  */
 export async function prepareStageJob(
   context: JobContext,
@@ -169,9 +169,10 @@ interface RunTurn {
 
 /**
  * The CLI run of a role; a missing login is reported on the Issue before it rethrows.
- * The model is the Nibfin host's own, else the one `.nibfin.json` names for this provider
- * and the role's kind of work; with neither, `runAgent` applies the provider's default.
- * A resumed session gets the same model, because both sources are fixed for the Job.
+ * The model is the Nibfin host's own, else the one `.nibfin/settings.json` names for this
+ * provider and the role's kind of work; with neither, `runAgent` applies the provider's
+ * default. A resumed session gets the same model, because both sources are fixed for the
+ * Job.
  */
 async function runCli(
   job: StageJob,

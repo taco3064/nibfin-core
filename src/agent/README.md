@@ -30,7 +30,7 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   only, below the inherited, provider and config-home variables, so it cannot override
   them; its login-status command and rulesync do not get it. The stages pass
   `PLAYWRIGHT_BROWSERS_PATH` in the tool cache this way (#716).
-- **Tool `PATH`.** The optional `pathEntries` (the `.nibfin.json` tools from
+- **Tool `PATH`.** The optional `pathEntries` (the `.nibfin/settings.json` tools from
   `prepareTools`, #671) go ahead of the inherited `PATH` for the CLI's own run only;
   its login-status command and rulesync keep the unmodified `PATH`. Before that
   change the CLI is resolved to an absolute command on the unmodified `PATH`

@@ -1,12 +1,13 @@
 // Runs the command of one `run` stage inside its job container, which holds a checkout
 // of the round's target and no GitHub token or Provider login (Proposal R3.69). A
-// `verify` command is the only script `.nibfin.json` may be a source of (R7.1).
+// `verify` command is the only script `.nibfin/settings.json` may be a source of (R7.1).
 import { type ByteSink, runStreaming } from "../agent/process.ts";
 import { childEnvironment } from "../agent/environment.ts";
 import { deliveryOf } from "../config/delivery.ts";
 import { prepareTools, readNibfinConfig } from "../config/index.ts";
 import { StageError } from "../stages/errors.ts";
 import { verificationLine, type VerifyStage } from "./line.ts";
+import { configFileName } from "../config/file-name.ts";
 
 export interface CommandInput {
   stage: VerifyStage["stage"];
@@ -25,7 +26,7 @@ export interface CommandDeps {
 
 const defaultDeps: CommandDeps = { readConfig: readNibfinConfig, prepareTools };
 
-/** The command the checkout's own `.nibfin.json` declares for the stage. */
+/** The command the checkout's own `.nibfin/settings.json` declares for the stage. */
 function commandOf(
   config: Awaited<ReturnType<typeof readNibfinConfig>>,
   stage: CommandInput["stage"],
@@ -35,16 +36,16 @@ function commandOf(
     ? line.steps.find((item) => item.stage === stage)
     : undefined;
   if (step?.run === undefined) {
-    const message = `.nibfin.json declares no verify.${stage}.run at this commit`;
+    const message = `${configFileName} declares no verify.${stage}.run at this commit`;
     throw new StageError("STAGE_INPUT_INVALID", message);
   }
   return step.run;
 }
 
 /**
- * Installs the `.nibfin.json` tools (R7.3) and runs the stage's command with `/bin/sh`
- * in the checkout, with the tools first on `PATH` and only the allowlisted variables.
- * Returns its exit code; a command a signal ended gives 1.
+ * Installs the `.nibfin/settings.json` tools (R7.3) and runs the stage's command with
+ * `/bin/sh` in the checkout, with the tools first on `PATH` and only the allowlisted
+ * variables. Returns its exit code; a command a signal ended gives 1.
  */
 export async function runStageCommand(
   input: CommandInput,

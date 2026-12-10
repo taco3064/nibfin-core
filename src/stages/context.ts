@@ -23,7 +23,7 @@ export interface JobContext {
   agentHome: string;
   /** A checkout of the base branch, made without persisted credentials. */
   workspace: string;
-  /** Holds the `.nibfin.json` tools; outside the workspace. */
+  /** Holds the `.nibfin/settings.json` tools; outside the workspace. */
   toolCache: string;
   /** Why a Deliver run is a fix run; only with `--stage deliver`. */
   reason?: FixReason;

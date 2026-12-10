@@ -556,7 +556,7 @@ describe("a repository without a line to run", () => {
     });
   }
 
-  it("fails on an invalid .nibfin.json", async () => {
+  it("fails on an invalid .nibfin/settings.json", async () => {
     const t = fakeLine('{ "verify": 5 }');
     await assert.rejects(
       runVerification(t.github.client, repo, noStage, () => {}),

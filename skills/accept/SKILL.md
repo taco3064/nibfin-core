@@ -82,7 +82,7 @@ merge. Check relevant failure paths,
 compatibility and trust boundaries, including the credential rules the Shape names. Always
 check the protected paths, whether or not the Shape names them: `.github/workflows/`,
 `.nibfin.json`, `.nibfin/`, `.rulesync/`, the CODEOWNERS files GitHub reads, and every
-role skill file the base branch's `.nibfin.json` names (wherever it lies), plus the
+role skill file the base branch's `.nibfin/settings.json` names (wherever it lies), plus the
 agents' own execution policy and Secrets; the product's built-in role skills (shipped in
 the image) are not protected paths. A change the diff makes and the Writer can revert is a
 defect; one the approved Shape prescribes is blocked, with the cause.

@@ -36,7 +36,7 @@ naming the field, never its value.
 | `NIBFIN_AGENT_HOME`      | The agent CLI's config home on the login volume (absolute)  |
 | `NIBFIN_WORKSPACE`       | A checkout of the base branch by name, without persisted    |
 |                          | credentials                                                 |
-| `NIBFIN_TOOL_CACHE`      | The cache for `.nibfin.json` tools, outside the workspace;  |
+| `NIBFIN_TOOL_CACHE`      | The cache for settings tools, outside the workspace;        |
 |                          | the agent's run gets `PLAYWRIGHT_BROWSERS_PATH` set to its  |
 |                          | `ms-playwright` directory (#716)                            |
 | `NIBFIN_NEXT_FILE`       | Optional: where the stage writes its next action (absolute, |
@@ -100,25 +100,23 @@ it" for `GITHUB_READ_FAILED`, `GITHUB_WRITE_UNCONFIRMED`, `STAGE_GIT_FAILED`,
 `TOOL_INSTALL_FAILED`, `AGENT_RUN_FAILED`, `STAGE_RESULT_INVALID` and
 `GITHUB_RATE_LIMITED`, for `AGENT_USAGE_LIMIT` the note that the provider's usage limit was reached, when it
 resets (or that the CLI did not report it) and to remove `pending` after that time,
-for `CONFIG_SKILL_PATH_INVALID` the next step to fix or remove the `.nibfin.json` skill
-entry the message names on the default branch and then remove `pending`,
-and "Remove the `pending` label to continue") and adds `pending`, confirmed by the
-read-back labels. When GitHub rejects that comment (`GITHUB_WRITE_REJECTED`, e.g. a
-message listing thousands of paths), it writes it once more as the same body with only
-the fenced message block replaced by "The full message is in the run log.", then adds
-`pending` as usual; no size limit applies. The full message always goes to the Job log.
-`nibfin run` and `nibfin route` call it on every failure once the Issue is known,
-whatever the code. The no-progress
-stop (`STAGE_NO_PROGRESS`, see `src/route`) takes the same path. The stage-specific
-comments stay as they are.
-A Shape or Deliver run that fails while `pause` or `pending` stands reports through
-the same path; with `pending` already there, Core's in-Job report still writes the
-cause comment, and a host report (below) adds nothing.
-While `pending` is present the Issue derives `ineligible (pending)` and no stage is
-dispatched; the repair stage (below) runs in the route job, and removing `pending`
-resumes from GitHub state. `requestPerson(..., stage)` and `askPerson(..., stage)`
-add the header line ``- Stage: `repair` `` after `- Run:` when the repair stage
-itself failed; without `stage` the body is unchanged.
+for `CONFIG_SKILL_PATH_INVALID` the next step to fix or remove the
+`.nibfin/settings.json` skill entry the message names on the default branch and then
+remove `pending`, and "Remove the `pending` label to continue") and adds `pending`,
+confirmed by the read-back labels. When GitHub rejects that comment
+(`GITHUB_WRITE_REJECTED`, e.g. a message listing thousands of paths), it writes it once
+more as the same body with only the fenced message block replaced by "The full message is
+in the run log.", then adds `pending` as usual; no size limit applies. The full message
+always goes to the Job log. `nibfin run` and `nibfin route` call it on every failure once
+the Issue is known, whatever the code. The no-progress stop (`STAGE_NO_PROGRESS`, see
+`src/route`) takes the same path. The stage-specific comments stay as they are. A Shape
+or Deliver run that fails while `pause` or `pending` stands reports through the same
+path; with `pending` already there, Core's in-Job report still writes the cause comment,
+and a host report (below) adds nothing. While `pending` is present the Issue derives
+`ineligible (pending)` and no stage is dispatched; the repair stage (below) runs in the
+route job, and removing `pending` resumes from GitHub state. `requestPerson(..., stage)`
+and `askPerson(..., stage)` add the header line ``- Stage: `repair` `` after `- Run:`
+when the repair stage itself failed; without `stage` the body is unchanged.
 
 Both comments that can explain a stop, the `pending` comment and the Scope stage's
 `scope-request` person comment, are written by `upsertCauseComment`: right after the
@@ -225,16 +223,16 @@ A new stop is decided in this order:
 
 1. no current comment → `not classified`, advice;
 2. no code → the repair agent;
-3. `CONFIG_INVALID` (an invalid `.nibfin.json`) → advice, category
-   `F, operation or manual action` (R4.40, R4.46): fix `.nibfin.json` on the default
-   branch as Core's diagnosis says, then remove `pending` with `gh nibfin resume`.
-   The route reaches the stage despite the invalid file for this code only. While the file stays
-   invalid every agent Job of the repository is refused (R7.2, `prepareStageJob`
-   reads it first), the repair Job included, so the agent could never run. It comes
-   before any `handled` check: a second stop gets the same advice (R4.47), and
-   `handled` does not change. `CONFIG_SKILL_PATH_INVALID` stays with the agent (it is
-   thrown per role, and the repair Job resolves only `repair` and `scope`), and so do
-   `AGENT_CONFIG_INVALID` (the host's CLI settings, not `.nibfin.json`) and
+3. `CONFIG_INVALID` (an invalid `.nibfin/settings.json`) → advice, category `F, operation
+   or manual action` (R4.40, R4.46): fix `.nibfin/settings.json` on the default branch as
+   Core's diagnosis says, then remove `pending` with `gh nibfin resume`. The route
+   reaches the stage despite the invalid file for this code only. While the file stays
+   invalid every agent Job of the repository is refused (R7.2, `prepareStageJob` reads it
+   first), the repair Job included, so the agent could never run. It comes before any
+   `handled` check: a second stop gets the same advice (R4.47), and `handled` does not
+   change. `CONFIG_SKILL_PATH_INVALID` stays with the agent (it is thrown per role, and
+   the repair Job resolves only `repair` and `scope`), and so do `AGENT_CONFIG_INVALID`
+   (the host's CLI settings, not `.nibfin/settings.json`) and
    `AGENT_CONFIG_GENERATION_FAILED` (the code does not say whether the repository, the
    tool or the host failed);
 4. a second `AGENT_USAGE_LIMIT` stop (the code is in the record's `handled` list) →
@@ -481,10 +479,10 @@ decision and the route does not send the Issue to Shape for it.
 - `prepareStageJob(context, client, deps, skills)` runs right before a stage's first
   agent run, while the workspace still holds the base checkout. It compares
   `MemAvailable` of `/proc/meminfo` with `NIBFIN_MEMORY_REQUIRED` (below it:
-  `STAGE_HOST_MEMORY_LOW`), reads `.nibfin.json` (a `ConfigError` rejects the Job with
-  its code and cause), resolves the text of each skill the stage's roles follow
-  (`resolveRoleSkill`) and installs its tools once per Job with `prepareTools`. A
-  branch or PR head checked out later never supplies a role's instructions.
+  `STAGE_HOST_MEMORY_LOW`), reads `.nibfin/settings.json` (a `ConfigError` rejects the
+  Job with its code and cause), resolves the text of each skill the stage's roles follow
+  (`resolveRoleSkill`) and installs its tools once per Job with `prepareTools`. A branch
+  or PR head checked out later never supplies a role's instructions.
 - `runStageAgent(job, role, sections, defaults, check, { beforeRetry? })` takes the
   role's skill text the Job resolved (a skill it did not resolve is
   `STAGE_INPUT_INVALID`), composes the prompt (`composePrompt`: the skill, "Your role
@@ -495,10 +493,10 @@ decision and the route does not send the Issue to Shape for it.
   scripted provider (see Scripted provider); a CLI run ignores it. Each call is a
   separate agent session, with the CLI's auto memory off, so roles share nothing
   except what the prompt and GitHub carry.
-- **Models.** Each agent run uses the first of these that exists: the host's
-  model (`--model`); the `models` entry of `.nibfin.json` for the job's
-  provider and the role's kind of work (`StageRole.work`); Core's default for the
-  provider (Proposal R6.26, R6.27, R7.11, R7.12). The kinds of work are:
+- **Models.** Each agent run uses the first of these that exists: the host's model
+  (`--model`); the `models` entry of `.nibfin/settings.json` for the job's provider and
+  the role's kind of work (`StageRole.work`); Core's default for the provider (Proposal
+  R6.26, R6.27, R7.11, R7.12). The kinds of work are:
 
   | Key       | Roles                                                             |
   | --------- | ----------------------------------------------------------------- |
@@ -586,14 +584,14 @@ decision and the route does not send the Issue to Shape for it.
   run, not a stage retry. `fencedBlocks` stays for the `nibfin-script` block.
 ## Scripted provider
 
-`scripted` is a test provider for e2e only (Proposal R8.26, R8.27). It runs every
-agent role without an AI CLI, so an e2e run checks Nibfin's flow without spending a
-model quota or depending on model output. Only nibfin-host's settings select it: a
-`scripted` provider there, passed as `--provider` (R4.17, R4.18). Nothing in `.nibfin.json` selects a provider (its `models` only name models for
-`claude` and `codex`, and `scripted` is an unknown key there), and no Issue text
-does. Under `claude` or `codex` a script block is
-ordinary Issue text. The `--provider` error and `nibfin --help` name only `codex`
-and `claude`; the root README and the public docs do not mention `scripted`.
+`scripted` is a test provider for e2e only (Proposal R8.26, R8.27). It runs every agent
+role without an AI CLI, so an e2e run checks Nibfin's flow without spending a model quota
+or depending on model output. Only nibfin-host's settings select it: a `scripted`
+provider there, passed as `--provider` (R4.17, R4.18). Nothing in `.nibfin/settings.json`
+selects a provider (its `models` only name models for `claude` and `codex`, and
+`scripted` is an unknown key there), and no Issue text does. Under `claude` or `codex` a
+script block is ordinary Issue text. The `--provider` error and `nibfin --help` name only
+`codex` and `claude`; the root README and the public docs do not mention `scripted`.
 
 Only the agent call is replaced. `runStageAgent` still checks the skill, composes the
 prompt (not sent), reads GitHub fresh before and after the run, holds a read-only role
@@ -606,7 +604,7 @@ stage's retry asks the run to continue: it returns the same result again without
 `STAGE_RESULT_INVALID` through the same path as a CLI's. The scripted run needs no login and runs no rulesync, login-status command
 or `prepareHome`: it never writes the `agent-login` comment and resolves an existing
 one like a successful CLI run. `--model` is accepted and ignored, and so are the `models`
-of `.nibfin.json`.
+of `.nibfin/settings.json`.
 
 ### Script
 
@@ -691,7 +689,7 @@ credential (`scope-sources.ts`, `src/github` "Request sources"):
 1. Reads the snapshot. When `deriveStage` is not `scope`, it logs the actual stage and
    ends with no next action, before any agent or write.
 2. `prepareStageJob` resolves the `shape` and `scope` skills (built-in plus
-   `.nibfin.json` `extend`/`override`) from the request repository's base checkout.
+   `.nibfin/settings.json` `extend`/`override`) from the request repository's base checkout.
 3. Reads the request's text and Assignees, its own Issues (`readOriginIssues`), the
    request repository's inventory with its visibility, and the GitHub Actions runs the
    request names (`namedRuns`: every `https://github.com/<owner>/<repo>/actions/runs/<id>`
@@ -1134,7 +1132,7 @@ protection does not apply, because the token has the `workflow` scope.
 
 - **The set.** `protectedPaths` builds it once per run from the base checkout,
   before the Issue branch is checked out. Its config is the base checkout's
-  `.nibfin.json`, the one the run's agents read their role skills from. It
+  `.nibfin/settings.json`, the one the run's agents read their role skills from. It
   contains:
   - the directories `.github/workflows/`, `.nibfin/` and `.rulesync/`;
   - the files `.nibfin.json`, `CODEOWNERS`, `.github/CODEOWNERS` and
