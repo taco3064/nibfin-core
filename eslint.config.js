@@ -3,7 +3,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["dist/", "coverage/", "skills/"]),
+  globalIgnores(["dist/", "coverage/", "skills/", ".test-tmp/"]),
   tseslint.configs.recommendedTypeChecked,
   // Formatting is checked here, with options that match the layout the code already
   // has: double quotes, semicolons, 2-space indent and trailing commas on multi-line
