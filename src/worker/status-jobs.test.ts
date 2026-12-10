@@ -171,8 +171,10 @@ describe("status jobs", () => {
     const items = [item(1, "shape", lostLaptop), item(2, "shape", queued("NO_HOST"))];
     assert.deepEqual(await listed(w, spare), items);
     assert.deepEqual(stored(w), before);
-    // Reading calls GitHub for no job, only for the registered repository's setting.
+    // Reading calls GitHub for no job, only to know whether the host's user is the
+    // admin and for the registered repository's setting.
     assert.deepEqual(w.deps.calls.slice(calls).map(({ url }) => url), [
+      "/app/installations/42",
       "/repos/acme/app/installation",
       "/app/installations/42/access_tokens",
       "/repos/acme/app/contents/.nibfin.json",
@@ -255,6 +257,7 @@ describe("status jobs", () => {
     await drop(w, socket);
     await webhook(w, "issues", issuePayload(2, { assignees: [{ id: 1 }] }));
     await connect(w, bob);
+    await registerRepo(w);
     w.deps.clock.now += offlineLimitMs + 1;
     await webhook(w, "ping", {});
     assert.deepEqual(await listed(w, bob), [

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  decide,
+  decide as decideFor,
   type HostView,
   isLight,
   isStage,
@@ -9,13 +9,25 @@ import {
   merged,
   mergeTarget,
   isOfflinePastLimit,
-  plan,
+  plan as planFor,
   recordOf,
   requeued,
   subjectKey,
   takenBack,
   type Wake,
 } from "./queue.ts";
+
+/** Every host's user, as a registrant of each job's repository. */
+const everyone = (jobs: readonly Job[], hosts: readonly HostView[]) =>
+  new Map(jobs.map((item) =>
+    [item.repo.toLowerCase(), new Set(hosts.map(({ userId }) => userId))]));
+
+const decide = (jobs: Job[], hosts: HostView[]) =>
+  decideFor(jobs, hosts, everyone(jobs, hosts));
+const plan = (jobs: Job[], hosts: HostView[]) =>
+  planFor(jobs, hosts, everyone(jobs, hosts));
+
+const laptop = { name: "laptop", userId: 7 };
 
 const wake = (overrides: Partial<Wake> = {}): Wake => ({
   repo: "acme/app",
@@ -249,16 +261,17 @@ describe("queue requeue and records", () => {
 
   it("records a finished job of an Issue or a commit", () => {
     const issueJob = started(job({ subject: { issue: 4 } }), "h");
-    assert.deepEqual(recordOf(issueJob, "laptop", "done", 9), {
+    assert.deepEqual(recordOf(issueJob, laptop, "done", 9), {
       repo: "acme/app",
       issue: 4,
       stage: "route",
       host: "laptop",
+      user: 7,
       startedAt: 1,
       endedAt: 9,
       result: "done",
     });
-    const commit = recordOf(job({ subject: { sha: "abc" } }), "laptop", "done", 9);
+    const commit = recordOf(job({ subject: { sha: "abc" } }), laptop, "done", 9);
     assert.equal(commit.sha, "abc");
     assert.equal(commit.startedAt, 9);
   });
@@ -283,10 +296,11 @@ describe("the verify subject", () => {
   });
 
   it("records only its repository", () => {
-    assert.deepEqual(recordOf(job(verify), "laptop", "done", 5), {
+    assert.deepEqual(recordOf(job(verify), laptop, "done", 5), {
       repo: "acme/app",
       stage: "verify",
       host: "laptop",
+      user: 7,
       startedAt: 5,
       endedAt: 5,
       result: "done",

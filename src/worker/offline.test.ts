@@ -320,6 +320,7 @@ describe("worker offline hosts past the limit", () => {
     const socket = await connect(w, ann);
     await webhook(w, "issues", issuePayload(1, { assignees: [] }));
     const theirs = await connect(w, bob);
+    await registerRepo(w);
     await drop(w, socket);
     pass(w);
     await ignored(w);

@@ -1,5 +1,6 @@
 // The Worker's GitHub calls, with plain fetch: who a user access token belongs to, which
-// installations it reaches and its organization membership, an installation's account,
+// installations it reaches, what its user may do in a repository and organization
+// memberships (read with the user token or as the App), an installation's account,
 // installation tokens signed with the App key for the registered repositories of one
 // installation, the offline limit a repository sets in its `.nibfin.json` and the App's
 // bot account. Error text never carries a token, the JWT, the key or a secret.
@@ -180,21 +181,83 @@ export async function membershipOf(
 }
 
 /**
- * Pages of `GET /user/installations` read to find one installation, 100 a page. With
- * the other reads that identify a caller and their retries this stays, beside the
- * offline-limit reads of the same event, within 50 subrequests.
+ * The token user's access to the repository `repo` (`owner/name`): the name GitHub
+ * answers, which differs from `repo` after a redirect for a renamed or moved one, and
+ * whether the user may write to it. Undefined for a 404: there is no such repository,
+ * or the user cannot see it. Any other failure, a 403 included, since GitHub also
+ * answers that for rate limits, says nothing about the user's access.
+ */
+export async function repoAccess(
+  deps: GitHubDeps,
+  token: string,
+  repo: string,
+): Promise<{ fullName: string; writable: boolean } | undefined> {
+  const [owner, name] = repo.split("/");
+  const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+  let answer: Answer;
+  try {
+    answer = await call(deps, { method: "GET", path, auth: token }, true);
+  } catch (error) {
+    throw unavailable("Reading the repository", error);
+  }
+  if (answer.status === 404) {
+    return undefined;
+  }
+  const { full_name: fullName, permissions } = record(answer.data);
+  if (
+    typeof fullName !== "string" ||
+    typeof permissions !== "object" ||
+    permissions === null
+  ) {
+    const message = "GitHub returned no repository permissions";
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
+  }
+  const { push, maintain, admin } = record(permissions);
+  return { fullName, writable: [push, maintain, admin].includes(true) };
+}
+
+/**
+ * The membership of the user `user` in `org`, the account of installation `id`, read
+ * as the App with a token that may only read members. Undefined when there is none, or
+ * when the login now belongs to someone else.
+ */
+export async function appMembershipOf(
+  deps: GitHubDeps,
+  config: Config,
+  id: number,
+  org: string,
+  user: { id: number; login: string },
+): Promise<{ state: unknown; role: unknown } | undefined> {
+  const jwt = await appJwt(config, deps.now());
+  const permissions = { members: "read" as const };
+  const { token } = await mint(deps, jwt, id, { permissions });
+  const path = `/orgs/${encodeURIComponent(org)}/memberships/` +
+    encodeURIComponent(user.login);
+  let answer: Answer;
+  try {
+    answer = await call(deps, { method: "GET", path, auth: token }, true);
+  } catch (error) {
+    throw unavailable("Reading the membership", error, "installation");
+  }
+  const { state, role, user: member } = record(answer.data);
+  return answer.status === 404 || record(member).id !== user.id
+    ? undefined
+    : { state, role };
+}
+
+/**
+ * Pages of `GET /user/installations` read, 100 a page. With the other reads that
+ * identify a caller and their retries this stays, beside the offline-limit reads of
+ * the same event, within 50 subrequests.
  */
 export const maxInstallationPages = 3;
 
 /**
- * Whether the token's user reaches installation `id`. GitHub answers this only for a
- * user access token of the App that asks, and lists only that App's installations.
+ * The pages of the installations the token's user reaches. GitHub answers this only
+ * for a user access token of the App that asks, and lists only that App's
+ * installations.
  */
-export async function reachesInstallation(
-  deps: GitHubDeps,
-  token: string,
-  id: number,
-): Promise<boolean> {
+async function* installationPages(deps: GitHubDeps, token: string) {
   for (let page = 1; page <= maxInstallationPages; page += 1) {
     const path = `/user/installations?per_page=${perPage}&page=${page}`;
     let answer: Answer;
@@ -208,14 +271,54 @@ export async function reachesInstallation(
       const message = "GitHub returned no installation list";
       throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
     }
-    if (installations.some((item) => record(item).id === id)) {
-      return true;
-    }
+    yield installations.map(record);
     if (installations.length < perPage) {
       break;
     }
   }
+}
+
+/** Whether the token's user reaches installation `id`. */
+export async function reachesInstallation(
+  deps: GitHubDeps,
+  token: string,
+  id: number,
+): Promise<boolean> {
+  for await (const installations of installationPages(deps, token)) {
+    if (installations.some((item) => item.id === id)) {
+      return true;
+    }
+  }
   return false;
+}
+
+/** An installation the token's user reaches, with the account it is on. */
+export interface Reached {
+  id: number;
+  account: { login: string; type: string };
+}
+
+/** Every installation of the App the token's user reaches, as far as the pages go. */
+export async function userInstallations(
+  deps: GitHubDeps,
+  token: string,
+): Promise<Reached[]> {
+  const reached: Reached[] = [];
+  for await (const installations of installationPages(deps, token)) {
+    for (const { id, account } of installations) {
+      const { login, type } = record(account);
+      if (
+        typeof id !== "number" ||
+        typeof login !== "string" ||
+        typeof type !== "string"
+      ) {
+        const message = "GitHub returned no installation account";
+        throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
+      }
+      reached.push({ id, account: { login, type } });
+    }
+  }
+  return reached;
 }
 
 /** The user or organization an installation is on. */
@@ -458,7 +561,7 @@ async function installedRepos(
  * name. A repository the App is not installed on, or is installed on through another
  * installation than `expected`, is `409 APP_NOT_INSTALLED`.
  */
-async function installationOf(
+export async function installationOf(
   deps: GitHubDeps,
   config: Config,
   expected: number,

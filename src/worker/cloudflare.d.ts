@@ -30,7 +30,7 @@ declare module "cloudflare:workers" {
     get<T>(key: string): Promise<T | undefined>;
     put(key: string, value: unknown): Promise<void>;
     delete(key: string): Promise<boolean>;
-    list<T>(options: { prefix: string }): Promise<Map<string, T>>;
+    list<T>(options: { prefix: string; limit?: number }): Promise<Map<string, T>>;
   }
 
   export interface DurableObjectState {

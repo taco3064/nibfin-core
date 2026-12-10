@@ -108,7 +108,7 @@ export async function stopVerification(
   }
   const stopped = stale.filter(isStarted);
   const dropped = stale.filter((job) => !isStarted(job));
-  const hosts = new Map((await listHosts(storage)).map((host) => [host.id, host.name]));
+  const hosts = new Map((await listHosts(storage)).map((host) => [host.id, host]));
   const pass = await continuationPass(storage, jobs, stale[0].repo, now);
   // Issued without an `await` between them, so storage applies all or none.
   const writes = pass.writes();

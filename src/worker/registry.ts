@@ -1,12 +1,22 @@
-// The repositories `gh nibfin init` registers on this Worker (R4.55, R5.87). Only
-// their events are handled; the name is matched without case, as GitHub does.
+// Who uses Nibfin in which repository of this installation, as `gh nibfin init` records
+// it (R5.35, R5.56). Only registered repositories' events are handled (R4.55), and a
+// user is served only for the repositories they registered (R4.22). Each registration is
+// kept under two keys, by repository and by user, which are written and deleted
+// together. A repository name is matched without case, as GitHub does.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { WorkerError } from "./http.ts";
-import { repoKey, repoPrefix } from "./keys.ts";
+import {
+  repoKey,
+  repoPrefix,
+  repoRegistrants,
+  userRepoKey,
+  userRepoPrefix,
+} from "./keys.ts";
 
 export interface Registration {
   /** `owner/name` as it was registered. */
   repo: string;
+  userId: number;
   /** The login that registered it. */
   by: string;
   at: number;
@@ -26,27 +36,82 @@ export function repoName(owner: string, name: string): string {
 export async function register(
   storage: DurableObjectStorage,
   repo: string,
-  by: string,
+  user: { id: number; login: string },
   now: number,
 ): Promise<void> {
-  const registration: Registration = { repo, by, at: now };
-  await storage.put(repoKey(repo), registration);
+  const registration: Registration = { repo, userId: user.id, by: user.login, at: now };
+  // Issued without an `await` between them, so storage applies both or neither.
+  await Promise.all([
+    storage.put(repoKey(repo, user.id), registration),
+    storage.put(userRepoKey(user.id, repo), registration),
+  ]);
 }
 
-export async function unregister(
-  storage: DurableObjectStorage,
-  repo: string,
-): Promise<void> {
-  await storage.delete(repoKey(repo));
-}
-
+/** Whether any user has registered `repo`. */
 export async function isRegistered(
   storage: DurableObjectStorage,
   repo: string,
 ): Promise<boolean> {
-  return (await storage.get<Registration>(repoKey(repo))) !== undefined;
+  const prefix = repoRegistrants(repo);
+  return (await storage.list({ prefix, limit: 1 })).size > 0;
 }
 
-export async function listRepos(storage: DurableObjectStorage): Promise<Registration[]> {
-  return [...(await storage.list<Registration>({ prefix: repoPrefix })).values()];
+/** Removes the user's registration of `repo` and says whether any other one is left. */
+export async function unregister(
+  storage: DurableObjectStorage,
+  repo: string,
+  userId: number,
+): Promise<boolean> {
+  // Issued without an `await` between them, so storage applies both or neither.
+  await Promise.all([
+    storage.delete(repoKey(repo, userId)),
+    storage.delete(userRepoKey(userId, repo)),
+  ]);
+  return isRegistered(storage, repo);
+}
+
+export async function isRegisteredBy(
+  storage: DurableObjectStorage,
+  repo: string,
+  userId: number,
+): Promise<boolean> {
+  return (await storage.get<Registration>(repoKey(repo, userId))) !== undefined;
+}
+
+/**
+ * The users who registered each of `repos`, by the repository's name in lower case,
+ * which is what the queue rules match.
+ */
+export async function registrantsOf(
+  storage: DurableObjectStorage,
+  repos: Iterable<string>,
+): Promise<Map<string, Set<number>>> {
+  const found = new Map<string, Set<number>>();
+  for (const repo of repos) {
+    const key = repo.toLowerCase();
+    if (!found.has(key)) {
+      const prefix = repoRegistrants(repo);
+      const rows = await storage.list<Registration>({ prefix });
+      found.set(key, new Set([...rows.values()].map(({ userId }) => userId)));
+    }
+  }
+  return found;
+}
+
+/** The user's registrations, in the order of the repositories' names. */
+export async function reposOf(
+  storage: DurableObjectStorage,
+  userId: number,
+): Promise<Registration[]> {
+  const prefix = userRepoPrefix(userId);
+  return [...(await storage.list<Registration>({ prefix })).values()];
+}
+
+/** Every repository someone registered, each once. */
+export async function registeredRepos(storage: DurableObjectStorage): Promise<string[]> {
+  const rows = await storage.list<Registration>({ prefix: repoPrefix });
+  const names = new Map(
+    [...rows.values()].map(({ repo }) => [repo.toLowerCase(), repo]),
+  );
+  return [...names.values()];
 }

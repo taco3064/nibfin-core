@@ -227,7 +227,7 @@ describe("offline limit of a repository", () => {
     const real = w.deps.fetch;
     w.deps.fetch = (input, init) => {
       // The reads of the repository, not those that identify the caller.
-      if (/\/repos\/|\/access_tokens$/.test(input as string)) {
+      if (/\/repos\/[^/]+\/[^/]+\/|\/access_tokens$/.test(input as string)) {
         signals.push(init?.signal);
       }
       return real(input, init);

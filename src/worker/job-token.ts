@@ -7,7 +7,7 @@ import type { HostRecord } from "./hosts.ts";
 import { WorkerError } from "./http.ts";
 import { jobKey } from "./keys.ts";
 import { isStarted, type Job } from "./queue.ts";
-import { listRepos } from "./registry.ts";
+import { reposOf } from "./registry.ts";
 
 /** The job `id` that runs on `host`; anything else is `403 JOB_NOT_YOURS`. */
 export async function ownJob(
@@ -61,6 +61,8 @@ export async function jobToken(
   if (host.code === true) {
     return stageToken(deps, config, installation, job.repo);
   }
-  const registered = (await listRepos(storage)).map(({ repo }) => repo);
+  // The job runs on a host of its Assignee, or of the user who takes a job without
+  // one, so these are that user's registrations and nobody else's (R4.33, R5.59).
+  const registered = (await reposOf(storage, host.userId)).map(({ repo }) => repo);
   return installationToken(deps, config, installation, job.repo, registered);
 }

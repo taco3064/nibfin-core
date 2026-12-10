@@ -16,6 +16,7 @@ import {
   takenBack,
   type Wake,
 } from "./queue.ts";
+import { registrantsOf } from "./registry.ts";
 
 export class Dispatch {
   private readonly storage: DurableObjectStorage;
@@ -48,7 +49,10 @@ export class Dispatch {
 
   /** Starts what `plan` allows: each job is marked started in storage, then sent. */
   async pump(): Promise<void> {
-    const starts = plan(await this.jobs(), await this.sockets.connected());
+    const jobs = await this.jobs();
+    const hosts = await this.sockets.connected();
+    const queued = jobs.filter((job) => !isStarted(job)).map((job) => job.repo);
+    const starts = plan(jobs, hosts, await registrantsOf(this.storage, queued));
     for (const start of starts) {
       const job: Job = { ...start.job, host: start.host, startedAt: this.now() };
       if (start.provider !== undefined) {
