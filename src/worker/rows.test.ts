@@ -26,6 +26,8 @@ import {
 import { hashKey } from "./hosts.ts";
 import {
   codeKey,
+  countedKey,
+  countKey,
   diagKey,
   diagUserKey,
   dueKey,
@@ -37,12 +39,15 @@ import {
   repoKey,
   seqKey,
   stopKey,
+  totalKey,
   userRepoKey,
 } from "./keys.ts";
 import type { Job, JobRecord } from "./queue.ts";
 import { installationState } from "./removal.ts";
 import { route } from "./routes.ts";
 import { Service } from "./service.ts";
+import { usageRoute } from "./usage-store.ts";
+import { Usage } from "./usage.ts";
 
 const { default: worker } = await import("./index.ts");
 
@@ -254,15 +259,22 @@ function namespace(world: World, deps: ReturnType<typeof fakeDeps>) {
   }
   /** The installations the entry sent a request to. */
   const asked: number[] = [];
+  const usage = new Usage(() => Promise.resolve(new Response()));
   const env: WorkerEnv = {
     QUEUE: {
       idFromName: (name) => Number(name.replace("installation:", "")),
       get: (id) => ({
-        fetch: (sent) => {
+        fetch: async (sent) => {
           asked.push(id as number);
           const service = services.get(id as number);
           assert.ok(service, `no installation ${String(id)}`);
-          return route(service, sent);
+          // A cold instance's own view, as the object's counting starts with one.
+          const { storage } = installationState(states.get(id as number)!);
+          try {
+            return await route(service, sent);
+          } finally {
+            await usage.later(storage, id as number, deps.now());
+          }
         },
       }),
     },
@@ -360,6 +372,9 @@ const registrantsOfJobs = 3;
 const recentRecords = 8;
 /** The stop notices of the asking host. */
 const stops = 1;
+
+/** The last counted day (`meta:counted`), which every request reads on top. */
+const marker = 1;
 
 /** The README's ceiling of an event that moves the queue on, `Q`. */
 const queue = 3 * jobs + 2 * connected + 2 * registrantsOfJobs + 40;
@@ -513,8 +528,8 @@ describe("the rows a request reads", () => {
           await rowsRead(large, event, caller),
         ];
         const seen = `read ${read.join(" and ")}`;
-        assert.ok(read[0] <= ceiling(listed[0]), `${seen}, small`);
-        assert.ok(read[1] <= ceiling(listed[1]), `${seen}, large`);
+        assert.ok(read[0] <= ceiling(listed[0]) + marker, `${seen}, small`);
+        assert.ok(read[1] <= ceiling(listed[1]) + marker, `${seen}, large`);
         const grown = lists === undefined ? 0 : lists(listed[1]) - lists(listed[0]);
         assert.ok(read[1] - read[0] <= grown, `${seen}, grown by more than ${grown}`);
       });
@@ -549,7 +564,57 @@ describe("the rows a request reads", () => {
         return keys.filter((key) => key.startsWith(`reg:${caller.id}:`) ||
           key.startsWith(`host:${caller.id}:`)).length;
       });
-      assert.deepEqual(read, listed);
+      assert.deepEqual(read, listed.map((rows) => rows + marker));
     }
+  });
+});
+
+describe("the rows counting usage reads", () => {
+  const day = 24 * hour;
+  const at = Date.parse("2026-12-10T10:00:00Z");
+  const date = (ago: number) => new Date(at - ago * day).toISOString().slice(0, 10);
+  const count = {
+    jobs: 1, stages: { route: 1 }, succeeded: 1, failed: 0, repos: 1, hosts: 1,
+  };
+
+  it("are the marker and the records of the uncounted day", async () => {
+    const { large } = await worlds();
+    const yesterday = [0, 1, 2].map((i) => record(at - day - i, admin.id, `y${i}`));
+    const older = Array.from({ length: 300 },
+      (_, i) => record(at - 3 * day - i, admin.id, `older${i}`));
+    const state = stateOf(
+      [...large.data, ...yesterday, ...older, [countedKey, date(2)]]);
+    const sent: string[] = [];
+    const usage = new Usage((_, on) => {
+      sent.push(on);
+      return Promise.resolve(new Response());
+    });
+    const { storage } = installationState(state);
+    await usage.later(storage, measured, at);
+    await usage.later(storage, measured, at);
+    assert.deepEqual(sent, [date(1)]);
+    assert.ok(state.storage.rows.read <= 2 + yesterday.length,
+      `read ${state.storage.rows.read}`);
+  });
+
+  it("are a few for each day stored, and those of the range read", async () => {
+    const state = new FakeState();
+    const { data, rows } = state.storage;
+    for (let i = 1; i <= 100; i += 1) {
+      data.set(countKey(date(i), 1), count);
+      data.set(totalKey(date(i)), count);
+    }
+    data.set("meta:expired", date(401));
+    data.set(countKey(date(400), 1), count);
+    data.set(countKey(date(400), 2), count);
+    const body = JSON.stringify({ installation: 3, day: date(1), count });
+    await usageRoute(state.storage,
+      new Request("https://w.example/usage/days", { method: "POST", body }), at);
+    // The old count, the total, the expiry marker and the two expired counts.
+    assert.equal(rows.read, 5);
+    rows.read = 0;
+    const url = `https://w.example/usage/days?from=${date(3)}&to=${date(1)}`;
+    await usageRoute(state.storage, new Request(url), at);
+    assert.equal(rows.read, 3 + 4);
   });
 });

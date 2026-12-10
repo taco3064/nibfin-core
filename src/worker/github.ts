@@ -400,11 +400,11 @@ export async function coveredRepos(
   return { repos, complete: missing.size === 0 || seen >= total };
 }
 
-/** The permissions and events the App's registration asks for now (`GET /app`). */
-export async function appRegistration(
+/** The App's own registration, read with the App JWT (`GET /app`). */
+async function readApp(
   deps: GitHubDeps,
   config: Config,
-): Promise<{ permissions: Record<string, string>; events: string[] }> {
+): Promise<Record<string, unknown>> {
   const jwt = await appJwt(config, deps.now());
   let answer: Answer;
   try {
@@ -412,7 +412,27 @@ export async function appRegistration(
   } catch (error) {
     throw unavailable("Reading the App", error, "app");
   }
-  const { permissions, events } = record(answer.data);
+  return record(answer.data);
+}
+
+/**
+ * The account that owns the App. An enterprise has no `type`, so it is no user
+ * account.
+ */
+export async function appOwner(
+  deps: GitHubDeps,
+  config: Config,
+): Promise<{ id: unknown; type: unknown }> {
+  const { id, type } = record((await readApp(deps, config)).owner);
+  return { id, type };
+}
+
+/** The permissions and events the App's registration asks for now. */
+export async function appRegistration(
+  deps: GitHubDeps,
+  config: Config,
+): Promise<{ permissions: Record<string, string>; events: string[] }> {
+  const { permissions, events } = await readApp(deps, config);
   if (
     typeof permissions !== "object" ||
     permissions === null ||
