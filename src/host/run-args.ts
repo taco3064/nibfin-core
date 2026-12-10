@@ -5,7 +5,7 @@ import type { HostJob } from "./job.ts";
 import { containerSocketPath } from "./job-socket.ts";
 import { entrypointPath, jobMounts, jobUser } from "./official-layout.ts";
 import { containerName, hostLabel, labelPrefix } from "./podman.ts";
-import { connectionDir, type HostSettings } from "./settings.ts";
+import { connectionDir, type HostSettings, isHosting } from "./settings.ts";
 
 /** The CPU weight of a verification stage's container; agent jobs keep 100 (R5.95). */
 const verifyCpuWeight = 10;
@@ -73,11 +73,12 @@ export function runArgs(
     ...official,
   ];
   const workspace = ["--volume", `${join(jobDir, "workspace")}:${jobMounts.workspace}:Z`];
-  // A named connection has a tool cache of its own, shared by its jobs only, so no
-  // customer's command can change what another's runs (R5.100).
-  const cache = connection === undefined
-    ? `nibfin-tools:${jobMounts.tools}`
-    : `${join(connectionDir(settings.dir, connection), "tools")}:${jobMounts.tools}:z`;
+  // A hosting connection has a tool cache of its own, shared by its jobs only, so no
+  // customer's command can change what another's runs (R5.100). The station owner's
+  // connections share one.
+  const cache = isHosting(settings, connection)
+    ? `${join(connectionDir(settings.dir, connection), "tools")}:${jobMounts.tools}:z`
+    : `nibfin-tools:${jobMounts.tools}`;
   const tools = ["--volume", cache];
   const toolEnv = [
     "--env", `NIBFIN_WORKSPACE=${jobMounts.workspace}`,

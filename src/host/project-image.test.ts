@@ -358,6 +358,24 @@ describe("Host: a project image", () => {
     assert.equal(shared.store.images.size, 2);
   });
 
+  it("shares the cache and the image with an own connection", async () => {
+    const connections = [{
+      id: "org", kind: "own", worker: "https://org.example", installation: 6, user: 42,
+    }];
+    const shared = imageStore();
+    const org = await setup(
+      { settings: { connections }, connection: "org" }, shared);
+    await org.run(verifyJob);
+    const [build] = org.builds();
+    assert.ok(!build.includes("--no-cache"));
+    assert.ok(!build.includes("--layers=false"));
+    assert.ok(build.includes(`${label("user")}=42`));
+    const own = await setup({}, shared);
+    await own.run(verifyJob);
+    assert.deepEqual(own.builds(), []);
+    assert.equal(shared.store.images.size, 1);
+  });
+
   it("waits for one build per repository and one build per host", async () => {
     const first = await setup();
     const gate = first.gate("podman build");

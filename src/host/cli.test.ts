@@ -363,6 +363,86 @@ describe("nibfin host run with a named connection", () => {
     assert.doesNotMatch(h.out(), /key-own|key-acme/);
   });
 
+  it("declares the slots to own connections and sweeps each to its Worker", async () => {
+    const connection = (id: string, installation: number, extra: object) => ({
+      id, worker: `https://${id}.example`, installation, user: 42, ...extra,
+    });
+    const names = ["org", "team", "acme"];
+    const dir = await hostDirWith({
+      "settings.json": JSON.stringify({
+        ...settingsJson,
+        connections: [
+          connection("org", 6, { kind: "own" }),
+          connection("team", 7, { kind: "own" }),
+          connection("acme", 8, { user: 7 }),
+        ],
+      }),
+      "host-key": "key-own\n",
+      ...Object.fromEntries(names.map((id) => [`host-keys/${id}`, `key-${id}\n`])),
+    });
+    const links = new Map<string, { events: ConnectionEvents; sent: string[] }>();
+    const calls: string[] = [];
+    const fetch = ((url: string) => {
+      calls.push(url);
+      return Promise.resolve(Response.json({ state: "done" }));
+    }) as typeof globalThis.fetch;
+    const label = "io.github.taco3064.nibfin";
+    const exited = [{ Labels: {
+      [`${label}.job`]: jobId,
+      [`${label}.repo`]: "octo/app",
+      [`${label}.issue`]: "7",
+      [`${label}.stage`]: "deliver",
+      [`${label}.provider`]: "claude",
+    } }];
+    const podman = fakePodman((args) => {
+      if (args[0] === "ps") {
+        const mine = args.includes(`label=${label}.connection=42/org`);
+        return { exitCode: 0, stdout: JSON.stringify(mine ? exited : []) };
+      }
+      if (args[0] === "container" && args.includes("--format")) {
+        return { exitCode: 0, stdout: "false 0\n" };
+      }
+      return args[0] === "container" && args[1] === "inspect"
+        ? { exitCode: 0, stdout: "[{}]" }
+        : { exitCode: 0 };
+    });
+    let stop: (() => void) | undefined;
+    const running = runHost(["run"], io().io, deps(dir, {
+      fetch,
+      podman: podman.run,
+      after: manualTimers().after,
+      dial: (_url, key, events) => {
+        const sent: string[] = [];
+        links.set(key, { events, sent });
+        return { send: (text) => sent.push(text), ping: () => {}, terminate: () => {} };
+      },
+      onSignal: (resolve) => {
+        stop = resolve;
+      },
+      exit: () => undefined,
+    }));
+    for (let i = 0; i < 100 && (links.size < 4 || calls.length < 1); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.deepEqual(calls,
+      [`https://org.example/installations/6/jobs/${jobId}/done`]);
+    // The swept job leaves the host before the Workers are told the slots.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    for (const link of links.values()) {
+      link.events.open();
+    }
+    const hello = (slots: string) =>
+      `{"type":"hello","slots":${slots},"verification":1,"alive":true`;
+    const owned = [`${hello('{"codex":1,"claude":2}')}}`];
+    for (const key of ["key-own", "key-org", "key-team"]) {
+      assert.deepEqual(links.get(key)!.sent, owned);
+    }
+    assert.deepEqual(links.get("key-acme")!.sent,
+      [`${hello("{}")},"verifyOnly":true}`]);
+    stop!();
+    assert.equal(await running, 0);
+  });
+
   it("runs without a default connection, with or without a limit", async () => {
     const dir = await hostDirWith({
       "settings.json": JSON.stringify({

@@ -1,7 +1,7 @@
 // A host that serves several Workers: shared slots, the files and containers each
 // connection keeps apart, and the usage records.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { agentJob, harness, now, routeJob, sha } from "./drive-host.test.ts";
@@ -175,7 +175,68 @@ describe("Hosts sharing their slots", () => {
   });
 });
 
-describe("a named connection's isolation", () => {
+const ownConnection = (id: string, installation: number) => ({
+  id, kind: "own", worker: `https://${id}.example`, installation, user: 42,
+});
+const withOwn = {
+  connections: [ownConnection("org", 6), ownConnection("team", 7)],
+};
+
+describe("the station owner's other connections", () => {
+  it("run agent, light and verification jobs with the owner's login and tools",
+    async () => {
+      const h = await harness({ settings: withOwn, connection: "org" });
+      const base = join(h.dir, "connections", "org");
+      const third = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+      for (const job of [agentJob, routeJob, { ...stageJob, id: third }]) {
+        h.host.handle(job);
+        await h.host.idle();
+      }
+      assert.deepEqual(h.done,
+        [[jobId, "success"], [otherJobId, "success"], [third, "success"]]);
+      const [agent, light, stage] = h.runs().map(({ args }) => args);
+      assert.ok(agent.includes("nibfin-home-claude:/nibfin/home"));
+      for (const args of [agent, stage]) {
+        assert.ok(args.includes("nibfin-tools:/nibfin/tools"));
+      }
+      assert.ok(light.includes("route"));
+      for (const [args, id] of [[agent, jobId], [light, otherJobId]] as const) {
+        assert.equal(args[args.indexOf("--name") + 1],
+          containerName(id, h.settings, "org"));
+        assert.ok(args.includes("io.github.taco3064.nibfin.connection=42/org"));
+        assert.ok(args.includes(`${base}/jobs/${id}/out:/nibfin/out:Z`));
+      }
+      await assert.rejects(access(join(base, "tools")), { code: "ENOENT" });
+      // Their usage is the owner's, not a customer's.
+      const usage = await readUsage(h.dir);
+      assert.deepEqual(usage.connections.map(({ id, jobs }) => [id, jobs.length]),
+        [[undefined, 2]]);
+    });
+
+  it("share the slots in arrival order", async () => {
+    const pool = onePool();
+    const options = { pool, settings: withOwn };
+    const first = await harness(options);
+    const org = await harness({ ...options, connection: "org" });
+    const team = await harness({ ...options, connection: "team" });
+    const gate = await running(first, agentJob);
+    const second = org.gate("podman wait");
+    org.host.handle({ ...agentJob, id: otherJobId });
+    team.host.handle(agentJob);
+    await settle();
+    assert.deepEqual(states(org), [[otherJobId, "waiting"]]);
+    assert.deepEqual(states(team), [[jobId, "waiting"]]);
+    gate.release();
+    await second.entered;
+    assert.deepEqual(states(team), [[jobId, "waiting"]]);
+    second.release();
+    await org.host.idle();
+    await team.host.idle();
+    assert.deepEqual(team.done, [[jobId, "success"]]);
+  });
+});
+
+describe("a hosting connection's isolation", () => {
   it("labels its containers so no other filter selects them", () => {
     const labels = [
       hostLabel({ user: 42 }),

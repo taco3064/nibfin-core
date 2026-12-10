@@ -29,12 +29,16 @@ export interface Limits {
 
 /**
  * One App installation this host serves through its Worker. The default connection (the
- * top-level `worker`, `installation` and `user`) has no `id`. A named one, an entry
- * of `connections`, is a hosting connection: it takes only verification stages and
- * keeps its own files (R5.100, R5.102).
+ * top-level `worker`, `installation` and `user`) has no `id` and is the station
+ * owner's. A named one, an entry of `connections`, has a `kind`: `own` is a further
+ * installation of the owner's, which takes every job like the default connection;
+ * `hosting` serves a customer, takes only verification stages and keeps its files,
+ * tool cache and builds apart (Proposal R5.100, R5.102).
  */
 export interface ConnectionSettings {
   id?: string;
+  /** Set for every named connection, and only for those. */
+  kind?: "own" | "hosting";
   /** The Worker's origin, always `https:`. */
   worker: string;
   /** The Nibfin App installation the host's registration at that Worker belongs to. */
@@ -142,7 +146,32 @@ function slotLimitOf(value: unknown, field: string): { slotLimit?: number } {
   return { slotLimit: value as number };
 }
 
-function namedConnection(value: unknown, index: number): ConnectionSettings {
+/**
+ * A named connection's kind, `hosting` when the file names none, and its user. An
+ * `own` one must belong to the station's user, so that a customer's installation marked
+ * `own` by mistake never gets the owner's login or tool cache.
+ */
+function kindAndUser(
+  value: Record<string, unknown>,
+  field: string,
+  owner: number,
+): Required<Pick<ConnectionSettings, "kind" | "user">> {
+  const kind = value.kind === undefined ? "hosting" : value.kind;
+  if (kind !== "own" && kind !== "hosting") {
+    throw invalid(`${field}.kind`, "is not own or hosting");
+  }
+  const user = userId(value.user, `${field}.user`);
+  if (kind === "own" && user !== owner) {
+    throw invalid(`${field}.user`, "of an own connection is not the station's user");
+  }
+  return { kind, user };
+}
+
+function namedConnection(
+  value: unknown,
+  index: number,
+  owner: number,
+): ConnectionSettings {
   const field = `connections[${index}]`;
   if (!isObject(value)) {
     throw invalid(field, "is not an object");
@@ -151,7 +180,7 @@ function namedConnection(value: unknown, index: number): ConnectionSettings {
     id: text(value.id, `${field}.id`, namePattern),
     worker: workerOrigin(value.worker, `${field}.worker`),
     installation: installationId(value.installation, `${field}.installation`),
-    user: userId(value.user, `${field}.user`),
+    ...kindAndUser(value, field, owner),
     ...slotLimitOf(value.slotLimit, `${field}.slotLimit`),
   };
 }
@@ -169,7 +198,7 @@ function connectionList(
   if (!Array.isArray(entries)) {
     throw invalid("connections", "is not a list");
   }
-  const named = entries.map(namedConnection);
+  const named = entries.map((entry, index) => namedConnection(entry, index, user));
   const limit = slotLimitOf(value.slotLimit, "slotLimit");
   const list = value.worker === undefined && named.length > 0
     ? named
@@ -312,8 +341,17 @@ export async function readSettings(dir: string): Promise<HostSettings> {
 }
 
 /**
- * Where a connection's job directories, logs and tool cache live: `dir` itself for
- * the default connection, `connections/<id>` under it for a named one (R5.100).
+ * Whether the connection `id` serves a customer. The default connection (no `id`) and
+ * `own` ones are the station owner's; an id the settings do not list is a customer's.
+ */
+export function isHosting({ connections }: HostSettings, id?: string): boolean {
+  return id !== undefined && connections.find((one) => one.id === id)?.kind !== "own";
+}
+
+/**
+ * Where a connection's job directories and logs live, and a hosting connection's tool
+ * cache: `dir` itself for the default connection, `connections/<id>` under it for a
+ * named one.
  */
 export function connectionDir(dir: string, id?: string): string {
   return id === undefined ? dir : join(dir, "connections", id);

@@ -23,6 +23,7 @@ import {
   type ConnectionSettings,
   hostDir,
   type HostSettings,
+  isHosting,
   readHostKey,
   readSettings,
 } from "./settings.ts";
@@ -106,17 +107,19 @@ function slotPool(settings: HostSettings): SlotPool {
   return new SlotPool(totals, limits);
 }
 
-/** What `connection`'s Worker is told now; a named connection gets no provider slots. */
+/**
+ * What `connection`'s Worker is told now; a hosting connection gets no provider slots.
+ */
 function declaredTo(
   settings: HostSettings,
   pool: SlotPool,
   { id }: ConnectionSettings,
 ): Declared {
   const owner = id ?? "";
-  const providers = id === undefined
-    ? settings.providers.map((provider) =>
-        ({ ...provider, slots: pool.declared(owner, provider.name) }))
-    : [];
+  const providers = isHosting(settings, id)
+    ? []
+    : settings.providers.map((provider) =>
+        ({ ...provider, slots: pool.declared(owner, provider.name) }));
   return { providers, verificationSlots: pool.declared(owner, verificationKind) };
 }
 
@@ -208,7 +211,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       base,
       key,
       ...declaredTo(settings, pool, connection),
-      ...(id === undefined ? {} : { verifyOnly: true as const }),
+      ...(isHosting(settings, id) ? { verifyOnly: true as const } : {}),
       dial: deps.dial,
       after: deps.after,
       log: say,

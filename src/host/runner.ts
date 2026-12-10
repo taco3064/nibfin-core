@@ -8,9 +8,12 @@
 // commit to verify and no token or job socket; the host writes its result on that
 // commit.
 //
-// A host serves each Worker it is connected to with one `Host` of its own. A named
-// connection runs only verification stages, with job directories, logs, a tool cache
-// and container labels of its own (R5.100, R5.102).
+// A host serves each Worker it is connected to with one `Host` of its own. Every named
+// connection has job directories, logs and container labels of its own, so that each
+// finds its own jobs after a restart. The station owner's connections (the default one
+// and `own` ones) run every job with the owner's login and tool cache; a hosting
+// connection runs only verification stages, with a tool cache of its own (R5.100,
+// R5.102).
 //
 // A job leaves the host after `done` (R4.56), or when the Worker no longer runs it
 // here. A failed report on an Issue that GitHub confirms as deleted can never succeed,
@@ -49,7 +52,7 @@ import {
 } from "./podman.ts";
 import type { ProjectImages } from "./project-image.ts";
 import { runArgs } from "./run-args.ts";
-import { connectionDir, type HostSettings } from "./settings.ts";
+import { connectionDir, type HostSettings, isHosting } from "./settings.ts";
 import { type SlotPool, verificationKind } from "./slots.ts";
 import type { StatusJob } from "./status.ts";
 import { appendUsage } from "./usage.ts";
@@ -195,7 +198,12 @@ export class Host {
     this.#deps = deps;
   }
 
-  /** Where this connection's job directories, logs and tool cache live. */
+  /** Whether this connection serves a customer rather than the station's owner. */
+  get #hosting(): boolean {
+    return isHosting(this.#deps.settings, this.#deps.connection);
+  }
+
+  /** Where this connection's job directories and logs live. */
   get #dir(): string {
     return connectionDir(this.#deps.settings.dir, this.#deps.connection);
   }
@@ -237,11 +245,11 @@ export class Host {
    * A job from the Worker. A job still running or waiting is a replay and is ignored,
    * keeping its place, as is one being stopped; a held job continues in the slot it
    * kept. A new job starts now, or waits for a slot of its kind. One that has already
-   * `started`, as an exited container found on start, takes its slot at once. A named
+   * `started`, as an exited container found on start, takes its slot at once. A hosting
    * connection takes only verification stages.
    */
   handle(job: HostJob, started = false): void {
-    if (this.#deps.connection !== undefined && job.verifyStage === undefined) {
+    if (this.#hosting && job.verifyStage === undefined) {
       const why = "a hosting connection takes only verification stages";
       void this.rejectInvalid(new InvalidJob(job.id, why));
       return;
@@ -572,10 +580,12 @@ export class Host {
       return;
     }
     const { settings, connection, now } = this.#deps;
+    // The owner's jobs are not hosting usage, whichever connection sent them (R5.101).
+    const customer = this.#hosting ? connection : undefined;
     const startedAt = ran?.startedAt ?? entry?.usageFrom ?? entry?.startedAt ?? now();
     try {
       appendUsage(settings.dir, {
-        ...(connection === undefined ? {} : { connection }),
+        ...(customer === undefined ? {} : { connection: customer }),
         job: id,
         kind,
         startedAt: new Date(startedAt).toISOString(),
@@ -730,7 +740,7 @@ export class Host {
     const jobDir = this.#jobDir(job.id);
     await removeTree(jobDir);
     await mkdir(join(jobDir, "out"), { recursive: true });
-    if (this.#deps.connection !== undefined) {
+    if (this.#hosting) {
       // The source of a bind mount must exist.
       await mkdir(join(this.#dir, "tools"), { recursive: true });
     }
