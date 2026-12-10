@@ -2,12 +2,13 @@
 // records and the answer of `/status`.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { listHosts } from "./hosts.ts";
-import { recordPrefix, recordRange, suspendedKey } from "./keys.ts";
+import { countedKey, recordPrefix, recordRange, suspendedKey } from "./keys.ts";
 import { jobItems } from "./job-items.ts";
 import { limitDiagnostics } from "./offline-limit.ts";
 import { type HostView, type Job, type JobRecord, recordAge } from "./queue.ts";
 import { registrantsOf } from "./registry.ts";
 import { slotCounts } from "./slot-counts.ts";
+import { dayOf } from "./usage-days.ts";
 
 /** Where an answer reads the Worker's state from. */
 export interface Sources {
@@ -29,16 +30,26 @@ export async function recentRecords(
   return [...found.values()];
 }
 
-/** Removes some of the records older than 24 hours (no timer does it). */
+/**
+ * Removes some of the records older than 24 hours (no timer does it), but none of a
+ * day whose usage is not yet counted or given up (`usage.ts`).
+ */
 export async function pruneRecords(
   storage: DurableObjectStorage,
   now: number,
 ): Promise<void> {
   const oldest = await storage.list<JobRecord>({ prefix: recordPrefix, limit: pruned });
-  for (const [key, record] of oldest) {
-    if (record.endedAt < now - recordAge) {
-      await storage.delete(key);
+  const old = [...oldest].filter(([, record]) => record.endedAt < now - recordAge);
+  // Read whenever there are records, so that history adds no row of its own.
+  const counted = oldest.size > 0
+    ? await storage.get<string>(countedKey)
+    : undefined;
+  for (const [key, record] of old) {
+    // Records sort by their end, so every later one is of an uncounted day too.
+    if (counted !== undefined && dayOf(record.endedAt) > counted) {
+      return;
     }
+    await storage.delete(key);
   }
 }
 

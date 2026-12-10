@@ -1,9 +1,9 @@
 // The Nibfin Worker's entry. One deployment serves many installations of the shared
 // App, and each installation has its own `NibfinQueue` object, so no request for one
 // reads another's rows (Proposal R2.13). The entry checks webhook signatures (R4.54)
-// with the secret only it holds, answers `/live` and a user's `/installations` and
-// `/installed` itself and hands every other request to the object of the installation
-// it names.
+// with the secret only it holds, answers `/live`, a user's `/installations` and
+// `/installed` and the Owner's `/usage` itself and hands every other request to the
+// object of the installation it names.
 import { liveInstallationOf, readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure, json, log, WorkerError } from "./http.ts";
@@ -11,6 +11,8 @@ import { installed } from "./installed.ts";
 import { myInstallations } from "./my-installations.ts";
 import { installationPath, notFound } from "./routes.ts";
 import { verifySignature } from "./signature.ts";
+import { usageRead } from "./usage-read.ts";
+import { usageObject } from "./usage-store.ts";
 
 export { NibfinQueue } from "./object.ts";
 
@@ -109,6 +111,10 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   }
   if (request.method === "GET" && pathname === "/installations") {
     return myInstallations(realDeps, request, (id, mine) => queueOf(env, id).fetch(mine));
+  }
+  if (request.method === "GET" && pathname === "/usage") {
+    return usageRead(realDeps, config, request, (read) =>
+      usageObject(env.QUEUE).fetch(read));
   }
   const target = installationPath(pathname);
   // A delivery reaches an object only through `/webhook`, which checks its signature,

@@ -3,7 +3,15 @@
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { HostRecord } from "./hosts.ts";
 import { log } from "./http.ts";
-import { hostKey, jobKey, jobPrefix, recordKey, seqKey, stopKey } from "./keys.ts";
+import {
+  countedKey,
+  hostKey,
+  jobKey,
+  jobPrefix,
+  recordKey,
+  seqKey,
+  stopKey,
+} from "./keys.ts";
 import {
   isStarted,
   type Job,
@@ -14,6 +22,7 @@ import {
   type Wake,
 } from "./queue.ts";
 import { isRegistered } from "./registry.ts";
+import { addDays, dayOf } from "./usage-days.ts";
 
 /**
  * One pass over `repo`'s verification line, merged into the queued one when there is
@@ -52,6 +61,18 @@ async function continuationPass(
 }
 
 /**
+ * The write that starts the daily counts with the installation's first record, as if
+ * every day before it was counted; nothing once started. The caller issues it with the
+ * record's write.
+ */
+async function countingStart(storage: DurableObjectStorage, now: number) {
+  const started = (await storage.get(countedKey)) !== undefined;
+  const before = addDays(dayOf(now), -1);
+  return (): Array<Promise<unknown>> =>
+    started ? [] : [storage.put(countedKey, before)];
+}
+
+/**
  * Takes the done `job` out of the queue and keeps its `record` (R4.58). The host wrote a
  * verification stage's result on GitHub, and nothing else would wake the line for it,
  * so a pass is queued in the same write to read it and move the round on.
@@ -66,10 +87,12 @@ export async function removeDone(
   const pass = job.verifyStage === undefined
     ? undefined
     : await continuationPass(storage, jobs, job.repo, now);
+  const counting = await countingStart(storage, record.endedAt);
   // Issued without an `await` between them, so storage applies all or none.
   await Promise.all([
     storage.delete(jobKey(job.id)),
     storage.put(recordKey(record, job.id), record),
+    ...counting(),
     ...(pass?.writes() ?? []),
   ]);
   pass?.logQueued();
@@ -112,8 +135,12 @@ export async function stopVerification(
   const hosts = new Map(await Promise.all(stopped.map(async ({ host }) =>
     [host!, (await storage.get<HostRecord>(hostKey(host!)))!] as const)));
   const pass = await continuationPass(storage, jobs, stale[0].repo, now);
+  // Only a stopped job gets a record.
+  const counting = stopped.length > 0
+    ? await countingStart(storage, now)
+    : () => [];
   // Issued without an `await` between them, so storage applies all or none.
-  const writes = pass.writes();
+  const writes = [...pass.writes(), ...counting()];
   for (const job of stopped) {
     const host = job.host!;
     const record = recordOf(job, hosts.get(host)!, "JOB_STOPPED", now);

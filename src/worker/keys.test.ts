@@ -34,6 +34,18 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.dueKey(42, "Own/Repo"), "due:000000000000042:own/repo");
   assert.deepEqual(keys.dueRange(42),
     { start: "due:", end: "due:000000000000043" });
+  assert.deepEqual(keys.recordsBetween(42, 43),
+    { start: "rec:000000000000042", end: "rec:000000000000043" });
+  assert.deepEqual(keys.recordsBetween(42),
+    { start: "rec:000000000000042", end: "rec;" });
+  assert.equal(keys.countedKey, "meta:counted");
+  assert.equal(keys.countKey("2026-12-10", 42), "count:2026-12-10:42");
+  assert.deepEqual(keys.countRange("2026-12-01", "2026-12-10"),
+    { start: "count:2026-12-01", end: "count:2026-12-10;" });
+  assert.equal(keys.totalKey("2026-12-10"), "total:2026-12-10");
+  assert.deepEqual(keys.totalRange("2026-12-01", "2026-12-10"),
+    { start: "total:2026-12-01", end: "total:2026-12-10;" });
+  assert.equal(keys.expiredKey, "meta:expired");
   assert.equal(keys.diagPrefix, "diag:");
   assert.equal(keys.diagKey("Own/Repo"), "diag:own/repo");
   assert.equal(keys.diagUserPrefix(7), "diagu:7:");
@@ -49,7 +61,11 @@ test("no prefix or fixed key starts another", () => {
     [keys.suspendedKey, ["suspendedKey"]],
     [upToColon(keys.stopPrefix("h")), ["stopPrefix", "stopKey"]],
     [upToColon(keys.recordKey(record, "x")),
-      ["recordPrefix", "recordKey", "recordRange"]],
+      ["recordPrefix", "recordKey", "recordRange", "recordsBetween"]],
+    [keys.countedKey, ["countedKey"]],
+    [keys.expiredKey, ["expiredKey"]],
+    [upToColon(keys.countKey("d", 1)), ["countKey", "countRange"]],
+    [upToColon(keys.totalKey("d")), ["totalKey", "totalRange"]],
     [keys.hostPrefix, ["hostPrefix", "hostKey"]],
     [keys.keyIndex(""), ["keyIndex"]],
     [keys.codePrefix, ["codePrefix", "codeKey"]],

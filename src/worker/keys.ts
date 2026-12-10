@@ -25,6 +25,13 @@ export const recordKey = (record: JobRecord, id: string) =>
 export const recordRange = (since: number) =>
   // `;` follows `:`, so this end is just past every record.
   ({ start: `${recordPrefix}${timeKey(since)}`, end: "rec;" });
+/** The range of the records of the jobs that ended from `since` to before `until`. */
+export const recordsBetween = (since: number, until?: number) => ({
+  start: `${recordPrefix}${timeKey(since)}`,
+  end: until === undefined ? "rec;" : `${recordPrefix}${timeKey(until)}`,
+});
+/** The last UTC day of an installation whose usage is counted or given up. */
+export const countedKey = "meta:counted";
 export const hostPrefix = "host:";
 /** A registered host; its id is `<user id>:<name>`. */
 export const hostKey = (id: string) => `${hostPrefix}${id}`;
@@ -62,3 +69,19 @@ export const diagKey = (repo: string) => `${diagPrefix}${repo.toLowerCase()}`;
 export const diagUserPrefix = (userId: number) => `diagu:${userId}:`;
 export const diagUserKey = (userId: number, repo: string) =>
   `${diagUserPrefix(userId)}${repo.toLowerCase()}`;
+
+// The keys of the usage object, which holds no installation's other data.
+
+/** One installation's count of one UTC day. */
+export const countKey = (day: string, installation: number) =>
+  `count:${day}:${installation}`;
+/** The range of every installation's counts of the days `from` to `to`. */
+export const countRange = (from: string, to: string) =>
+  // `;` follows `:`, so this end is just past every count of `to`.
+  ({ start: `count:${from}`, end: `count:${to};` });
+/** The total of one UTC day over all installations. */
+export const totalKey = (day: string) => `total:${day}`;
+export const totalRange = (from: string, to: string) =>
+  ({ start: totalKey(from), end: `${totalKey(to)};` });
+/** The last day whose counts are deleted. */
+export const expiredKey = "meta:expired";

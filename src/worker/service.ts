@@ -75,6 +75,7 @@ import {
 } from "./registry.ts";
 import type { InstallationState } from "./removal.ts";
 import type { SocketPlatform } from "./socket.ts";
+import type { Usage } from "./usage.ts";
 import { removeDone, stopVerification } from "./verify-stop.ts";
 
 export class Service {
@@ -85,6 +86,7 @@ export class Service {
   private readonly hostSockets: HostSockets;
   private readonly dispatch: Dispatch;
   private readonly owner: OwnerAccount;
+  private readonly usage: Usage | undefined;
 
   constructor(
     ctx: InstallationState,
@@ -92,8 +94,10 @@ export class Service {
     deps: GitHubDeps,
     sockets: SocketPlatform,
     owner = new OwnerAccount(),
+    usage?: Usage,
   ) {
     this.owner = owner;
+    this.usage = usage;
     this.ctx = ctx;
     this.config = config;
     this.deps = deps;
@@ -244,8 +248,12 @@ export class Service {
     return undefined;
   }
 
-  /** Deletes everything kept for the installation and closes its hosts (R2.14). */
+  /**
+   * Deletes everything kept for the installation and closes its hosts (R2.14). The
+   * daily usage counts stay (R2.16), so what is not yet counted is counted first.
+   */
   private async removeInstallation(installation: number): Promise<Response> {
+    await this.usage?.flush(this.storage, installation, this.deps.now());
     await this.ctx.remove();
     for (const socket of this.ctx.getWebSockets()) {
       closeQuietly(socket, 4001, "HOST_KEY_INVALID");
