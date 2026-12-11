@@ -494,23 +494,28 @@ export const memoryExit = 137;
 
 /**
  * A Job that failed after the system ended one of its processes because the station's
- * memory budget ran out (Proposal R6.35). `failure` is the error the Job saw, or the
- * Job's stage where only its exit is known. Not temporary: the same budget would stop
- * the stage again.
+ * memory budget ran out (Proposal R6.35). `failure` is the error the Job saw, the Job's
+ * stage where only that is known, or the exit code of the Job's command where only the
+ * Job log gets the message: that one asks nobody to remove `pending`, which a Job with no
+ * Issue never has. Not temporary: the same budget would stop the stage again.
  */
 export class MemoryExhaustedError extends Error {
   readonly code = "JOB_MEMORY_EXHAUSTED";
 
   constructor(failure: unknown) {
-    const seen = typeof failure === "string"
-      ? `The \`${failure}\` Job was ended by the system.`
-      : `The Job's own error: ${describeFailure(failure)}`;
+    const exited = typeof failure === "number";
+    const named = typeof failure === "string";
+    const seen = exited
+      ? `The command exited ${failure}.`
+      : named
+        ? `The \`${failure}\` Job was ended by the system.`
+        : `The Job's own error: ${describeFailure(failure)}`;
     super(
       "The station's memory budget ran out and the system ended a process of this " +
         "Job. Lower the station's concurrent jobs (`--jobs`) or raise its memory " +
-        "budget (`--memory`) with `gh nibfin station add <claude|codex>`, then " +
-        `remove the \`pending\` label. ${seen}`,
-      typeof failure === "string" ? undefined : { cause: failure },
+        "budget (`--memory`) with `gh nibfin station add <claude|codex>`" +
+        `${exited ? "" : ", then remove the \`pending\` label"}. ${seen}`,
+      exited || named ? undefined : { cause: failure },
     );
     this.name = "MemoryExhaustedError";
   }

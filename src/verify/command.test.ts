@@ -113,7 +113,9 @@ describe("nibfin verify-run", () => {
   it("exits 137 when a failed command lost a process for lack of memory", async () => {
     const result = await cli(stage("exit 4"), command, 1);
     assert.equal(result.code, 137);
-    assert.match(result.stderr, /JOB_MEMORY_EXHAUSTED: .*the command exited 4/);
+    assert.match(result.stderr, /JOB_MEMORY_EXHAUSTED: .*\. The command exited 4\.\n$/);
+    assert.match(result.stderr, /\(`--jobs`\).*\(`--memory`\)/);
+    assert.doesNotMatch(result.stderr, /pending|Job was ended/);
   });
 
   it("only logs a process killed under a command that passed", async () => {

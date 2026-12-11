@@ -202,13 +202,17 @@ describe("run --stage", () => {
     assert.match(comment.body, /- Code: `JOB_MEMORY_EXHAUSTED`/);
     assert.match(comment.body, /STAGE_RESULT_INVALID: bad result/);
     assert.doesNotMatch(comment.body, /This looks temporary/);
+    // The Issue has the cause, so the Job log does not repeat it.
+    assert.doesNotMatch(result.stderr, /JOB_MEMORY_EXHAUSTED/);
   });
 
   it("exits 137 after an OOM kill before it could connect", async () => {
     const t = stageDeps(() => Promise.resolve(0));
     t.deps.oomKills = () => Promise.resolve(1);
     t.deps.connectJob = () => Promise.reject(new Error("no token"));
-    assert.equal((await runAs(t, "shape")).code, 137);
+    const result = await runAs(t, "shape");
+    assert.equal(result.code, 137);
+    assert.match(result.stderr, /JOB_MEMORY_EXHAUSTED: .*The command exited 1\./);
     assert.deepEqual(t.issues.marked("pending"), []);
   });
 

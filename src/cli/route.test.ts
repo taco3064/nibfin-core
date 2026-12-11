@@ -173,6 +173,7 @@ describe("nibfin route in a container that ran out of memory", () => {
     const [comment] = t.issues.marked("pending");
     assert.match(comment.body, /- Code: `JOB_MEMORY_EXHAUSTED`/);
     assert.match(comment.body, /HOST_WAKE_OUT_OF_SCOPE/);
+    assert.doesNotMatch(result.stderr, /JOB_MEMORY_EXHAUSTED/);
   });
 });
 

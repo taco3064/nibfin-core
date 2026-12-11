@@ -21,6 +21,9 @@ export function printFailure(io: CliIo, error: unknown): void {
 /** Reads how many processes of the job's container ran out of memory. */
 export type ReadOomKills = () => Promise<number>;
 
+/** The outputs of the commands that already put the memory cause on an Issue. */
+const toldMemoryCause = new WeakSet<CliIo>();
+
 /**
  * The cause to report for `error`: when the system ended a process of the job for lack
  * of memory, that, with `error` as its cause (Proposal R6.35); otherwise `error`.
@@ -34,9 +37,9 @@ export async function memoryCause(
 
 /**
  * The exit code of a job command that ended with `code`. A failed one whose container
- * lost a process for lack of memory says so and exits `memoryExit`, which is all a
- * verification stage's container can tell nibfin-host. One that succeeded anyway only
- * logs it.
+ * lost a process for lack of memory exits `memoryExit`, which is all a verification
+ * stage's container can tell nibfin-host, and says why unless `askPerson` already put
+ * that cause on an Issue. One that succeeded anyway only logs it.
  */
 export async function memoryAwareExit(
   io: CliIo,
@@ -53,7 +56,9 @@ export async function memoryAwareExit(
     );
     return code;
   }
-  printFailure(io, new MemoryExhaustedError(`the command exited ${code}`));
+  if (!toldMemoryCause.has(io)) {
+    printFailure(io, new MemoryExhaustedError(code));
+  }
   return memoryExit;
 }
 
@@ -74,6 +79,9 @@ export async function askPerson(
   try {
     await requestPerson(client, issue, error, url, stage);
     io.stdout.write(`Added pending to ${name}\n`);
+    if (error instanceof MemoryExhaustedError) {
+      toldMemoryCause.add(io);
+    }
   } catch (failure) {
     io.stderr.write(`nibfin: could not add pending: ${describeFailure(failure)}\n`);
   }
