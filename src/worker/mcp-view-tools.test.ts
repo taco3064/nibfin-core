@@ -889,6 +889,14 @@ describe("the subrequest limit", () => {
     };
   };
 
+  it("reads no pending history that would not fit", async () => {
+    const person = await personView(context(47, {
+      [graphql]: found([node("ann/app", 1, { labels: ["scope", "pending"] })]),
+    }), "ghu_x");
+    assert.equal(
+      person.issues[0].issue.pendingCommentError?.code, "SUBREQUESTS_LIMITED");
+  });
+
   it("asks no status and reads no further page that would not fit", async () => {
     const person = await personView(context(46, {
       [graphql]: found([node("ann/app", 1)]),
