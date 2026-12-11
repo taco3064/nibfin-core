@@ -13,7 +13,8 @@ GitHub (R1.18, R4.35).
 Each installation has its own Durable Object (`NibfinQueue`, named
 `installation:<installation id>`), so one installation's hosts, registrations, queue and
 records are stored apart and no request for one reads another's (R2.13, R4.31). An
-object holds only what R2.12 lists: registered repositories and who registered them
+object holds only what R2.12 lists: projects and their Proposals with every version and
+its editor (see "Projects and Proposals"), registered repositories and who registered them
 (under both the repository and the user),
 hosts and the SHA-256 of their keys, queued and running jobs and the 24-hour job records,
 besides the queue's own bookkeeping, unspent registration codes' hashes, what was read of
@@ -334,7 +335,7 @@ run ended, or the day was dropped) is absent.
 ## Removal
 
 - **The App is removed** (`installation` `deleted`): every stored row of the installation
-  is deleted at once (hosts and their key hashes, registration codes, registrations, queued
+  is deleted at once (projects, Proposals and their versions, hosts and their key hashes, registration codes, registrations, queued
   and running jobs with their titles, stop notices, records, offline limits, the bot and
   the suspension flag), and its hosts' sockets close with `4001 HOST_KEY_INVALID`. Nothing
   of it can be read afterwards, and a request still waiting for GitHub writes nothing
@@ -345,12 +346,116 @@ run ended, or the day was dropped) is absent.
 - **A repository leaves the installation** (`installation_repositories` `removed`): every
   user's registration of it, its queued jobs and what was read of its offline limit are
   removed (R5.61). Its started jobs end or are taken back as usual; they get no token.
-  The answer is `{state: "withdrawn", repos}`.
+  It also leaves its project (R14.5), in the same storage write. A project that loses its
+  last repository is kept: nobody can read it any more, and it is deleted with the
+  installation. The answer is `{state: "withdrawn", repos}`.
 - **Suspension** (`installation` `suspend` and `unsuspend`): the Worker reads the
   installation from GitHub and follows what it says, so deliveries out of order still end
   in the truth; when it cannot be read, the delivery's action counts. While suspended no
   job starts, and queued jobs, hosts and registrations are kept. The answer is
   `{state: "suspended"}` or `{state: "resumed"}`.
+
+## Projects and Proposals
+
+The Worker keeps projects and their Proposals (R14.5–R14.9, R14.12) in the
+installation's object. `proposal/index.ts` holds the functions on them: create and rename
+a project, attach and detach repositories, list projects, read the current Proposal or a
+version, list versions, compare two, apply a batch of edits, export and import. No route
+calls them yet.
+
+A project belongs to one installation and has 1–20 of its repositories; a repository is
+in at most one project, and is held by its GitHub id, so a rename keeps the link. A
+Proposal is a list of sections: a title, a number or none, rules and id-less paragraphs
+and code blocks in their order, and records.
+
+**Ids (R14.7).** A new rule gets `R<section>.<highest number in the section + 1>`. An edit
+keeps the id, and a deleted rule stays, marked deleted. Every write, imports included,
+is refused if it removes or repeats an id, restores a deleted rule, adds a number at or
+below the section's highest, or removes or renumbers a section that holds rules. So no id
+is ever reused, and gaps stay. Only a project without a version takes any ids and gaps.
+
+**Versions (R14.9).** Each accepted write is one version: editor's id and login, time,
+the ids added, changed and deleted, and `text`, whether anything else changed. A batch or
+import names the version it was made from; if that is not the latest one it is
+`409 PROPOSAL_VERSION_CONFLICT`. A refused write changes nothing and is
+`422 PROPOSAL_INVALID` with every reason in `reasons`. Version lists come 100 at a time.
+A version stores the hashes of its sections, and each section is stored once by its hash.
+
+**Access (R14.6, R2.13).** Each call takes a user access token of the App, used for that
+call only, whose user must reach the installation. Only repositories GitHub lists for
+the user in the installation count, so public access does not.
+
+| Call | Needs |
+| --- | --- |
+| List projects, read, list and compare versions | Explicit access to a project repository |
+| Edit, import, rename | Write or higher on a project repository |
+| Create a project, detach a repository | Admin of that repository |
+| Attach a repository | Admin of it, and write on a repository the project has |
+
+The refusals are `403 PROJECT_READ_DENIED`, `PROJECT_WRITE_DENIED` and
+`REPO_ADMIN_REQUIRED`, and `403 PROJECT_ACCESS_UNREADABLE` when the user's repositories
+were too many to read in full. Other errors: `404 PROJECT_UNKNOWN` and `VERSION_UNKNOWN`,
+`409 REPO_IN_PROJECT` and `PROJECT_LAST_REPO` (the last repository cannot be detached by
+hand).
+
+**Limits.** Each refusal names the one it hit.
+
+| Limit | Value | Refusal |
+| --- | --- | --- |
+| Markdown export | 1 MiB of UTF-8 | `422 PROPOSAL_INVALID` |
+| Sections; rules in a section | 100; 1,000 | `422 PROPOSAL_INVALID` |
+| One title, rule, paragraph or code block | 16 KiB | `422 PROPOSAL_INVALID` |
+| Edits in a batch | 1–100 | `422 PROPOSAL_INVALID` |
+| Project name | one line of 1–100 characters | `422 PROJECT_NAME_INVALID` |
+| Repositories of a project | 20 | `409 PROJECT_REPOS_LIMIT` |
+| Projects of an installation | 100 | `409 PROJECTS_LIMIT` |
+
+**Rows read (R2.15).** Listing projects reads only the installation's project records. Any
+other call reads only one project's record and, of it, the versions it asks about or one
+page of the version list.
+
+### Proposal export format
+
+An import accepts exactly this, and reports every error with its line number. Exporting
+what was imported gives the same bytes.
+
+````markdown
+## About
+
+A paragraph.
+
+## 3. Sign-in
+
+- R3.1 A user signs in with GitHub.
+- R3.4 (deleted) A rule that was dropped.
+
+```
+code
+```
+
+<details>
+<summary>Records</summary>
+
+Why it is so.
+
+</details>
+````
+
+- The file ends with one newline, holds no carriage return, and an empty Proposal is one
+  newline. A blank line is empty.
+- Sections are parted by one blank line. A heading is `## <number>. <title>`, or
+  `## <title>` for a section without a number, which holds no rules and whose title may not
+  start with digits and `. `.
+- A rule is `- R<section>.<n> <text>` on one line, and a deleted one
+  `- R<section>.<n> (deleted) <text>`. The text of a live rule may not start with
+  `(deleted)`. Rules in a row have no blank line between them; all other blocks are parted
+  by one.
+- A code block's fence is at least three backticks and one longer than any run of
+  backticks inside; its info follows the opening fence. An empty block has no line between
+  the fences.
+- A paragraph has no blank line, and none of its lines may start with `## ` or three
+  backticks, look like a rule, or be a line of the records' tags.
+- Records come last in their section, as above, and hold only paragraphs and code blocks.
 
 ## Users of an installation
 
@@ -475,7 +580,7 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 | --- | --- |
 | `POST /webhook` (every handled event), `POST /jobs`, `done`, `hosts/connect`, a socket's close or error, an invalid message, `POST /hosts`, `PUT` and `DELETE /repos` | `Q` |
 | `hello`, `DELETE /hosts/self`, `DELETE /hosts/{user_id}/{name}` | `Q + L`: the host's stop notices |
-| `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories |
+| `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories, 1 for each of them for its project, and that project |
 | `installation` `deleted` | 0 |
 | `POST /jobs/{id}/token` | `Q + L`: the job user's registrations, which the token covers |
 | `GET /status` | `Q + K + 8 + L`: the hosts listed, and 2 for each diagnostic of the admin's or 1 of a member's; 8 records looked at to remove old ones. The same for a host key and a user token |
