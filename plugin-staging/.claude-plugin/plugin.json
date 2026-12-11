@@ -1,6 +1,6 @@
 {
   "name": "nibfin-staging",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Test-only copy of the nibfin plugin for Nibfin's own tests against the staging Worker. Not for users.",
   "author": {
     "name": "taco3064",

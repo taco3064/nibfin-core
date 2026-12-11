@@ -34,7 +34,7 @@ and the Job image published as `ghcr.io/taco3064/nibfin`.
 Nobody installs Core directly: `gh nibfin` sets a repository up and its Jobs pull
 this image.
 
-The [Claude Code plugin](plugin/README.md) to draft and edit a Proposal also lives here.
+The [Claude Code plugin](plugin/README.md) to draft and edit a Proposal, and to plan work and publish it as Issues, also lives here.
 
 ## Documentation
 
