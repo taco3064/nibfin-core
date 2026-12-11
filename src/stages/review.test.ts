@@ -148,6 +148,35 @@ describe("runReviewStage review", () => {
     assert.deepEqual(prCommentBodies(w), []);
   });
 
+  it("posts the notes beside the problems", async () => {
+    const result = { outcome: "problems", problems: ["P"], notes: ["Not compared."] };
+    const w = await world((get) => [verdict(get, result)]);
+    assert.equal(await w.review(), 0);
+    assert.match(
+      prCommentBodies(w)[0],
+      /review:\n\n- P\n\nNotes:\n\n- Not compared\.$/,
+    );
+  });
+
+  it("adds the notes to a blocked review's reason", async () => {
+    const result = { outcome: "blocked", reason: "R.", notes: ["Not compared."] };
+    const w = await world((get) => [verdict(get, result)]);
+    await rejection(w.review());
+    assert.match(
+      w.issues.marked("review-blocked")[0].body,
+      /R\.\n\nNotes:\n\n- Not compared\.$/,
+    );
+  });
+
+  it("logs a clean review's notes and merges", async () => {
+    const result = { outcome: "clean", notes: ["Not compared."] };
+    const w = await world((get) => [verdict(get, result)]);
+    assert.equal(await w.review(), 0);
+    assert.ok(w.agent.logs.includes("Review note: Not compared."));
+    assert.equal(w.mergeRequests.length, 1);
+    assert.deepEqual(prCommentBodies(w), []);
+  });
+
   it("merges a clean pull request at the reviewed head", async () => {
     const w = await world((get) => [verdict(get, { outcome: "clean" })]);
     assert.equal(await w.review(), 0);
