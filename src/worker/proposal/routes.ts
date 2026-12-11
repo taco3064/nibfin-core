@@ -22,11 +22,13 @@ import {
 } from "./index.ts";
 import {
   itemPage,
+  markedPage,
   matchesPerPage,
   parseCursor,
   rulesIn,
   type SectionChoice,
   sectionPage,
+  selectionOf,
   textPage,
   versionsWithin,
 } from "./pages.ts";
@@ -95,15 +97,16 @@ const isChoice = (item: unknown) =>
   Number.isInteger((Object(item) as { position?: unknown }).position);
 
 /** The cursor of the request, and the version it reads: the cursor's or the asked one. */
-function placeOf(body: Body) {
+function placeOf(body: Body, selection?: string) {
   const version = optional(integer, body, "version");
   const text = optional(string, body, "cursor");
-  const cursor = text === undefined ? undefined : parseCursor(text, version);
+  const cursor = text === undefined ? undefined : parseCursor(text, version, selection);
   return { cursor, version: cursor?.version ?? version };
 }
 
 async function read(context: ProposalContext, id: string, body: Body) {
-  const { cursor, version } = placeOf(body);
+  const selection = selectionOf(body.sections, body.ids);
+  const { cursor, version } = placeOf(body, selection);
   if (body.ids !== undefined && body.sections !== undefined) {
     throw invalid("ids, which does not go with sections,");
   }
@@ -112,14 +115,13 @@ async function read(context: ProposalContext, id: string, body: Body) {
     const sections = body.sections === undefined
       ? undefined
       : list<SectionChoice>(body, "sections", isChoice);
-    return {
-      version: found.version,
-      ...sectionPage(found, found.version, sections, cursor),
-    };
+    const page = sectionPage(found, found.version, sections, cursor);
+    return { version: found.version, ...markedPage(page, selection) };
   }
   const ids = list<string>(body, "ids", (item) => typeof item === "string");
   const { rules, missing } = rulesIn(found, ids);
-  const { items, next } = itemPage(rules, found.version, cursor?.item ?? 0);
+  const page = itemPage(rules, found.version, cursor?.item ?? 0);
+  const { items, next } = markedPage(page, selection);
   return { version: found.version, rules: items, missing, next };
 }
 
