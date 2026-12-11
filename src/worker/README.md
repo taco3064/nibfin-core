@@ -37,17 +37,25 @@ built from, the same value the bundle answers as `build` on `/live` (R5.93).
 
 ## Settings
 
-A deployment has these three settings and no owner setting; a missing one is
-`500 WORKER_CONFIG_MISSING`, naming the variable but never its value.
+A deployment has these settings and no owner setting. A missing one is
+`500 WORKER_CONFIG_MISSING`, naming the variable but never its value. Every route needs
+the first three; only the MCP and OAuth routes (see "MCP") need the last two, so
+without them the Worker keeps dispatching.
 
 | Name | Kind | Value |
 | --- | --- | --- |
 | `NIBFIN_APP_CLIENT_ID` | secret | The App's client ID (JWT issuer) |
 | `NIBFIN_APP_PRIVATE_KEY` | secret | The App key, PKCS#1 as GitHub issues it, or PKCS#8 |
 | `NIBFIN_WEBHOOK_SECRET` | secret | The App's webhook secret |
+| `NIBFIN_APP_CLIENT_SECRET` | secret | A client secret of the App, for the MCP sign-in |
+| `NIBFIN_MCP_GRANT_KEY` | secret | Random text of at least 32 characters that protects the stored MCP grants; a shorter one counts as missing |
+
+Generate the grant key with `openssl rand -base64 32`, one for each deployment. Changing
+it ends every MCP sign-in and every dynamic client registration.
 
 The binding `QUEUE` (class `NibfinQueue`, SQLite-backed) comes from `wrangler.jsonc`.
-The key and the webhook secret exist only as Worker secrets (R1.17). The client ID is no
+The App key, the webhook secret, the client secret and the grant key exist only as
+Worker secrets (R1.17). The client ID is no
 secret, but it is set as one too: a deploy replaces a Worker's vars and never deletes its
 secrets, so no deploy drops a setting. "Deploying" has the commands.
 
@@ -93,6 +101,9 @@ argument. With the same two Cloudflare variables, for `staging` or `production`:
 npx wrangler secret put NIBFIN_APP_CLIENT_ID --config src/worker/wrangler.jsonc --env <target> < client-id-file
 npx wrangler secret put NIBFIN_APP_PRIVATE_KEY --config src/worker/wrangler.jsonc --env <target> < private-key.pem
 npx wrangler secret put NIBFIN_WEBHOOK_SECRET --config src/worker/wrangler.jsonc --env <target> < webhook-secret-file
+# For the MCP sign-in:
+npx wrangler secret put NIBFIN_APP_CLIENT_SECRET --config src/worker/wrangler.jsonc --env <target> < client-secret-file
+openssl rand -base64 32 | npx wrangler secret put NIBFIN_MCP_GRANT_KEY --config src/worker/wrangler.jsonc --env <target>
 # Optional:
 npx wrangler secret put NIBFIN_LIVE_INSTALLATION --config src/worker/wrangler.jsonc --env <target> < installation-id-file
 ```
@@ -113,7 +124,7 @@ installation, and its users reinstall for the shared App anyway (the Owner's dec
 
 ## Request shape
 
-Only five paths are at the root: `POST /webhook`, `GET /live`, `GET /installations`
+Apart from the MCP and OAuth paths (see "MCP"), only five paths are at the root: `POST /webhook`, `GET /live`, `GET /installations`
 (see "Users of an installation"), `GET /installed` (see "Installation read-back") and
 `GET /usage` (see "Usage counts"). **Every other endpoint
 names the installation it is for in its path**:
@@ -125,6 +136,7 @@ and any of those paths without the prefix, is `404 NOT_FOUND`.
 A webhook names its installation in the payload's `installation.id`. A signed delivery
 without one is answered `200 {state: "ignored", code: "INSTALLATION_MISSING"}` and goes no
 further; one for an installation that registered nothing is ignored and stores nothing.
+The one exception is a user revoking the App (see "Webhooks").
 
 ## Credentials
 
@@ -496,6 +508,62 @@ The count is 1 row for each `get`, also of a missing key, and 1 for each entry a
 answers, as `rows.test.ts` counts them. Cloudflare documents that these calls are billed as
 rows read, but not how many rows each is, so how this maps to its bill is not verified.
 
+## MCP
+
+The Worker is a remote MCP server at `/mcp` (Streamable HTTP, protocol 2025-11-25,
+2025-06-18 or 2025-03-26) and the OAuth authorization server of its clients (R14.1,
+R14.2). It has one tool, `whoami`: the signed-in GitHub login and the Nibfin App
+installations the user can access, with `complete: false` when GitHub's list was cut at
+300. Each POST holds one JSON-RPC message and is answered as JSON; there is no session,
+and `GET` and `DELETE` are `405`. An `Origin` other than the Worker's is `403`.
+
+| Method and path | Answer |
+| --- | --- |
+| `POST /mcp` | MCP, with `Authorization: Bearer <access token>`; else `401` with the metadata address in `WWW-Authenticate` |
+| `GET /.well-known/oauth-protected-resource[/mcp]` | protected resource metadata (RFC 9728) |
+| `GET /.well-known/oauth-authorization-server` | authorization server metadata (RFC 8414) |
+| `POST /oauth/register` | dynamic client registration (RFC 7591); nothing is stored |
+| `GET /oauth/authorize` | the consent page |
+| `POST /oauth/authorize` | the user's consent; redirects to GitHub |
+| `GET /oauth/callback` | GitHub's answer; redirects to the client with a code |
+| `POST /oauth/token` | `authorization_code` or `refresh_token` |
+| `POST /oauth/revoke` | sign-out (RFC 7009) |
+
+Every URL is made from the origin the request came to, so each deployment answers with
+its own.
+
+**Flow.** A client reads the metadata, then identifies itself by a Client ID Metadata
+Document (its `client_id` is the document's `https` URL) or by dynamic registration. The
+user sees Nibfin's consent page, which names the client and where it sends them back,
+then authorizes the Nibfin App on GitHub, and returns to the client with a code. Every
+client is public and must use PKCE S256.
+
+**Redirects.** A redirect is `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`. It
+must be one the client declared, character for character, except that an `http` loopback
+redirect matches on any port (RFC 8252 section 7.3): native clients such as Claude Code
+listen on a free port and declare none.
+
+**Tokens and grants.** An authorization code lasts 10 minutes, an access token 1 hour,
+and a refresh token works once, until GitHub's refresh token ends. Each sign-in is one
+grant, kept in the Durable Object `mcp-user:<GitHub user id>` of the class
+`NibfinQueue`: the client and its redirect, the SHA-256 of its code or tokens, and the
+user's GitHub tokens, encrypted so that only a request with that grant's MCP token and
+the Worker's grant key can read them (R2.12). The Worker refreshes the GitHub token when
+it is about to end or GitHub refuses it.
+
+A grant is deleted (R2.14):
+
+- on sign-out: `POST /oauth/revoke` with its access or refresh token;
+- when its GitHub token cannot be refreshed;
+- when the user revokes the App, which deletes all of their grants.
+
+Expired grants are removed at the user's next sign-in or token change.
+
+**Setting up a deployment** (the Owner, by hand): on both Nibfin Apps, register
+`<the Worker's origin>/oauth/callback` as a callback URL and create a client secret; set
+`NIBFIN_APP_CLIENT_SECRET` and `NIBFIN_MCP_GRANT_KEY` in staging and production (see
+"Deploying").
+
 ## Cloudflare quota
 
 When a daily limit of the Free plan for Durable Objects is used up, Cloudflare fails
@@ -513,7 +581,11 @@ seconds until the reset:
 
 with status `503`. `reset_at` is the next 00:00 UTC, when Cloudflare documents that the
 daily free limits reset. Hosts and `gh nibfin` get this code on every endpoint,
-`/installations` included; `/live` still answers `{build}`. Cloudflare documents no text
+`/installations` included; `/live` still answers `{build}`. The MCP and OAuth routes say it
+in their own forms, with the same message: `/mcp` as a JSON-RPC error whose `data` has
+`code` and `reset_at` (HTTP `200` for a request, `503` otherwise); `/oauth/token`,
+`/oauth/register` and `/oauth/revoke` as `503 {error: "temporarily_unavailable",
+error_description}` with `Retry-After`; and the sign-in pages as text. Cloudflare documents no text
 for the error, so it is recognized by the reported one (`Exceeded allowed rows read in
 Durable Objects free tier.`); any other error stays `500 WORKER_FAILED`.
 
@@ -636,7 +708,9 @@ Only the events and actions of `subscribedEvents` (`events.ts`) are handled:
 (`completed`), `status` and `push`. `issues.status_changed` and `ping` are ignored: they
 wake nothing. `installation` (`deleted`, `suspend`, `unsuspend`) and
 `installation_repositories` (`removed`) wake nothing either: they remove or stop what is
-described in "Removal", and their other actions are ignored. A job woken by a delivery
+described in "Removal", and their other actions are ignored. `github_app_authorization`
+(`revoked`), which GitHub always sends and which names no installation, deletes every MCP
+grant of its sender and is answered `200 {state: "revoked"}`. A job woken by a delivery
 about its Issue keeps that Issue's title, the latest one winning; hosts and `/status`
 never get it. For a wake, the repository must be registered. The
 payload rules are `wakeTargetOf`'s (`src/route/wake-target.ts`): an Issue, the
