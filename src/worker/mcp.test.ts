@@ -163,12 +163,8 @@ describe("MCP sign-in", () => {
         "proposal_versions", "proposal_diff", "proposal_export", "import_proposal",
         "scope_guide", "repo_tree", "repo_read", "code_search", "issue_search",
         "view_person", "view_repo", "view_hosts",
-<<<<<<< HEAD
         "host_upgrade", "host_jobs", "host_remove_provider", "host_serve_installation",
-        "host_command"]);
-=======
-        "request", "answer", "pause", "resume"]);
->>>>>>> dbbeae4 (File requests, answer pending, pause and resume through MCP tools)
+        "host_command", "request", "answer", "pause", "resume"]);
     const who = await body(await rpc(h, access, whoami));
     const found = who.result as { structuredContent: object; content: object[] };
     assert.deepEqual(found.structuredContent, {
