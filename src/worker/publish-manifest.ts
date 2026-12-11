@@ -10,6 +10,11 @@ export interface PlannedIssue {
   title: string;
   body: string;
   assignees: string[];
+  /**
+   * Work only a person can do: the Issue is created and linked like the others but
+   * never gets `scope`, and its body has the manual headings.
+   */
+  manual?: true;
 }
 
 export interface Edge {
@@ -87,10 +92,20 @@ function parseIssue(value: unknown, at: number, reasons: string[]): PlannedIssue
     /^\s*Plan:/m.test(body) && "body must not have a `Plan:` line",
     (assignees.length === 0 || assignees.includes("")) &&
       "assignees must be one or more GitHub logins",
+    entry.manual !== undefined && typeof entry.manual !== "boolean" &&
+      "manual must be true or false",
   ];
   reasons.push(...problems.filter((found) => found !== false)
     .map((problem) => `${where}: ${problem}`));
-  return { key, repository, title, body, assignees: [...new Set(assignees)] };
+  return {
+    key,
+    repository,
+    title,
+    body,
+    assignees: [...new Set(assignees)],
+    // Left out unless true, so a manifest without it keeps its hash.
+    ...(entry.manual === true ? { manual: true as const } : {}),
+  };
 }
 
 function parseEdge(
