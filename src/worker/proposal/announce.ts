@@ -3,8 +3,10 @@
 // of this runs, so a failure is only logged and nothing here undoes or resends it.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { Config } from "../config.ts";
-import { type GitHubDeps, projectToken, repositoryDispatch } from "../github.ts";
+import type { GitHubDeps } from "../github.ts";
+import { projectToken, repositoryDispatch } from "../announce-github.ts";
 import { log, WorkerError } from "../http.ts";
+import type { Subrequests } from "../subrequests.ts";
 import { byteLength } from "./model.ts";
 import { type Project, readProject, type Version } from "./store.ts";
 
@@ -20,13 +22,8 @@ export const maxPayloadBytes = 48 * 1024;
  */
 export const announceCap = 46;
 
-/** The subrequests an invocation has made so far. */
-export interface Requests {
-  used: number;
-}
-
 /** `deps` that counts every request on `requests`. */
-export function counted(deps: GitHubDeps, requests: Requests): GitHubDeps {
+export function counted(deps: GitHubDeps, requests: Subrequests): GitHubDeps {
   return {
     ...deps,
     fetch: (input, init) => {
@@ -69,7 +66,7 @@ export interface AnnounceTarget {
   deps: GitHubDeps;
   config: Config;
   installation: number;
-  requests: Requests;
+  requests: Subrequests;
 }
 
 /**

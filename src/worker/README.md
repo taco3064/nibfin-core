@@ -6,10 +6,10 @@ which Issue to wake, queues the work and hands it to the connected hosts of that
 installation over WebSocket (R4.54–R4.58). It also mints installation tokens for the
 hosts that cover a job's repository and the repositories its user registered in the same
 installation (R4.33). It reads one setting from a repository's `.nibfin/settings.json`: how long a
-host may be offline before its job is taken back (R7.14, "Offline limit"). Its only write
-to GitHub is the announcement of a new Proposal version (see "Projects and Proposals"),
-and it keeps no delivery state: Core still decides each stage from
-GitHub (R1.18, R4.35).
+host may be offline before its job is taken back (R7.14, "Offline limit"). It writes to
+GitHub only for `init`, with the user's token (see "Init"), and to announce a new Proposal
+version (see "Projects and Proposals"). It keeps no delivery state: Core still decides
+each stage from GitHub (R1.18, R4.35).
 
 Each installation has its own Durable Object (`NibfinQueue`, named
 `installation:<installation id>`), so one installation's hosts, registrations, queue and
