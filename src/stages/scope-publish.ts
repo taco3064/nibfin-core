@@ -22,6 +22,12 @@ import {
   setLabels,
   upsertMarkedComment,
 } from "../github/index.ts";
+import {
+  assignablePairs,
+  createdMismatch,
+  notAssignable,
+  scopeMissing,
+} from "../github/publish-steps.ts";
 import { codeOf } from "./pending.ts";
 import { trackProgress } from "./progress.ts";
 import { scopeRequestCommentKey } from "./repair-record.ts";
@@ -670,11 +676,10 @@ async function assigneeReasons(
   if (logins.length === 0) {
     reasons.push("The request has no Assignee for the new Issues.");
   }
-  for (const repository of openRepositories(slots)) {
-    for (const login of logins) {
-      if (!(await checkAssignable(scope.client, splitRepository(repository), login))) {
-        reasons.push(`${login} cannot be assigned in ${repository}.`);
-      }
+  for (const { repository, login } of
+    assignablePairs(openRepositories(slots), logins)) {
+    if (!(await checkAssignable(scope.client, splitRepository(repository), login))) {
+      reasons.push(notAssignable(login, repository));
     }
   }
   return reasons;
@@ -771,11 +776,8 @@ async function write(
     slot.handle = handle;
     scope.log(`${entry.key}: created ${handle.url}`);
     const record = await readIssueRecord(client, handle.ref);
-    if (
-      record.title !== entry.title ||
-      record.body !== entry.body ||
-      record.state !== "open"
-    ) {
+    const { title, body, state } = record;
+    if (createdMismatch({ title, body, state }, entry)) {
       throw unconfirmed(
         `create Issue "${entry.title}" in ${entry.repository}`,
         `${handle.url} did not read back with the planned title, body and state`,
@@ -807,7 +809,7 @@ async function write(
     }
     mark();
     const labels = await setLabels(client, handle.ref, { add: [nibfinLabels.scope] });
-    if (!labels.includes(nibfinLabels.scope)) {
+    if (scopeMissing(labels)) {
       throw unconfirmed(`add scope to ${handle.url}`, "The read-back labels lack scope");
     }
   }
