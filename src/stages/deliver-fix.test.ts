@@ -271,7 +271,21 @@ describe("runDeliverStage for conflict", () => {
         ),
       );
     }
-    const local = git(world.fixture.workspace, "rev-parse", "HEAD");
+    const { workspace } = world.fixture;
+    const fork = git(workspace, "merge-base", head, base);
+    const ranges = [`${fork}..${head}`, "refs/remotes/origin/main..HEAD"];
+    assert.doesNotMatch(writerRun.prompt, /Accepted before the rebase/);
+    assert.ok(
+      acceptorRun.prompt.includes(
+        "## Accepted before the rebase\n\n" +
+          `An earlier Acceptor passed head ${head}, based on ${fork}. The branch has ` +
+          "been rebased onto origin/main since. Compare the two with:\n\n" +
+          `\`\`\`sh\ngit range-diff ${ranges.join(" ")}\n\`\`\``,
+      ),
+    );
+    // The Acceptor can run the command: the PR head is still in the workspace.
+    assert.match(git(workspace, "range-diff", ...ranges), /^1: +\w+ [!<>=] /);
+    const local = git(workspace, "rev-parse", "HEAD");
     assert.equal(world.fixture.remoteHead(branch), local);
     assert.equal(pushes(world).length, 1);
     assert.ok(

@@ -1094,7 +1094,14 @@ decision that was not stored yet before it replaces its record (see What decides
    [protected-path check](#protected-paths) passes. It gets the Issue, the
    Shape, the local diff against `origin/<base>` and the fix context, never the
    Writer's output. `defects` go to the Writer, then a fresh Acceptor; there is no
-   round limit. `blocked` writes `deliver-blocked` and stops.
+   round limit. `blocked` writes `deliver-blocked` and stops. When the branch was
+   rebased after a pass (the base moved, step 7, or a `conflict` fix, whose open PR
+   head Core pushed only after a pass), Core compares that passed head with the
+   rebased branch (`git range-diff`). When every commit is unchanged (the rebase met no
+   conflict and nothing else changed), the pass stands and no Acceptor runs.
+   Otherwise the Acceptor also gets the passed head, its merge base and the
+   `git range-diff` command, so it reviews only what the rebase changed. The passed
+   head is kept until the next pass.
 7. **Base refresh.** After a pass Core fetches `origin/<base>` from GitHub again into
    its repository and the workspace (the Writer has no credentials to fetch). When
    the head no longer contains it (`merge-base --is-ancestor`), the base moved

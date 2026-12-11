@@ -342,6 +342,36 @@ export async function fetchWorkspaceBranch(git: Git, branch: string): Promise<st
   return (await git.coreRequired(["rev-parse", "--verify", ref])).trim();
 }
 
+/** A head an Acceptor passed, with its merge base with `origin/<base>`. */
+export interface AcceptedHead {
+  head: string;
+  base: string;
+}
+
+/** `HEAD` and its merge base with `origin/<base>`. */
+export async function acceptedHead(git: Git, base: string): Promise<AcceptedHead> {
+  const head = (await git.run(["rev-parse", "--verify", "HEAD"])).trim();
+  const fork = await git.run(["merge-base", `refs/remotes/origin/${base}`, "HEAD"]);
+  return { head, base: fork.trim() };
+}
+
+/**
+ * Whether `git range-diff` shows every commit from `accepted` to the rebased `HEAD`
+ * unchanged (`=`), none added or dropped. A failed comparison counts as changed.
+ */
+export async function unchangedSince(
+  git: Git,
+  base: string,
+  accepted: AcceptedHead,
+): Promise<boolean> {
+  const before = `${accepted.base}..${accepted.head}`;
+  const after = `refs/remotes/origin/${base}..HEAD`;
+  const output = await git.probe(["range-diff", "--no-color", before, after]);
+  const lines = output.stdout.split("\n").filter((line) => line.trim() !== "");
+  const same = /^\d+: +[0-9a-f]+ = \d+: +[0-9a-f]+ /;
+  return output.exitCode === 0 && lines.length > 0 && lines.every((l) => same.test(l));
+}
+
 /** The diff of the branch against the merge base with `origin/<base>`. */
 export async function diffAgainstBase(git: Git, base: string): Promise<string> {
   return git.run(["diff", `refs/remotes/origin/${base}...HEAD`]);
