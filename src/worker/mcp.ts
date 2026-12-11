@@ -9,6 +9,7 @@ import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
 import { parseToken } from "./mcp-token.ts";
 import { badArgument, tools } from "./mcp-tools.ts";
 import { type Context, oauthRoutes, resourceMetadataPath, resourceOf } from "./oauth.ts";
+import type { Subrequests } from "./subrequests.ts";
 
 /** The protocol revisions answered, the latest first. */
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -99,6 +100,8 @@ async function serve(context: Context): Promise<Response> {
     return unauthorized(url, token !== undefined);
   }
   const message = parse(await request.text());
+  // The subrequests of this request, which `init` keeps within Cloudflare's limit.
+  const count = { used: 0 };
   /** The user's GitHub token, from their object, which checks the access token. */
   const githubToken = async (refused?: string) => {
     const answer = await askGrants(context.env, parsed.userId, "access", {
@@ -106,13 +109,15 @@ async function serve(context: Context): Promise<Response> {
       resource: resourceOf(url),
       refused,
     });
-    return (await answer.json() as { githubToken: string }).githubToken;
+    const found = await answer.json() as { githubToken: string; subrequests: number };
+    count.used += 1 + found.subrequests;
+    return found.githubToken;
   };
   const signOut = () =>
     askGrants(context.env, parsed.userId, "revoke", { token });
   try {
     const github = await githubToken();
-    return await answer(context, message, github, githubToken, signOut);
+    return await answer(context, message, count, github, githubToken, signOut);
   } catch (error) {
     if (error instanceof GrantRefused && error.status === 401) {
       return unauthorized(url, true);
@@ -132,6 +137,7 @@ async function serve(context: Context): Promise<Response> {
 async function answer(
   context: Context,
   message: Message | undefined,
+  count: Subrequests,
   github: string,
   refresh: (refused: string) => Promise<string>,
   signOut: () => Promise<unknown>,
@@ -177,7 +183,7 @@ async function answer(
   }
   const { deps, env, app, url } = context;
   const run = (token: string) =>
-    tool.run({ deps, env, app, origin: url.origin }, token, args);
+    tool.run({ deps, env, app, origin: url.origin, count }, token, args);
   const refused = (error: unknown) =>
     error instanceof WorkerError && error.code === "USER_TOKEN_INVALID";
   try {
@@ -196,8 +202,12 @@ async function answer(
       return unauthorized(context.url, true);
     }
     if (error instanceof WorkerError) {
-      const text = `${error.code}: ${error.message}`;
-      return result(id, { content: [{ type: "text", text }], isError: true });
+      const { code, message: said, details } = error;
+      const content = [{ type: "text", text: `${code}: ${said}` }];
+      const found = details === undefined
+        ? {}
+        : { structuredContent: { code, message: said, ...details } };
+      return result(id, { content, ...found, isError: true });
     }
     throw error;
   }

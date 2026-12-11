@@ -10,6 +10,7 @@ import { type GitHubDeps, userTokens, type UserTokens } from "./github.ts";
 import { json, log, WorkerError } from "./http.ts";
 import { challengeOf, open, randomText, seal, sha256Hex } from "./mcp-crypto.ts";
 import { newGrantId, newToken, parseToken, type TokenKind } from "./mcp-token.ts";
+import { counted } from "./subrequests.ts";
 
 export const codeLifeMs = 10 * 60_000;
 export const accessLifeMs = 60 * 60_000;
@@ -298,10 +299,12 @@ export class Grants {
     }
     const { id, grant, dataKey } = found;
     let tokens = (await open<GitHubTokens>(dataKey, "github", grant.github))!;
+    // The refresh's attempts count against the limit of the invocation that asks.
+    const count = { used: 0 };
     const expiring = grant.githubExpiresAt !== null &&
       grant.githubExpiresAt - refreshAheadMs <= now;
     if (expiring || body.refused === tokens.access) {
-      const next = await this.refreshed(tokens.refresh);
+      const next = await this.refreshed(tokens.refresh, counted(this.deps, count));
       if (next === undefined) {
         await this.remove(id, "refresh_failed");
         throw invalidToken();
@@ -309,17 +312,20 @@ export class Grants {
       await this.write(id, { ...grant, ...await this.boxed(next, dataKey) });
       tokens = { access: next.accessToken };
     }
-    return json(200, { githubToken: tokens.access });
+    return json(200, { githubToken: tokens.access, subrequests: count.used });
   }
 
   /** New GitHub tokens, or undefined when they cannot be had. */
-  private async refreshed(token: string | undefined): Promise<UserTokens | undefined> {
+  private async refreshed(
+    token: string | undefined,
+    deps: GitHubDeps,
+  ): Promise<UserTokens | undefined> {
     if (token === undefined) {
       return undefined;
     }
     const { clientId, clientSecret } = readMcpConfig(this.env);
     // Whatever kept GitHub from issuing new tokens, the grant is of no further use.
-    return userTokens(this.deps, {
+    return userTokens(deps, {
       client_id: clientId,
       client_secret: clientSecret,
       grant_type: "refresh_token",

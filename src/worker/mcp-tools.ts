@@ -1,7 +1,8 @@
 // The tools of the MCP server (`mcp.ts`): what each takes and does. Each acts with the
 // signed-in user's GitHub token and runs the Worker logic `gh nibfin` uses (Proposal
 // R5.20, R14.1, R14.3). A tool that changes something only previews it until it is
-// called with `yes: true`, which the user must have confirmed (R5.21).
+// called with `yes: true`, or for `init` (`mcp-init.ts`) with the hash of the
+// previewed plan, which the user must have confirmed (R5.21).
 import type { Config, WorkerEnv } from "./config.ts";
 import {
   appRegistration,
@@ -16,7 +17,9 @@ import { WorkerError } from "./http.ts";
 import { installedState } from "./installed.ts";
 import { askInstallation, queueOf } from "./installation-object.ts";
 import { ObjectQuota } from "./mcp-ask.ts";
+import { init, initTool } from "./mcp-init.ts";
 import { registrationsIn } from "./my-installations.ts";
+import type { Subrequests } from "./subrequests.ts";
 
 /** What a tool works with besides the user's token and its arguments. */
 export interface ToolContext {
@@ -25,6 +28,8 @@ export interface ToolContext {
   app: Config;
   /** The origin the request came to, which the requests to the objects keep. */
   origin: string;
+  /** The subrequests of this request so far, which `init` adds to. */
+  count: Subrequests;
 }
 
 interface Property {
@@ -38,6 +43,8 @@ interface Arguments {
   org?: string;
   host?: string;
   yes?: boolean;
+  repo?: string;
+  hash?: string;
 }
 
 export interface Tool {
@@ -50,7 +57,11 @@ export interface Tool {
       required?: string[];
       additionalProperties: false;
     };
-    annotations: { readOnlyHint: boolean; destructiveHint?: boolean };
+    annotations: {
+      readOnlyHint: boolean;
+      destructiveHint?: boolean;
+      idempotentHint?: boolean;
+    };
   };
   run: (context: ToolContext, token: string, args: Arguments) => Promise<object>;
 }
@@ -306,6 +317,10 @@ export const tools: readonly Tool[] = [
       annotations: { readOnlyHint: false, destructiveHint: true },
     },
     run: stationRevoke,
+  },
+  {
+    definition: initTool,
+    run: (context, token, args) => init({ ...context, token }, args),
   },
 ];
 

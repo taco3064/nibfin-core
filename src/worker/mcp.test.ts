@@ -152,7 +152,7 @@ describe("MCP sign-in", () => {
       { "mcp-protocol-version": "2025-11-25", origin }));
     assert.deepEqual(
       (list.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name),
-      ["whoami", "setup", "stations", "station_code", "station_revoke"]);
+      ["whoami", "setup", "stations", "station_code", "station_revoke", "init"]);
     const who = await body(await rpc(h, access, whoami));
     const found = who.result as { structuredContent: object; content: object[] };
     assert.deepEqual(found.structuredContent, {
