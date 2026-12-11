@@ -373,6 +373,11 @@ attempt with the same `confirm`/`recover` handling and no retry.
   `GITHUB_WRITE_UNCONFIRMED` or `GITHUB_WRITE_REJECTED`. Deleting a branch closes its
   open pull request.
 
+`publish-steps.ts` holds the judgments of publishing a plan's Issues that need no
+transport: the cycle walk and dependency order, whether a created Issue, an edge, `scope`
+and the Assignees read back, the required body sections and the `Plan: <id>` line. The
+Scope stage and the Worker's publish tools share it.
+
 The Scope stage publishes a request's plan with these (`issue-writes.ts`, #736):
 
 - `readIssueId(client, issue)`: `GET …/issues/{n}`, the Issue's handle (address,

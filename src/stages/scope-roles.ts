@@ -1,5 +1,6 @@
 import type { JsonRecord } from "../agent/json.ts";
 import { hasOriginLine } from "../github/index.ts";
+import { blockedByCycle } from "../github/publish-steps.ts";
 import type { StageRole } from "./prompt.ts";
 import {
   checkResult,
@@ -276,26 +277,9 @@ function checkEdges(issues: readonly PlannedIssue[]): void {
       }
     }
   }
-  const done = new Set<string>();
-  const visit = (issue: PlannedIssue, path: readonly string[]): void => {
-    const { key } = issue;
-    if (path.includes(key)) {
-      const cycle = [...path.slice(path.indexOf(key)), key].join(" -> ");
-      throw invalidResult(`blockedBy has a cycle: ${cycle}`);
-    }
-    if (done.has(key)) {
-      return;
-    }
-    for (const target of issue.blockedBy) {
-      const blocker = byKey.get(target);
-      if (blocker !== undefined) {
-        visit(blocker, [...path, key]);
-      }
-    }
-    done.add(key);
-  };
-  for (const issue of issues) {
-    visit(issue, []);
+  const cycle = blockedByCycle(issues);
+  if (cycle !== undefined) {
+    throw invalidResult(`blockedBy has a cycle: ${cycle.join(" -> ")}`);
   }
 }
 

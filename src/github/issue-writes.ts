@@ -2,6 +2,7 @@ import type { ActingClient } from "./client.ts";
 import { readBlocking } from "./dependencies.ts";
 import { GitHubError, read } from "./errors.ts";
 import { readIssueRecord } from "./issue-query.ts";
+import { edgeMismatch, unassigned } from "./publish-steps.ts";
 import { formatIssue, type IssueRef, type Repo } from "./repo.ts";
 import { write } from "./write.ts";
 
@@ -147,10 +148,11 @@ export async function addBlockedBy(
   blocker: IssueHandle,
 ): Promise<boolean> {
   const operation = `add ${blocker.url} as Blocked by of ${blocked.url}`;
-  const present = async () =>
-    (await readIssueRecord(client, blocked.ref)).blockedBy.some((issue) =>
-      sameText(issue.url, blocker.url),
-    );
+  const blockedByUrls = async () =>
+    (await readIssueRecord(client, blocked.ref)).blockedBy.map((issue) => issue.url);
+  const missing = async (blockingUrls?: readonly string[]) =>
+    edgeMismatch(await blockedByUrls(), blockingUrls, blocked.url, blocker.url);
+  const present = async () => (await missing()) === undefined;
   const confirm = async () => ((await present()) ? true : undefined);
   let wrote = false;
   if (!(await present())) {
@@ -170,12 +172,17 @@ export async function addBlockedBy(
     );
     wrote = true;
   }
-  if (!(await present())) {
-    throw unconfirmed(operation, "The Blocked by list lacks the blocker");
-  }
-  const blocking = await readBlocking(client, blocker.ref);
-  if (!blocking.some((issue) => sameText(issue.url, blocked.url))) {
-    throw unconfirmed(operation, "The blocker's blocking list lacks the Issue");
+  const urls = await blockedByUrls();
+  // The blocker's list is read only once the first direction holds.
+  const reason = edgeMismatch(urls, undefined, blocked.url, blocker.url) ??
+    edgeMismatch(
+      urls,
+      (await readBlocking(client, blocker.ref)).map((issue) => issue.url),
+      blocked.url,
+      blocker.url,
+    );
+  if (reason !== undefined) {
+    throw unconfirmed(operation, reason);
   }
   return wrote;
 }
@@ -241,9 +248,7 @@ export async function addAssignees(
   const operation = `add Assignees to ${formatIssue(issue)}`;
   const missing = async () => {
     const { assignees } = await readIssueRecord(client, issue);
-    return logins.filter(
-      (login) => !assignees.some((assignee) => sameText(assignee.login, login)),
-    );
+    return unassigned(logins, assignees.map((assignee) => assignee.login));
   };
   const absent = await missing();
   if (absent.length === 0) {
