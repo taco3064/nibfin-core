@@ -62,6 +62,7 @@ import {
   type Round,
   runRound,
 } from "./offline-limit.ts";
+import { locked, repoRemovals } from "./proposal/store.ts";
 import {
   isLight,
   isStarted,
@@ -301,8 +302,8 @@ export class Service {
 
   /**
    * Removes every registration and queued job of the repositories that left the
-   * installation (R5.61), with what was read of their offline limits. Started jobs
-   * are left to end or be taken back.
+   * installation (R5.61), with what was read of their offline limits, and takes them
+   * out of their projects (R14.5). Started jobs are left to end or be taken back.
    */
   private async withdraw(removed: readonly unknown[]): Promise<Response> {
     const repos = removed.flatMap((item) => {
@@ -331,8 +332,16 @@ export class Service {
         keys.push(jobKey(job.id));
       }
     }
-    // Issued without an `await` between them, so storage applies all or none.
-    await Promise.all(keys.map((key) => this.storage.delete(key)));
+    // A project holds a repository by its id.
+    const ids = removed.flatMap((item) => {
+      const id = (item as { id?: unknown } | null)?.id;
+      return typeof id === "number" ? [id] : [];
+    });
+    await locked(this.storage, async () => {
+      const detach = await repoRemovals(this.storage, ids);
+      // Issued without an `await` between them, so storage applies all or none.
+      await Promise.all([...keys.map((key) => this.storage.delete(key)), ...detach()]);
+    });
     log("REPOS_WITHDRAWN", { repos: repos.length });
     await this.pump();
     return json(200, { state: "withdrawn", repos: repos.length });

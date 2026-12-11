@@ -415,19 +415,31 @@ export async function userInstallations(
   return reached;
 }
 
+/** A repository the token's user has explicit access to, and how far. */
+export interface ReachedRepo {
+  id: number;
+  fullName: string;
+  /** Write or higher. */
+  writable: boolean;
+  admin: boolean;
+}
+
 /**
- * Which of the repositories `asked` (`owner/name`) installation `id` covers and the
- * token's user has explicit access to, matched without case. `complete` is false when
- * the pages read did not hold every repository and an asked one was not among them.
+ * Which of the repositories `asked` (`owner/name`, matched without case, or GitHub
+ * id) installation `id` covers and the token's user has explicit access to, by what
+ * was asked. `complete` is false when the pages read did not hold every repository
+ * and an asked one was not among them.
  */
-export async function coveredRepos(
+export async function accessibleRepos(
   deps: GitHubDeps,
   token: string,
   id: number,
-  asked: readonly string[],
-): Promise<{ repos: string[]; complete: boolean }> {
-  const missing = new Map(asked.map((repo) => [repo.toLowerCase(), repo]));
-  const repos: string[] = [];
+  asked: ReadonlyArray<string | number>,
+): Promise<{ found: Map<string | number, ReachedRepo>; complete: boolean }> {
+  const keyOf = (value: string | number) =>
+    typeof value === "string" ? value.toLowerCase() : value;
+  const missing = new Map(asked.map((value) => [keyOf(value), value]));
+  const found = new Map<string | number, ReachedRepo>();
   let total = 0;
   let seen = 0;
   for (let page = 1; page <= maxInstallationPages && missing.size > 0; page += 1) {
@@ -447,18 +459,41 @@ export async function coveredRepos(
     total = count;
     seen += repositories.length;
     for (const item of repositories) {
-      const key = textOf(record(item).full_name).toLowerCase();
-      const found = missing.get(key);
-      if (found !== undefined) {
-        repos.push(found);
-        missing.delete(key);
+      const { id: repoId, full_name: name, permissions } = record(item);
+      const { push, maintain, admin } = record(permissions);
+      const repo: ReachedRepo = {
+        id: typeof repoId === "number" ? repoId : 0,
+        fullName: textOf(name),
+        writable: [push, maintain, admin].includes(true),
+        admin: admin === true,
+      };
+      for (const key of [keyOf(repo.fullName), repo.id]) {
+        const wanted = missing.get(key);
+        if (wanted !== undefined) {
+          found.set(wanted, repo);
+          missing.delete(key);
+        }
       }
     }
     if (repositories.length < perPage) {
       break;
     }
   }
-  return { repos, complete: missing.size === 0 || seen >= total };
+  return { found, complete: missing.size === 0 || seen >= total };
+}
+
+/**
+ * Which of the repositories `asked` (`owner/name`) installation `id` covers and the
+ * token's user has explicit access to; `complete` as in `accessibleRepos`.
+ */
+export async function coveredRepos(
+  deps: GitHubDeps,
+  token: string,
+  id: number,
+  asked: readonly string[],
+): Promise<{ repos: string[]; complete: boolean }> {
+  const { found, complete } = await accessibleRepos(deps, token, id, asked);
+  return { repos: [...found.keys()].map(String), complete };
 }
 
 /** The App's own registration, read with the App JWT (`GET /app`). */

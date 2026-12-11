@@ -38,6 +38,15 @@ test("every key keeps its stored text", () => {
     { start: "rec:000000000000042", end: "rec:000000000000043" });
   assert.deepEqual(keys.recordsBetween(42),
     { start: "rec:000000000000042", end: "rec;" });
+  assert.equal(keys.projectPrefix, "project:");
+  assert.equal(keys.projectKey("p"), "project:p");
+  assert.equal(keys.projectRepoKey(5), "projrepo:5");
+  assert.equal(keys.versionPrefix("p"), "pver:p:");
+  assert.equal(keys.versionKey("p", 7), "pver:p:0000000007");
+  assert.equal(keys.manifestPrefix, "pman:");
+  assert.equal(keys.manifestKey("p", 7), "pman:p:7");
+  assert.equal(keys.sectionPrefix, "psec:");
+  assert.equal(keys.sectionKey("p", "ab"), "psec:p:ab");
   assert.equal(keys.countedKey, "meta:counted");
   assert.equal(keys.countKey("2026-12-10", 42), "count:2026-12-10:42");
   assert.deepEqual(keys.countRange("2026-12-01", "2026-12-10"),
@@ -63,6 +72,11 @@ test("no prefix or fixed key starts another", () => {
     [upToColon(keys.recordKey(record, "x")),
       ["recordPrefix", "recordKey", "recordRange", "recordsBetween"]],
     [keys.countedKey, ["countedKey"]],
+    [keys.projectPrefix, ["projectPrefix", "projectKey"]],
+    [upToColon(keys.projectRepoKey(1)), ["projectRepoKey"]],
+    [upToColon(keys.versionPrefix("p")), ["versionPrefix", "versionKey"]],
+    [keys.manifestPrefix, ["manifestPrefix", "manifestKey"]],
+    [keys.sectionPrefix, ["sectionPrefix", "sectionKey"]],
     [keys.expiredKey, ["expiredKey"]],
     [upToColon(keys.countKey("d", 1)), ["countKey", "countRange"]],
     [upToColon(keys.totalKey("d")), ["totalKey", "totalRange"]],

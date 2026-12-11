@@ -5,12 +5,20 @@
 export class WorkerError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Further fields of the answer's body; they never hold a credential. */
+  readonly details: Record<string, unknown> | undefined;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = "WorkerError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -75,7 +83,8 @@ export function failure(error: unknown, now = Date.now()): Response {
   }
   if (error instanceof WorkerError) {
     log(error.code, { status: error.status });
-    return json(error.status, { code: error.code, message: error.message });
+    const { status, code, message, details } = error;
+    return json(status, { code, message, ...details });
   }
   log("WORKER_FAILED", { error: error instanceof Error ? error.name : typeof error });
   return json(500, { code: "WORKER_FAILED", message: "The Worker failed" });

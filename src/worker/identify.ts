@@ -28,7 +28,11 @@ export function hasUserToken(request: Request): boolean {
  * or a personal access token, is refused before GitHub is asked anything.
  */
 export function userToken(request: Request): string {
-  const token = bearer(request);
+  return asUserToken(bearer(request));
+}
+
+/** `token`, if it is a user access token of a GitHub App; nothing else is accepted. */
+export function asUserToken(token: string | undefined): string {
   if (token === undefined) {
     const message = "A user access token of the Nibfin App is required";
     throw new WorkerError(401, "USER_TOKEN_MISSING", message);

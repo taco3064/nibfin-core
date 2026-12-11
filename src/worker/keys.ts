@@ -70,6 +70,24 @@ export const diagUserPrefix = (userId: number) => `diagu:${userId}:`;
 export const diagUserKey = (userId: number, repo: string) =>
   `${diagUserPrefix(userId)}${repo.toLowerCase()}`;
 
+export const projectPrefix = "project:";
+/** A project: its name, repositories and latest version. */
+export const projectKey = (id: string) => `${projectPrefix}${id}`;
+/** Where the id of a repository's one project is kept, by the repository's GitHub id. */
+export const projectRepoKey = (repoId: number) => `projrepo:${repoId}`;
+export const versionPrefix = (project: string) => `pver:${project}:`;
+/** Who wrote a version of a project's Proposal, when and which ids; they sort by n. */
+export const versionKey = (project: string, n: number) =>
+  `${versionPrefix(project)}${String(n).padStart(10, "0")}`;
+export const manifestPrefix = "pman:";
+/** The hashes of a version's sections, in their order. */
+export const manifestKey = (project: string, n: number) =>
+  `${manifestPrefix}${project}:${n}`;
+export const sectionPrefix = "psec:";
+/** One section's content, by the hash of it. */
+export const sectionKey = (project: string, hash: string) =>
+  `${sectionPrefix}${project}:${hash}`;
+
 // The keys of the usage object, which holds no installation's other data.
 
 /** One installation's count of one UTC day. */
