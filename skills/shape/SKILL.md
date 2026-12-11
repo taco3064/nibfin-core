@@ -318,7 +318,8 @@ When the Validator required changes, resolve every finding. A finding that start
 
 Write one proposed Shape, adapting headings to the repository's conventions:
 
-- Goal: the maintained change, the current gap and the Issue and authority references.
+- Goal: the maintained change, the current gap and the Issue and authority references,
+  plus the `Proposal rules:` line when Rule ids in the Shape applies.
 - Evidence: only facts that change the approach, including proof that claimed reusable
   sources exist. Separate facts from guesses.
 - Binding decisions: decisions already settled by authority, cited, not copied.
@@ -333,6 +334,83 @@ Write one proposed Shape, adapting headings to the repository's conventions:
 - Out of scope: neighboring work likely to be mistaken for this Issue.
 
 Deliver may adjust engineering details within the goal, scope and trust boundaries.
+
+## Rule ids in the Shape
+
+This section applies only when the product authority the repository designates labels its
+rules with ids of the form `R<section>.<n>`: the section number, a dot and the rule number.
+Otherwise the Shape holds no `Proposal rules:` line and no role compares anything with one.
+The line says which rules the change touches, in a form that can be read by machine, so it
+must be exact.
+
+### The line
+
+The Shape holds exactly one such line, in its Goal section whatever its heading, written
+alone on its own line from the first column, with no bullet, emphasis, code formatting or
+line break. For example:
+
+```text
+Proposal rules: R<section>.<n>, R<section>.<n>
+```
+
+After `Proposal rules: ` come the ids, each `R`, the section number, a dot and the rule
+number, separated by a comma and a space; or the single word `none`. List every id on its
+own; write no ranges. Nowhere else in the Shape does a line start with `Proposal rules:`.
+
+### Listing the rules (Shape Author)
+
+- List every rule whose behavior this change adds or changes, including behavior the plan
+  changes through shared code, commands or workflows. Write `none` only when the change
+  alters no rule's behavior.
+- List only rules whose behavior the plan adds or changes, because PR review reports a
+  listed rule with no matching change.
+- A rule the change only relies on is cited under Binding decisions, not on this line.
+- Start from the rules the Issue cites and add every other rule the investigation shows
+  the change affects. A section reference such as `§5` is not an id: replace it with the
+  ids of the rules in that section whose behavior the change adds or changes.
+- Never identify a rule by a line number, a bullet position or a section alone. Do not
+  list a rule the authority marks as deleted.
+- In a revision, keep every id the previous proposed Shape listed, except one the
+  authority does not have, one it marks as deleted, or one whose behavior the revised plan
+  no longer adds or changes. Name each dropped id and the reason in Evidence.
+- A behavior change the Issue asks for but no rule describes is an authority gap. Name it
+  in Evidence; the gap does not by itself block the Shape, for the Author or the
+  Validator.
+- If the authority cannot be read, list the ids the Issue writes out one by one, plus every
+  id a supplied Validator finding requires; say in Evidence that the authority was not
+  readable, and continue. If the Issue cites any range or section, return blocked
+  instead: the line cannot be complete without the authority.
+
+### Checking the line (Shape Validator)
+
+- Return changes-required when the line is missing, appears more than once or breaks the
+  format above; when it lists an id the authority does not have or marks as deleted; when
+  it misses a rule whose behavior the plan adds or changes; or when it lists an id whose
+  behavior the plan does not change. Name the ids; ask for `none` only when the plan changes
+  no rule's behavior.
+- Do not reverse what the previous Validator findings the stage supplies decided about an
+  id unless you cite new evidence. A revised plan that no longer adds or changes that
+  rule's behavior is new evidence, and the Author's Evidence names such a dropped id. An id
+  an earlier finding required that the revision dropped without such a reason is still
+  required.
+- If the authority cannot be read, check only the format and that every id the Issue
+  writes out one by one, and every id the previous findings required, is listed.
+
+### Comparing the diff (PR review)
+
+When the approved Shape has the line and the authority can be read, compare the diff with
+the line. Each finding is a problem that names the rule id:
+
+- The diff changes the behavior of a rule the line does not list. When that change is what
+  the plan calls for, say that the Shape's line misses the id, so that Deliver reports the
+  Shape wrong (shape-wrong). Otherwise Deliver removes the change.
+- The line lists a rule with no matching change in the diff. When the plan calls for that
+  change, Deliver delivers it. Otherwise say that the line lists a rule the plan does not
+  change, so that Deliver reports the Shape wrong (shape-wrong).
+
+When the approved Shape has no line, or the authority has no such ids, skip the comparison
+and note nothing about it. When the authority cannot be read, skip the comparison and say so
+in the result's `notes`.
 
 ## Shape Validator
 

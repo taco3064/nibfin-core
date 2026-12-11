@@ -46,6 +46,43 @@ describe("parseAuthorResult", () => {
   });
 });
 
+describe("parseAuthorResult Proposal rules line", () => {
+  const parse = (...lines: string[]) =>
+    parseAuthorResult({ outcome: "ready", shape: ["## Goal", ...lines].join("\n") });
+
+  for (const [name, lines] of [
+    ["none", ["Proposal rules: none"]],
+    ["one id", ["Proposal rules: R1.2"]],
+    ["several ids with CRLF", ["Proposal rules: R1.2, R10.14\r", "X"]],
+    ["no line", ["X"]],
+    ["a bullet and an indented line", ["- Proposal rules: x", "  Proposal rules: y"]],
+  ] as const) {
+    it(`accepts ${name}`, () => {
+      assert.equal(parse(...lines).outcome, "ready");
+    });
+  }
+
+  for (const [name, line] of [
+    ["a range", "Proposal rules: R1.2-R1.4"],
+    ["a missing space", "Proposal rules: R1.2,R1.4"],
+    ["no space after the label", "Proposal rules:none"],
+    ["a repeated id", "Proposal rules: R1.2, R1.2"],
+    ["none beside an id", "Proposal rules: none, R1.2"],
+    ["trailing text", "Proposal rules: R1.2 (new)"],
+  ]) {
+    it(`rejects ${name}`, () => {
+      invalid(() => parse(line), /malformed line "Proposal rules:/);
+    });
+  }
+
+  it("rejects a second line, even in a fenced block", () => {
+    invalid(
+      () => parse("Proposal rules: none", "```", "Proposal rules: none", "```"),
+      /at most one "Proposal rules:" line/,
+    );
+  });
+});
+
 describe("parseValidatorResult", () => {
   it("reads each outcome", () => {
     const empty = { findings: [], reason: "" };
