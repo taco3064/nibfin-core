@@ -3,7 +3,8 @@
 [Nibfin](https://taco3064.github.io/gh-nibfin/) delivers software from a Proposal:
 numbered product rules. This plugin helps you write the first one and keep it current,
 and plans work from a discussion and publishes it as Issues, through the Nibfin MCP
-server.
+server. It also runs the local `gh nibfin` commands that set up and upgrade your
+station on your own machine.
 
 ## Install
 
@@ -31,6 +32,7 @@ Then run `/mcp`, choose the `nibfin` server and sign in.
 | `/nibfin:import-proposal` | Converts an existing file or Notion page and imports it |
 | `/nibfin:edit-proposal` | Changes a stored Proposal, and shows its versions and export |
 | `/nibfin:plan-work` | Plans work from a discussion, keeps the plan in a local file and publishes it as Issues |
+| `/nibfin:station` | Runs `gh nibfin station add`, `station remove`, `upgrade` and `status` on your machine, after you confirm each plan |
 
 Each draft or change is shown to you first and written only after you confirm it.
 Publishing creates Issues, Blocked by edges and the `scope` label in your repositories
@@ -38,8 +40,17 @@ with your own GitHub token, only after you confirm the preview.
 
 ## What the plugin runs, sends and fetches
 
-**It runs no program of its own.** It holds the skills and one server configuration:
-no hooks, scripts, local servers or packages.
+**The `station` skill runs commands on your machine**, through Claude Code's Bash tool,
+each behind Claude Code's permission prompt. They are `gh nibfin status`,
+`gh nibfin station add`, `gh nibfin station remove`, `gh nibfin upgrade` and
+`gh extension upgrade nibfin` (with `--dry-run` first). It previews each change and runs
+it only after you confirm. It never runs `gh auth login`, `gh nibfin login`, `sudo` or a
+device flow: it shows those commands for you to run in your own terminal. The command
+lines it runs and their output, including any `--code` you give, are part of your Claude
+Code conversation and are read by Claude like any other tool output. Nothing from that
+output is sent to the Nibfin MCP server or the Worker. `gh nibfin` itself talks to GitHub
+and the Nibfin Worker as its documentation describes. The plugin has no hooks, scripts,
+local servers or packages.
 
 **One remote MCP server**, `https://nibfin-worker.tabacotaco.workers.dev/mcp`, run by
 Nibfin on Cloudflare Workers. The plugin connects to nothing else.
@@ -61,6 +72,9 @@ API key or token and never touches your Claude login.
 | `import_proposal` | The markdown of the Proposal being imported |
 | `scope_guide` | Nothing |
 | `repo_tree`, `repo_read`, `code_search`, `issue_search` | A repository, path, ref, query, state or labels |
+| `whoami` | Nothing |
+| `host_upgrade`, `host_jobs`, `host_remove_provider` | An installation id, a host name, the value (none, the job count, or the provider) and the mode (plan or apply) |
+| `host_command` | An installation id and a command id |
 | `publish_plan`, `publish_apply` | The manifest you confirmed: plan id, conclusion, Issue titles, bodies, Assignees and edges; `publish_apply` also sends the hash |
 
 A preview of a change sends the same content as the change, and the server writes
@@ -69,9 +83,9 @@ nothing for it.
 **Other tools of the server.** The same server also offers Nibfin's tools for projects
 (rename, add or remove a repository), setup and stations, answering Nibfin's questions,
 showing the Dashboard's views of your Issues,
-repositories and stations, upgrading your station or changing its jobs, providers and
-installations, filing requests, and pausing and resuming Issues. No skill here calls
-them; Claude Code may when you ask it to.
+repositories and stations, serving installations, filing requests, and pausing and
+resuming Issues. The `station` skill calls only the host tools listed above; Claude Code
+may call the others when you ask it to.
 
 **What stays local, and what does not.**
 
