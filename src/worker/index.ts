@@ -1,11 +1,13 @@
 // The Nibfin Worker's entry. One deployment serves many installations of the shared
 // App, and each installation has its own `NibfinQueue` object, so no request for one
 // reads another's rows (Proposal R2.13). The entry checks webhook signatures (R4.54)
-// with the secret only it holds, answers `/live`, a user's `/installations` and
-// `/installed` and the Owner's `/usage` itself, serves `/mcp` with its sign-in paths
-// (`mcp.ts`) and hands every other request to the object of the installation it names,
-// with the count of its subrequests so far, which `init` keeps within the limit.
+// with the secret only it holds, answers `/live`, a user's `/installations`,
+// `/installed` and `/exclusion` and the Owner's `/usage` itself, serves `/mcp` with its
+// sign-in paths (`mcp.ts`) and hands every other request to the object of the
+// installation it names, with the count of its subrequests so far, which `init` keeps
+// within the limit.
 import { liveInstallationOf, readConfig, type WorkerEnv } from "./config.ts";
+import { exclusionAnswer, exclusionRead } from "./exclusion.ts";
 import { realDeps } from "./github.ts";
 import { failure, json, log, WorkerError } from "./http.ts";
 import { queueOf } from "./installation-object.ts";
@@ -136,6 +138,12 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   }
   if (request.method === "GET" && pathname === "/installed") {
     return installed(realDeps, config, request);
+  }
+  if (request.method === "GET" && pathname === "/exclusion") {
+    return exclusionRead(realDeps, config, request);
+  }
+  if (request.method === "POST" && pathname === "/exclusion") {
+    return exclusionAnswer(realDeps, config, request);
   }
   if (request.method === "GET" && pathname === "/installations") {
     return myInstallations(realDeps, request, (id, mine) => queueOf(env, id).fetch(mine));

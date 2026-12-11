@@ -14,6 +14,7 @@ import {
 } from "../github/index.ts";
 import {
   isMachineComment,
+  normalize,
   parseDecision,
   parseOptions,
   parseRepairRecord,
@@ -93,9 +94,6 @@ const suggestedHeading = "\n### Suggested options\n\n";
 const decisionHeading = "\n### Decision\n\n";
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-
-/** Line endings as GitHub keeps them, without surrounding blank space. */
-const normalize = (text: string) => text.replace(/\r\n?/g, "\n").trim();
 
 /**
  * The `choice` comment body (without its marker line): the state line, who decided

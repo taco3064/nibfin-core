@@ -186,7 +186,8 @@ async function answer(
     return rpcError(id, -32602, "Unknown tool");
   }
   const args = params?.arguments ?? {};
-  const bad = badArgument(tool.definition.inputSchema, args);
+  const bad = badArgument(tool.definition.inputSchema, args) ??
+    tool.check?.(args);
   if (bad !== undefined) {
     return rpcError(id, -32602, `Invalid argument: ${bad}`);
   }
