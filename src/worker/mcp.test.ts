@@ -163,8 +163,12 @@ describe("MCP sign-in", () => {
         "proposal_versions", "proposal_diff", "proposal_export", "import_proposal",
         "scope_guide", "repo_tree", "repo_read", "code_search", "issue_search",
         "view_person", "view_repo", "view_hosts",
+<<<<<<< HEAD
         "host_upgrade", "host_jobs", "host_remove_provider", "host_serve_installation",
         "host_command"]);
+=======
+        "request", "answer", "pause", "resume"]);
+>>>>>>> dbbeae4 (File requests, answer pending, pause and resume through MCP tools)
     const who = await body(await rpc(h, access, whoami));
     const found = who.result as { structuredContent: object; content: object[] };
     assert.deepEqual(found.structuredContent, {
@@ -505,6 +509,14 @@ describe("/mcp messages", () => {
       ((await body(await rpc(h, access, message))).error as { code: number }).code;
     assert.equal(await code(call("resources/list")), -32601);
     assert.equal(await code(call("tools/call", { name: "other" })), -32602);
+    for (const [name, args] of [["request", []], ["pause", "x"], ["answer", {}]]) {
+      const answer = await body(
+        await rpc(h, access, call("tools/call", { name, arguments: args })));
+      const found = answer.result as
+        { isError: boolean; content: Array<{ text: string }> };
+      assert.ok(found.isError);
+      assert.ok(found.content[0].text.startsWith("ARGUMENTS_INVALID: "));
+    }
     const version = await rpc(h, access, call("ping"),
       { "mcp-protocol-version": "1999-01-01" });
     assert.equal(version.status, 400);

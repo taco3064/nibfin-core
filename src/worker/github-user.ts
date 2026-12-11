@@ -131,6 +131,8 @@ export async function membershipOf(
 export interface RepositoryAccess extends RepositorySettings {
   fullName: string;
   writable: boolean;
+  /** Whether the user has triage or higher. */
+  triage: boolean;
   admin: boolean;
   defaultBranch: string;
 }
@@ -138,10 +140,11 @@ export interface RepositoryAccess extends RepositorySettings {
 /**
  * The token user's access to the repository `repo` (`owner/name`): the name GitHub
  * answers, which differs from `repo` after a redirect for a renamed or moved one,
- * whether the user may write to it or is its admin, its default branch and the settings
- * `init` changes, as far as GitHub reports them. Undefined for a 404: there is no such
- * repository, or the user cannot see it. Any other failure, a 403 included, since
- * GitHub also answers that for rate limits, says nothing about the user's access.
+ * whether the user may write to it, is its admin or has triage or higher, its default
+ * branch and the settings `init` changes, as far as GitHub reports them. Undefined for
+ * a 404: there is no such repository, or the user cannot see it. Any other failure, a
+ * 403 included, since GitHub also answers that for rate limits, says nothing about the
+ * user's access.
  */
 export async function repoAccess(
   deps: GitHubDeps,
@@ -169,10 +172,12 @@ export async function repoAccess(
     const message = "GitHub returned no repository permissions";
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
   }
-  const { push, maintain, admin } = record(permissions);
+  const { triage, push, maintain, admin } = record(permissions);
+  const writable = [push, maintain, admin].includes(true);
   return {
     fullName,
-    writable: [push, maintain, admin].includes(true),
+    writable,
+    triage: writable || triage === true,
     admin: admin === true,
     defaultBranch: textOf(branch),
     ...settingsOf(data),

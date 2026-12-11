@@ -3,6 +3,7 @@
 // R5.20, R14.1, R14.3). A tool that changes something only previews it until it is
 // called with `yes: true`, or for `init` (`mcp-init.ts`) with the hash of the
 // previewed plan, which the user must have confirmed (R5.21).
+// The tools that act on Issues have their own modules.
 import type { Config, WorkerEnv } from "./config.ts";
 import { appRegistration } from "./github-app.ts";
 import {
@@ -154,10 +155,11 @@ export const inputs = (
 ): Tool["definition"]["inputSchema"] =>
   ({ type: "object", properties, required, additionalProperties: false });
 
-export function toolResult(data: object): object {
+export function toolResult(data: object, isError = false): object {
   return {
     content: [{ type: "text", text: JSON.stringify(data) }],
     structuredContent: data,
+    ...(isError ? { isError: true } : {}),
   };
 }
 
