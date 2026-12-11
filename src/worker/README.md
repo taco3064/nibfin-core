@@ -638,8 +638,8 @@ slot. Every holder of a host key of the installation can read `/status`, except 
 of a host registered with a code, and so can every user whose token reaches the
 installation (see "Status with a user token").
 
-**What each user sees** depends on the user of the asking host, or of the user token. The installation's admin
-gets everything. Anyone else gets their own `hosts`, with `shared`, `providers`, `slots`
+**What each user sees** depends on the user of the asking host, or of the user token. The
+installation's admin gets everything. Anyone else gets their own `hosts`, with `shared`, `providers`, `slots`
 and `verification` counted over those, the `jobs` and `diagnostics` of the repositories they registered, `queued`
 and `running` counting the listed jobs, and the `records` of what their own hosts ran
 (R5.60). The reasons are decided over the whole queue, so they are the same for every
