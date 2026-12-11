@@ -587,6 +587,28 @@ decision and the route does not send the Issue to Shape for it.
   session), the last final message and, when one was returned, the last structured
   value as JSON, and the pending comment shows them. That one retry is part of the
   run, not a stage retry. `fencedBlocks` stays for the `nibfin-script` block.
+## Token usage
+
+Every agent run, a failed one, a usage-limit stop and the retry in the same session
+included, is added to one marked `usage` comment on the run's Issue (`usage.ts`,
+Proposal R6.36); a review run counts on its pull request's Issue. `runStageAgent`
+writes it when the run ends, before the stage's other writes. The comment shows per
+stage the runs, the four token totals, the retries' tokens and every provider and
+model, then a total. A retry is every run of a role of a stage on the Issue other than
+its first. It holds token counts only, never money.
+
+A hidden record keeps one entry per job id and role, with the counted runs as
+`<session>:<turn>`, so writing a run again never counts it twice. The session is the
+CLI's; a run that reported none, and every `scripted` run, gets an id Core makes up
+for that call, so a job run again counts again. A `scripted` run is recorded with
+provider and model `scripted` and zero tokens.
+
+A failed write is only logged: the stage's result and `pending` are unchanged, and the
+write does not count as progress. A record that cannot be read, such as an edited one,
+is logged and left as it is. Two jobs write one Issue's comment at once only after a
+job is taken back from an offline host (R4.62); a lost update is then accepted. A run
+whose job or Core dies before the write is not counted.
+
 ## Scripted provider
 
 `scripted` is a test provider for e2e only (Proposal R8.26, R8.27). It runs every agent
@@ -733,9 +755,11 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`) and an optional
 5. Re-reads the snapshot and the request text: not at `scope` any more (`pause`,
    `pending`, closed, `scope`, no Assignee) ends without writing (R4.12, R4.13); a
    changed title or body starts again at step 3, without a limit.
-6. Acts, writing only the marked `scope-request` comment (updated in place on a redo,
-   R3.42), the `pending` label and the close:
-   - already covered: the comment with the reason and the covering Issue, a re-check
+6. Acts, writing the marked `scope-request` comment (updated in place on a redo,
+   R3.42), the `pending` label and the close (every agent run also writes the `usage`
+   comment, see Token usage):
+   - already covered: the comment with the reason, the covering Issue and the Token
+     usage section, a re-check
      of step 5, then `closeIssueAs(..., "not_planned")` (R3.8);
    - not feasible, needs a person, `PLAN_BLOCKED`, `AUTHORITY_UPDATE_REQUIRED` or
      `PLAN_READY` with unverified deduplication: the comment says only a person can
@@ -821,7 +845,8 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`) and an optional
       the request are listed as moved.
    7. The `scope-request` comment lists every created, reused or adopted Issue by key
       and URL, then the moved Issues under `Moved Blocked by:` (left out when there
-      are none), and `closeIssueAs(..., "completed")`. Exit 0. A request closed in
+      are none) and the Token usage section, and `closeIssueAs(..., "completed")`.
+      Exit 0. A request closed in
       any other way (R3.8, or by a person) keeps its edges; its downstream Issues get
       `pending` from their routes.
 
@@ -1345,10 +1370,12 @@ waiting <s> s` (`<cause>` is the kind only: `HTTP 405`, `HTTP 409`, another
 ### Closing
 
 At `done` the stage writes the marked `delivered` comment on the Issue, built only
-from GitHub data. Under after-merge verification it holds only the first item; the CI,
-CD and counts are the traditional mode's (Proposal R3.31):
+from GitHub data. Under after-merge verification it holds only the first two items and
+the last; the CI, CD and counts are the traditional mode's (Proposal R3.31):
 
 - every pull request of the Issue's branches, with its merge commit;
+- under "Delivered", each merged PR's title (in a code span, so it mentions nobody),
+  merge commit, files changed and lines added and removed (`GET …/pulls/{n}`);
 - for each merged PR, the CI of its head under the base's current required checks:
   their results, or every check on the head when the base requires none (R3.57,
   "no checks" when it has none);
@@ -1359,7 +1386,9 @@ CD and counts are the traditional mode's (Proposal R3.31):
   failed check of that CI among each PR's current commits and the commits of every
   head it had right before a force push, such as a rebase; a replaced head GitHub
   no longer has is logged and not counted) and review rounds (the versions of each
-  PR's marked `review` comment from `userContentEdits`, 0 without one).
+  PR's marked `review` comment from `userContentEdits`, 0 without one);
+- the Token usage section as the `usage` comment stands then (see Token usage); the
+  finish stage reads the same comment.
 
 Then it re-reads the snapshot and closes only when the Issue still derives `done`
 with the same CD run ids and conclusions (those of `passedOn` included); otherwise (a late run, `pause`, …) it stops

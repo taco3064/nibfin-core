@@ -314,7 +314,8 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
       structured: undefined,
       usage: spec.usageCollector(model),
     };
-    const log = { sink: output.stdout, state: newLogState() };
+    const runUsage = () => observation.usage.usage(options.previousUsage);
+    const log = { sink: output.stdout, state: { ...newLogState(), runUsage } };
     // The raw stdout is not forwarded: it holds tool results, which can carry
     // credentials. The log gets the summary written per line instead.
     const status = await runStreaming({
@@ -325,7 +326,7 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
       stderr: output.stderr,
       onLine: (line) => onStdoutLine(spec, observation, log, line),
     });
-    const usage = observation.usage.usage(options.previousUsage);
+    const usage = runUsage();
     const exhausted = structuredExhausted(observation);
     if (status.exitCode !== 0 && !exhausted) {
       throw await failure(provider, status, observation, base, usage);

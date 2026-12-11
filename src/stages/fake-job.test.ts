@@ -16,10 +16,11 @@ import {
   paged,
 } from "../github/fake-github.test.ts";
 import { issue as issueJson } from "../github/fixtures.test.ts";
-import type { StageDeps } from "./agent.ts";
+import type { StageDeps, StageJob } from "./agent.ts";
 import type { JobContext } from "./context.ts";
 import { fakeTokens, workerRoute } from "./fake-worker.test.ts";
 import { runScripted } from "./scripted.ts";
+import { recordRunUsage } from "./usage.ts";
 
 export interface FakeComment {
   id: number;
@@ -293,6 +294,22 @@ export const fakeUsage: RunUsage = {
   ],
   partial: false,
 };
+
+/** Records one run of `stage` in the usage comment of the main Issue. */
+export async function recordFakeRun(github: FakeGitHub, stage: string): Promise<void> {
+  const route = workerRoute({ stage });
+  const job = {
+    context: { repo: { owner: "acme", repo: "app" }, issue: 1, route },
+    client: github.client,
+    deps: { log: () => {} },
+  } as unknown as StageJob;
+  const run = { role: "pr-review", session: "s-1", turn: 1, provider: "claude" };
+  await recordRunUsage(job, { ...run, usage: fakeUsage });
+}
+
+/** The row `recordFakeRun` of a review adds to the Token usage section. */
+export const fakeReviewRow =
+  "| Review | 1 | 10 | 20 | 3 | 4 | 0 | 0 | 0 | 0 | `claude` `claude-test` |";
 
 /** The session id every fake run reports. */
 export const fakeSession = "fake-session";

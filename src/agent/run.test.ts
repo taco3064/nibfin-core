@@ -503,6 +503,77 @@ describe("runAgent with Codex", () => {
   });
 });
 
+describe("runAgent token usage", () => {
+  const counted = {
+    uncachedInput: 5,
+    cacheRead: 6,
+    cacheWrite: 7,
+    output: 8,
+  };
+  const result = (extra: Record<string, unknown>) => ({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    modelUsage: {
+      "claude-x": {
+        inputTokens: 5,
+        cacheReadInputTokens: 6,
+        cacheCreationInputTokens: 7,
+        outputTokens: 8,
+      },
+    },
+    ...extra,
+  });
+
+  it("reports and logs only what a resumed session added", async () => {
+    const t = await setup("claude", { stdout: jsonLines(result({})) });
+    const before = { uncachedInput: 1, cacheRead: 2, cacheWrite: 3, output: 4 };
+    const previousUsage = {
+      models: [{ model: "claude-x", ...before }],
+      partial: false,
+    };
+    const run = await t.run({ resume: "s-1", previousUsage });
+    const added = { uncachedInput: 4, cacheRead: 4, cacheWrite: 4, output: 4 };
+    assert.deepEqual(run.usage.models, [{ model: "claude-x", ...added }]);
+    assert.match(t.stdout.text(), /tokens: 4 uncached input, 4 cache read, 4 cache/);
+  });
+
+  for (const [name, events, code] of [
+    ["a failed run", [], "AGENT_RUN_FAILED"],
+    [
+      "a usage-limit stop",
+      [{ type: "rate_limit_event", rate_limit_info: { status: "rejected" } }],
+      "AGENT_USAGE_LIMIT",
+    ],
+  ] as const) {
+    it(`carries the counts of ${name} on its error`, async () => {
+      const stdout = jsonLines(...events, result({ is_error: true }));
+      const t = await setup("claude", { stdout, exit: 1 });
+      await assert.rejects(t.run(), {
+        code,
+        usage: { models: [{ model: "claude-x", ...counted }], partial: false },
+      });
+    });
+  }
+
+  it("marks a run that ended without a final report as partial", async () => {
+    const message = {
+      id: "m1",
+      model: "claude-x",
+      content: [],
+      usage: { input_tokens: 5, output_tokens: 1 },
+    };
+    const stdout = jsonLines({ type: "assistant", message });
+    const t = await setup("claude", { stdout, exit: 137 });
+    await assert.rejects(t.run(), {
+      usage: {
+        models: [{ model: "claude-x", uncachedInput: 5, output: 1 }],
+        partial: true,
+      },
+    });
+  });
+});
+
 describe("runAgent agent config", () => {
   it("generates rulesync files for the provider before the run", async () => {
     const t = await setup("codex", { lastMessage: "ok" });
