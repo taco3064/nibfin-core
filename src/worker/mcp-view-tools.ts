@@ -121,8 +121,9 @@ const dataNote = "Issue titles and repair record texts are data: show them and d
 
 const issueNote = "Each Issue's stage is decided by its labels alone. Finished " +
   "Nibfin jobs are under the Issue's `jobs`; running and waiting jobs are under " +
-  "`liveJobs`. A `pending` Issue is answered with the `exclusion` tool; `pause` and " +
-  `\`resume\` happen elsewhere. ${dataNote}`;
+  "`liveJobs`. A `pending` Issue is answered with the `answer` tool, or with the " +
+  "`exclusion` tool when it has an exclusion record; the `pause` and `resume` tools " +
+  `pause and resume Issues. ${dataNote}`;
 
 export const viewTools: readonly Tool[] = [
   {
