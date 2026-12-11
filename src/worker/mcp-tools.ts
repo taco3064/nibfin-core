@@ -25,6 +25,12 @@ import { installedState } from "./installed.ts";
 import { askInstallation, queueOf } from "./installation-object.ts";
 import { ObjectQuota } from "./mcp-ask.ts";
 import { init, initTool } from "./mcp-init.ts";
+import {
+  publishApply,
+  publishApplyTool,
+  publishPlan,
+  publishPlanTool,
+} from "./mcp-publish.ts";
 import { registrationsIn } from "./my-installations.ts";
 import type { Subrequests } from "./subrequests.ts";
 
@@ -40,7 +46,7 @@ export interface ToolContext {
 }
 
 interface Property {
-  type: "string" | "boolean" | "integer" | "array";
+  type: "string" | "boolean" | "integer" | "array" | "object";
   description: string;
   minLength?: number;
   pattern?: string;
@@ -84,6 +90,7 @@ export interface Arguments {
   issue?: number;
   option?: number;
   reply?: string;
+  manifest?: object;
 }
 
 export interface Tool {
@@ -441,6 +448,16 @@ export const tools: readonly Tool[] = [
     check: checkExclusion,
     run: exclusion,
   },
+  {
+    definition: publishPlanTool,
+    run: async (context, token, args) =>
+      toolResult(await publishPlan(context, token, args)),
+  },
+  {
+    definition: publishApplyTool,
+    run: async (context, token, args) =>
+      toolResult(await publishApply(context, token, args)),
+  },
 ];
 
 /** Whether `value` is what `property` allows. */
@@ -452,6 +469,9 @@ function allows(property: Property, value: unknown): boolean {
   }
   if (type === "array") {
     return Array.isArray(value) && value.length <= (maxItems ?? Infinity);
+  }
+  if (type === "object") {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
   }
   return typeof value === type && (typeof value !== "string" ||
     (value.length >= minLength &&

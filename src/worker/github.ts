@@ -28,6 +28,8 @@ const api = "https://api.github.com";
 export interface Answer {
   status: number;
   data: unknown;
+  /** The `Link` header, which names the further pages of a listing. */
+  link?: string;
 }
 
 /** A GitHub call that failed after its retries; `status` 0 when no answer came. */
@@ -89,7 +91,8 @@ async function attempt(
     return { status: 0, data: undefined };
   }
   const data: unknown = await response.json().catch(() => undefined);
-  return { status: response.status, data };
+  const link = response.headers.get("link");
+  return { status: response.status, data, ...(link === null ? {} : { link }) };
 }
 
 /**
