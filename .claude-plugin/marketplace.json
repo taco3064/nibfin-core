@@ -9,7 +9,7 @@
     {
       "name": "nibfin",
       "source": "./plugin",
-      "description": "Draft, import and edit a Nibfin Proposal."
+      "description": "Draft, import and edit a Nibfin Proposal, and plan work and publish it as Issues."
     }
   ]
 }
