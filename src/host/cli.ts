@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { type RunPodman, realPodman } from "./pull-image.ts";
 import { type ActingClient, connectAs } from "../github/client.ts";
 import { writeVerifyStatus } from "../github/verification.ts";
+import { HostCommands, readRunner } from "./commands.ts";
 import { type LogLine, realWait, type Wait } from "../github/retry.ts";
 import { type GitRunner, runGitProcess } from "../stages/git.ts";
 import { describeFailure, reportJobFailed } from "../stages/pending.ts";
@@ -153,7 +154,8 @@ function writeHostStatus(
 
 /**
  * The service: connects to each connection's Worker, runs the jobs they send in the
- * host's shared places and keeps `status.json` current. It finishes every exited job
+ * host's shared places, hands the owner's commands to the host's runner and keeps
+ * `status.json` current. It finishes every exited job
  * container first. On SIGTERM it closes the links and returns; job containers keep
  * running and the next start re-attaches to them.
  */
@@ -171,6 +173,10 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
   const images = new ProjectImages({ podman, now: deps.now, after: deps.after });
   const served: Served[] = [];
   const write = () => writeHostStatus(settings, served, deps.now());
+  // Read once, like the settings (R6.26).
+  const runner = await readRunner(dir, log);
+  const commands = new HostCommands(dir, log);
+  const watcher = await commands.watch();
   for (const { connection, key } of keyed) {
     const { id, installation } = connection;
     // Every endpoint of the installation is under this prefix on the Worker's origin.
@@ -185,6 +191,16 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       wait: deps.wait,
       log: say,
     });
+    const owner = id ?? null;
+    commands.add(owner, worker);
+    // A hosting connection's installation is a customer's: it never commands the host.
+    const takes = runner === undefined || isHosting(settings, id)
+      ? undefined
+      : {
+          runner,
+          receive: (message: Record<string, unknown>) =>
+            void commands.receive(owner, message),
+        };
     const status: LinkStatus = {
       state: "connecting",
       since: new Date(deps.now()).toISOString(),
@@ -212,6 +228,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       key,
       ...declaredTo(settings, pool, connection),
       ...(isHosting(settings, id) ? { verifyOnly: true as const } : {}),
+      ...(takes === undefined ? {} : { commands: takes }),
       dial: deps.dial,
       after: deps.after,
       log: say,
@@ -219,6 +236,9 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
         status.state = state;
         status.since = new Date(deps.now()).toISOString();
         write();
+        if (state === "connected") {
+          void commands.deliver();
+        }
       },
       onJob: (job) => host.handle(job),
       onInvalidJob: (error) => void host.rejectInvalid(error),
@@ -241,11 +261,13 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       log(`Could not list exited job containers: ${describeFailure(error)}`);
     }
   }
+  void commands.deliver();
   for (const { link } of served) {
     // What the swept jobs hold is declared from the first `hello`.
     link.start();
   }
   await new Promise<void>((resolve) => deps.onSignal(resolve));
+  watcher.close();
   for (const { link } of served) {
     link.stop();
   }
