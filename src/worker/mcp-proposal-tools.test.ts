@@ -292,9 +292,23 @@ describe("Proposal tools", () => {
     const rest = await run(h, access, "proposal_search",
       { ...search, cursor: first.next });
     assert.equal((rest.matches as unknown[]).length, 1);
-    const read = await run(h, access, "proposal_read",
-      { project, ids: ["R1.1", "R1.2"], cursor: "3.1.0" });
-    assert.equal((read.rules as unknown[]).length, 1);
+    // Four rules of 15 000 bytes do not fit one page.
+    const ids = ["R1.1", "R1.2", "R1.3", "R1.4"];
+    const long = ids.map((id) => ({ kind: "editRule", id, text: "z".repeat(15_000) }));
+    await run(h, access, "proposal_edit",
+      { project, base: 3, edits: long, yes: true });
+    for (const chosen of [{ ids }, { sections: [1] }]) {
+      const page = await run(h, access, "proposal_read", { project, ...chosen });
+      assert.ok(page.next !== undefined);
+      const after = await run(h, access, "proposal_read",
+        { project, ...chosen, cursor: page.next });
+      assert.equal(after.version, page.version);
+      for (const other of [{}, { ids: ["R1.2"] }, { sections: [2] }]) {
+        const wrong = await refused(h, access, "proposal_read",
+          { project, ...other, cursor: page.next });
+        assert.equal(wrong.code, "CURSOR_INVALID");
+      }
+    }
   });
 
   it("reports a used up quota with its reset time", async () => {

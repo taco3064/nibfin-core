@@ -28,15 +28,51 @@ export interface Cursor {
 
 const cursorText = ({ version, item, part }: Cursor) => `${version}.${item}.${part}`;
 
+/**
+ * A short mark of the sections or rule ids a read chose, which its cursors end with:
+ * a cursor only counts places within that choice, so the next page must be asked with
+ * the same one. It is the FNV-1a hash of the choice, and none for a read of all.
+ */
+export function selectionOf(sections: unknown, ids: unknown): string | undefined {
+  if (sections === undefined && ids === undefined) {
+    return undefined;
+  }
+  let hash = 0x811c9dc5;
+  for (const char of JSON.stringify({ sections, ids })) {
+    hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+/** The page with the mark of its choice on the cursor of the next one. */
+export function markedPage<T extends { next?: string }>(
+  page: T,
+  selection: string | undefined,
+): T {
+  return page.next === undefined || selection === undefined
+    ? page
+    : { ...page, next: `${page.next}.${selection}` };
+}
+
 function badCursor(): WorkerError {
-  const message = "The cursor is not one of this read";
+  const message = "The cursor is not one of this read: send `next` as it came, " +
+    "with the same `sections` or `ids` as the read that answered it";
   return new WorkerError(422, "CURSOR_INVALID", message);
 }
 
-/** The place `cursor` names; with a `version`, it must be of that version. */
-export function parseCursor(cursor: string, version?: number): Cursor {
-  const match = /^(\d{1,10})\.(\d{1,10})\.(\d{1,10})$/.exec(cursor);
-  if (match === null || (version !== undefined && Number(match[1]) !== version)) {
+/**
+ * The place `cursor` names. It must be marked with the `selection` asked with it and,
+ * with a `version`, be of that version.
+ */
+export function parseCursor(
+  cursor: string,
+  version?: number,
+  selection?: string,
+): Cursor {
+  const form = /^(\d{1,10})\.(\d{1,10})\.(\d{1,10})(?:\.([0-9a-f]{1,8}))?$/;
+  const match = form.exec(cursor);
+  if (match === null || match[4] !== selection ||
+    (version !== undefined && Number(match[1]) !== version)) {
     throw badCursor();
   }
   return { version: Number(match[1]), item: Number(match[2]), part: Number(match[3]) };

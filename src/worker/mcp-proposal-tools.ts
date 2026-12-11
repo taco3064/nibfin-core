@@ -233,7 +233,8 @@ const version = {
 const cursor = {
   type: "string",
   minLength: 1,
-  description: "The `next` of the page before, to read the page after it",
+  description: "The `next` of the page before, to read the page after it; send " +
+    "the other arguments of that call again with it",
 } as const;
 
 const writingRules = "Write the Proposal by these rules: one verifiable rule per " +
@@ -334,7 +335,8 @@ export const proposalTools: readonly Tool[] = [
     definition: {
       name: "proposal_read",
       description: "One page of a project's Proposal: its sections, the chosen " +
-        "sections, or the rules of the given ids. Follow `next` for the rest.",
+        "sections, or the rules of the given ids. For the rest, call again with `next` " +
+        "as `cursor` and with the same `sections` or `ids`.",
       inputSchema: inputs({
         project,
         version,

@@ -397,7 +397,9 @@ split between its blocks and records, marked `partial`), rules, search matches (
 100) and versions as many as fit, and an export slice that ends at a line's end unless
 one line is longer than a page. The slices joined are the export. `next` is the cursor
 of the following page; it names the version, so one read stays on one version while
-others edit. A difference lists every id, and `texts` before and after as far as a page
+others edit. A read of chosen `sections` or `ids` sends them again, unchanged, with
+`next`: the cursor is marked with that choice, and one sent without it or with another is
+`422 CURSOR_INVALID`. A difference lists every id, and `texts` before and after as far as a page
 holds them, with `texts_complete: false` when it stops early.
 
 A project belongs to one installation and has 1–20 of its repositories; a repository is
@@ -742,7 +744,8 @@ its own.
 | `proposal_export` | `project`, `version?`, `cursor?`, `org?` | a slice of the markdown export |
 
 The Proposal tools answer pages as under "Projects and Proposals"; `sections` takes
-section numbers, or `{position}` for a section without one. `proposal_edit` and
+section numbers, or `{position}` for a section without one; `sections` or `ids` are
+sent again with the `cursor`. `proposal_edit` and
 `project_create` carry the writing rules (R14.8) in their descriptions. A confirmed
 change that does not read back is `PROJECT_NOT_CONFIRMED` or `PROPOSAL_NOT_CONFIRMED`.
 One message, and so one batch, is at most 64 KiB.
