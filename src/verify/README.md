@@ -3,7 +3,7 @@
 The verification line (Proposal R3.61–R3.69): after merges to the default branch of a
 repository under after-merge verification, its declared `test`, `deploy` and `e2e`
 stages run in that order. A stage is an existing workflow that GitHub runs, or, for
-`test` and `e2e`, a command that a Nibfin host runs (R7.15). The line runs no agent and
+`test` and `e2e`, a command that a Nibfin station runs (R7.15). The line runs no agent and
 uses no Provider login (R3.69).
 
 ## Command
@@ -58,7 +58,7 @@ no status.
 ## `run` stages
 
 The pass asks the Worker for a job of the stage and target (`POST /jobs` with
-`verifyStage`), then writes `queued`. The Worker runs it in a verification slot, and the
+`verifyStage`), then writes `queued`. The Worker runs it in a verification place, and the
 host writes the result on the target (`src/host/README.md`, "Verification stage jobs").
 
 | Status | Description |

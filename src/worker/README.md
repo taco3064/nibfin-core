@@ -608,7 +608,7 @@ answers as for a member and logs `ADMIN_UNREADABLE`.
 | --- | --- |
 | `EARLIER_JOB` | Another job of the same Issue, commit or verification line is running or is ahead in the queue. That job's own item says what it waits for. |
 | `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same user, and a job without an Assignee, or a verification stage, while no user of its repository has a host connected. |
-| `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts whose job count is 0. `route`, `finish` and a `verify` pass take no slot and never have it; a verification stage job has it while no host has a free verification slot. |
+| `NO_FREE_SLOT` | Stations that may run it are connected, but none has room for another job. This includes stations whose number of concurrent jobs is 0. `route`, `finish` and a `verify` pass take no place and never have it; a verification stage job has it while no station has a free verification place. |
 | `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
 | `INSTALLATION_SUSPENDED` | The installation is suspended, so no job starts. Every queued job has it, before any other reason. |
 | `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |

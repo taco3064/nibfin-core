@@ -1,6 +1,6 @@
 # nibfin-host
 
-nibfin-host runs on each user host and executes the jobs of that user's Nibfin
+nibfin-host is the service of a station (工作站): it runs on each user host and executes the jobs of that user's Nibfin
 (Proposal R5.7, R5.79, R6.33). It keeps one outbound WebSocket to a Nibfin Worker
 (`src/worker/README.md`) for each App installation it serves: every one its owner registered repositories in, and
 those of customers it hosts for (R5.97, see "Connections"). It receives jobs and runs each one in rootless Podman from
@@ -30,7 +30,7 @@ Podman are valid on the host.
 | Path | Written by | Content |
 | --- | --- | --- |
 | `settings.json` | gh-nibfin | The settings below; read once at start, so a change needs a restart (R6.26) |
-| `host-key` | gh-nibfin (`host add`), mode 0600 | The host key of the default connection's Worker |
+| `host-key` | gh-nibfin (`station add`), mode 0600 | The host key of the default connection's Worker |
 | `host-keys/<connection id>` | the operator, mode 0600 | The host key of a named connection's Worker |
 | `status.json` | nibfin-host | The status feed below |
 | `usage.jsonl` | nibfin-host | The usage records below |
@@ -49,9 +49,13 @@ Podman are valid on the host.
   "instance": "optional",
   "name": "<host name>",
   "image": "ghcr.io/taco3064/nibfin@sha256:… or a tag",
-  "providers": { "claude": { "slots": 2, "model": "optional" } },
+  "slots": 4,
+  "providers": { "claude": { "model": "optional" }, "codex": {} },
   "verificationSlots": 1,
-  "limits": { "enabled": true, "memory": "3g", "memoryHigh": "2560m", "pids": 4096, "cpus": "4" },
+  "cgroupSlice": "nibfin.slice",
+  "cgroupPath": "/user.slice/user-1000.slice/user@1000.service/nibfin.slice",
+  "containerLimits": true,
+  "jobMemory": "2g",
   "slotLimit": 3,
   "connections": [
     { "id": "org", "kind": "own", "worker": "https://<worker host>", "installation": 1010, "user": 123 },
@@ -76,7 +80,7 @@ Podman are valid on the host.
   or an `own` connection of another user, is `HOST_SETTINGS_INVALID`. No two connections may name the same Worker and installation; several
   installations of one Worker are fine.
 - `slotLimit`, at the top level for the default connection or in a named one, is
-  optional: how many slots, provider and verification slots together, that connection's
+  optional: how many concurrent jobs and verification places together that connection's
   jobs may hold at once, 1 to 64 (R5.98).
 - `instance` is optional and names this instance, so that hosts of one user on one
   machine keep their job containers apart (R8.30). It is 1 to 64 characters matching
@@ -84,17 +88,30 @@ Podman are valid on the host.
   and the empty text included, is `HOST_SETTINGS_INVALID`. Leave the key out for a
   host without a name. It is fixed for the life of an instance: containers already
   started keep their label. It grants nothing and is not sent to the Worker.
-- `providers` are `claude`, `codex` or `scripted` (R8.26) with 0 to 64 slots each; only
-  these settings choose a provider (R4.17). An optional `model` applies to every stage
-  of that provider's slots, before any model the repository's `.nibfin/settings.json` names;
+- `slots` is the station's number of concurrent jobs, 1 to 64: how many agent jobs run
+  at once, all providers together (R5.79).
+- `providers` names at least one of `claude`, `codex` or `scripted` (R8.26); only these
+  settings choose a provider (R4.17). An optional `model` applies to every stage of that
+  provider's jobs, before any model the repository's `.nibfin/settings.json` names;
   without it that file or Core's default decides (R6.26, R6.27, R7.11). The providers'
-  order is the order `hello` sends, which is the order in which the Worker fills free
-  slots (R4.19).
+  order is the order `hello` sends (R4.19). A provider's old `slots` (0 to 64) may stay,
+  so that an earlier nibfin-host still reads the file; it is ignored here.
 - `verificationSlots` is optional: how many verification stages (`verify` commands,
-  R7.15) this host runs at once, 0 to 64, 1 when absent. They are apart from the
-  providers' slots (R5.94). Any other value is `HOST_SETTINGS_INVALID`.
-- `limits` and each field in it are optional, with the defaults shown. `enabled:
-  false` leaves the container limits out; Core's memory check still runs (R6.3).
+  R7.15) this station runs at once, 0 to 64, 1 when absent. They are apart from the
+  concurrent jobs (R5.94). Any other value is `HOST_SETTINGS_INVALID`.
+- `cgroupSlice` and `cgroupPath` name the user's systemd slice that holds the resource
+  budget (R6.2): its unit name and its full cgroup path, whose last segment is that
+  name. Both are present, or both absent where the platform has no such slice (R6.3).
+- `containerLimits` is optional, `true` when absent: whether job containers may get a
+  process limit and verification ones a lower CPU weight (`false` on WSL).
+- `jobMemory` is optional, `2g` when absent: what one job is expected to need, which
+  Core checks before it runs an agent (R6.3).
+- **Old form.** A file without the top-level `slots` is read until the release after the
+  switch (R5.105). Each provider then needs its `slots`; the concurrent jobs are their
+  sum, at most 64, and a provider with 0 is left out. There is no slice.
+  `containerLimits` is `limits.enabled` (default `true`) and `jobMemory` is
+  `limits.memory`, `3g` when the file does not set it. The rest of `limits` is
+  validated and not used. `limits` is ignored in the new form.
 - A malformed file stops the service with `HOST_SETTINGS_INVALID`, naming the field but
   not its value. A missing or malformed key file of any connection is
   `HOST_KEY_INVALID`.
@@ -107,20 +124,20 @@ an environment, an argument, a job container or a log.
 ## Connections
 
 Each connection has its own link, host key and jobs (R5.97). All of them share the
-host's slots: each provider's slots and the verification slots.
+station's concurrent jobs and its verification places.
 
 The default connection is the station owner's. A named connection is of one of two
 kinds (`kind` in `settings.json`):
 
 - An **own connection** serves another installation in which the station's user
   registered repositories, such as an organization beside a personal account (R5.56).
-  Like the default connection it declares the station's provider slots and verification
-  slots, sends no `verifyOnly` and runs every kind of job. Its agent jobs use the
+  Like the default connection it declares the station's concurrent jobs and verification
+  places, sends no `verifyOnly` and runs every kind of job. Its agent jobs use the
   station's provider login and model, its agent and verification jobs the `nibfin-tools`
   cache, and its builds the default connection's project images (see "Project images").
 - A **hosting connection** serves a customer's installation, registered with an
   operator's code (R5.98, R5.99). It runs only verification stages (R5.102): it declares
-  no provider slots and sends `"verifyOnly": true`, and any other job it is sent is acked
+  no agent jobs and sends `"verifyOnly": true`, and any other job it is sent is acked
   with `JOB_INVALID` and never run. Its tool cache and image builds are its own too
   (R5.100). A container of it sees only its own job directory and its connection's tool
   cache, and mounts no login.
@@ -138,17 +155,18 @@ Changing a connection's kind needs a restart. Its containers stay findable, as t
 label does not depend on the kind. Project images it built as a hosting connection stay
 until the official image changes.
 
-**Shared slots.** An agent job takes a slot of its provider and a verification stage job
-a verification slot; light jobs take none. A job starts at once when a slot of its kind
-is free and its connection is under its `slotLimit`. Otherwise it **waits** on the host,
-in arrival order across connections, and starts when a slot frees; one held back only by
+**Shared places.** An agent job takes one of the concurrent jobs, whatever its
+provider, which the Worker chose (R4.19), and a verification stage job a verification
+place; light jobs take none. A job starts at once when a place of its kind is free and
+its connection is under its `slotLimit`. Otherwise it **waits** on the station, in
+arrival order across connections, and starts when a place frees; one held back only by
 its own connection's limit does not delay other connections' jobs. A replay of a job the
 host has keeps its place. A job that has already started, found by the start-up sweep or
-replayed with its container still there, takes its slot at once, even past the total. A
-slot is freed when the job leaves the host (after its ack), or when a stopped job's
-container is removed; a held job keeps its slot. A job of a kind the host has no slot of
-at all does not wait. Nothing about waiting jobs is stored: after a restart the Worker's
-replay sends them again.
+replayed with its container still there, takes its place at once, even past the total. A
+place is freed when the job leaves the host (after its ack), or when a stopped job's
+container is removed; a held job keeps its place. A job of a kind the station has no
+place of at all does not wait. Nothing about waiting jobs is stored: after a restart the
+Worker's replay sends them again.
 
 Each Worker counts only its own jobs, so each is told its connection's running, held and
 waiting jobs plus what is still free for it, never more than the total. When that count
@@ -158,9 +176,11 @@ changes, the link sends `hello` again. With one connection and no limit it never
 
 - One per connection. Connects to
   `wss://<worker>/installations/<installation>/hosts/connect` and sends `hello` with
-  every provider that has slots, `"verification": <verification slots>`, `"alive": true`
-  and, for a hosting connection, which has no provider slots, `"verifyOnly": true`; the counts are those of "Shared
-  slots" above.
+  `"station": {"jobs": <n>, "providers": [...]}`, `"slots"`, `"verification": <places>`,
+  `"alive": true` and, for a hosting connection, `"verifyOnly": true`; the counts are
+  those of "Shared places" above. `slots` gives the first provider `<n>` and the others
+  0, so a Worker that does not read `station` sends no more than `<n>` jobs. When the
+  connection may take no agent job there is no `station` and `slots` is `{}`.
 - Sends a protocol ping every 25 s; any pong or message counts as life. After 75 s of
   silence it drops the socket.
 - Sends the sign of life `{"type":"alive"}` when the Worker offers to take it (the same
@@ -189,9 +209,9 @@ changes, the link sends `hello` again. With one connection and no limit it never
 ## Running a job
 
 A job whose id is running or waiting is a replay and is ignored. `route`, `finish` and a
-`verify` pass take no slot and start at once (R5.70, R5.74). An agent job, and a
+`verify` pass take no place and start at once (R5.70, R5.74). An agent job, and a
 `verify` job with `verifyStage`, which runs one stage of the verification line, start
-when they hold a slot (see "Shared slots"); "Verification stage jobs" says how a stage
+when they hold a place (see "Shared places"); "Verification stage jobs" says how a stage
 differs. The paths below are the default connection's; a named connection of either
 kind has them under `connections/<id>/`.
 
@@ -220,7 +240,8 @@ kind has them under `connections/<id>/`.
 6. The job socket opens, then `podman run --detach` starts the container (below). A
    failed start is `HOST_CONTAINER_START_FAILED` with Podman's error. `podman logs
    --follow` streams into the job log and `podman wait` gives the exit code.
-7. Exit 0 is the result `success`. A non-zero exit is `JOB_FAILED`; a failure in steps
+7. Exit 0 is the result `success`. Exit 137 is `JOB_MEMORY_EXHAUSTED` (see "Memory");
+   another non-zero exit is `JOB_FAILED`; a failure in steps
    3 to 6 keeps its own code (R1.14). For an Issue job, a failure is reported with
    `reportJobFailed` as the App bot: `pending` and one comment whose run is `job <id>`
    (R5.7, R4.59). A commit or `verify` job has no Issue to write to. An expiring token is renewed
@@ -274,7 +295,7 @@ follows the steps above with these differences:
 - Step 7: instead of a report on an Issue, the host writes the commit status
   `Nibfin · verify` (`pending`) on `target` as the App bot:
   `<stage> run: job <id> passed` for exit 0, `… failed JOB_FAILED (exit <n>)` for
-  another exit, and `… failed <code>` when steps 3 to 6 failed, as the stage could not
+  another exit (`… failed JOB_MEMORY_EXHAUSTED (exit 137)` for 137), and `… failed <code>` when steps 3 to 6 failed, as the stage could not
   start (R3.66). A write that fails holds the job like a failed report. The Worker then
   queues the pass that reads the result.
 
@@ -295,10 +316,10 @@ waiting for the old run:
    its retries, and only a single request already sent may still take effect. The job
    is not held, reported or acked with its own result;
 2. removes the job's container, running or not;
-3. takes the job out of `status.json`, which frees its slot;
+3. takes the job out of `status.json`, which frees its place;
 4. removes `jobs/<id>`; a failure is logged. The job log stays.
 
-A job that was still waiting for a slot leaves the wait first and never starts; when
+A job that was still waiting for a place leaves the wait first and never starts; when
 Podman has said that it has no container, it is acked at once.
 
 The stop is acked with `POST /jobs/{id}/done {"result": "JOB_STOPPED"}`. A held job, and
@@ -306,7 +327,7 @@ an id the host does not know (such as a container left from before a restart), a
 acked at once. While the job's run is still under way, such as in a `git clone`, a
 `podman pull`, `podman logs` or `podman wait` that has not returned, the ack waits for
 its end: the run then starts nothing more, removes the container and directory once
-more, and acks. A run that never ends keeps no slot and delays no other job; the stop
+more, and acks. A run that never ends keeps no place and delays no other job; the stop
 comes again with each `hello`, and a restart of nibfin-host ends the run.
 
 When the container cannot be removed, the cause is logged, the job stays listed (as
@@ -359,16 +380,18 @@ list. It never gets the Podman socket, the host key, the host settings,
 - Volumes: `jobs/<id>/out:/nibfin/out:Z` for every job; agent stages add
   `jobs/<id>/workspace:/workspace:Z`, `nibfin-home-<provider>:/nibfin/home` (the CLI's
   login, R6.12) and `nibfin-tools:/nibfin/tools`.
-- Agent stages get the limits `--pids-limit --memory --cpus --cgroup-conf memory.high`
-  unless `limits.enabled` is false (R6.2, R6.3).
+- Every container, light ones included, gets `--cgroup-parent <cgroupSlice>` where the
+  settings name a slice, so that one memory and CPU budget holds them all (R6.2), and
+  `--pids-limit 4096` unless `containerLimits` is false. None has a memory or CPU limit
+  of its own.
 - A verification stage job has none of the volumes and environment above and below,
   except as listed here: the volumes `jobs/<id>/workspace:/workspace:Z` and
   `nibfin-tools:/nibfin/tools`, the environment `NIBFIN_WORKSPACE` and
   `NIBFIN_TOOL_CACHE`, and the command `nibfin verify-run --stage <stage>`. It has no
   `out` volume, job socket, token, bot, job message or Provider login (R3.69). Its
-  limits are the agent stages' plus `--cgroup-conf cpu.weight=10` (the default is
-  100), so agent jobs get the CPU first (R5.95). With `limits.enabled` false it has no
-  limits and the default weight, like every container (R6.3).
+  slice and process limit are every container's, plus `--cgroup-conf cpu.weight=10` (the
+  default is 100), so agent jobs get the CPU first (R5.95). With `containerLimits` false
+  it has neither the limit nor the lower weight (R6.3).
 - Environment, for every other job:
   - `NIBFIN_GITHUB_TOKEN`: the job's installation token;
   - `NIBFIN_GITHUB_BOT`: the App bot's login;
@@ -379,7 +402,7 @@ list. It never gets the Podman socket, the host key, the host settings,
   podman-remote child's environment, which podman-remote reads on the client side, so
   no value is in an argument (R3.49). Finish and agent stages add
   `NIBFIN_NEXT_FILE=/nibfin/out/next.json`; agent stages add `NIBFIN_AGENT_HOME`,
-  `NIBFIN_WORKSPACE`, `NIBFIN_TOOL_CACHE` and `NIBFIN_MEMORY_REQUIRED`.
+  `NIBFIN_WORKSPACE`, `NIBFIN_TOOL_CACHE` and `NIBFIN_MEMORY_REQUIRED` (`jobMemory`).
 - Command: `nibfin route --repo R (--issue N | --sha S)`, `nibfin verify --repo R`
   (the same mounts and environment as `route`), `nibfin run --stage finish
   --repo R --issue N`, or `nibfin run --stage S --repo R --issue N --provider P
@@ -387,6 +410,22 @@ list. It never gets the Podman socket, the host key, the host settings,
 
 Core in the container reads this job input from its environment (`src/stages/README.md`,
 Worker job).
+
+## Memory
+
+Core checks before an agent job's first run that the station has `NIBFIN_MEMORY_REQUIRED`
+(`jobMemory`) available, else `STAGE_HOST_MEMORY_LOW` (R6.3).
+
+When the budget's memory runs out the system ends a process, which need not end the
+container. Core reads `oom_kill` in its container's own `/sys/fs/cgroup/memory.events`
+when its command ends. A command that failed after such a kill reports
+`JOB_MEMORY_EXHAUSTED` on its Issue, with the original error, and exits 137; one that
+succeeded only logs it. nibfin-host reports an exit 137, also that of a container whose
+first process was killed, as the same cause: `pending` on the Issue, or for a
+verification stage the commit status, whose `request` says the same (R6.35, R3.66). The
+remedy is fewer concurrent jobs (`--jobs`) or a larger budget (`--memory`) with
+`gh nibfin station add`. A kill inside an image build or its check fails the build
+(`STAGE_IMAGE_BUILD_FAILED`).
 
 ## Project images
 
@@ -410,10 +449,19 @@ build removes the repository's older project image, and keeps it with a log line
 Podman refuses.
 
 **Build.** `podman build --from <official repository@digest> --pull=never` with an empty
-context. With limits on it has `--memory` and a CPU quota (podman build has no process
-limit), and a verification stage's build the lowest `--cpu-shares` (R5.95). A hosting
-connection builds with `--no-cache --layers=false` (R5.100); the default and own
-connections keep the layer cache.
+context. It has no memory, CPU or process limit of its own. Where the settings name a
+slice it runs with `--cgroup-parent <cgroupPath>/build-<job id>`, a child of its own,
+and a verification stage's build gets the lowest `--cpu-shares` unless
+`containerLimits` is false (R5.95). A hosting connection builds with
+`--no-cache --layers=false` (R5.100); the default and own connections keep the layer
+cache.
+
+**Keeping the slice.** A build that finds no active slice would create its cgroup
+outside the budget. So from before the build until after the check, a container of the
+official image without network or mounts sleeps in the slice
+(`nibfin-slice-<id>`, or a named connection's name). It is removed by name before it
+starts and when the build ends, and ends by itself after 30 minutes. When it cannot
+start, the build fails.
 
 **One build at a time.** A host builds one image at a time, in arrival order. Jobs that
 need the same image wait for one build. The 30-minute limit starts when a job's own
@@ -425,7 +473,8 @@ not manage itself that appeared since the build started.
 **Check (R7.21).** The built image must keep the official entrypoint, working directory
 and environment, apart from the allowed variables (`PATH` only appended to). Then a
 container of the official image, with both images mounted read-only and no network,
-runs `nibfin image-check`, which executes nothing of the project image. It requires:
+runs `nibfin image-check`, which executes nothing of the project image. It runs in the
+slice too. It requires:
 
 - Core, the Claude and Codex CLIs, rulesync, `node`, the entrypoint script and the
   `#!` interpreters of these to be identical in content, type, mode and owner, and so
@@ -474,7 +523,9 @@ logged in the job log as `{code, path, status}`, never with its body.
   "connections": [
     { "id": "acme", "slotLimit": 1, "worker": { "state": "connected", "since": "…" } }
   ],
-  "slots": { "claude": { "total": 2, "busy": 1 } },
+  "shared": { "total": 4, "busy": 1 },
+  "providers": { "claude": { "busy": 1 }, "codex": { "busy": 0 } },
+  "slots": { "claude": { "total": 4, "busy": 1 }, "codex": { "total": 4, "busy": 0 } },
   "verification": { "total": 1, "busy": 0 },
   "jobs": [
     { "id": "…", "repo": "o/r", "issue": 7, "stage": "deliver", "provider": "claude",
@@ -485,14 +536,17 @@ logged in the job log as `{code, path, status}`, never with its body.
 ```
 
 `code` and `reason` are present only for a held job; `reason` is absent when the hold
-has only a code. Agent jobs, running or held, count as busy slots of their provider, and verification
-stage jobs, which also carry `verifyStage`, as busy verification slots. The Worker's queue
+has only a code. `shared` is the station's concurrent jobs and how many are busy, and
+`providers` how many of those each provider has: agent jobs, running or held. `slots`
+gives every provider the shared total with its own busy count; it is replaced by
+`shared` and `providers` and goes with the old settings form (R5.105). Verification
+stage jobs, which also carry `verifyStage`, count as busy verification places. The Worker's queue
 and its 24 h records stay a Worker read (`GET /status`).
 
 `worker` is the default connection's link and is absent when there is none.
 `connections` lists the named connections and is absent when there are none; their jobs
-carry `connection`. `slots`, `verification` and `jobs` cover every connection. A
-`waiting` job holds no slot and is not counted as busy; its `startedAt` is when it
+carry `connection`. The counts and `jobs` cover every connection. A
+`waiting` job holds no place and is not counted as busy; its `startedAt` is when it
 arrived.
 
 ## Usage records
@@ -530,3 +584,6 @@ token (R3.49). Logs older than 7 days are removed when a job starts.
 - `Exec=nibfin host run`.
 - One instance per GitHub user id and `instance`, each with its own `NIBFIN_HOST_DIR`
   (R5.75, R8.30). A host without `instance` counts as one instance.
+- On Linux, a systemd user slice with `MemoryMax`, `MemorySwapMax=0`, a CPU weight below
+  the user's programs and the cpu, memory and pids controllers delegated, shared by all
+  stations of the user (R6.2), and `cgroupSlice` and `cgroupPath` in `settings.json`.
