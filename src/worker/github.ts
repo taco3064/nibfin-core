@@ -65,7 +65,7 @@ export interface Call {
   answered?: (data: unknown) => boolean;
 }
 
-async function attempt(
+export async function attempt(
   deps: GitHubDeps,
   { method, path, auth, body, timeoutMs, accept }: Call,
 ): Promise<Answer> {

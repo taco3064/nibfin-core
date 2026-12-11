@@ -925,8 +925,10 @@ Worker's is `403`.
 Every URL is made from the origin the request came to, so each deployment answers with
 its own.
 
-**Tools.** Each acts with the signed-in user's own GitHub token and runs the Worker logic
-behind `gh nibfin`, so the same permission checks apply.
+**Tools.** Each acts with the signed-in user's own GitHub token, so a write is made
+under their account and GitHub enforces their permission (R14.1). The account and
+station tools run the Worker logic behind `gh nibfin`, so the same permission checks
+apply.
 
 | Tool | Input | Answer |
 | --- | --- | --- |
@@ -1021,6 +1023,7 @@ may be larger, enough for an export of the largest size.
   without it, the signed-in user's. `init` takes no `org`: it finds the installation
   from the repository. When the user reaches no installation on it, every tool that
   takes `org` but `setup` answers `NOT_INSTALLED`, pointing to `setup`.
+<<<<<<< HEAD
 - **Host tools.** `installation` is the installation's id and `host` the name of one of
   the signed-in user's own hosts. Their descriptions ask the model to run `mode: "plan"`
   first and `apply` only after the user has confirmed (R14.3, R5.21).
@@ -1028,6 +1031,12 @@ may be larger, enough for an export of the largest size.
   nothing; its description asks the model to call again with it only after the user has
   confirmed (R5.21). `init` takes the previewed plan's `hash` instead of `yes`, so it
   applies only that plan.
+=======
+- **`yes`.** An account, station or Proposal tool that changes something only previews
+  without `yes: true` and changes nothing; its description asks the model to call again
+  with it only after the user has confirmed (R5.21). `init` takes the previewed plan's
+  `hash` instead of `yes`, so it applies only that plan.
+>>>>>>> dbbeae4 (File requests, answer pending, pause and resume through MCP tools)
 - **`init`.** It says to call again with the same `hash` when applying or reading back
   did not fit in the request, names the `discovery` to pass back with any call again, and
   says when none of the user's stations serves the installation.
@@ -1035,7 +1044,8 @@ may be larger, enough for an export of the largest size.
   installations, at most 14 of them besides the shown one, to stay within a request's 50
   subrequests; another user's station lists the shown one only. `complete` is false when
   installations were left out.
-- **Errors.** Arguments outside a tool's schema are the JSON-RPC error `-32602`. A refusal
+- **Errors.** Arguments outside a tool's schema are the JSON-RPC error `-32602`, except
+  for the Issue tools below. A refusal
   is a tool result with `isError: true` and a text `<code>: <message>`, followed by one
   line for each reason; `structuredContent` holds `code`, `message` and any further
   fields, such as `install_url` or `reasons`, and for a Proposal tool the Proposal `rule`
@@ -1043,6 +1053,48 @@ may be larger, enough for an export of the largest size.
   `REVOKE_NOT_CONFIRMED`. A used up quota is told as
   under "Cloudflare quota". A GitHub token GitHub refuses is refreshed once and the tool
   runs again; if it is still refused, the grant is signed out and the answer is `401`.
+
+**Issue tools.** Each GitHub call of these, GraphQL included, is retried up to 3 times
+(R4.37). They read their arguments themselves: wrong ones are a failed tool with
+`ARGUMENTS_INVALID`. The listed code of a refusal starts the text of a result with
+`isError: true`.
+
+| Tool and arguments | What it does |
+| --- | --- |
+| `request {repo, title, body, confirm?}` | Files an Issue labelled `request` and assigned to the user, for the Scope stage (R3.2). Needs triage or higher. An open Issue the user created with the same title (among 100) is taken as this request and none is created. Answers `{repo, issue, url, title, labelled, assigned, existing}` |
+| `answer {repo, issue, text, confirm?}` | Comments `text` as given on an open `pending` Issue, then removes `pending`; an identical last comment of the user is not posted again. Needs triage or higher. Answers `{repo, issue, url, comment_url, pending: false}` |
+| `pause {issues}` | Adds `pause` to 1 to 20 `{repo, issue}` |
+| `resume {issues}` | Removes `pause` and `pending` from 1 to 20 `{repo, issue}` (R5.51) |
+
+`request` and `answer` preview first (R5.21): without `confirm: true` they write
+nothing and answer each item's current value and value after, or "no change needed". The
+confirmed call checks everything again, writes and reads back.
+
+`answer` refuses with `EXCLUSION_RECORD`, writing nothing, an Issue whose stop Nibfin's
+exclusion record covers: a `repair` comment as new as the latest `pending` or
+`scope-request` note of a Bot, or one without such a note. Use the `exclusion` tool
+there; for `needs-person`, follow the advice, then `resume`.
+
+`pause` and `resume` ask for no confirmation (R5.52): one GraphQL query, one mutation
+and one read-back query. They answer `{issues: [{repo, issue, paused, pending, code?}]}`,
+with `isError` only when no Issue reached the target state. An Issue with a `code` was
+skipped or, for `NOT_CONFIRMED`, not read back as changed.
+
+| Code | Meaning |
+| --- | --- |
+| `ARGUMENTS_INVALID` | The arguments do not match the tool's schema |
+| `TRIAGE_REQUIRED` | The user lacks triage on the repository (R9.20) |
+| `REPO_NOT_FOUND` | `request`: no such repository for the user, or the App is not installed on it |
+| `REQUEST_INCOMPLETE` | `request`: the Issue lacks the label or the Assignee; the text names it |
+| `ISSUE_NOT_FOUND` | No such Issue (a pull request number too, for `pause` and `resume`) |
+| `NOT_AN_ISSUE`, `ISSUE_CLOSED`, `NOT_PENDING` | `answer`: not an open `pending` Issue |
+| `ISSUE_TOO_LONG` | `answer`: over 500 comments; answer on GitHub |
+| `EXCLUSION_RECORD` | `answer`: see above |
+| `PENDING_NOT_REMOVED` | `answer`: the comment is posted but `pending` stayed |
+| `LABEL_MISSING` | `pause`: the repository has no `pause` label |
+| `PERMISSION_UNKNOWN` | `pause`, `resume`: GraphQL named no permission and the call had read nine repositories already |
+| `NOT_CONFIRMED` | `pause`, `resume`: the read-back does not show the change |
+| `GITHUB_UNAVAILABLE` | GitHub failed after the retries |
 
 **Planning in a chat** (R14.18). `scope_guide`, `repo_tree`, `repo_read`, `code_search` and
 `issue_search` are read-only.
