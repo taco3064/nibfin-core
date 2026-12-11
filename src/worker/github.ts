@@ -194,7 +194,11 @@ type Caller = "user" | "app" | "installation";
  * client ID or key is wrong), anything else, including an installation token the
  * Worker has just minted, `502 GITHUB_UNAVAILABLE`.
  */
-function unavailable(what: string, error: unknown, caller: Caller = "user"): WorkerError {
+export function unavailable(
+  what: string,
+  error: unknown,
+  caller: Caller = "user",
+): WorkerError {
   if (error instanceof OutOfRoom) {
     throw error;
   }
@@ -686,7 +690,7 @@ interface MintOptions {
  * those names and `permissions` to those permissions; without them it covers the whole
  * installation with all of the App's permissions.
  */
-async function mint(
+export async function mint(
   deps: GitHubDeps,
   jwt: string,
   id: number,
@@ -870,34 +874,6 @@ export async function stageToken(
   const permissions = { contents: "read", statuses: "write" } as const;
   const minted = await mint(deps, jwt, id, { repositories: [name], permissions });
   return { ...minted, slug, repos: 1 };
-}
-
-/**
- * The GitHub id of the repository `repo` (`owner/name`), read with a token that is
- * narrowed to it and may only read its metadata. The token is neither answered,
- * stored nor logged. At most 3 calls.
- */
-export async function repoIdOf(
-  deps: GitHubDeps,
-  config: Config,
-  installation: number,
-  repo: string,
-): Promise<number> {
-  const { name, jwt, id } = await installationOf(deps, config, installation, repo);
-  const permissions = { metadata: "read" } as const;
-  const { token } = await mint(deps, jwt, id, { repositories: [name], permissions });
-  const path = `/repos/${repo.split("/").map(encodeURIComponent).join("/")}`;
-  let answer: Answer;
-  try {
-    answer = await call(deps, { method: "GET", path, auth: token });
-  } catch (error) {
-    throw unavailable("Reading the repository", error, "installation");
-  }
-  const { id: repoId } = record(answer.data);
-  if (typeof repoId !== "number") {
-    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no repository");
-  }
-  return repoId;
 }
 
 /** How long one attempt of a read of a repository's settings may take. */
