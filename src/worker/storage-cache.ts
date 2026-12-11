@@ -2,9 +2,12 @@
 // through, so that a request reads each key or kind of keys at most once from storage
 // however often its code asks (Proposal R2.15). One instance serves the object and
 // every write passes through here, so the copy is never older than a write. The job
-// records are history: they are read by range and never kept.
+// records are history, and a Proposal's sections and manifests can be large and pile
+// up with its versions: none of these is ever kept.
 import type { DurableObjectStorage } from "cloudflare:workers";
-import { recordPrefix } from "./keys.ts";
+import { manifestPrefix, recordPrefix, sectionPrefix } from "./keys.ts";
+
+const unkept = [recordPrefix, manifestPrefix, sectionPrefix];
 
 interface ListOptions {
   prefix?: string;
@@ -35,7 +38,7 @@ export function cachedStorage(storage: DurableObjectStorage): DurableObjectStora
   /** Counts the writes, so that a read which one overtook is not kept. */
   let writes = 0;
   const covered = (text: string) => [...loaded].some((done) => text.startsWith(done));
-  const history = (text: string) => text.startsWith(recordPrefix);
+  const history = (text: string) => unkept.some((prefix) => text.startsWith(prefix));
 
   const drop = () => {
     writes += 1;
