@@ -85,6 +85,19 @@ describe("ids and versions", () => {
     await assert.rejects(readProposal(owner, id, -1), code("VERSION_UNKNOWN"));
   });
 
+  it("refuses a rule in the records and a block of an unknown kind", async () => {
+    const { owner, id, state } = await seeded();
+    const before = new Map(state.storage.data);
+    const set = (fields: object) =>
+      applyEdits(owner, id, 1, [{ kind: "editSection", section: 0, ...fields }]);
+    const stray = { kind: "rule", id: "R1.9", text: "x", deleted: false };
+    await assert.rejects(set({ records: [stray] }), reasons(/not rule/));
+    const unknown = { kind: "code", text: 1 };
+    await assert.rejects(set({ records: [unknown] }), reasons(/must be a string/));
+    await assert.rejects(set({ records: [{ kind: "x" }] }), reasons(/not x/));
+    assert.deepEqual(state.storage.data, before);
+  });
+
   it("writes nothing for a stale base or a refused batch", async () => {
     const { owner, id, state } = await seeded();
     const before = new Map(state.storage.data);

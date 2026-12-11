@@ -267,10 +267,13 @@ async function write(
     }
     const latest = await readVersion(storage, project, project.latest);
     const { next, reasons, lines } = change(latest);
-    reasons.push(...checkStructure(next, lines));
+    const structure = checkStructure(next, lines);
+    reasons.push(...structure);
     const previous = project.latest === 0 ? undefined : latest;
     reasons.push(...checkTransition(previous, next, lines));
-    if (byteLength(exportMarkdown(next)) > limits.exportBytes) {
+    // Only a well-formed Proposal can be rendered and measured.
+    if (structure.length === 0 &&
+        byteLength(exportMarkdown(next)) > limits.exportBytes) {
       reasons.push(`the export is larger than the ${limits.exportBytes} byte limit`);
     }
     if (reasons.length > 0) {

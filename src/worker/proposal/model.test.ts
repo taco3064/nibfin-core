@@ -53,6 +53,34 @@ describe("the structure", () => {
     });
   }
 
+  const text = { kind: "text", text: "t" };
+  const malformed: Array<[string, unknown, unknown, RegExp]> = [
+    ["a rule in the records", [], [rule("R1.9")], /one of text, code, not rule/],
+    ["an unknown kind", [{ kind: "table", text: "t" }], [], /not table/],
+    ["an unknown kind of record", [], [{ kind: "table", text: "t" }], /not table/],
+    ["a block that is no object", [null], [], /not undefined/],
+    ["a rule id that is no string", [{ ...rule("R1.1"), id: ["R1.1"] }], [],
+      /the id of a rule block must be a string/],
+    ["a mark that is no boolean", [{ ...rule("R1.1"), deleted: "no" }], [],
+      /true or false/],
+    ["code without info", [{ kind: "code", text: "c" }], [],
+      /the info of a code block must be a string/],
+    ["a paragraph without text", [], [{ kind: "text" }],
+      /the text of a text block must be a string/],
+    ["records that are no list", [], text, /records of a section must be a list/],
+  ];
+  for (const [what, blocks, records, reason] of malformed) {
+    it(`refuses ${what}`, () => {
+      const bad = { ...section(1), blocks, records } as Section;
+      assert.match(checkStructure(of(bad)).join("\n"), reason);
+    });
+  }
+
+  it("refuses a title that is no string", () => {
+    const bad = { ...section(1), title: 5 } as unknown as Section;
+    assert.match(checkStructure(of(bad)).join("\n"), /needs a title/);
+  });
+
   it("names each size limit", () => {
     const big = "x".repeat(limits.blockBytes + 1);
     const many = Array.from({ length: limits.rulesPerSection + 1 },
@@ -148,6 +176,16 @@ describe("the edits", () => {
     assert.deepEqual(next.sections[1].blocks[0], rule("R1.4", "c", true));
     assert.equal(next.sections[1].records.length, 1);
     assert.equal(start.sections.length, 2);
+  });
+
+  it("refuses blocks that are no list, and passes over one that is no object", () => {
+    const bad = (blocks: unknown) =>
+      ({ kind: "editSection", section: 1, blocks }) as Edit;
+    assert.match(applyBatch(start, [bad(5)]).reasons.join("\n"), /must be a list/);
+    const { next, reasons } = applyBatch(start, [bad([null])]);
+    assert.deepEqual(reasons, []);
+    assert.match(checkStructure(next).join("\n"), /not undefined/);
+    assert.deepEqual(checkTransition(start, next), []);
   });
 
   const refused: Array<[Edit, RegExp]> = [
