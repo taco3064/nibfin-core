@@ -1,0 +1,333 @@
+// The tools of the MCP server (`mcp.ts`): what each takes and does. Each acts with the
+// signed-in user's GitHub token and runs the Worker logic `gh nibfin` uses (Proposal
+// R5.20, R14.1, R14.3). A tool that changes something only previews it until it is
+// called with `yes: true`, which the user must have confirmed (R5.21).
+import type { Config, WorkerEnv } from "./config.ts";
+import {
+  appRegistration,
+  type GitHubDeps,
+  maxInstallationPages,
+  perPage,
+  type UserInstallation,
+  userInstallations,
+  userOf,
+} from "./github.ts";
+import { WorkerError } from "./http.ts";
+import { installedState } from "./installed.ts";
+import { askInstallation, queueOf } from "./installation-object.ts";
+import { ObjectQuota } from "./mcp-ask.ts";
+import { registrationsIn } from "./my-installations.ts";
+
+/** What a tool works with besides the user's token and its arguments. */
+export interface ToolContext {
+  deps: GitHubDeps;
+  env: WorkerEnv;
+  app: Config;
+  /** The origin the request came to, which the requests to the objects keep. */
+  origin: string;
+}
+
+interface Property {
+  type: "string" | "boolean";
+  description: string;
+  minLength?: number;
+  pattern?: string;
+}
+
+interface Arguments {
+  org?: string;
+  host?: string;
+  yes?: boolean;
+}
+
+export interface Tool {
+  definition: {
+    name: string;
+    description: string;
+    inputSchema: {
+      type: "object";
+      properties: Record<string, Property>;
+      required?: string[];
+      additionalProperties: false;
+    };
+    annotations: { readOnlyHint: boolean; destructiveHint?: boolean };
+  };
+  run: (context: ToolContext, token: string, args: Arguments) => Promise<object>;
+}
+
+/**
+ * The most other installations `stations` asks about the user's stations: its two
+ * runs, before and after a GitHub refresh, with every retry of the user's reads, stay
+ * within the 50 subrequests of a Workers Free request.
+ */
+const maxStationAsks = 14;
+
+const org: Property = {
+  type: "string",
+  minLength: 1,
+  description: "The account the App is installed on; the signed-in user without it",
+};
+
+const yes: Property = {
+  type: "boolean",
+  description: "true only after the user has seen the preview and confirmed",
+};
+
+const confirmRule = "Call it without `yes` first, show the preview to the user, and " +
+  "call it again with `yes: true` only after the user confirms.";
+
+const inputs = (
+  properties: Record<string, Property> = {},
+  required?: string[],
+): Tool["definition"]["inputSchema"] =>
+  ({ type: "object", properties, required, additionalProperties: false });
+
+function toolResult(data: object): object {
+  return {
+    content: [{ type: "text", text: JSON.stringify(data) }],
+    structuredContent: data,
+  };
+}
+
+const named = ({ id, account }: UserInstallation) => ({ id, account });
+
+/** The installation on `account` among those the user reaches, matched without case. */
+function installationOn(
+  reached: readonly UserInstallation[],
+  account: string,
+): UserInstallation {
+  const wanted = account.toLowerCase();
+  const found = reached.find((item) => item.account.login.toLowerCase() === wanted);
+  if (found === undefined) {
+    const message = `The Nibfin App is not installed for ${account}; ` +
+      "the `setup` tool gives the install link";
+    throw new WorkerError(404, "NOT_INSTALLED", message);
+  }
+  return found;
+}
+
+async function chosenInstallation(
+  { deps }: ToolContext,
+  token: string,
+  asked: string | undefined,
+): Promise<UserInstallation> {
+  const account = asked ?? (await userOf(deps, token)).login;
+  return installationOn(await userInstallations(deps, token), account);
+}
+
+async function whoami({ deps }: ToolContext, token: string): Promise<object> {
+  const { login } = await userOf(deps, token);
+  const reached = await userInstallations(deps, token);
+  return toolResult({
+    login,
+    installations: reached.map(named),
+    ...(reached.length < maxInstallationPages * perPage ? {} : { complete: false }),
+  });
+}
+
+async function setup(
+  { deps, app }: ToolContext,
+  token: string,
+  args: Arguments,
+): Promise<object> {
+  const account = args.org ?? (await userOf(deps, token)).login;
+  const state = await installedState(deps, app, token, account, []);
+  const { slug } = await appRegistration(deps, app);
+  if (slug === "") {
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App slug");
+  }
+  const install_url = `https://github.com/apps/${slug}/installations/new`;
+  return toolResult({ install_url, ...state });
+}
+
+/** A station as `GET /hosts` lists it. */
+interface Station {
+  user_id: number;
+  name: string;
+  login: string;
+  code: boolean;
+  online: boolean;
+  created_at: string;
+}
+
+async function stationsOf(
+  { env, origin }: ToolContext,
+  token: string,
+  installation: number,
+): Promise<Station[]> {
+  const answer = await askInstallation(env, origin, installation, token, "/hosts");
+  return (answer as { hosts: Station[] }).hosts;
+}
+
+async function stations(
+  context: ToolContext,
+  token: string,
+  args: Arguments,
+): Promise<object> {
+  const { deps, env, origin } = context;
+  const user = await userOf(deps, token);
+  const reached = await userInstallations(deps, token);
+  const shown = installationOn(reached, args.org ?? user.login);
+  const hosts = await stationsOf(context, token, shown.id);
+  // The shown installation lists the host already, so only the others are asked.
+  const others = reached
+    .filter(({ id }) => id !== shown.id)
+    .sort((a, b) => a.id - b.id);
+  const found = await registrationsIn(
+    origin, user.id, others.slice(0, maxStationAsks),
+    (id, mine) => queueOf(env, id).fetch(mine));
+  if (found instanceof Response) {
+    throw new ObjectQuota(found);
+  }
+  const serves = (host: Station) => [
+    shown,
+    ...(host.user_id === user.id
+      ? found.filter((item) => item.hosts.includes(host.name))
+      : []),
+  ].map(({ id, account }) => ({ id, account: account.login }));
+  return toolResult({
+    installation: named(shown),
+    hosts: hosts.map((host) => ({ ...host, serves: serves(host) })),
+    complete: others.length <= maxStationAsks &&
+      reached.length < maxInstallationPages * perPage,
+  });
+}
+
+async function stationCode(
+  context: ToolContext,
+  token: string,
+  args: Arguments,
+): Promise<object> {
+  const { env, origin } = context;
+  const shown = await chosenInstallation(context, token, args.org);
+  if (args.yes !== true) {
+    return toolResult({
+      installation: named(shown),
+      preview: "A one-time registration code will be created for " +
+        `${shown.account.login}. Within one hour it registers one station under your ` +
+        "user. Only an admin of the installation can create one.",
+    });
+  }
+  const code =
+    await askInstallation(env, origin, shown.id, token, "/hosts/codes", "POST");
+  return toolResult(code as object);
+}
+
+async function stationRevoke(
+  context: ToolContext,
+  token: string,
+  args: Arguments,
+): Promise<object> {
+  const { env, origin } = context;
+  // The schema's pattern has made sure of the digits, the ':' and a name.
+  const host = args.host!;
+  const colon = host.indexOf(":");
+  const userId = host.slice(0, colon);
+  const name = host.slice(colon + 1);
+  const shown = await chosenInstallation(context, token, args.org);
+  const listed = async () => (await stationsOf(context, token, shown.id))
+    .find((item) => String(item.user_id) === userId && item.name === name);
+  if (args.yes !== true) {
+    const found = await listed();
+    if (found === undefined) {
+      throw new WorkerError(404, "HOST_NOT_FOUND", "No such station is listed to you");
+    }
+    return toolResult({
+      installation: named(shown),
+      host: found,
+      preview: "Revoking this station stops its key at once, closes its connections " +
+        "and puts its unfinished jobs back into the queue.",
+    });
+  }
+  const path = `/hosts/${userId}/${encodeURIComponent(name)}`;
+  await askInstallation(env, origin, shown.id, token, path, "DELETE");
+  if ((await listed()) !== undefined) {
+    const message = `${host} is still listed after the revoke`;
+    throw new WorkerError(500, "REVOKE_NOT_CONFIRMED", message);
+  }
+  return toolResult({ state: "revoked", host, still_listed: false });
+}
+
+export const tools: readonly Tool[] = [
+  {
+    definition: {
+      name: "whoami",
+      description:
+        "The signed-in GitHub user and the Nibfin App installations they reach.",
+      inputSchema: inputs(),
+      annotations: { readOnlyHint: true },
+    },
+    run: whoami,
+  },
+  {
+    definition: {
+      name: "setup",
+      description: "The Nibfin App's install link, and whether the App is installed " +
+        "for an account, with any permissions its installation has yet to accept.",
+      inputSchema: inputs({ org }),
+      annotations: { readOnlyHint: true },
+    },
+    run: setup,
+  },
+  {
+    definition: {
+      name: "stations",
+      description: "Your stations in an installation, or all of them for its admin, " +
+        "each with the installations it serves.",
+      inputSchema: inputs({ org }),
+      annotations: { readOnlyHint: true },
+    },
+    run: stations,
+  },
+  {
+    definition: {
+      name: "station_code",
+      description: "Creates a one-time code that registers a station; for an " +
+        `installation admin. ${confirmRule}`,
+      inputSchema: inputs({ org, yes }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    run: stationCode,
+  },
+  {
+    definition: {
+      name: "station_revoke",
+      description: "Revokes a station: your own, or any as an installation admin. " +
+        confirmRule,
+      inputSchema: inputs({
+        host: {
+          type: "string",
+          pattern: "^\\d+:.+$",
+          description: "The station as <user id>:<name>",
+        },
+        org,
+        yes,
+      }, ["host"]),
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    run: stationRevoke,
+  },
+];
+
+/** The first argument that `schema` does not allow, or undefined when all are fine. */
+export function badArgument(
+  { properties, required = [] }: Tool["definition"]["inputSchema"],
+  args: unknown,
+): string | undefined {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) {
+    return "arguments";
+  }
+  const missing = required.find((name) => !Object.hasOwn(args, name));
+  if (missing !== undefined) {
+    return missing;
+  }
+  return Object.entries(args).find(([name, value]) => {
+    if (!Object.hasOwn(properties, name)) {
+      return true;
+    }
+    const { type, minLength = 0, pattern } = properties[name];
+    return typeof value !== type || (typeof value === "string" &&
+      (value.length < minLength ||
+        (pattern !== undefined && !new RegExp(pattern).test(value))));
+  })?.[0];
+}

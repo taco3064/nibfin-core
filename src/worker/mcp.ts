@@ -1,36 +1,24 @@
 // The MCP server at `/mcp` (Streamable HTTP, one JSON message per POST, no session) and
 // the root paths of its sign-in (`oauth.ts`). Every message needs an access token the
-// Worker issued; a tool then acts with that user's own GitHub token, so it can do no
-// more than the user may (Proposal R14.1).
-import { readMcpConfig, type WorkerEnv } from "./config.ts";
-import {
-  type GitHubDeps,
-  maxInstallationPages,
-  perPage,
-  userInstallations,
-  userOf,
-} from "./github.ts";
+// Worker issued; a tool (`mcp-tools.ts`) then acts with that user's own GitHub token, so
+// it can do no more than the user may (Proposal R14.1).
+import { type Config, readMcpConfig, type WorkerEnv } from "./config.ts";
+import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
 import { parseToken } from "./mcp-token.ts";
+import { badArgument, tools } from "./mcp-tools.ts";
 import { type Context, oauthRoutes, resourceMetadataPath, resourceOf } from "./oauth.ts";
 
 /** The protocol revisions answered, the latest first. */
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const maxMessage = 64 * 1024;
 
-const tools = [{
-  name: "whoami",
-  description: "The signed-in GitHub user and the Nibfin App installations they reach.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  annotations: { readOnlyHint: true },
-}];
-
 interface Message {
   jsonrpc?: unknown;
   id?: string | number | null;
   method?: unknown;
-  params?: { protocolVersion?: unknown; name?: unknown };
+  params?: { protocolVersion?: unknown; name?: unknown; arguments?: unknown };
 }
 
 /** Whether the entry hands `pathname` to `mcpRoutes`. */
@@ -41,11 +29,12 @@ export function isMcpPath(pathname: string): boolean {
 export async function mcpRoutes(
   deps: GitHubDeps,
   env: WorkerEnv,
+  app: Config,
   request: Request,
 ): Promise<Response> {
   const config = readMcpConfig(env);
   const url = new URL(request.url);
-  const context: Context = { deps, env, config, request, url };
+  const context: Context = { deps, env, app, config, request, url };
   if (url.pathname === "/mcp") {
     return serve(context);
   }
@@ -171,25 +160,34 @@ async function answer(
     case "ping":
       return result(id, {});
     case "tools/list":
-      return result(id, { tools });
+      return result(id, { tools: tools.map(({ definition }) => definition) });
     case "tools/call":
       break;
     default:
       return rpcError(id, -32601, "Method not found");
   }
-  if (params?.name !== "whoami") {
+  const tool = tools.find(({ definition }) => definition.name === params?.name);
+  if (tool === undefined) {
     return rpcError(id, -32602, "Unknown tool");
   }
+  const args = params?.arguments ?? {};
+  const bad = badArgument(tool.definition.inputSchema, args);
+  if (bad !== undefined) {
+    return rpcError(id, -32602, `Invalid argument: ${bad}`);
+  }
+  const { deps, env, app, url } = context;
+  const run = (token: string) =>
+    tool.run({ deps, env, app, origin: url.origin }, token, args);
   const refused = (error: unknown) =>
     error instanceof WorkerError && error.code === "USER_TOKEN_INVALID";
   try {
     try {
-      return result(id, await whoami(context.deps, github));
+      return result(id, await run(github));
     } catch (error) {
       if (!refused(error)) {
         throw error;
       }
-      return result(id, await whoami(context.deps, await refresh(github)));
+      return result(id, await run(await refresh(github)));
     }
   } catch (error) {
     // Still refused after a refresh: the grant is of no use, so the user signs in anew.
@@ -203,18 +201,4 @@ async function answer(
     }
     throw error;
   }
-}
-
-async function whoami(deps: GitHubDeps, token: string): Promise<object> {
-  const { login } = await userOf(deps, token);
-  const reached = await userInstallations(deps, token);
-  const data = {
-    login,
-    installations: reached.map(({ id, account }) => ({ id, account })),
-    ...(reached.length < maxInstallationPages * perPage ? {} : { complete: false }),
-  };
-  return {
-    content: [{ type: "text", text: JSON.stringify(data) }],
-    structuredContent: data,
-  };
 }

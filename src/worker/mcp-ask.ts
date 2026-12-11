@@ -1,5 +1,6 @@
 // The entry's requests to a user's grant object (`mcp-grants.ts`), and how an answer
-// that refuses one is told apart from a used up Cloudflare quota (Proposal R2.15).
+// that refuses one, there or from an installation's object, is told apart from a used
+// up Cloudflare quota (Proposal R2.15).
 import type { WorkerEnv } from "./config.ts";
 import { failure, isQuotaError, quotaCode } from "./http.ts";
 
@@ -14,6 +15,17 @@ export class GrantRefused extends Error {
     this.name = "GrantRefused";
     this.status = response.status;
     this.code = code;
+    this.response = response;
+  }
+}
+
+/** An installation object's answer that its Cloudflare quota is used up. */
+export class ObjectQuota extends Error {
+  readonly response: Response;
+
+  constructor(response: Response) {
+    super("An installation's object is out of quota");
+    this.name = "ObjectQuota";
     this.response = response;
   }
 }
@@ -45,13 +57,16 @@ export interface Quota {
 
 /**
  * What a used up quota says, whether Cloudflare refused the entry's own call or the
- * object answered so; undefined for any other error.
+ * grant object or an installation's answered so; undefined for any other error.
  */
 export async function quotaOf(error: unknown): Promise<Quota | undefined> {
   let response: Response;
   if (isQuotaError(error)) {
     response = failure(error);
-  } else if (error instanceof GrantRefused && error.code === quotaCode) {
+  } else if (
+    error instanceof ObjectQuota ||
+    (error instanceof GrantRefused && error.code === quotaCode)
+  ) {
     response = error.response;
   } else {
     return undefined;

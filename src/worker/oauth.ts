@@ -3,7 +3,7 @@
 // of the Nibfin App's user authorization, the token endpoint and revocation, which is
 // sign-out. Nothing is stored before the user has signed in with GitHub: what an
 // authorization needs on the way travels sealed in the form and in `state`.
-import type { McpConfig, WorkerEnv } from "./config.ts";
+import type { Config, McpConfig, WorkerEnv } from "./config.ts";
 import { type GitHubDeps, userOf, userTokens } from "./github.ts";
 import { failure, json, WorkerError } from "./http.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
@@ -20,6 +20,8 @@ const maxForm = 32 * 1024;
 export interface Context {
   deps: GitHubDeps;
   env: WorkerEnv;
+  /** The App's settings, which the entry has read. */
+  app: Config;
   config: McpConfig;
   request: Request;
   url: URL;

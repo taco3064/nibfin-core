@@ -2,33 +2,47 @@
 // objects' own code. Cloudflare, GitHub and the clients' metadata documents are fakes;
 // no real sign-in is made.
 import assert from "node:assert/strict";
-import { createHash, createHmac } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
+import {
+  origin,
+  callbackUri,
+  sha,
+  grantKey,
+  hour,
+  tokenPath,
+  githubTokens,
+  user,
+  account,
+  form,
+  body,
+  authorizePath,
+  callbackPath,
+  exchange,
+  refresh,
+  rpc,
+  call,
+  whoami,
+  harness,
+  registered,
+  consented,
+  codeFor,
+  signedIn,
+  type Harness,
+} from "./fake-mcp.test.ts";
 import {
   fakeDeps,
   FakeResponsePair,
   FakeState,
-  FakeStorage,
   type Reply,
 } from "./fake-worker.test.ts";
 
 const { default: worker, NibfinQueue } = await import("./index.ts");
-const { mcpRoutes, isMcpPath } = await import("./mcp.ts");
-const { Grants } = await import("./mcp-grants.ts");
-const { failure } = await import("./http.ts");
+const { isMcpPath } = await import("./mcp.ts");
 const { userTokens } = await import("./github.ts");
 const { seal, open, macMatches } = await import("./mcp-crypto.ts");
 const { clientOf, redirectAllowed } = await import("./oauth-client.ts");
-
-const origin = "https://w.example";
-const callbackUri = "https://claude.ai/api/mcp/auth_callback";
-const verifier = "v".repeat(43);
-const sha = (text: string) => createHash("sha256").update(text).digest();
-const challenge = sha(verifier).toString("base64url");
-const grantKey = "GRANT-KEY-".repeat(5);
-const quotaText = "Exceeded allowed rows written in Durable Objects free tier.";
-const hour = 60 * 60_000;
 
 let logs: string[] = [];
 let logMock: ReturnType<typeof mock.method>;
@@ -39,190 +53,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => logMock.mock.restore());
-
-const tokenPath = "POST /login/oauth/access_token";
-const githubTokens = (n: number): Reply => ({
-  status: 200,
-  body: {
-    access_token: `ghu_secret${n}`,
-    expires_in: 28800,
-    refresh_token: `ghr_secret${n}`,
-    refresh_token_expires_in: 15897600,
-  },
-});
-const user: Reply = { status: 200, body: { id: 100, login: "ann" } };
-const account = { id: 100, login: "ann", type: "User" };
-const installations: Reply = {
-  status: 200,
-  body: { total_count: 1, installations: [{ id: 42, account }] },
-};
-
-function harness(routes: Record<string, Reply | Reply[]> = {}) {
-  const deps = fakeDeps({
-    [tokenPath]: [githubTokens(1), githubTokens(2)],
-    "GET /user": user,
-    "GET /user/installations": installations,
-    ...routes,
-  });
-  const storages = new Map<string, FakeStorage>();
-  const grants = new Map<string, InstanceType<typeof Grants>>();
-  const broken = { fetch: false, object: false, failed: false, lost: false };
-  const env = {
-    QUEUE: {
-      idFromName: (name: string) => name,
-      get: (id: unknown) => ({
-        fetch: async (request: Request): Promise<Response> => {
-          if (broken.fetch) {
-            throw new Error(quotaText);
-          }
-          if (broken.object) {
-            return failure(new Error(quotaText));
-          }
-          if (broken.lost) {
-            throw new Error("SECRET-DETAIL");
-          }
-          if (broken.failed) {
-            return failure(new Error("storage failed"));
-          }
-          const name = String(id);
-          if (!grants.has(name)) {
-            storages.set(name, new FakeStorage());
-            grants.set(name, new Grants(storages.get(name)!, env, deps));
-          }
-          try {
-            return await grants.get(name)!.route(request);
-          } catch (error) {
-            return failure(error);
-          }
-        },
-      }),
-    },
-    NIBFIN_APP_CLIENT_ID: "Iv1.client",
-    NIBFIN_APP_PRIVATE_KEY: "KEY",
-    NIBFIN_WEBHOOK_SECRET: "HOOK",
-    NIBFIN_APP_CLIENT_SECRET: "CLIENT-SECRET-VALUE",
-    NIBFIN_MCP_GRANT_KEY: grantKey,
-  };
-  const send = async (path: string, init: RequestInit = {}) => {
-    try {
-      return await mcpRoutes(deps, env, new Request(`${origin}${path}`, init));
-    } catch (error) {
-      return failure(error);
-    }
-  };
-  const stored = () => JSON.stringify(
-    [...storages.values()].map((storage) => [...storage.data]));
-  const grantsOf = () => storages.get("mcp-user:100")?.data.size ?? 0;
-  return { deps, env, send, storages, stored, grantsOf, broken };
-}
-
-type Harness = ReturnType<typeof harness>;
-
-const form = (fields: Record<string, string>, headers: Record<string, string> = {}) => ({
-  method: "POST",
-  headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
-  body: new URLSearchParams(fields).toString(),
-});
-
-const body = async (response: Response) =>
-  await response.json() as Record<string, unknown>;
-
-async function registered(h: Harness, redirect = callbackUri): Promise<string> {
-  const answer = await h.send("/oauth/register", {
-    method: "POST",
-    body: JSON.stringify({ redirect_uris: [redirect], client_name: "<Claude>" }),
-  });
-  assert.equal(answer.status, 201);
-  return (await body(answer)).client_id as string;
-}
-
-const authorizePath = (fields: Record<string, string>) =>
-  `/oauth/authorize?${new URLSearchParams({
-    response_type: "code",
-    redirect_uri: callbackUri,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-    state: "client-state",
-    resource: `${origin}/mcp`,
-    ...fields,
-  }).toString()}`;
-
-async function consented(h: Harness, clientId: string, redirect = callbackUri) {
-  const page = await h.send(
-    authorizePath({ client_id: clientId, redirect_uri: redirect }));
-  assert.equal(page.status, 200);
-  const html = await page.text();
-  const sealed = /name="request" value="([\w-]+)"/.exec(html)![1];
-  const answer = await h.send(
-    "/oauth/authorize",
-    form({ request: sealed }, { "sec-fetch-site": "same-origin" }));
-  assert.equal(answer.status, 302);
-  const github = new URL(answer.headers.get("location")!);
-  const cookie = answer.headers.get("set-cookie")!.split(";")[0];
-  return { page, html, sealed, github, cookie, state: github.searchParams.get("state")! };
-}
-
-const callbackPath = (state: string, query = "code=gh-code") =>
-  `/oauth/callback?${query}&state=${state}`;
-
-async function codeFor(h: Harness, clientId: string, redirect = callbackUri) {
-  const { state, cookie } = await consented(h, clientId, redirect);
-  const answer = await h.send(callbackPath(state), { headers: { cookie } });
-  assert.equal(answer.status, 302);
-  return new URL(answer.headers.get("location")!).searchParams.get("code")!;
-}
-
-const exchange = (h: Harness, clientId: string, code: string, extra = {}) =>
-  h.send("/oauth/token", form({
-    grant_type: "authorization_code",
-    code,
-    code_verifier: verifier,
-    client_id: clientId,
-    redirect_uri: callbackUri,
-    ...extra,
-  }));
-
-const refresh = (h: Harness, clientId: string, token: string, extra = {}) =>
-  h.send("/oauth/token", form({
-    grant_type: "refresh_token",
-    refresh_token: token,
-    client_id: clientId,
-    ...extra,
-  }));
-
-interface Tokens {
-  clientId: string;
-  access: string;
-  refresh: string;
-}
-
-async function signedIn(h: Harness): Promise<Tokens> {
-  const clientId = await registered(h);
-  const answer = await exchange(h, clientId, await codeFor(h, clientId));
-  assert.equal(answer.status, 200);
-  const got = await body(answer);
-  return {
-    clientId,
-    access: got.access_token as string,
-    refresh: got.refresh_token as string,
-  };
-}
-
-const rpc = (
-  h: Harness,
-  token: string,
-  message: unknown,
-  headers: Record<string, string> = {},
-) =>
-  h.send("/mcp", {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, ...headers },
-    body: typeof message === "string" ? message : JSON.stringify(message),
-  });
-
-const call = (method: string, params?: object) =>
-  ({ jsonrpc: "2.0", id: 1, method, params });
-const whoami = call("tools/call", { name: "whoami" });
 
 describe("MCP settings and discovery", () => {
   it("fails only the MCP routes without their secrets", async () => {
@@ -322,7 +152,7 @@ describe("MCP sign-in", () => {
       { "mcp-protocol-version": "2025-11-25", origin }));
     assert.deepEqual(
       (list.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name),
-      ["whoami"]);
+      ["whoami", "setup", "stations", "station_code", "station_revoke"]);
     const who = await body(await rpc(h, access, whoami));
     const found = who.result as { structuredContent: object; content: object[] };
     assert.deepEqual(found.structuredContent, {

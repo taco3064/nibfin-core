@@ -512,10 +512,9 @@ rows read, but not how many rows each is, so how this maps to its bill is not ve
 
 The Worker is a remote MCP server at `/mcp` (Streamable HTTP, protocol 2025-11-25,
 2025-06-18 or 2025-03-26) and the OAuth authorization server of its clients (R14.1,
-R14.2). It has one tool, `whoami`: the signed-in GitHub login and the Nibfin App
-installations the user can access, with `complete: false` when GitHub's list was cut at
-300. Each POST holds one JSON-RPC message and is answered as JSON; there is no session,
-and `GET` and `DELETE` are `405`. An `Origin` other than the Worker's is `403`.
+R14.2). Its tools are listed under "Tools" below. Each POST holds one JSON-RPC message and
+is answered as JSON; there is no session, and `GET` and `DELETE` are `405`. An `Origin`
+other than the Worker's is `403`.
 
 | Method and path | Answer |
 | --- | --- |
@@ -531,6 +530,33 @@ and `GET` and `DELETE` are `405`. An `Origin` other than the Worker's is `403`.
 
 Every URL is made from the origin the request came to, so each deployment answers with
 its own.
+
+**Tools.** Each acts with the signed-in user's own GitHub token and runs the logic the
+`gh nibfin` endpoints run, so the same installation, admin and owner checks apply.
+
+| Tool | Input | Answer |
+| --- | --- | --- |
+| `whoami` | none | the GitHub login and the Nibfin App installations the user can access, with `complete: false` when GitHub's list was cut at 300 |
+| `setup` | `org?` | `install_url`, this deployment's App install link, and what `GET /installed` answers for the account without repositories: `installed`, and when installed `installation`, `pending` and, with something still to accept, `accept_url` |
+| `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete` |
+| `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only |
+| `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
+
+- **`org`** is the login of the account the App is installed on, matched without case;
+  without it, the signed-in user's. When the user reaches no installation on it, every
+  tool but `setup` answers `NOT_INSTALLED`, pointing to `setup`.
+- **`yes`.** A tool that changes something only previews without `yes: true` and changes
+  nothing; its description asks the model to call again with it only after the user has
+  confirmed (R5.21).
+- **`serves` and `complete`.** Only the user's own stations are looked up in other
+  installations, at most 14 of them besides the shown one, to stay within a request's 50
+  subrequests; another user's station lists the shown one only. `complete` is false when
+  installations were left out.
+- **Errors.** Arguments outside a tool's schema are the JSON-RPC error `-32602`. A refusal
+  is a tool result with `isError: true` and a text `<code>: <message>`, for example
+  `NOT_ADMIN`, `HOST_NOT_FOUND` or `REVOKE_NOT_CONFIRMED`. A used up quota is told as
+  under "Cloudflare quota". A GitHub token GitHub refuses is refreshed once and the tool
+  runs again; if it is still refused, the grant is signed out and the answer is `401`.
 
 **Flow.** A client reads the metadata, then identifies itself by a Client ID Metadata
 Document (its `client_id` is the document's `https` URL) or by dynamic registration. The
