@@ -1,5 +1,6 @@
 import type { GitHubClient } from "./client.ts";
 import { GitHubError, read, responseMessage, statusOf } from "./errors.ts";
+import { isPlanGated } from "./plan-gated.ts";
 import type { Repo } from "./repo.ts";
 
 /** One rule of `GET /repos/{owner}/{repo}/rules/branches/{branch}`. */
@@ -35,10 +36,7 @@ export async function readBranchRules(
   }
 }
 
-const planMessage = /\bupgrade to github pro\b|\bmake this repository public\b/i;
-
 /** GitHub's 403 for a feature the repository's plan does not include. */
 function isPlanWithoutRulesets(error: unknown): boolean {
-  const message = responseMessage(error);
-  return statusOf(error) === 403 && message !== undefined && planMessage.test(message);
+  return isPlanGated(statusOf(error), responseMessage(error));
 }
