@@ -213,6 +213,16 @@ search the repository for every caller and every place that relies on it, scenar
 run it included. List them in the Shape, each with what it relies on that must stay true,
 and keep those as conditions in Expected behavior.
 
+### Placement
+
+Issues delivered in parallel collide mostly in the files every feature touches: an entry
+or index module, a registry, a route or tool table, a module README and the entry's test
+file. Put new code that has a behavior of its own, and its tests, in new files, and change
+a shared entry or registration file only as far as hooking the new code in needs, usually
+a line or two. A change to existing behavior stays where that behavior lives. When the
+Issue or the repository's own conventions place the code elsewhere, follow them and say
+which one. This decides where code goes, not how it is designed.
+
 ### Decision questions
 
 An uncertainty is not automatically a question for the owner. Before asking:
@@ -256,8 +266,8 @@ code the plan does not change is recorded in the evidence, not fixed in this Iss
 
 Agents never change their own execution policy or Secrets, nor the protected paths Deliver
 enforces: `.github/workflows/`, `.nibfin.json`, `.nibfin/`, `.rulesync/`, the CODEOWNERS
-files GitHub reads, and every role skill file the base branch's `.nibfin/settings.json` names
-(wherever it lies). If the Issue needs a change to one of these protected paths, name the
+files GitHub reads, and every role skill file the base branch's `.nibfin/settings.json`
+names (wherever it lies). If the Issue needs a change to one of these protected paths, name the
 path and the separately authorized maintenance route instead of planning it for Deliver.
 The product's built-in role skills (shipped in the image) are not protected paths.
 
@@ -337,9 +347,10 @@ Deliver may adjust engineering details within the goal, scope and trust boundari
 
 ## Rule ids in the Shape
 
-This section applies only when the product authority the repository designates labels its
-rules with ids of the form `R<section>.<n>`: the section number, a dot and the rule number.
-Otherwise the Shape holds no `Proposal rules:` line and no role compares anything with one.
+This section applies only when the product authority the repository designates labels
+its rules with ids of the form `R<section>.<n>`: the section number, a dot and the rule
+number. Otherwise the Shape holds no `Proposal rules:` line and no role compares anything
+with one.
 The line says which rules the change touches, in a form that can be read by machine, so it
 must be exact.
 
@@ -376,8 +387,8 @@ own; write no ranges. Nowhere else in the Shape does a line start with `Proposal
 - A behavior change the Issue asks for but no rule describes is an authority gap. Name it
   in Evidence; the gap does not by itself block the Shape, for the Author or the
   Validator.
-- If the authority cannot be read, list the ids the Issue writes out one by one, plus every
-  id a supplied Validator finding requires; say in Evidence that the authority was not
+- If the authority cannot be read, list the ids the Issue writes out one by one, plus
+  every id a supplied Validator finding requires; say in Evidence that the authority was not
   readable, and continue. If the Issue cites any range or section, return blocked
   instead: the line cannot be complete without the authority.
 
@@ -386,12 +397,12 @@ own; write no ranges. Nowhere else in the Shape does a line start with `Proposal
 - Return changes-required when the line is missing, appears more than once or breaks the
   format above; when it lists an id the authority does not have or marks as deleted; when
   it misses a rule whose behavior the plan adds or changes; or when it lists an id whose
-  behavior the plan does not change. Name the ids; ask for `none` only when the plan changes
-  no rule's behavior.
+  behavior the plan does not change. Name the ids; ask for `none` only when the plan
+  changes no rule's behavior.
 - Do not reverse what the previous Validator findings the stage supplies decided about an
   id unless you cite new evidence. A revised plan that no longer adds or changes that
-  rule's behavior is new evidence, and the Author's Evidence names such a dropped id. An id
-  an earlier finding required that the revision dropped without such a reason is still
+  rule's behavior is new evidence, and the Author's Evidence names such a dropped id. An
+  id an earlier finding required that the revision dropped without such a reason is still
   required.
 - If the authority cannot be read, check only the format and that every id the Issue
   writes out one by one, and every id the previous findings required, is listed.
@@ -409,8 +420,8 @@ the line. Each finding is a problem that names the rule id:
   change, so that Deliver reports the Shape wrong (shape-wrong).
 
 When the approved Shape has no line, or the authority has no such ids, skip the comparison
-and note nothing about it. When the authority cannot be read, skip the comparison and say so
-in the result's `notes`.
+and note nothing about it. When the authority cannot be read, skip the comparison and say
+so in the result's `notes`.
 
 ## Shape Validator
 
