@@ -1076,7 +1076,9 @@ decision that was not stored yet before it replaces its record (see What decides
    creates it from `origin/<base>`, and sets the local commit identity to the actor
    (`<id>+<login>@users.noreply.github.com`).
 4. **Writer** (writable, `deliver` skill) with the Issue, the approved Shape, the
-   delivery mode (which the Acceptor gets too, Proposal R3.59), the branch rules and, for a fix run, the fix context. `blocked` writes the marked
+   delivery mode with, under after-merge verification, the declared `checks` or that
+   none are declared (the Acceptor gets both too, Proposal R3.59), the branch rules
+   and, for a fix run, the fix context. `blocked` writes the marked
    `deliver-blocked` comment and stops with `STAGE_BLOCKED` (after the final push
    below). A `done` Writer must leave the branch checked out, no uncommitted changes
    and commits ahead of `origin/<base>`. `shape-wrong` (the Shape conflicts with the
@@ -1345,6 +1347,8 @@ unknown` stops with no next action (GitHub is still computing).
    review, last push approval, resolved threads), or saying that classic protection
    is not readable. Unreadable rules, reviews or permissions fail
    (`GITHUB_READ_FAILED`).
+   Under after-merge verification the pre-merge recheck (below) runs here, once the
+   PR is neither `dirty` nor `blocked`.
 3. Chooses the first of rebase, squash and merge commit that the repository settings
    and every applying ruleset `pull_request` rule allow (no merge commit under
    `required_linear_history`). No method, or an unknown setting, is `review-blocked`.
@@ -1387,6 +1391,32 @@ waiting <s> s` (`<cause>` is the kind only: `HTTP 405`, `HTTP 409`, another
    `done` closes the Issue (below), and any other stage (`pause`, a manual close)
    stops with no next action. The review stage's own `awaiting-cd`, `cd-failed` and
    `done` cases use the same rule (`settleMerged`).
+
+### Pre-merge recheck
+
+Under after-merge verification, when `.nibfin/settings.json` on the base declares
+`checks` (Proposal R3.59, R7.23), `review-checks.ts` verifies the combined tree before
+the first merge attempt; without `checks`, and in the traditional mode, nothing here
+runs.
+
+1. Core fetches the base and `H` through a new bare repository and removes it before
+   any repository command runs. The commands and `tools` are those of the settings at
+   the fetched base commit `B`, never the PR's.
+2. `H` is rebased onto `B` in the workspace, never pushed. A failed rebase is aborted
+   and sent back like a `dirty` PR.
+3. Each command runs in order at the repository root with `/bin/sh -c`, the `tools` on
+   `PATH` and the allowlisted variables (no token), even after one fails. Its output
+   goes redacted to the Job log. The checkout starts without installed dependencies.
+4. After a failure the same commands run on `B` alone. When every command that failed
+   on the rebased head fails there too, the merge goes on and both results are in the
+   log. Otherwise the `review` comment lists the failing commands with the end of
+   their output and asks for the `review` fix.
+5. Merge steps 1 and 2 are repeated after the commands. If the base head then differs
+   from `B`, the recheck runs once more against it; later moves and merge retries do
+   not run it again.
+
+A finish Job runs no repository command: when `checks` are declared it writes next
+`{ "stage": "review", "reason": null }`.
 
 ### Closing
 

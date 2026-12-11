@@ -23,14 +23,17 @@ import {
 } from "../github/index.ts";
 import { issueOf } from "./agent.ts";
 import { continueMerged } from "./closing.ts";
+import { isAgentContext, type JobContext } from "./context.ts";
 import { describeStage } from "./deliver-eligibility.ts";
 import { type NextAction, noNextAction } from "./next.ts";
+import { declaredChecks, failureText, recheckCombined } from "./review-checks.ts";
 import {
   blockReview,
   handBackToShape,
   type ReviewScope,
   sendBackToDeliver,
 } from "./review-scope.ts";
+import { fenced } from "./prompt.ts";
 import { missingApprovals, writeApprovalWait } from "./review-wait.ts";
 import { readPendingReport } from "./shape-wrong.ts";
 
@@ -229,6 +232,105 @@ async function recheckMerge(
   return { detail, delivery };
 }
 
+/** What the steps before the first merge attempt work on. */
+interface Gate {
+  scope: ReviewScope;
+  pull: PullRequestState;
+  head: string;
+  shapeVersion: string;
+  rebase: (message: string) => Promise<NextAction>;
+}
+
+/**
+ * The stop for a pull request GitHub reports conflicting (back to Deliver) or blocked
+ * (a wait for writers' approvals, else `review-blocked`); `undefined` for any other.
+ */
+async function mergeStateStop(
+  gate: Gate,
+  state: string | undefined,
+): Promise<NextAction | undefined> {
+  const { scope, pull, head, shapeVersion } = gate;
+  if (state === "dirty") {
+    return gate.rebase("GitHub reports `mergeable_state: dirty`.");
+  }
+  if (state !== "blocked") {
+    return undefined;
+  }
+  const missing = await missingApprovals(scope.client, scope.context.repo, pull);
+  if (missing !== undefined) {
+    await writeApprovalWait(scope, pull, head, shapeVersion, missing);
+    return noNextAction;
+  }
+  return blockReview(scope, mergeTitle, await describeBlocked(scope, pull));
+}
+
+/**
+ * One recheck of the head on the newest base and the stage re-check after it, since
+ * the commands may take minutes: a stop, or the base commit that passed (`undefined`
+ * when the base declares no `checks`) and the delivery mode.
+ */
+async function recheckOnce(
+  gate: Gate,
+  context: JobContext,
+  delivery: DeliveryMode,
+): Promise<{ next: NextAction } | { base?: string; delivery: DeliveryMode }> {
+  const { scope, pull, head, shapeVersion } = gate;
+  const combined = await recheckCombined(scope, context, pull, head);
+  if (combined.outcome === "skip") {
+    return { delivery };
+  }
+  const again = await recheckMerge(scope, pull, head);
+  if ("next" in again) {
+    return again;
+  }
+  if (combined.outcome === "conflict") {
+    const message = `a local rebase of ${head} failed:\n\n${fenced(combined.message)}`;
+    return { next: await gate.rebase(message) };
+  }
+  if (combined.outcome === "fail") {
+    const text = failureText(pull.baseRef, head, combined);
+    const number = pull.number;
+    return { next: await sendBackToDeliver(scope, number, head, shapeVersion, text) };
+  }
+  const stop = await mergeStateStop(gate, again.detail.mergeableState);
+  return stop === undefined
+    ? { base: combined.base, delivery: again.delivery }
+    : { next: stop };
+}
+
+/**
+ * Under after-merge verification, the declared `checks` must pass on the head rebased
+ * onto the newest base before the first merge attempt (Proposal R3.59). A base that
+ * moved meanwhile is rechecked once more; a later move is left to the verification
+ * after the merge. A finish Job runs no repository command: it asks for the review
+ * stage when `checks` are declared.
+ */
+async function recheckBeforeMerge(
+  gate: Gate,
+  delivery: DeliveryMode,
+): Promise<{ next: NextAction } | { delivery: DeliveryMode }> {
+  const { scope, pull } = gate;
+  const { client, context, deps } = scope;
+  if (!isAgentContext(context)) {
+    if ((await declaredChecks(scope, pull.baseRef)) === undefined) {
+      return { delivery };
+    }
+    deps.log(`The merge of ${pull.url} needs the checks; asking for the review stage`);
+    return { next: { stage: "review", reason: null } };
+  }
+  const first = await recheckOnce(gate, context, delivery);
+  if ("next" in first || first.base === undefined) {
+    return first;
+  }
+  freshReads(client);
+  const newest = await readBranchHead(client, context.repo, pull.baseRef);
+  if (newest === first.base) {
+    return first;
+  }
+  deps.log(`\`${pull.baseRef}\` moved to ${newest}; rechecking once more`);
+  return recheckOnce(gate, context, first.delivery);
+}
+
 /**
  * Merges a pull request the reviewer found clean at `head`, under the repository's
  * own rules: re-checks the stage (`pause` included) and the head, reads GitHub's
@@ -238,6 +340,8 @@ async function recheckMerge(
  * approvals or a writer's requested changes stand, stops on other unmet rules, and
  * merges only at `head` with an allowed method, chosen once. A pending report that
  * the Shape is wrong stops it and asks Deliver to hand the Issue back to Shape.
+ * Under `verify-after-merge`, declared `checks` must first pass on the rebased head
+ * (`recheckBeforeMerge`); the retries below never run them again.
  *
  * A failed attempt (405, 409, any other rejection, an unknown outcome) is re-sent up
  * to `maxRetries` times (Proposal R4.37–R4.38): each retry waits, then repeats the
@@ -262,7 +366,7 @@ export async function mergeReviewed(
   head: string,
   shapeVersion: string,
 ): Promise<NextAction> {
-  const { client, context, deps } = scope;
+  const { client, deps } = scope;
   const first = await recheckMerge(scope, pull, head);
   if ("next" in first) {
     return first.next;
@@ -280,18 +384,19 @@ export async function mergeReviewed(
     deps.log(`Not merging: GitHub is still computing the mergeability of ${pull.url}`);
     return noNextAction;
   }
-  if (state === "dirty") {
-    return rebase("GitHub reports `mergeable_state: dirty`.");
-  }
-  if (state === "blocked") {
-    const missing = await missingApprovals(client, context.repo, pull);
-    if (missing !== undefined) {
-      await writeApprovalWait(scope, pull, head, shapeVersion, missing);
-      return noNextAction;
-    }
-    return blockReview(scope, mergeTitle, await describeBlocked(scope, pull));
+  const gate: Gate = { scope, pull, head, shapeVersion, rebase };
+  const stop = await mergeStateStop(gate, state);
+  if (stop !== undefined) {
+    return stop;
   }
   let { delivery } = first;
+  if (delivery === "verify-after-merge") {
+    const checked = await recheckBeforeMerge(gate, delivery);
+    if ("next" in checked) {
+      return checked.next;
+    }
+    ({ delivery } = checked);
+  }
   const method = await chooseMethod(scope, pull.baseRef);
   const what = `Merging ${pull.url}`;
   let last = await attemptMerge(scope, pull, head, method);

@@ -3,7 +3,7 @@ import type {
   PullRequestState,
   RequiredCheckResult,
 } from "../github/index.ts";
-import type { DeliverSources } from "./deliver-prompts.ts";
+import { commandList, type DeliverSources } from "./deliver-prompts.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
 
 /** What the reviewer reads about the pinned head of the pull request. */
@@ -17,6 +17,8 @@ export interface ReviewSources {
   diff: string;
   /** How the repository delivers; only `traditional` reviews with the head's CI. */
   delivery: DeliveryMode;
+  /** The `checks` of the base checkout's settings; `undefined` when none. */
+  checks?: readonly string[];
   /**
    * The CI of the pinned head: one result per required check of the base, or every
    * check on the head when the base requires none (Proposal R3.57).
@@ -54,6 +56,21 @@ const afterMergeText =
   "and pull request CI is not a basis for this review. A missing or failed pull " +
   "request check is not a review problem or a reason to wait.";
 
+/** What the stage itself runs between a clean review and the merge. */
+function preMergeText(checks: readonly string[] | undefined): string {
+  if (checks === undefined) {
+    return (
+      "The repository declares no `checks` in `.nibfin/settings.json`, so no " +
+      "pre-merge recheck runs."
+    );
+  }
+  return (
+    "After a clean review, the stage rebases the head onto the newest base and runs " +
+    "these declared `checks` before merging. Do not run them yourself.\n\n" +
+    commandList(checks)
+  );
+}
+
 /**
  * The prompt sections of the reviewer: requirements, pinned head, diff and, by the
  * delivery mode, the head's CI or the note that CI does not count.
@@ -86,6 +103,9 @@ export function reviewSections(sources: ReviewSources): PromptSection[] {
     },
     sources.delivery === "traditional"
       ? { title: "CI results for the pinned head", body: ciText(sources) }
-      : { title: "Delivery mode", body: afterMergeText },
+      : {
+          title: "Delivery mode",
+          body: `${afterMergeText}\n\n${preMergeText(sources.checks)}`,
+        },
   ];
 }

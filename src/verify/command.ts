@@ -1,6 +1,7 @@
 // Runs the command of one `run` stage inside its job container, which holds a checkout
-// of the round's target and no GitHub token or Provider login (Proposal R3.69). A
-// `verify` command is the only script `.nibfin/settings.json` may be a source of (R7.1).
+// of the round's target and no GitHub token or Provider login (Proposal R3.69). The
+// `verify` and `checks` commands are the only commands `.nibfin/settings.json` may be a
+// source of (R7.1).
 import { type ByteSink, runStreaming } from "../agent/process.ts";
 import { childEnvironment } from "../agent/environment.ts";
 import { deliveryOf } from "../config/delivery.ts";
@@ -58,6 +59,26 @@ export async function runStageCommand(
     workspace,
     cacheDir: toolCache,
   });
+  return runDeclaredCommand({ command, workspace, entries, env, stdout, stderr });
+}
+
+/** One command `.nibfin/settings.json` declares, and where it runs. */
+export interface DeclaredCommand {
+  command: string;
+  workspace: string;
+  /** The tool directories, put first on `PATH`. */
+  entries: readonly string[];
+  env: NodeJS.ProcessEnv;
+  stdout: ByteSink;
+  stderr: ByteSink;
+}
+
+/**
+ * Runs a declared command with `/bin/sh` in the checkout, with empty stdin and only
+ * the allowlisted variables. Returns its exit code; a command a signal ended gives 1.
+ */
+export async function runDeclaredCommand(input: DeclaredCommand): Promise<number> {
+  const { command, workspace, entries, env, stdout, stderr } = input;
   const path = [...entries, env.PATH].filter(Boolean).join(":");
   const { exitCode } = await runStreaming({
     command: { command: "/bin/sh", args: ["-c"] },

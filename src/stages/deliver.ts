@@ -256,6 +256,7 @@ class DeliverRun {
     const sources = await this.sources();
     const sections = writerSections({
       delivery: this.eligible.snapshot.delivery,
+      checks: this.job.config.checks,
       sources,
       issue: this.context.issue,
       base: this.base,
@@ -385,6 +386,7 @@ class DeliverRun {
     this.deps.log(`Round ${round}: ${acceptorRole.title}`);
     const sections = acceptorSections({
       delivery: this.eligible.snapshot.delivery,
+      checks: this.job.config.checks,
       sources: await this.sources(),
       base: this.base,
       diff: await diffAgainstBase(this.git, this.base),

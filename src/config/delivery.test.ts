@@ -40,6 +40,46 @@ function problemsOf(value: unknown): string[] {
   assert.fail("expected CONFIG_INVALID");
 }
 
+describe("checks", () => {
+  it("accepts commands of any language and is absent when not declared", () => {
+    const checks = ["go vet ./...", "ruff check ."];
+    assert.deepEqual(parse({ checks }).checks, checks);
+    assert.equal(Object.hasOwn(parse({}), "checks"), false);
+  });
+
+  it("rejects anything but a non-empty array of non-empty strings", () => {
+    for (const checks of ["npm run lint", [], {}, null]) {
+      assert.deepEqual(problemsOf({ checks }), [
+        "$.checks: expected a non-empty array of commands",
+      ]);
+    }
+    assert.deepEqual(problemsOf({ checks: ["a", "", 1] }), [
+      "$.checks[1]: expected a non-empty string",
+      "$.checks[2]: expected a non-empty string",
+    ]);
+  });
+});
+
+describe("checks", () => {
+  it("accepts commands of any language and is absent when not declared", () => {
+    const checks = ["go vet ./...", "ruff check ."];
+    assert.deepEqual(parse({ checks }).checks, checks);
+    assert.equal(Object.hasOwn(parse({}), "checks"), false);
+  });
+
+  it("rejects anything but a non-empty array of non-empty strings", () => {
+    for (const checks of ["npm run lint", [], {}, null]) {
+      assert.deepEqual(problemsOf({ checks }), [
+        "$.checks: expected a non-empty array of commands",
+      ]);
+    }
+    assert.deepEqual(problemsOf({ checks: ["a", "", 1] }), [
+      "$.checks[1]: expected a non-empty string",
+      "$.checks[2]: expected a non-empty string",
+    ]);
+  });
+});
+
 describe("waitForCi and verify", () => {
   it("accepts both values of waitForCi", () => {
     assert.equal(parse({ waitForCi: true }).waitForCi, true);
