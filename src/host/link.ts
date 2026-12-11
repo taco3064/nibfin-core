@@ -12,6 +12,7 @@
 import { WebSocket } from "ws";
 import type { LogLine } from "../github/retry.ts";
 import { aliveMessage } from "../worker/alive.ts";
+import type { Runner } from "../worker/command.ts";
 import { type HostJob, InvalidJob, isJobId, parseJob } from "./job.ts";
 import type { Provider } from "./settings.ts";
 
@@ -53,6 +54,11 @@ export interface LinkDeps {
   verificationSlots: number;
   /** Set for a named connection, which takes only verification stages. */
   verifyOnly?: true;
+  /**
+   * Set when the host has a runner for its owner's commands: what `hello` says of it,
+   * and what a `command` message is handed to.
+   */
+  commands?: { runner: Runner; receive(message: Record<string, unknown>): void };
   dial: Dial;
   after: After;
   log: LogLine;
@@ -118,13 +124,15 @@ export interface Declared {
  * The `hello` message: `station` with the shared job count and the providers in the
  * settings' order (R4.19, R5.79), the number of verification places (R5.94), that this
  * host can send signs of life and, for a connection that takes only verification
- * stages, `verifyOnly` (R5.102). `slots` says the same to a Worker that does not read
- * `station`: it adds up the providers' counts, so only the first one has the count.
- * Without a job to take there is no `station`, whose count must be at least 1.
+ * stages, `verifyOnly` (R5.102), and the host's runner when it has one. `slots` says the
+ * same to a Worker that does not read `station`: it adds up the providers' counts, so
+ * only the first one has the count. Without a job to take there is no `station`, whose
+ * count must be at least 1.
  */
 export function helloMessage(
   { jobs, providers, verificationSlots }: Declared,
   verifyOnly?: true,
+  runner?: Runner,
 ): string {
   const takes = jobs > 0 && providers.length > 0;
   const station = takes ? { jobs, providers } : undefined;
@@ -133,7 +141,7 @@ export function helloMessage(
   );
   return JSON.stringify({
     type: "hello", station, slots, verification: verificationSlots, alive: true,
-    verifyOnly,
+    verifyOnly, runner,
   });
 }
 
@@ -172,7 +180,8 @@ export class WorkerLink {
   }
 
   #hello(): string {
-    return helloMessage(this.#declared, this.#deps.verifyOnly);
+    const { verifyOnly, commands } = this.#deps;
+    return helloMessage(this.#declared, verifyOnly, commands?.runner);
   }
 
   #sendHello(): void {
@@ -298,6 +307,10 @@ export class WorkerLink {
     }
     if (record?.type === "stop") {
       this.#stopJob(record.id);
+      return;
+    }
+    if (record?.type === "command" && this.#deps.commands !== undefined) {
+      this.#deps.commands.receive(record);
       return;
     }
     if (typeof record !== "object" || record === null || record.type !== "job") {
