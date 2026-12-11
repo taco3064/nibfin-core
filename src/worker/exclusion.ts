@@ -1,6 +1,7 @@
 // The exclusion flow of a `pending` Issue (Proposal R5.20, R9.52–R9.56): reading its
 // repair record and answering the record's options with a decision comment (R4.51).
-// The `/exclusion` routes and the MCP tool both use it. Every read and write of the
+// The `/exclusion` routes and the MCP tool both use it; the MCP views compute each
+// `pending` Issue's state with `exclusionState` too. Every read and write of the
 // Issue is made with the user's own token, so it never does more than the user may
 // (R14.1); only the App's slug is read as the App. Nothing is stored (R2.12).
 import {
@@ -54,7 +55,8 @@ export interface Target {
 /** The person's answer: one listed option, or their own words. */
 export type Decision = { option: number } | { reply: string };
 
-interface Comment {
+/** A comment of the Issue, as the state is computed from it. */
+export interface Comment {
   id: number;
   url: string;
   body: string;
@@ -239,49 +241,49 @@ export async function causeDigest(body: string): Promise<string> {
     .join("");
 }
 
-async function snapshot(
-  deps: GitHubDeps,
-  config: Config,
-  token: string,
-  target: Target,
-): Promise<Snapshot> {
-  const issue = await readIssue(deps, token, target);
-  const user = await userOf(deps, token);
-  const access = await repoAccess(deps, token, target.repo);
-  const bot = `${await appSlug(deps, config)}[bot]`;
-  const unlabeled = await lastUnlabeled(deps, token, target);
-  const comments = await readComments(deps, token, target);
-  // The list is oldest first, so the first match is Nibfin's oldest (R4.34).
-  const marked = (key: string) => comments.find((comment) =>
-    comment.login === bot && comment.body.startsWith(`<!-- nibfin:${key} -->`));
-  const view: Exclusion = {
-    repo: target.repo,
-    issue: target.issue,
-    ...issue,
-    state: null,
+/** What an Issue's state is computed from. */
+export interface History {
+  /** Whether the Issue has `pending`. */
+  pending: boolean;
+  /** The Issue's comments, oldest first. */
+  comments: readonly Comment[];
+  /** When `pending` was last removed, or null. */
+  unlabeledAt: string | null;
+  /** Whether a comment was written by the App's bot account. */
+  isNibfin: (comment: Comment) => boolean;
+}
+
+/** The state of an Issue by Core's reader rule over the repair record (R9.52, R4.49). */
+export async function exclusionState(
+  { pending, comments, unlabeledAt, isNibfin }: History,
+) {
+  const view = {
+    state: null as RepairStatus | null,
     reason: "",
     category: "",
     done: "",
     advice: "",
     evidence: "",
-    options: [],
-    steps: [],
-    bug_report: null,
-    record: null,
-    cause: null,
-    newest: null,
-    you: { login: user.login, can_answer: access?.writable === true },
+    options: [] as Option[],
+    steps: [] as Step[],
+    bug_report: null as BugReport | null,
+    record: null as Exclusion["record"],
+    cause: null as Exclusion["cause"],
+    newest: null as Newest | null,
   };
-  const found = { view, userId: user.id, latest: undefined, since: "" };
-  if (!issue.pending) {
+  const found = { view, latest: undefined as Snapshot["latest"], since: "" };
+  if (!pending) {
     return found;
   }
+  // The list is oldest first, so the first match is Nibfin's oldest (R4.34).
+  const marked = (key: string) => comments.find((comment) =>
+    isNibfin(comment) && comment.body.startsWith(`<!-- nibfin:${key} -->`));
   const cause = currentCause(
     [pendingCommentKey, scopeRequestCommentKey].map((key) => {
       const comment = marked(key);
       return comment === undefined ? undefined : { key, ...comment };
     }),
-    unlabeled,
+    unlabeledAt,
   );
   view.cause = cause === null ? null : { key: cause.key, url: cause.url };
   const record = marked(repairCommentKey);
@@ -289,7 +291,7 @@ async function snapshot(
   const input = {
     hasPendingLabel: true,
     pendingComment: cause,
-    lastUnlabeledPendingAt: unlabeled,
+    lastUnlabeledPendingAt: unlabeledAt,
     record: state,
   };
   if (
@@ -321,7 +323,39 @@ async function snapshot(
   const newest = candidate(comments, record.updatedAt);
   view.newest = newest === undefined ? null : describe(newest);
   const latest = newest && { text: normalize(newest.body), userId: newest.userId };
-  return { view, userId: user.id, latest, since: record.updatedAt };
+  return { view, latest, since: record.updatedAt };
+}
+
+async function snapshot(
+  deps: GitHubDeps,
+  config: Config,
+  token: string,
+  target: Target,
+): Promise<Snapshot> {
+  const issue = await readIssue(deps, token, target);
+  const user = await userOf(deps, token);
+  const access = await repoAccess(deps, token, target.repo);
+  const bot = `${await appSlug(deps, config)}[bot]`;
+  const unlabeled = await lastUnlabeled(deps, token, target);
+  const comments = await readComments(deps, token, target);
+  const { view, latest, since } = await exclusionState({
+    pending: issue.pending,
+    comments,
+    unlabeledAt: unlabeled,
+    isNibfin: (comment) => comment.login === bot,
+  });
+  return {
+    view: {
+      repo: target.repo,
+      issue: target.issue,
+      ...issue,
+      ...view,
+      you: { login: user.login, can_answer: access?.writable === true },
+    },
+    userId: user.id,
+    latest,
+    since,
+  };
 }
 
 /** The exclusion state of an Issue (R9.52, R9.53, R9.55). */

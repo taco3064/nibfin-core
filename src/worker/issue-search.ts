@@ -2,6 +2,7 @@
 // planning in a chat (Proposal R14.18), read with the signed-in user's own GitHub token
 // (R14.1). One GraphQL call answers a page; REST would take one more call per Issue for
 // its blockers, more than a Workers request may make. Nothing read is stored (R2.12).
+// The MCP views read their pages of Issues with the same `readIssues`.
 import { call, type GitHubDeps, record, unavailable } from "./github.ts";
 import { WorkerError } from "./http.ts";
 import { notFound, requireConfined } from "./repo-reads.ts";
@@ -38,25 +39,26 @@ const searchQuery = `query($owner: String!, $name: String!, $first: Int!,
 }
 ${fields}`;
 
-const notFoundOnly = (errors: unknown) => Array.isArray(errors) && errors.length > 0 &&
+export const notFoundOnly = (errors: unknown) =>
+  Array.isArray(errors) && errors.length > 0 &&
   errors.every((error) => record(error).type === "NOT_FOUND");
 
 /** GraphQL tells errors in a 200 body, so only a whole or a not-found answer counts. */
-function answered(body: unknown): boolean {
+export function answered(body: unknown): boolean {
   const { data, errors } = record(body);
   return errors === undefined
     ? typeof data === "object" && data !== null
     : notFoundOnly(errors);
 }
 
-const nodesOf = (connection: unknown): Record<string, unknown>[] => {
+export const nodesOf = (connection: unknown): Record<string, unknown>[] => {
   const { nodes } = record(connection);
   return (Array.isArray(nodes) ? nodes : [])
     .filter((node) => node !== null)
     .map(record);
 };
 
-const repoOf = (issue: Record<string, unknown>) =>
+export const repoOf = (issue: Record<string, unknown>) =>
   String(record(issue.repository).nameWithOwner);
 
 /** An Issue as answered, with a flag for each list GitHub holds more of. */
@@ -98,6 +100,42 @@ interface Asked {
 
 const quoted = (name: string) => `"${name.replaceAll(/["\\]/g, "\\$&")}"`;
 
+/**
+ * One page of Issues: those of the `repository.issues` list that `request` asks, or of
+ * its `search`. A `repository` the user cannot see is `NOT_FOUND`.
+ */
+export async function readIssues(
+  deps: GitHubDeps,
+  token: string,
+  request: { query: string; variables: object },
+) {
+  let body: unknown;
+  try {
+    const post = { method: "POST", path: "/graphql", auth: token, answered };
+    body = (await call(deps, { ...post, body: request })).data;
+  } catch (error) {
+    throw unavailable("Listing the Issues", error);
+  }
+  const { data, errors } = record(body);
+  const { repository, search } = record(data);
+  if (errors !== undefined || repository === null) {
+    throw notFound();
+  }
+  const found = record(search ?? record(repository).issues);
+  const total = found.totalCount ?? found.issueCount;
+  if (typeof total !== "number" || !Array.isArray(found.nodes)) {
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no Issues");
+  }
+  const { hasNextPage, endCursor } = record(found.pageInfo);
+  return {
+    repository: record(repository),
+    nodes: nodesOf(found),
+    total,
+    hasNextPage: hasNextPage === true,
+    endCursor,
+  };
+}
+
 /** A page of the Issues of `repo`: all of them, or those `query` finds. */
 export async function issueSearch(
   deps: GitHubDeps,
@@ -129,33 +167,17 @@ export async function issueSearch(
     ].join(" ");
     request = { query: searchQuery, variables: { ...variables, search } };
   }
-  let body: unknown;
-  try {
-    const post = { method: "POST", path: "/graphql", auth: token, answered };
-    body = (await call(deps, { ...post, body: request })).data;
-  } catch (error) {
-    throw unavailable("Listing the Issues", error);
-  }
-  const { data, errors } = record(body);
-  const { repository, search } = record(data);
-  if (errors !== undefined || repository === null) {
-    throw notFound();
-  }
-  const found = record(query === undefined ? record(repository).issues : search);
-  const total = query === undefined ? found.totalCount : found.issueCount;
-  if (typeof total !== "number" || !Array.isArray(found.nodes)) {
-    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no Issues");
-  }
-  const { hasNextPage, endCursor } = record(found.pageInfo);
+  const found = await readIssues(deps, token, request);
+  const { total, hasNextPage, endCursor } = found;
   const wanted = repo.toLowerCase();
   return {
     // A pull request has none of the Issue fields, and boolean operators in `query`
     // could widen a search past this repository.
-    issues: nodesOf(found)
+    issues: found.nodes
       .filter((issue) => repoOf(issue).toLowerCase() === wanted)
       .map(shown),
     total_count: total,
-    next_cursor: hasNextPage === true ? endCursor : null,
+    next_cursor: hasNextPage ? endCursor : null,
     ...(query === undefined ? {} : { note: "A search answers at most 1,000 results." }),
   };
 }
