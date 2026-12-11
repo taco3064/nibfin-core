@@ -140,7 +140,49 @@ jobs:
             --format '{{json .Manifest}}')
           digest=$(jq -er .digest <<< "$manifest")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest@v4
+      # The public Sigstore transparency log can answer 500/502 for a moment (Image
+      # runs 48747491950, 48798410709). Attest up to 3 more times, 1, 2 and 4 s
+      # apart, like retry.sh; only the last attempt fails the job.
+      - id: attest1
+        uses: actions/attest@v4
+        continue-on-error: true
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.inspect.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - if: steps.attest1.outcome == 'failure'
+        run: |
+          echo "nibfin: attest failed; retry 1 of 3" >&2
+          sleep 1
+      - id: attest2
+        if: steps.attest1.outcome == 'failure'
+        uses: actions/attest@v4
+        continue-on-error: true
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.inspect.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - if: steps.attest2.outcome == 'failure'
+        run: |
+          echo "nibfin: attest failed; retry 2 of 3" >&2
+          sleep 2
+      - id: attest3
+        if: steps.attest2.outcome == 'failure'
+        uses: actions/attest@v4
+        continue-on-error: true
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.inspect.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - if: steps.attest3.outcome == 'failure'
+        run: |
+          echo "nibfin: attest failed; retry 3 of 3" >&2
+          sleep 4
+      - if: steps.attest3.outcome == 'failure'
+        uses: actions/attest@v4
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.inspect.outputs.digest }}
