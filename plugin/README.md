@@ -68,16 +68,10 @@ nothing for it.
 
 **Other tools of the server.** The same server also offers Nibfin's tools for projects
 (rename, add or remove a repository), setup and stations, answering Nibfin's questions,
-<<<<<<< HEAD
-reading your repositories and Issues, showing the Dashboard's views of your Issues,
-repositories and stations, upgrading your station or changing its jobs, providers and
-installations, planning and publishing Issues, filing requests, and pausing and
-resuming Issues. No skill here calls them; Claude Code may when you ask it to.
-=======
 showing the Dashboard's views of your Issues,
-repositories and stations. No skill here calls them;
-Claude Code may when you ask it to.
->>>>>>> 518de48 (Add the plan-work skill to plan and publish work from a chat)
+repositories and stations, upgrading your station or changing its jobs, providers and
+installations, filing requests, and pausing and resuming Issues. No skill here calls
+them; Claude Code may when you ask it to.
 
 **What stays local, and what does not.**
 
