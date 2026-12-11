@@ -11,7 +11,8 @@ import type { Config } from "../config.ts";
 import type { GitHubDeps } from "../github.ts";
 import { WorkerError } from "../http.ts";
 import { adminOf, caller, mayRead, mayWrite, type Reach } from "./access.ts";
-import { announce, counted, type Requests } from "./announce.ts";
+import type { Subrequests } from "../subrequests.ts";
+import { announce, counted } from "./announce.ts";
 import { exportMarkdown, parseMarkdown } from "./markdown.ts";
 import {
   applyBatch,
@@ -83,7 +84,7 @@ export interface ProposalContext {
    * called only while `used` is at most 22, so that its access checks, up to 28
    * requests that nothing caps, stay within the limit of 50.
    */
-  requests: Requests;
+  requests: Subrequests;
 }
 
 function invalid(reasons: string[]): WorkerError {
