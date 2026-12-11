@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
+import { optionsRecordBody } from "../stages/fake-choice.test.ts";
+import { pendingDigest } from "../stages/repair-record.ts";
+import { FakeGitHub } from "./fake-exclusion.test.ts";
 import {
   origin,
   callbackUri,
@@ -32,6 +35,7 @@ import {
   type Harness,
 } from "./fake-mcp.test.ts";
 import {
+  appKey,
   fakeDeps,
   FakeResponsePair,
   FakeState,
@@ -153,7 +157,7 @@ describe("MCP sign-in", () => {
     assert.deepEqual(
       (list.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name),
       ["whoami", "setup", "stations", "station_code", "station_revoke", "init",
-        "projects", "project_create", "project_rename", "project_attach",
+        "exclusion", "projects", "project_create", "project_rename", "project_attach",
         "project_detach", "proposal_read", "proposal_search", "proposal_edit",
         "proposal_versions", "proposal_diff", "proposal_export", "scope_guide",
         "repo_tree", "repo_read", "code_search", "issue_search"]);
@@ -732,5 +736,88 @@ describe("the App authorization revoked webhook", () => {
     } finally {
       delete globals.WebSocketRequestResponsePair;
     }
+  });
+});
+
+describe("MCP exclusion", () => {
+  const exclusion = (args: unknown) =>
+    call("tools/call", { name: "exclusion", arguments: args });
+  const issue = { repo: "o/r", issue: 7 };
+
+  /** A signed-in client of a Worker whose Issue `o/r#7` waits for a choice. */
+  async function waiting() {
+    const h = harness();
+    const { access } = await signedIn(h);
+    h.env.NIBFIN_APP_PRIVATE_KEY = appKey;
+    const github = new FakeGitHub();
+    const cause = "<!-- nibfin:pending -->\nStop.";
+    github.core(cause);
+    github.core(`<!-- nibfin:repair -->\n${optionsRecordBody(pendingDigest(cause))}`);
+    const signIn = h.deps.fetch;
+    h.deps.fetch = (input, init) => {
+      const path = new URL(input as string).pathname;
+      return path === "/app" || path === "/user" || path.startsWith("/repos/")
+        ? github.fetch(input, init)
+        : signIn(input, init);
+    };
+    const ask = async (args: unknown) => (await body(
+      await rpc(h, access, exclusion(args)))) as {
+      error?: { code: number };
+      result: {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+        structuredContent: Record<string, unknown>;
+      };
+    };
+    return { h, access, github, ask };
+  }
+
+  it("reads, previews and answers after the user confirms", async () => {
+    const { h, access, github, ask } = await waiting();
+    const list = await body(await rpc(h, access, call("tools/list")));
+    const { tools } = list.result as { tools: Array<{ name: string }> };
+    assert.ok(tools.some((t) => t.name === "exclusion"));
+
+    const found = (await ask(issue)).result.structuredContent;
+    assert.equal(found.state, "waiting-for-choice");
+    assert.equal(found.next, undefined);
+
+    const preview = (await ask({ ...issue, option: 2 })).result.structuredContent;
+    assert.match(preview.next as string, /^Nothing was changed/);
+    assert.deepEqual(github.writes(), []);
+
+    const done = (await ask({ ...issue, option: 2, ref: preview.ref, yes: true }))
+      .result.structuredContent;
+    assert.equal(done.written, true);
+    assert.deepEqual(github.labels, []);
+    assert.ok(github.calls.every((c) => c.path === "/app" ||
+      c.auth === "Bearer ghu_secret1"));
+  });
+
+  it("tells a person what to do, and reports a refusal", async () => {
+    const { github, ask } = await waiting();
+    github.comments.pop();
+    const found = (await ask(issue)).result.structuredContent;
+    assert.equal(found.state, "needs-person");
+    assert.match(found.next as string, /resume/);
+    const refused = (await ask({ ...issue, reply: "Go on." })).result;
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /^NOT_WAITING_FOR_CHOICE: /);
+    assert.deepEqual(github.writes(), []);
+  });
+
+  it("refuses arguments that do not fit the tool", async () => {
+    const { github, ask } = await waiting();
+    for (const args of [
+      undefined, null, [], { issue: 7 }, { repo: "o", issue: 7 },
+      { repo: "o/r" }, { ...issue, extra: 1 }, { ...issue, option: 0 },
+      { ...issue, reply: 1 }, { ...issue, option: 1, reply: "x" },
+      { ...issue, issue: 1e300 }, { ...issue, option: 1e300 },
+      { ...issue, ref: 1 }, { ...issue, yes: "yes" }, { ...issue, yes: true },
+      { ...issue, option: 1, yes: true },
+    ]) {
+      assert.equal((await ask(args)).error!.code, -32602, JSON.stringify(args));
+    }
+    assert.deepEqual(github.calls, []);
   });
 });

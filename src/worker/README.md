@@ -125,9 +125,9 @@ installation, and its users reinstall for the shared App anyway (the Owner's dec
 
 ## Request shape
 
-Apart from the MCP and OAuth paths (see "MCP"), only five paths are at the root: `POST /webhook`, `GET /live`, `GET /installations`
-(see "Users of an installation"), `GET /installed` (see "Installation read-back") and
-`GET /usage` (see "Usage counts"). **Every other endpoint
+Apart from the MCP and OAuth paths (see "MCP"), only six paths are at the root: `POST /webhook`, `GET /live`, `GET /installations`
+(see "Users of an installation"), `GET /installed` (see "Installation read-back"),
+`GET /usage` (see "Usage counts") and `/exclusion` (see "Exclusion"). **Every other endpoint
 names the installation it is for in its path**:
 `/installations/{installation_id}` followed by the path in "Endpoints", for example
 `PUT /installations/123/repos/octo/app` or `GET /installations/123/hosts/connect`. The id
@@ -142,8 +142,9 @@ The one exception is a user revoking the App (see "Webhooks").
 ## Credentials
 
 - **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, `/repos`
-  (the `init` routes included), `GET /hosts`, `DELETE /hosts/{user_id}/{name}`, `GET /status` (see "Status with a user
-  token"), `GET /installations`, `GET /installed` and `GET /usage`. It is a user
+  (the `init` routes included), `GET /hosts`, `DELETE /hosts/{user_id}/{name}`,
+  `GET /status` (see "Status with a user token"), `GET /installations`, `GET /installed`,
+  `GET /usage` and `/exclusion`. It is a user
   access token of the Nibfin App itself (R5.104), which starts
   with `ghu_`. Any other token (a gh login token, a personal access token, an
   installation token) is `401 USER_TOKEN_REQUIRED` before GitHub is asked anything. The
@@ -169,8 +170,8 @@ The one exception is a user revoking the App (see "Webhooks").
 
 ## Endpoints
 
-`/webhook`, `/live`, `/installations`, `/installed` and `/usage` are at the root; every
-other path below comes after
+`/webhook`, `/live`, `/installations`, `/installed`, `/usage` and `/exclusion` are at the
+root; every other path below comes after
 `/installations/{installation_id}`.
 
 | Method and path | Credential | Answer |
@@ -179,6 +180,8 @@ other path below comes after
 | `GET /live` | none | `{build}`, with the fields of "Live summary" when one is shown |
 | `GET /installed?account=&repo=` | user token | see "Installation read-back" |
 | `GET /usage?from=&to=` | the App owner's user token | see "Usage counts" |
+| `GET /exclusion?repo=<owner>/<name>&issue=<n>` | user token | see "Exclusion" |
+| `POST /exclusion` `{repo, issue, ref, option}` or `{repo, issue, ref, reply}` | user token | see "Exclusion" |
 | `GET /installations` | user token | `{installations: [{id, account: {login, type}, repos, hosts}], complete}` |
 | `POST /hosts` `{name}` | user token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
 | `POST /hosts` `{name, code}` | registration code | `201 {host, key}`; the code is spent. A registered host is never replaced |
@@ -276,6 +279,62 @@ other query is `400 QUERY_INVALID`.
 
 One request makes at most 28 GitHub requests, retries included, asks no installation's
 object and stores nothing.
+
+## Exclusion
+
+The exclusion flow of a `pending` Issue (R5.20, R9.52–R9.56): why it stopped, and the
+answer to the options of its repair record. The record and decision formats are Core's
+(`../stages/README.md`, "Repair stage"). Every read and write of the Issue uses the
+caller's user token, so GitHub holds it to the caller's own rights; only the App's slug
+is read as the App, to tell Nibfin's comments (`<slug>[bot]`, R4.34). No installation
+id is in the path, no Durable Object is asked and nothing is stored.
+
+**Read.** `GET /exclusion` answers `{repo, issue, url, title, pending, paused, state,
+reason, category, done, advice, evidence, options, steps, bug_report, record, cause,
+newest, you}`:
+
+- `state` is null without `pending`, otherwise by Core's reader rule `repairing`,
+  `waiting-for-choice` or `needs-person`. A record that does not cover the current stop,
+  or whose options are not 2–4 numbered ones with exactly one recommended, is
+  `needs-person`;
+- `options` (`{number, title, consequence, issue_change, recommended}`) only for
+  `waiting-for-choice`; `steps` (`{text, link?, command?}`) and `bug_report`
+  (`{url, title, body}`) only for `needs-person`. Nothing is run for the user, who
+  removes `pending` with `resume` (R9.55);
+- `record` is `{id, url, for, ref}` of the record that covers the stop, and `cause` is
+  `{key, url}` of the comment that explains it;
+- `newest` is `{id, url, author, option}`, the newest comment after the record that Core
+  can take as the decision (`option` null for the author's own words). The author's
+  write access is not read;
+- `you` is `{login, can_answer}`: answering needs write permission or higher (R9.56).
+
+**Answer.** `POST /exclusion` takes the `ref` that was read and either `option` or
+`reply`, the user's own words (R4.51). It writes, in this order:
+
+1. the decision comment: for an option the marker `<!-- nibfin:decision option=N -->`
+   and `Chose option N.`, for a reply its trimmed text. None when the caller's own newest
+   comment already is that decision, and a retry first looks for the comment (R4.38);
+2. removes `pause`, when present, then `pending`, as `resume` does. `pending` goes
+   last, as Core takes the comments up to its removal.
+
+It reads both back and answers `{written, comment: {id, url}, labels_removed,
+read_back: {decision: {confirmed, newest}, labels: {confirmed, remaining}}}`; what does
+not match is not confirmed. A call that failed part way can be sent again.
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `QUERY_INVALID`, `BODY_INVALID` | another query or body |
+| 400 | `REPLY_INVALID` | an empty reply, or one Core skips as a tool's (a leading hidden marker) |
+| 400 | `OPTION_UNKNOWN` | the record does not list the option |
+| 403 | `WRITE_PERMISSION_REQUIRED` | no write permission |
+| 404 | `ISSUE_NOT_FOUND` | no such Issue, or the caller cannot see it |
+| 409 | `NOT_PENDING` | the Issue has no `pending` |
+| 409 | `NOT_WAITING_FOR_CHOICE` | the state is another one |
+| 409 | `RECORD_CHANGED` | `ref` is not that of the current record |
+| 409 | `ISSUE_HISTORY_TOO_LONG` | more than 3 pages of events or 4 of comments, 100 a page, which keeps a request within 50 subrequests |
+
+`USER_TOKEN_*` (401) and `GITHUB_UNAVAILABLE` (502) are as elsewhere. A refusal writes
+nothing.
 
 ## Usage counts
 
@@ -764,8 +823,8 @@ other than the Worker's is `403`.
 Every URL is made from the origin the request came to, so each deployment answers with
 its own.
 
-**Tools.** Each acts with the signed-in user's own GitHub token and runs the logic the
-`gh nibfin` endpoints run, so the same installation, admin and owner checks apply.
+**Tools.** Each acts with the signed-in user's own GitHub token and runs the Worker logic
+behind `gh nibfin`, so the same permission checks apply.
 
 | Tool | Input | Answer |
 | --- | --- | --- |
@@ -775,6 +834,7 @@ its own.
 | `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
+| `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"); with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back |
 | `projects` | `org?` | the readable projects: `id`, `name`, `repos`, `latest` version |
 | `project_create` | `name`, `repo`, `org?`, `yes?` | preview; with `yes`, the project read back |
 | `project_rename` | `project`, `name`, `org?`, `yes?` | preview; with `yes`, the project read back |
@@ -800,8 +860,8 @@ One message, and so one batch, is at most 64 KiB.
 
 - **`org`** is the login of the account the App is installed on, matched without case;
   without it, the signed-in user's. `init` takes no `org`: it finds the installation
-  from the repository. When the user reaches no installation on it, every
-  tool but `setup` answers `NOT_INSTALLED`, pointing to `setup`.
+  from the repository. When the user reaches no installation on it, every tool that
+  takes `org` but `setup` answers `NOT_INSTALLED`, pointing to `setup`.
 - **`yes`.** A tool that changes something only previews without `yes: true` and changes
   nothing; its description asks the model to call again with it only after the user has
   confirmed (R5.21). `init` takes the previewed plan's `hash` instead of `yes`, so it

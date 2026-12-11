@@ -185,8 +185,10 @@ stage and `askPersonOnce`.
 
 ## Repair stage
 
-**Parsed by gh-nibfin.** The record and decision formats and the reader rule below are
-a contract (`repair-record.ts`); change them only together with gh-nibfin.
+**Parsed by gh-nibfin and the Nibfin Worker.** The record and decision formats and the
+reader rule below are a contract (`repair-format.ts`, which Core uses through
+`repair-record.ts`); change them only together with gh-nibfin, and update the Worker's
+exclusion flow (`../worker/exclusion.ts`, a reader and decision writer) with them.
 
 The deterministic part of the repair stage (#777, Proposal R4.40–R4.52). It runs
 inside `nibfin route --issue` (no agent, R5.70–R5.71) when the Issue derives
