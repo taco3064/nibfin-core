@@ -10,13 +10,9 @@
 // `partial`, and calling it again continues.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { Config } from "./config.ts";
-import {
-  appSlug,
-  type GitHubDeps,
-  installationOf,
-  repoAccess,
-  type RepositoryAccess,
-} from "./github.ts";
+import { appSlug, installationOf } from "./github-app.ts";
+import { repoAccess, type RepositoryAccess } from "./github-user.ts";
+import type { GitHubDeps } from "./github.ts";
 import { hashKey, listHosts } from "./hosts.ts";
 import { failure, json, readBody, WorkerError } from "./http.ts";
 import { identify, userToken } from "./identify.ts";

@@ -44,7 +44,7 @@ import {
 
 const { default: worker, NibfinQueue } = await import("./index.ts");
 const { isMcpPath } = await import("./mcp.ts");
-const { userTokens } = await import("./github.ts");
+const { userTokens } = await import("./github-user.ts");
 const { seal, open, macMatches } = await import("./mcp-crypto.ts");
 const { clientOf, redirectAllowed } = await import("./oauth-client.ts");
 

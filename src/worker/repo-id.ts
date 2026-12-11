@@ -1,14 +1,8 @@
 // A repository's GitHub id, which projects hold their repositories by, while a job
 // knows its repository by name only.
 import type { Config } from "./config.ts";
-import {
-  call,
-  type GitHubDeps,
-  installationOf,
-  mint,
-  record,
-  unavailable,
-} from "./github.ts";
+import { installationOf, mint } from "./github-app.ts";
+import { call, type GitHubDeps, record, unavailable } from "./github.ts";
 import { WorkerError } from "./http.ts";
 
 /**

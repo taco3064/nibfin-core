@@ -11,7 +11,8 @@ import {
   type OfflineRequeueSetting,
 } from "../config/offline-requeue.ts";
 import type { Config } from "./config.ts";
-import { type GitHubDeps, maxRetries, settingReader } from "./github.ts";
+import { settingReader } from "./github-settings.ts";
+import { type GitHubDeps, maxRetries } from "./github.ts";
 import { isQuotaError, log, quotaCode, WorkerError } from "./http.ts";
 import {
   diagKey,

@@ -4,6 +4,7 @@
 // called with `yes: true`, or for `init` (`mcp-init.ts`) with the hash of the
 // previewed plan, which the user must have confirmed (R5.21).
 import type { Config, WorkerEnv } from "./config.ts";
+import { appRegistration } from "./github-app.ts";
 import {
   answerExclusion,
   type Decision,
@@ -13,14 +14,12 @@ import {
   repoOf,
 } from "./exclusion.ts";
 import {
-  appRegistration,
-  type GitHubDeps,
   maxInstallationPages,
-  perPage,
   type UserInstallation,
   userInstallations,
   userOf,
-} from "./github.ts";
+} from "./github-user.ts";
+import { type GitHubDeps, perPage } from "./github.ts";
 import { WorkerError } from "./http.ts";
 import { installedState } from "./installed.ts";
 import { askInstallation, queueOf } from "./installation-object.ts";
