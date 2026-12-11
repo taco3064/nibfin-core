@@ -16,7 +16,7 @@ release yet; the previous implementation is kept at the tag `legacy-2026-11-23`.
 | `src/route/`     | What runs next for an Issue, and its dispatch (#674) |
 | `src/worker/`    | The Nibfin Worker: webhooks, job queue and host connections (#848) |
 | `skills/`        | Role Skills, rewritten by #670 |
-| `plugin/`        | The Claude Code plugin `nibfin`: Proposal skills and MCP server |
+| `plugin/`        | The Claude Code plugin `nibfin`: Proposal, planning and station skills and MCP server |
 | `plugin-staging/` | Test-only copy of the plugin against the staging Worker |
 | `.claude-plugin/` | The marketplace users add to install `plugin/` |
 | `docs/`          | Development and Nibfin's own repositories |
