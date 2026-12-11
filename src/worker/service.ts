@@ -23,7 +23,6 @@ import {
   installationAccount,
   installationOf,
   repoAccess,
-  repoIdOf,
 } from "./github.ts";
 import {
   type Attachment,
@@ -86,6 +85,7 @@ import {
   requireWritable,
   unregister,
 } from "./registry.ts";
+import { repoIdOf } from "./repo-id.ts";
 import type { InstallationState } from "./removal.ts";
 import type { SocketPlatform } from "./socket.ts";
 import type { Usage } from "./usage.ts";
