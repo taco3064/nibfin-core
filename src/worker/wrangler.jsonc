@@ -2,11 +2,14 @@
 // image ships it beside the bundled entry, with .github/scripts/deploy-worker.sh, to
 // the environment `staging` or `production`, each in its own Cloudflare account
 // (CLOUDFLARE_ACCOUNT_ID names it, so no account is written here). README.md lists the
-// three App settings a deployment needs.
+// three App settings a deployment needs and the two more of the MCP sign-in.
 {
   "name": "nibfin-worker",
   "main": "index.ts",
   "compatibility_date": "2026-11-01",
+  // A client's metadata document is fetched from a URL the client chooses; with this
+  // flag such a fetch always goes over the public Internet, also to the Worker's zone.
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "durable_objects": {
     "bindings": [{ "name": "QUEUE", "class_name": "NibfinQueue" }]
   },

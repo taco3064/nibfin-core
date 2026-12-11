@@ -1,6 +1,6 @@
 // The Worker's settings: the three values of the shared Nibfin App and, optionally, the
 // installation `/live` summarizes, set as Worker secrets by whoever deploys the shared
-// Worker (README.md).
+// Worker (README.md). Two more secrets serve only the MCP sign-in.
 import type { DurableObjectNamespace } from "cloudflare:workers";
 import { log, WorkerError } from "./http.ts";
 
@@ -10,6 +10,10 @@ export interface WorkerEnv {
   NIBFIN_APP_CLIENT_ID?: string;
   NIBFIN_APP_PRIVATE_KEY?: string;
   NIBFIN_WEBHOOK_SECRET?: string;
+  /** The App's OAuth client secret, for the MCP sign-in. */
+  NIBFIN_APP_CLIENT_SECRET?: string;
+  /** Random text of 32 characters or more; protects the stored MCP grants. */
+  NIBFIN_MCP_GRANT_KEY?: string;
   /** Not secret; set like one so that a deploy keeps it. */
   NIBFIN_LIVE_INSTALLATION?: string;
 }
@@ -55,4 +59,29 @@ export function readConfig(env: WorkerEnv): Config {
     privateKey: value(env, "NIBFIN_APP_PRIVATE_KEY"),
     webhookSecret: value(env, "NIBFIN_WEBHOOK_SECRET"),
   };
+}
+
+export interface McpConfig {
+  clientId: string;
+  clientSecret: string;
+  grantKey: string;
+}
+
+const minGrantKey = 32;
+
+/**
+ * The settings of the MCP and OAuth routes only, so that a deployment without their
+ * secrets keeps dispatching. A grant key too short to be random counts as not set.
+ */
+export function readMcpConfig(env: WorkerEnv): McpConfig {
+  const config = {
+    clientId: value(env, "NIBFIN_APP_CLIENT_ID"),
+    clientSecret: value(env, "NIBFIN_APP_CLIENT_SECRET"),
+    grantKey: value(env, "NIBFIN_MCP_GRANT_KEY"),
+  };
+  if (config.grantKey.length < minGrantKey) {
+    const message = "NIBFIN_MCP_GRANT_KEY is not set to 32 characters or more";
+    throw new WorkerError(500, "WORKER_CONFIG_MISSING", message);
+  }
+  return config;
 }

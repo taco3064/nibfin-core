@@ -1,7 +1,8 @@
 // The Nibfin Worker's Durable Object, `NibfinQueue`, one for each App installation:
 // every request and host message of the installation goes through it, so changes to
 // its queue never interleave and it holds no other installation's data. One more
-// object of the class, named `usage`, holds the daily usage counts (`usage-store.ts`).
+// object of the class, named `usage`, holds the daily usage counts (`usage-store.ts`),
+// and one named `mcp-user:<GitHub user id>` each user's MCP grants (`mcp-grants.ts`).
 import {
   DurableObject,
   type DurableObjectState,
@@ -12,6 +13,7 @@ import { readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure } from "./http.ts";
 import { OwnerAccount } from "./live.ts";
+import { Grants } from "./mcp-grants.ts";
 import { type InstallationState, installationState } from "./removal.ts";
 import { installationPath, route } from "./routes.ts";
 import { Service } from "./service.ts";
@@ -29,10 +31,13 @@ export class NibfinQueue extends DurableObject<WorkerEnv> {
       .fetch(new Request(url, { method: "POST", body }));
   });
 
+  private readonly grants: Grants;
+
   /** Lets Cloudflare answer the hosts' signs of life, so they never wake the object. */
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
     this.state = installationState(ctx);
+    this.grants = new Grants(ctx.storage, env, realDeps);
     ctx.setWebSocketAutoResponse(autoResponsePair(aliveMessage, aliveMessage));
   }
 
@@ -62,6 +67,9 @@ export class NibfinQueue extends DurableObject<WorkerEnv> {
     try {
       if (pathname.startsWith("/usage/")) {
         return await usageRoute(this.ctx.storage, request, realDeps.now());
+      }
+      if (pathname.startsWith("/mcp/")) {
+        return await this.grants.route(request);
       }
       return await route(this.service(), request);
     } catch (error) {

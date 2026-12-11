@@ -2,12 +2,14 @@
 // App, and each installation has its own `NibfinQueue` object, so no request for one
 // reads another's rows (Proposal R2.13). The entry checks webhook signatures (R4.54)
 // with the secret only it holds, answers `/live`, a user's `/installations` and
-// `/installed` and the Owner's `/usage` itself and hands every other request to the
-// object of the installation it names.
+// `/installed` and the Owner's `/usage` itself, serves `/mcp` with its sign-in paths
+// (`mcp.ts`) and hands every other request to the object of the installation it names.
 import { liveInstallationOf, readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure, json, log, WorkerError } from "./http.ts";
 import { installed } from "./installed.ts";
+import { askGrants, GrantRefused } from "./mcp-ask.ts";
+import { isMcpPath, mcpRoutes } from "./mcp.ts";
 import { myInstallations } from "./my-installations.ts";
 import { installationPath, notFound } from "./routes.ts";
 import { verifySignature } from "./signature.ts";
@@ -35,9 +37,33 @@ function installationOfPayload(payload: unknown): number | undefined {
   return Number.isSafeInteger(id) && (id as number) > 0 ? (id as number) : undefined;
 }
 
+/** The user a delivery says has revoked their authorization of the App. */
+function revokingUser(event: string, payload: unknown): number | undefined {
+  const { action, sender } = (payload ?? {}) as
+    { action?: unknown; sender?: { id?: unknown } };
+  const id = sender?.id;
+  return event === "github_app_authorization" && action === "revoked" &&
+    Number.isSafeInteger(id) && (id as number) > 0
+    ? (id as number)
+    : undefined;
+}
+
+/** Deletes every MCP grant of a user who revoked the App (R2.14). */
+async function revokeGrants(env: WorkerEnv, user: number): Promise<Response> {
+  try {
+    return await askGrants(env, user, "revoke-all", {});
+  } catch (error) {
+    if (error instanceof GrantRefused) {
+      return error.response;
+    }
+    throw error;
+  }
+}
+
 /**
- * `POST /webhook`: a correctly signed delivery goes to the object of its installation;
- * one that names none is acknowledged and dropped (R4.31).
+ * `POST /webhook`: a correctly signed delivery goes to the object of its installation.
+ * A user's revocation of the App names none and deletes their MCP grants; any other
+ * delivery that names none is acknowledged and dropped (R4.31).
  */
 async function webhook(
   request: Request,
@@ -60,9 +86,13 @@ async function webhook(
   } catch {
     throw new WorkerError(400, "WEBHOOK_PAYLOAD_INVALID", "The payload is not JSON");
   }
+  const event = request.headers.get("x-github-event") ?? "";
+  const user = revokingUser(event, payload);
+  if (user !== undefined) {
+    return revokeGrants(env, user);
+  }
   const id = installationOfPayload(payload);
   if (id === undefined) {
-    const event = request.headers.get("x-github-event") ?? "";
     log("INSTALLATION_MISSING", { event });
     return json(200, { state: "ignored", code: "INSTALLATION_MISSING" });
   }
@@ -115,6 +145,9 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   if (request.method === "GET" && pathname === "/usage") {
     return usageRead(realDeps, config, request, (read) =>
       usageObject(env.QUEUE).fetch(read));
+  }
+  if (isMcpPath(pathname)) {
+    return mcpRoutes(realDeps, env, request);
   }
   const target = installationPath(pathname);
   // A delivery reaches an object only through `/webhook`, which checks its signature,

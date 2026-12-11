@@ -107,6 +107,66 @@ async function call(
   throw new CallFailed(answer.status);
 }
 
+/** The tokens of a user authorization of the App; lifetimes are in seconds. */
+export interface UserTokens {
+  accessToken: string;
+  expiresIn?: number;
+  refreshToken?: string;
+  refreshExpiresIn?: number;
+}
+
+const tokenUrl = "https://github.com/login/oauth/access_token";
+
+/**
+ * A user access token of the App for an authorization code or a refresh token, retried
+ * like every GitHub call (R4.37). GitHub tells some failures with a 200 answer holding
+ * `error`, so only an answer with a token counts.
+ */
+export async function userTokens(
+  deps: GitHubDeps,
+  form: Record<string, string>,
+): Promise<UserTokens> {
+  for (let k = 0; k <= maxRetries; k += 1) {
+    if (k > 0) {
+      await deps.wait(k * k);
+    }
+    let data: unknown;
+    try {
+      const response = await deps.fetch(tokenUrl, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          "user-agent": "nibfin-worker",
+        },
+        body: JSON.stringify(form),
+      });
+      data = response.ok ? await response.json() : undefined;
+    } catch {
+      data = undefined;
+    }
+    const answer = record(data);
+    const text = (name: string) => {
+      const found = answer[name];
+      return typeof found === "string" ? found : undefined;
+    };
+    const seconds = (name: string) => {
+      const found = answer[name];
+      return typeof found === "number" ? found : undefined;
+    };
+    const accessToken = text("access_token");
+    if (accessToken !== undefined) {
+      return {
+        accessToken,
+        expiresIn: seconds("expires_in"),
+        refreshToken: text("refresh_token"),
+        refreshExpiresIn: seconds("refresh_token_expires_in"),
+      };
+    }
+  }
+  throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub issued no user token");
+}
+
 /** Which credential a failed call used, to name a 401 after it. */
 type Caller = "user" | "app" | "installation";
 
@@ -599,7 +659,7 @@ export const maxListPages = 5;
 /** Repositories GitHub accepts in one installation token. */
 export const maxTokenRepos = 500;
 
-const perPage = 100;
+export const perPage = 100;
 
 /** What narrows a minted token, and how long each attempt to mint it may take. */
 interface MintOptions {
