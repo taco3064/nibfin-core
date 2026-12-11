@@ -1,0 +1,220 @@
+// The MCP server at `/mcp` (Streamable HTTP, one JSON message per POST, no session) and
+// the root paths of its sign-in (`oauth.ts`). Every message needs an access token the
+// Worker issued; a tool then acts with that user's own GitHub token, so it can do no
+// more than the user may (Proposal R14.1).
+import { readMcpConfig, type WorkerEnv } from "./config.ts";
+import {
+  type GitHubDeps,
+  maxInstallationPages,
+  perPage,
+  userInstallations,
+  userOf,
+} from "./github.ts";
+import { bearer, failure, json, WorkerError } from "./http.ts";
+import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
+import { parseToken } from "./mcp-token.ts";
+import { type Context, oauthRoutes, resourceMetadataPath, resourceOf } from "./oauth.ts";
+
+/** The protocol revisions answered, the latest first. */
+const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const maxMessage = 64 * 1024;
+
+const tools = [{
+  name: "whoami",
+  description: "The signed-in GitHub user and the Nibfin App installations they reach.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  annotations: { readOnlyHint: true },
+}];
+
+interface Message {
+  jsonrpc?: unknown;
+  id?: string | number | null;
+  method?: unknown;
+  params?: { protocolVersion?: unknown; name?: unknown };
+}
+
+/** Whether the entry hands `pathname` to `mcpRoutes`. */
+export function isMcpPath(pathname: string): boolean {
+  return pathname === "/mcp" || oauthRoutes.some((route) => route.path === pathname);
+}
+
+export async function mcpRoutes(
+  deps: GitHubDeps,
+  env: WorkerEnv,
+  request: Request,
+): Promise<Response> {
+  const config = readMcpConfig(env);
+  const url = new URL(request.url);
+  const context: Context = { deps, env, config, request, url };
+  if (url.pathname === "/mcp") {
+    return serve(context);
+  }
+  const route = oauthRoutes.find((found) =>
+    found.path === url.pathname && found.method === request.method);
+  if (route === undefined) {
+    throw new WorkerError(405, "METHOD_NOT_ALLOWED", "Not a method of this endpoint");
+  }
+  try {
+    return await route.run(context);
+  } catch (error) {
+    return route.error(error);
+  }
+}
+
+/** The challenge that tells a client where to learn how to sign in (RFC 9728). */
+function unauthorized(url: URL, sent: boolean): Response {
+  const metadata = `${url.origin}${resourceMetadataPath}/mcp`;
+  const error = sent ? `error="invalid_token", ` : "";
+  return json(
+    401,
+    { error: "invalid_token", error_description: "Sign in to use Nibfin" },
+    { "www-authenticate": `Bearer ${error}resource_metadata="${metadata}"` },
+  );
+}
+
+const rpcError = (
+  id: Message["id"],
+  code: number,
+  message: string,
+  status = 200,
+  data?: object,
+) => json(status, { jsonrpc: "2.0", id: id ?? null, error: { code, message, data } });
+
+const result = (id: Message["id"], value: object) =>
+  json(200, { jsonrpc: "2.0", id, result: value });
+
+function parse(body: string): Message | undefined {
+  try {
+    const value: unknown = body.length > maxMessage ? undefined : JSON.parse(body);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? value
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function serve(context: Context): Promise<Response> {
+  const { request, url } = context;
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== url.origin) {
+    return json(403, { code: "ORIGIN_NOT_ALLOWED", message: "Another origin" });
+  }
+  if (request.method !== "POST") {
+    const body = { code: "METHOD_NOT_ALLOWED", message: "POST an MCP message" };
+    return json(405, body, { allow: "POST" });
+  }
+  const token = bearer(request);
+  const parsed = parseToken(token ?? "");
+  if (parsed?.kind !== "nbf_access") {
+    return unauthorized(url, token !== undefined);
+  }
+  const message = parse(await request.text());
+  /** The user's GitHub token, from their object, which checks the access token. */
+  const githubToken = async (refused?: string) => {
+    const answer = await askGrants(context.env, parsed.userId, "access", {
+      token,
+      resource: resourceOf(url),
+      refused,
+    });
+    return (await answer.json() as { githubToken: string }).githubToken;
+  };
+  const signOut = () =>
+    askGrants(context.env, parsed.userId, "revoke", { token });
+  try {
+    const github = await githubToken();
+    return await answer(context, message, github, githubToken, signOut);
+  } catch (error) {
+    if (error instanceof GrantRefused && error.status === 401) {
+      return unauthorized(url, true);
+    }
+    const quota = await quotaOf(error);
+    if (quota !== undefined) {
+      const id = message?.id;
+      return rpcError(id, -32603, quota.message, id === undefined ? 503 : 200, {
+        code: "CLOUDFLARE_QUOTA_EXCEEDED",
+        reset_at: quota.reset_at,
+      });
+    }
+    return error instanceof GrantRefused ? error.response : failure(error);
+  }
+}
+
+async function answer(
+  context: Context,
+  message: Message | undefined,
+  github: string,
+  refresh: (refused: string) => Promise<string>,
+  signOut: () => Promise<unknown>,
+): Promise<Response> {
+  const version = context.request.headers.get("mcp-protocol-version");
+  if (version !== null && !versions.includes(version)) {
+    return rpcError(message?.id, -32600, "Unsupported protocol version", 400);
+  }
+  if (message === undefined) {
+    return rpcError(null, -32700, "The body is not one JSON-RPC message", 400);
+  }
+  const { id, method, params } = message;
+  // A notification and a client's response need no answer.
+  if (id === undefined || method === undefined) {
+    return new Response(null, { status: 202 });
+  }
+  switch (method) {
+    case "initialize": {
+      const asked = params?.protocolVersion;
+      return result(id, {
+        protocolVersion: versions.find((known) => known === asked) ?? versions[0],
+        capabilities: { tools: {} },
+        serverInfo: { name: "nibfin", version: "1.0.0" },
+      });
+    }
+    case "ping":
+      return result(id, {});
+    case "tools/list":
+      return result(id, { tools });
+    case "tools/call":
+      break;
+    default:
+      return rpcError(id, -32601, "Method not found");
+  }
+  if (params?.name !== "whoami") {
+    return rpcError(id, -32602, "Unknown tool");
+  }
+  const refused = (error: unknown) =>
+    error instanceof WorkerError && error.code === "USER_TOKEN_INVALID";
+  try {
+    try {
+      return result(id, await whoami(context.deps, github));
+    } catch (error) {
+      if (!refused(error)) {
+        throw error;
+      }
+      return result(id, await whoami(context.deps, await refresh(github)));
+    }
+  } catch (error) {
+    // Still refused after a refresh: the grant is of no use, so the user signs in anew.
+    if (refused(error)) {
+      await signOut();
+      return unauthorized(context.url, true);
+    }
+    if (error instanceof WorkerError) {
+      const text = `${error.code}: ${error.message}`;
+      return result(id, { content: [{ type: "text", text }], isError: true });
+    }
+    throw error;
+  }
+}
+
+async function whoami(deps: GitHubDeps, token: string): Promise<object> {
+  const { login } = await userOf(deps, token);
+  const reached = await userInstallations(deps, token);
+  const data = {
+    login,
+    installations: reached.map(({ id, account }) => ({ id, account })),
+    ...(reached.length < maxInstallationPages * perPage ? {} : { complete: false }),
+  };
+  return {
+    content: [{ type: "text", text: JSON.stringify(data) }],
+    structuredContent: data,
+  };
+}
