@@ -196,7 +196,7 @@ other path below comes after
 | `GET /repos` | user token | `{repos: [{repo, by, at}]}` |
 | `POST /repos/{owner}/{repo}/init/plan` | user token | `{state: "planned", repo, installation, admin, steps, notes, stations, hash}`, see "Init" |
 | `POST /repos/{owner}/{repo}/init/apply` `{hash}` | user token | `{state: "applied" \| "partial", steps: [{id, done}], used}` |
-| `POST /repos/{owner}/{repo}/init/readback` | user token | `{state: "confirmed", …, steps: [{id, confirmed, state, problem}]}` |
+| `POST /repos/{owner}/{repo}/init/readback` | user token | `{state: "confirmed", …, visibility, steps: [{id, confirmed, state, problem}]}`, for an admin also the settings and ruleset fields, see "Init" |
 
 `build` on `/live` is the nibfin-core commit the bundle was built from (R5.93), inserted at
 build time; a bundle built without one (tests, `wrangler dev`) answers `build: null`.
@@ -533,9 +533,8 @@ installation's object about that user only, in id order and at most 30; `complet
 ## Init
 
 The three `init` routes do for one repository what `gh nibfin init` does on GitHub and in
-the Worker (R5.20); joining a station stays with `gh` (R5.97), and repository settings
-and rulesets are not part of them. All three take the user token, so GitHub enforces the
-user's own rights on every write (R14.1). No plan is stored.
+the Worker (R5.20); joining a station stays with `gh` (R5.97). All three take the user
+token, so GitHub enforces the user's own rights on every write (R14.1). No plan is stored.
 
 - **`plan`** reads what would change. `apply {hash}` plans again and, only when that plan
   has the hash of the one the user confirmed, writes the steps that change something;
@@ -548,20 +547,45 @@ user's own rights on every write (R14.1). No plan is stored.
   before these checks.
 - **Steps.** `register` records the user's registration. For the repository's admin only
   (R5.87): `label:<name>` for each of `request`, `scope`, `shaped`, `delivered`, `pause`
-  and `pending` (a missing one is created, one of another case renamed); then either
-  `old-workflows`, when the default branch has no old Nibfin workflow file, or
-  `file:<path>`, `branch:nibfin-maint/remove-workflows` and `pr`: one commit on the
-  default branch's head that deletes them, and one PR from it (R5.37). No other file is
-  written. Deleting them needs the installation to have accepted the App's Workflows
-  write permission, else `403 SCOPE_MISSING` with its settings page.
+  and `pending` (a missing one is created, one of another case renamed); the settings
+  and ruleset steps below; then either `old-workflows`, when the default branch has no
+  old Nibfin workflow file, or `file:<path>`, `branch:nibfin-maint/remove-workflows`
+  and `pr`: one commit on the default branch's head that deletes them, and one PR from
+  it (R5.37). No other file is written.
+- **Settings.** `setting:pull_request_creation_policy` (`collaborators_only`, R4.14),
+  `setting:delete_branch_on_merge` (`false`) and `setting:merge_method` (rebase only,
+  R5.67), written by one `PATCH` of the fields that differ. One GitHub does not report
+  counts as differing. Who may create Issues has no API, so an admin's first note links
+  the settings page where the user sets it (R4.15).
+- **Ruleset** (R5.76). `ruleset:pull-request` (0 approvals), `ruleset:stale-approvals`,
+  `ruleset:conversations`, `ruleset:status-checks`, `ruleset:force-push` and
+  `ruleset:deletion`. A part counts as present when any active rule on the default
+  branch provides it, inherited ones included. What is missing goes into the active
+  repository ruleset with the lowest id that applies to the branch, keeping the rest of
+  it, or else into a new ruleset "Nibfin protected default branch". Allowed merge methods
+  are not restricted. No required status check is added, since CI job names are not
+  guessed (R5.77); those already required stay. A ruleset GitHub does not return in full
+  is not written back (`REPO_UNREADABLE`). A private repository on a plan without
+  rulesets gets the single step `ruleset:unavailable` and a note, and neither a ruleset
+  nor branch protection is written (R5.78).
+- **Permissions.** Changing a setting or the ruleset needs the installation to have
+  accepted the App's Administration write permission (R5.106), and deleting workflow
+  files its Workflows write permission; else `403 SCOPE_MISSING` with the
+  installation's settings page, before any write.
+- **Read-back fields.** Every answer has `visibility`. An admin's also has `labels`,
+  `pullRequestCreation`, `deleteBranchOnMerge`, `mergeMethods`,
+  `ruleset: {available, name, url, rules, requiredChecks}` (only `available: false`
+  on a plan without rulesets) and `manual: {url, instruction}`.
 - **Hash.** SHA-256 over the repository, the installation, the user, whether they are
-  admin and what each step makes true. A step that was finished meanwhile leaves it
+  admin and what each step makes true (the status checks, which are never written,
+  excepted). A step that was finished meanwhile leaves it
   unchanged; another set of files or another right does not.
 - **Codes.** `APP_NOT_INSTALLED`, `REPO_WRITE_REQUIRED`, `REPO_UNREADABLE` (repository,
-  file, branch and PR reads), `GITHUB_API_FAILED` (labels), `REPO_WRITE_FAILED` (tree,
+  file, branch and PR reads, and a ruleset not returned in full), `GITHUB_API_FAILED`
+  (labels, settings and rulesets), `REPO_WRITE_FAILED` (tree,
   commit, branch and PR writes), `SCOPE_MISSING`, `PLAN_CHANGED`, `NOT_APPLIED` and
   `BODY_INVALID` (`apply` without a hash), besides the credential codes above. A label,
-  branch or PR is read again before its creation is sent again (R4.38).
+  branch, ruleset or PR is read again before its creation is sent again (R4.38).
 
 **Subrequests.** A Workers Free invocation may make 50. The entry tells the object how
 many it has made in the `Nibfin-Subrequests-Used` header, which it always sets itself;
