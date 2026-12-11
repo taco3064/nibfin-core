@@ -8,12 +8,14 @@
 // installation admin's token and `GET /status` such a token or a host key, everything
 // else a host key; the key of a host registered with a code reaches only
 // `/hosts/connect`, `/hosts/self` and the `token` and `done` of a job, and gets a token
-// only for a verification stage running on it.
+// only for a verification stage running on it. Everything under `/projects` takes such a
+// user access token (`proposal/routes.ts`).
 import type { HostRecord } from "./hosts.ts";
-import { WorkerError } from "./http.ts";
+import { json, WorkerError } from "./http.ts";
 import { hasUserToken } from "./identify.ts";
 import type { InitStep } from "./init.ts";
 import { userHeader } from "./my-installations.ts";
+import { projectRoute } from "./proposal/routes.ts";
 import type { Service } from "./service.ts";
 
 export function notFound(): WorkerError {
@@ -102,6 +104,14 @@ export async function route(service: Service, request: Request): Promise<Respons
   const hostOf = /^\/hosts\/(\d+)\/([^/]+)$/.exec(path);
   if (method === "POST" && path === "/webhook") {
     return service.webhook(installation, request);
+  }
+  if (/^\/projects(\/|$)/.test(path)) {
+    const context = service.proposalContext(installation, request);
+    const answer = await projectRoute(context, request, path);
+    if (answer === undefined) {
+      throw notFound();
+    }
+    return json(200, answer);
   }
   if (method === "GET" && path === "/mine") {
     return service.mine(Number(request.headers.get(userHeader)));

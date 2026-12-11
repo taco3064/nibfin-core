@@ -1,8 +1,9 @@
 // What the Worker does with projects and their Proposals (Proposal R14.5–R14.9,
 // R14.12). Each function checks the caller against GitHub first (`access.ts`) and then,
 // for a change, reads the project again under the lock, so that the check holds for
-// the repositories the project has when it is written. No route calls them yet; the
-// MCP tools are what expose them.
+// the repositories the project has when it is written. A preview of a change runs the
+// same checks and writes nothing. `routes.ts` exposes these functions, and the MCP
+// tools call those routes.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { GitHubDeps } from "../github.ts";
 import { WorkerError } from "../http.ts";
@@ -19,7 +20,9 @@ import {
   limits,
   type Lines,
   type Proposal,
+  type RuleBlock,
 } from "./model.ts";
+import { diffTexts, type DiffText, matchesOf, type RulePlace, rulesIn } from "./pages.ts";
 import {
   allProjects,
   type Editor,
@@ -32,6 +35,7 @@ import {
   versionPage,
   writeDetached,
   writeProject,
+  type ProjectRepo,
   writeVersion,
 } from "./store.ts";
 
@@ -99,6 +103,7 @@ export async function createProject(
   context: ProposalContext,
   name: string,
   repo: string,
+  preview = false,
 ): Promise<Project> {
   const { storage, deps, installation, token } = context;
   const { user, reach } = await caller(deps, installation, token);
@@ -120,7 +125,9 @@ export async function createProject(
       at: deps.now(),
       latest: 0,
     };
-    await writeProject(storage, project, id);
+    if (!preview) {
+      await writeProject(storage, project, id);
+    }
     return project;
   });
 }
@@ -129,6 +136,7 @@ export async function renameProject(
   context: ProposalContext,
   id: string,
   name: string,
+  preview = false,
 ): Promise<Project> {
   const { found } = await against(context, id);
   const title = projectName(name);
@@ -136,7 +144,9 @@ export async function renameProject(
     const project = await current(context.storage, id);
     mayWrite(found, project);
     const renamed = { ...project, name: title };
-    await writeProject(context.storage, renamed);
+    if (!preview) {
+      await writeProject(context.storage, renamed);
+    }
     return renamed;
   });
 }
@@ -146,7 +156,8 @@ export async function attachRepo(
   context: ProposalContext,
   id: string,
   repo: string,
-): Promise<Project> {
+  preview = false,
+): Promise<Project & { repo: ProjectRepo }> {
   const { found } = await against(context, id, repo);
   const added = adminOf(found, repo);
   return locked(context.storage, async () => {
@@ -154,7 +165,7 @@ export async function attachRepo(
     mayWrite(found, project);
     const holder = await projectOfRepo(context.storage, added.id);
     if (holder === id) {
-      return project;
+      return { ...project, repo: { id: added.id, name: added.fullName } };
     }
     if (holder !== undefined) {
       throw repoTaken(added.fullName);
@@ -165,8 +176,10 @@ export async function attachRepo(
     }
     const repos = [...project.repos, { id: added.id, name: added.fullName }];
     const grown = { ...project, repos };
-    await writeProject(context.storage, grown, added.id);
-    return grown;
+    if (!preview) {
+      await writeProject(context.storage, grown, added.id);
+    }
+    return { ...grown, repo: { id: added.id, name: added.fullName } };
   });
 }
 
@@ -174,19 +187,25 @@ export async function detachRepo(
   context: ProposalContext,
   id: string,
   repo: string,
-): Promise<void> {
+  preview = false,
+): Promise<Project & { repo: ProjectRepo }> {
   const { found } = await against(context, id, repo);
   const gone = adminOf(found, repo);
-  await locked(context.storage, async () => {
+  const asked = { id: gone.id, name: gone.fullName };
+  return locked(context.storage, async () => {
     const project = await current(context.storage, id);
     if (!project.repos.some((item) => item.id === gone.id)) {
-      return;
+      return { ...project, repo: asked };
     }
     if (project.repos.length === 1) {
       const message = "A project keeps at least one repository";
       throw new WorkerError(409, "PROJECT_LAST_REPO", message);
     }
-    await writeDetached(context.storage, project, gone.id);
+    if (!preview) {
+      await writeDetached(context.storage, project, gone.id);
+    }
+    const repos = project.repos.filter((item) => item.id !== gone.id);
+    return { ...project, repos, repo: asked };
   });
 }
 
@@ -238,25 +257,52 @@ export async function diffVersions(
   id: string,
   from: number,
   to: number,
-): Promise<Difference> {
+): Promise<Difference & { texts: DiffText[]; texts_complete: boolean }> {
   const project = await readable(context, id);
-  return diffProposals(
-    await readVersion(context.storage, project, from),
-    await readVersion(context.storage, project, to),
-  );
+  const before = await readVersion(context.storage, project, from);
+  const after = await readVersion(context.storage, project, to);
+  const difference = diffProposals(before, after);
+  return { ...difference, ...diffTexts(before, after, difference) };
+}
+
+/** The rules whose text holds `query`, whatever its case, deleted ones included. */
+export async function searchRules(
+  context: ProposalContext,
+  id: string,
+  query: string,
+  version?: number,
+): Promise<{ version: number; matches: RulePlace[] }> {
+  const found = await readProposal(context, id, version);
+  return { version: found.version, matches: matchesOf(found, query) };
+}
+
+type Change = (latest: Proposal) => {
+  next: Proposal;
+  reasons: string[];
+  lines?: Lines;
+};
+
+/** A change that passed every check, and what writing it needs. */
+interface Checked {
+  project: Project;
+  next: Proposal;
+  difference: Difference;
+  by: Editor;
 }
 
 /**
- * Writes what `change` makes of the latest version as one new version, if `base` is
- * still the latest one and the result passes every check; otherwise nothing.
+ * Hands `done` what `change` makes of the latest version, if `base` is still the latest
+ * one and the result passes every check. A write and its preview differ only in `done`,
+ * which runs under the lock.
  */
-async function write(
+async function checked<T>(
   context: ProposalContext,
   id: string,
   base: number,
-  change: (latest: Proposal) => { next: Proposal; reasons: string[]; lines?: Lines },
-): Promise<Version> {
-  const { storage, deps } = context;
+  change: Change,
+  done: (result: Checked) => T | Promise<T>,
+): Promise<T> {
+  const { storage } = context;
   const { user, found } = await against(context, id);
   return locked(storage, async () => {
     const project = await current(storage, id);
@@ -280,9 +326,27 @@ async function write(
       throw invalid(reasons);
     }
     const by: Editor = { id: user.id, login: user.login };
-    const difference = diffProposals(latest, next);
-    return writeVersion(storage, project, next, difference, by, deps.now());
+    return done({ project, next, difference: diffProposals(latest, next), by });
   });
+}
+
+/** Writes the checked change as one new version; otherwise nothing is written. */
+function write(
+  context: ProposalContext,
+  id: string,
+  base: number,
+  change: Change,
+): Promise<Version> {
+  const { storage, deps } = context;
+  return checked(context, id, base, change, ({ project, next, difference, by }) =>
+    writeVersion(storage, project, next, difference, by, deps.now()));
+}
+
+function batch(edits: readonly Edit[]): Change {
+  if (edits.length === 0 || edits.length > limits.edits) {
+    throw invalid([`a batch holds 1–${limits.edits} edits`]);
+  }
+  return (latest) => applyBatch(latest, edits);
 }
 
 export async function applyEdits(
@@ -291,13 +355,29 @@ export async function applyEdits(
   base: number,
   edits: readonly Edit[],
 ): Promise<Version> {
-  if (edits.length === 0 || edits.length > limits.edits) {
-    throw invalid([`a batch holds 1–${limits.edits} edits`]);
-  }
-  return write(context, id, base, (latest) => applyBatch(latest, edits));
+  return write(context, id, base, batch(edits));
 }
 
-/** Replaces the Proposal with what an export holds, as one version (R14.12). */
+/** What `applyEdits` would write, and the rules it would add, change or delete. */
+export async function previewEdits(
+  context: ProposalContext,
+  id: string,
+  base: number,
+  edits: readonly Edit[],
+): Promise<Difference & { base: number; rules: Array<Omit<RuleBlock, "kind">> }> {
+  return checked(context, id, base, batch(edits), ({ next, difference }) => {
+    const { added, changed, deleted } = difference;
+    const { rules } = rulesIn(next, [...added, ...changed, ...deleted]);
+    return { base, ...difference, rules };
+  });
+}
+
+/**
+ * Replaces the Proposal with what an export holds, as one version (R14.12). No route
+ * calls it yet.
+ *
+ * @public
+ */
 export async function importMarkdown(
   context: ProposalContext,
   id: string,
