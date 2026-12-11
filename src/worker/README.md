@@ -1055,7 +1055,8 @@ may be larger, enough for an export of the largest size.
   runs again; if it is still refused, the grant is signed out and the answer is `401`.
 
 **Issue tools.** Each GitHub call of these, GraphQL included, is retried up to 3 times
-(R4.37). They read their arguments themselves: wrong ones are a failed tool with
+(R4.37); an Issue or comment is sent again only after GitHub shows the earlier attempt
+created none (R4.38). They read their arguments themselves: wrong ones are a failed tool with
 `ARGUMENTS_INVALID`. The listed code of a refusal starts the text of a result with
 `isError: true`.
 

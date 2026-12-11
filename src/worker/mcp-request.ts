@@ -88,7 +88,7 @@ async function run(deps: GitHubDeps, token: string, args: Arguments): Promise<ob
   if (!confirm) {
     return toolResult(preview(repo, title, body, login, earlier));
   }
-  const issue = earlier ?? await createIssue(deps, token, repo,
+  const issue = earlier ?? await createIssue(deps, token, repo, login,
     { title, body, labels: [label], assignees: [login] });
   if (!labelled(issue)) {
     await tried(addLabels(deps, token, repo, issue.number, [label]));

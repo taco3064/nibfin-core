@@ -1,5 +1,6 @@
 // The Worker's reads and writes of Issues for the MCP tools, GraphQL included, made
-// with the user's own token and retried like every GitHub call (Proposal R4.37).
+// with the user's own token and retried like every GitHub call (Proposal R4.37). A create
+// is sent again only after GitHub shows it has not taken effect (R4.38).
 import {
   type Answer,
   attempt,
@@ -53,6 +54,10 @@ async function userCall(
   try {
     return await call(deps, request, absent);
   } catch (error) {
+    // A check before a re-sent create has named its own failure already.
+    if (error instanceof WorkerError) {
+      throw error;
+    }
     throw unavailable(what, error);
   }
 }
@@ -112,15 +117,27 @@ export async function openIssuesBy(
   return listOf(answer.data, "Issue list").map(issueOf);
 }
 
+/**
+ * Files an Issue for the token user `login`, who has no open one of that title: one
+ * found after a failed attempt is the one that attempt created.
+ */
 export async function createIssue(
   deps: GitHubDeps,
   token: string,
   repo: string,
+  login: string,
   issue: { title: string; body: string; labels: string[]; assignees: string[] },
 ): Promise<Issue> {
   const path = `${repoPath(repo)}/issues`;
-  const request = { method: "POST", path, auth: token, body: issue };
-  return issueOf((await userCall(deps, "Creating the Issue", request)).data);
+  let made: Issue | undefined;
+  const done = async () => {
+    made = (await openIssuesBy(deps, token, repo, login))
+      .find((found) => !found.pullRequest && found.title === issue.title);
+    return made !== undefined;
+  };
+  const request = { method: "POST", path, auth: token, body: issue, done };
+  const answer = await userCall(deps, "Creating the Issue", request);
+  return made ?? issueOf(answer.data);
 }
 
 export async function addLabels(
@@ -174,16 +191,32 @@ export async function issueComments(
   return listOf(answer.data, "comment list").map(commentOf);
 }
 
+/**
+ * Comments `body` as the token user `login`. `earlier` are all the comments the Issue
+ * had: the same text of theirs found beyond those after a failed attempt is the one
+ * that attempt wrote.
+ */
 export async function createComment(
   deps: GitHubDeps,
   token: string,
   repo: string,
   issue: number,
+  login: string,
   body: string,
+  earlier: readonly IssueComment[],
 ): Promise<IssueComment> {
   const path = `${repoPath(repo)}/issues/${issue}/comments`;
-  const request = { method: "POST", path, auth: token, body: { body } };
-  return commentOf((await userCall(deps, "Writing the comment", request)).data);
+  const known = new Set(earlier.map((comment) => comment.url));
+  const page = Math.floor(earlier.length / perPage) + 1;
+  let made: IssueComment | undefined;
+  const done = async () => {
+    made = (await issueComments(deps, token, repo, issue, page)).find((found) =>
+      found.login === login && found.body === body && !known.has(found.url));
+    return made !== undefined;
+  };
+  const request = { method: "POST", path, auth: token, body: { body }, done };
+  const answer = await userCall(deps, "Writing the comment", request);
+  return made ?? commentOf(answer.data);
 }
 
 /** Removes a label from an Issue; a 404 says it is not on it. */
