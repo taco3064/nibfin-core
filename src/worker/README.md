@@ -1023,20 +1023,13 @@ may be larger, enough for an export of the largest size.
   without it, the signed-in user's. `init` takes no `org`: it finds the installation
   from the repository. When the user reaches no installation on it, every tool that
   takes `org` but `setup` answers `NOT_INSTALLED`, pointing to `setup`.
-<<<<<<< HEAD
 - **Host tools.** `installation` is the installation's id and `host` the name of one of
   the signed-in user's own hosts. Their descriptions ask the model to run `mode: "plan"`
   first and `apply` only after the user has confirmed (R14.3, R5.21).
-- **`yes`.** A tool that changes something only previews without `yes: true` and changes
-  nothing; its description asks the model to call again with it only after the user has
-  confirmed (R5.21). `init` takes the previewed plan's `hash` instead of `yes`, so it
-  applies only that plan.
-=======
 - **`yes`.** An account, station or Proposal tool that changes something only previews
   without `yes: true` and changes nothing; its description asks the model to call again
   with it only after the user has confirmed (R5.21). `init` takes the previewed plan's
   `hash` instead of `yes`, so it applies only that plan.
->>>>>>> dbbeae4 (File requests, answer pending, pause and resume through MCP tools)
 - **`init`.** It says to call again with the same `hash` when applying or reading back
   did not fit in the request, names the `discovery` to pass back with any call again, and
   says when none of the user's stations serves the installation.

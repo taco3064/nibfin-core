@@ -1,24 +1,17 @@
 // The MCP server at `/mcp` (Streamable HTTP, one JSON message per POST, no session) and
 // the root paths of its sign-in (`oauth.ts`). Every message needs an access token the
-<<<<<<< HEAD
 // Worker issued; a tool (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`,
-// `mcp-view-tools.ts`, `mcp-host-tools.ts`) then acts with that user's own GitHub token,
-// so it can do no more than the user may (Proposal R14.1).
-=======
-// Worker issued; a tool (listed below) then acts with that user's own GitHub
-// token, so it can do no more than the user may (Proposal R14.1).
->>>>>>> dbbeae4 (File requests, answer pending, pause and resume through MCP tools)
+// `mcp-view-tools.ts`, `mcp-host-tools.ts`, `mcp-request.ts`, `mcp-answer.ts`,
+// `mcp-pause.ts`) then acts with that user's own GitHub token, so it can do no more
+// than the user may (Proposal R14.1).
 import { type Config, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
 import { answerTool } from "./mcp-answer.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
-<<<<<<< HEAD
 import { hostTools } from "./mcp-host-tools.ts";
-=======
 import { argumentsOf } from "./mcp-issue-tool.ts";
 import { pauseTool, resumeTool } from "./mcp-pause.ts";
->>>>>>> dbbeae4 (File requests, answer pending, pause and resume through MCP tools)
 import { parseToken } from "./mcp-token.ts";
 import { proposalTools } from "./mcp-proposal-tools.ts";
 import { repoTools } from "./mcp-repo-tools.ts";
@@ -43,14 +36,11 @@ const tools = [
   ...proposalTools,
   ...repoTools,
   ...viewTools,
-<<<<<<< HEAD
   ...hostTools,
-=======
   requestTool,
   answerTool,
   pauseTool,
   resumeTool,
->>>>>>> dbbeae4 (File requests, answer pending, pause and resume through MCP tools)
 ];
 
 interface Message {
@@ -241,15 +231,10 @@ async function answer(
     return rpcError(id, -32602, `Invalid argument: ${bad}`);
   }
   const { deps, env, app, url } = context;
-<<<<<<< HEAD
-  const run = (token: string) =>
-    tool.run({ deps, env, app, origin: url.origin, count, userId }, token, args);
-=======
-  const toolContext = { deps, env, app, origin: url.origin, count };
+  const toolContext = { deps, env, app, origin: url.origin, count, userId };
   const run = async (token: string) => "checksArguments" in tool
     ? tool.run(toolContext, token, argumentsOf(args))
     : tool.run(toolContext, token, args);
->>>>>>> dbbeae4 (File requests, answer pending, pause and resume through MCP tools)
   const refused = (error: unknown) =>
     error instanceof WorkerError && error.code === "USER_TOKEN_INVALID";
   try {
