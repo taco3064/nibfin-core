@@ -164,6 +164,11 @@ function blockReasons(
     if (!deleted && text.startsWith("(deleted)")) {
       reasons.push(`the text of rule ${id} may not start with (deleted)`);
     }
+    // The mark of a Proposal written in Chinese; read as text, the rule would be live.
+    if (!deleted && text.startsWith("（已刪除）")) {
+      reasons.push(`the text of rule ${id} may not start with （已刪除）; ` +
+        "a deleted rule is written `- R<s>.<n> (deleted) <text>`");
+    }
     return reasons;
   }
   if (block.kind === "code") {

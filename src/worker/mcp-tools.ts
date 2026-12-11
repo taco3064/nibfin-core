@@ -58,6 +58,7 @@ interface Property {
 export interface Arguments {
   org?: string;
   host?: string;
+  markdown?: string;
   yes?: boolean;
   name?: string;
   repo?: string;

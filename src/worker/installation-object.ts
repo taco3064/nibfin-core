@@ -12,8 +12,9 @@ export function queueOf(env: WorkerEnv, id: number) {
 
 /**
  * The answer of installation `id` to `method` on `path`, asked with `token` and with
- * `body` as JSON if one is given. A refusal is thrown with the object's own status,
- * code, message and further fields, and a used up quota as the object told it.
+ * `body` if one is given: an object as JSON, a string as it is, as markdown. A
+ * refusal is thrown with the object's own status, code, message and further fields,
+ * and a used up quota as the object told it.
  */
 export async function askInstallation(
   env: WorkerEnv,
@@ -22,11 +23,14 @@ export async function askInstallation(
   token: string,
   path: string,
   method = "GET",
-  body?: object,
+  body?: object | string,
 ): Promise<unknown> {
   const url = `${origin}/installations/${id}${path}`;
-  const headers = { authorization: `Bearer ${token}` };
-  const sent = body === undefined ? undefined : JSON.stringify(body);
+  const headers = {
+    authorization: `Bearer ${token}`,
+    ...(typeof body === "string" ? { "content-type": "text/markdown" } : {}),
+  };
+  const sent = typeof body === "object" ? JSON.stringify(body) : body;
   const request = new Request(url, { method, headers, body: sent });
   const answer = await queueOf(env, id).fetch(request);
   if (!answer.ok) {

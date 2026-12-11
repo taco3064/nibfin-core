@@ -18,7 +18,7 @@ import {
   toolResult,
   yes,
 } from "./mcp-tools.ts";
-import type { Project, Version } from "./proposal/index.ts";
+import type { ImportCheck, Project, Version } from "./proposal/index.ts";
 import type { RulePlace } from "./proposal/pages.ts";
 
 /** The Proposal rule each refusal enforces. */
@@ -33,10 +33,12 @@ const rules: Record<string, string> = {
   PROJECT_REPOS_LIMIT: "R14.5",
   PROJECTS_LIMIT: "R14.5",
   PROJECT_LAST_REPO: "R14.5",
+  PROJECT_NOT_EMPTY: "R14.12",
 };
 
 /** Asks the chosen installation about its projects. */
-type Ask = (path: string, method?: string, body?: object) => Promise<unknown>;
+type Ask =
+  (path: string, method?: string, body?: object | string) => Promise<unknown>;
 
 interface Chosen {
   installation: ReturnType<typeof named>;
@@ -204,6 +206,32 @@ async function proposalEdit(context: ToolContext, token: string, args: Arguments
   const written = await ask(path, "POST", body) as Version;
   const back = await writtenBack(ask, args.project!, written);
   return toolResult({ installation, state: "written", ...back });
+}
+
+async function importProposal(
+  context: ToolContext,
+  token: string,
+  args: Arguments,
+) {
+  const { installation, ask } = await chosen(context, token, args.org);
+  // The schema requires both, and its pattern has made the project id safe in a path.
+  const path = `/${args.project}/import`;
+  if (args.yes !== true) {
+    const { sections, rules, deleted, added } =
+      await ask(`${path}?check=1`, "POST", args.markdown) as ImportCheck;
+    return toolResult({
+      installation,
+      project: args.project,
+      sections,
+      rules,
+      deleted,
+      added,
+      preview: "This import becomes version 1 of the empty project. Its rule ids are " +
+        "never renumbered afterwards.",
+    });
+  }
+  const answer = await ask(path, "POST", args.markdown) as object;
+  return toolResult({ installation, state: "imported", ...answer });
 }
 
 const project = {
@@ -451,5 +479,33 @@ export const proposalTools: readonly Tool[] = [
       annotations: reading,
     },
     run: page("export", ["version", "cursor"]),
+  },
+  {
+    definition: {
+      name: "import_proposal",
+      description: "Imports an existing Proposal, given in Nibfin's markdown export " +
+        "format, into an empty project, keeping its rule ids, gaps, deleted marks, " +
+        "text without ids and records. Read the source yourself and convert any other " +
+        `format to the export format first. ${confirmRule}`,
+      inputSchema: inputs({
+        org,
+        project: {
+          type: "string",
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          description: "The id of the empty project",
+        },
+        markdown: {
+          type: "string",
+          minLength: 1,
+          description: "The whole file: `## <n>. <title>` or `## <title>` headings, " +
+            "rules as `- R<n>.<m> <text>` or `- R<n>.<m> (deleted) <text>`, " +
+            "paragraphs and code blocks parted by one blank line, and records between " +
+            "`<details>`, `<summary>Records</summary>` and `</details>`",
+        },
+        yes,
+      }, ["project", "markdown"]),
+      annotations: changing,
+    },
+    run: importProposal,
   },
 ].map((tool) => ruled(tool as Tool));
