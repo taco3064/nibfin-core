@@ -93,20 +93,34 @@ describe("the command of a run stage", () => {
 
 describe("nibfin verify-run", () => {
   const command = ["verify-run", "--stage", "test"];
-  const cli = async (config: object, args = command) => {
+  const cli = async (config: object, args = command, killed = 0) => {
     const { workspace, toolCache } = await checkout(config);
     const env = {
       PATH: process.env.PATH,
       NIBFIN_WORKSPACE: workspace,
       NIBFIN_TOOL_CACHE: toolCache,
     };
-    return capture(args, { ...defaultRunDeps, env });
+    const oomKills = () => Promise.resolve(killed);
+    return capture(args, { ...defaultRunDeps, env, oomKills });
   };
 
   it("exits with the command's exit code", async () => {
     const result = await cli(stage("echo ran; exit 4"));
     assert.equal(result.code, 4);
     assert.match(result.stdout, /ran/);
+  });
+
+  it("exits 137 when a failed command lost a process for lack of memory", async () => {
+    const result = await cli(stage("exit 4"), command, 1);
+    assert.equal(result.code, 137);
+    assert.match(result.stderr, /JOB_MEMORY_EXHAUSTED: .*the command exited 4/);
+  });
+
+  it("only logs a process killed under a command that passed", async () => {
+    const result = await cli(stage("exit 0"), command, 1);
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /for lack of memory; the job still succeeded/);
+    assert.equal(result.stderr, "");
   });
 
   it("prints the code of a failure before the command and exits 1", async () => {

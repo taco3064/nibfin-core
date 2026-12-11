@@ -1,6 +1,6 @@
-// The host's status feed, `status.json`: the Worker links, the slots per provider,
-// the verification slots and the running, waiting and held jobs (Proposal R5.43, R9.5,
-// R9.23).
+// The host's status feed, `status.json`: the Worker links, the station's concurrent
+// jobs, the verification places and the running, waiting and held jobs (Proposal
+// R5.43, R9.5, R9.23).
 // It is rewritten on every change by a temporary file and a rename, so a reader always
 // sees a whole file; `nibfin host status --follow` pushes each new version to gh-nibfin
 // and the Dashboard.
@@ -47,6 +47,13 @@ export interface HostStatus {
   worker?: LinkStatus;
   /** The named connections; absent when there are none. */
   connections?: ConnectionStatus[];
+  /** The station's concurrent jobs, one count for all providers (R5.79). */
+  shared: { total: number; busy: number };
+  providers: Record<string, { busy: number }>;
+  /**
+   * For readers that know only this field, until the release after the switch
+   * (R5.105): every provider with the shared total and its own busy count.
+   */
   slots: Record<string, { total: number; busy: number }>;
   verification: { total: number; busy: number };
   jobs: StatusJob[];
@@ -59,9 +66,9 @@ export function statusPath(dir: string): string {
 
 /**
  * The status of `settings`' host with `jobs`, those of every connection: agent jobs
- * count as busy slots, and jobs that run a verification stage as busy verification
- * slots, except while they wait for one. `worker` is the default connection's link and
- * `connections` the named ones.
+ * count as busy concurrent jobs, and jobs that run a verification stage as busy
+ * verification places, except while they wait for one. `worker` is the default
+ * connection's link and `connections` the named ones.
  */
 export function buildStatus(
   settings: HostSettings,
@@ -71,21 +78,21 @@ export function buildStatus(
   connections: ConnectionStatus[] = [],
 ): HostStatus {
   const holding = jobs.filter((job) => job.state !== "waiting");
-  const slots = Object.fromEntries(
-    settings.providers.map(({ name, slots: total }) => [
-      name,
-      {
-        total,
-        busy: holding.filter((job) => job.provider === name &&
-          job.stage !== "route" && job.stage !== "finish").length,
-      },
-    ]),
-  );
+  const agents = holding.filter((job) => job.provider !== undefined &&
+    job.verifyStage === undefined && job.stage !== "route" && job.stage !== "finish");
+  const providers = Object.fromEntries(settings.providers.map(({ name }) => [
+    name,
+    { busy: agents.filter((job) => job.provider === name).length },
+  ]));
+  const slots = Object.fromEntries(Object.entries(providers).map(
+    ([name, { busy }]) => [name, { total: settings.slots, busy }]));
   return {
     name: settings.name,
     user: settings.user,
     ...(worker === undefined ? {} : { worker }),
     ...(connections.length === 0 ? {} : { connections }),
+    shared: { total: settings.slots, busy: agents.length },
+    providers,
     slots,
     verification: {
       total: settings.verificationSlots,

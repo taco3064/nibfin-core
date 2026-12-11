@@ -117,7 +117,7 @@ async function enqueue(pass: Pass): Promise<void> {
   const stage = pass.step.stage as VerifyStage["stage"];
   await pass.requestStage({ stage, target: pass.target });
   await mark(pass, { state: "pending", description: describeQueued(stage) });
-  pass.log(`${stage}: waiting for a verification slot`);
+  pass.log(`${stage}: waiting for a free verification place`);
 }
 
 /** Starts the current stage: a command is queued, a workflow is dispatched. */

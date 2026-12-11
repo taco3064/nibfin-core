@@ -1,6 +1,7 @@
 // The host's outbound WebSocket to one Nibfin Worker, one per connection (Proposal
-// R5.97, R6.33): `hello` with the slots the host declares to it, sent again when they
-// change, then the jobs the Worker pushes. A protocol ping
+// R5.97, R6.33): `hello` with the concurrent jobs and verification places the host
+// declares to it, sent again when they change, then the jobs the Worker pushes. A
+// protocol ping
 // every 25 s and a 75 s silence check only notice a dead socket, which is then
 // dropped and dialled again with backoff; they never start, re-run or retry a job.
 // Cloudflare answers those pings without telling the Worker, so a sign of life goes
@@ -12,7 +13,7 @@ import { WebSocket } from "ws";
 import type { LogLine } from "../github/retry.ts";
 import { aliveMessage } from "../worker/alive.ts";
 import { type HostJob, InvalidJob, isJobId, parseJob } from "./job.ts";
-import type { ProviderSettings } from "./settings.ts";
+import type { Provider } from "./settings.ts";
 
 /** What the link reacts to on one connection. */
 export interface ConnectionEvents {
@@ -46,8 +47,9 @@ export interface LinkDeps {
   /** The installation's URL on the Worker: its https origin and path prefix. */
   base: string;
   key: string;
-  /** The slots declared until `redeclare` says otherwise. */
-  providers: readonly ProviderSettings[];
+  /** What is declared until `redeclare` says otherwise. */
+  jobs: number;
+  providers: readonly Provider[];
   verificationSlots: number;
   /** Set for a named connection, which takes only verification stages. */
   verifyOnly?: true;
@@ -103,27 +105,36 @@ export const dialWebSocket: Dial = (url, key, events) => {
   };
 };
 
-/** What a `hello` declares: the slots per provider and the verification slots. */
+/** What a `hello` declares. */
 export interface Declared {
-  providers: readonly ProviderSettings[];
+  /** The agent jobs the connection may have at once; 0 for none. */
+  jobs: number;
+  /** The station's providers, in the settings' order. */
+  providers: readonly Provider[];
   verificationSlots: number;
 }
 
 /**
- * The `hello` message: every provider with slots, in the settings' order (R4.19), the
- * number of verification slots (R5.94), that this host can send signs of life and, for
- * a connection that takes only verification stages, `verifyOnly` (R5.102).
+ * The `hello` message: `station` with the shared job count and the providers in the
+ * settings' order (R4.19, R5.79), the number of verification places (R5.94), that this
+ * host can send signs of life and, for a connection that takes only verification
+ * stages, `verifyOnly` (R5.102). `slots` says the same to a Worker that does not read
+ * `station`: it adds up the providers' counts, so only the first one has the count.
+ * Without a job to take there is no `station`, whose count must be at least 1.
  */
 export function helloMessage(
-  providers: readonly ProviderSettings[],
-  verification: number,
+  { jobs, providers, verificationSlots }: Declared,
   verifyOnly?: true,
 ): string {
+  const takes = jobs > 0 && providers.length > 0;
+  const station = takes ? { jobs, providers } : undefined;
   const slots = Object.fromEntries(
-    providers.filter((p) => p.slots > 0).map((p) => [p.name, p.slots]),
+    takes ? providers.map((name, at) => [name, at === 0 ? jobs : 0]) : [],
   );
-  return JSON.stringify(
-    { type: "hello", slots, verification, alive: true, verifyOnly });
+  return JSON.stringify({
+    type: "hello", station, slots, verification: verificationSlots, alive: true,
+    verifyOnly,
+  });
 }
 
 export class WorkerLink {
@@ -151,7 +162,7 @@ export class WorkerLink {
   /**
    * Takes what to declare from now on. A connected link sends a fresh `hello` when that
    * differs from the last one; any other sends it when it opens. A link stopped for good
-   * has no socket left and sends nothing, though a job may still free a slot after it.
+   * has no socket left and sends nothing, though a job may still free a place after it.
    */
   redeclare(declared: Declared): void {
     this.#declared = declared;
@@ -161,8 +172,7 @@ export class WorkerLink {
   }
 
   #hello(): string {
-    const { providers, verificationSlots } = this.#declared;
-    return helloMessage(providers, verificationSlots, this.#deps.verifyOnly);
+    return helloMessage(this.#declared, this.#deps.verifyOnly);
   }
 
   #sendHello(): void {
@@ -198,7 +208,7 @@ export class WorkerLink {
     }
     this.#deps.log(
       "HOST_KEY_INVALID: the Worker refused the host key; it was revoked or replaced. " +
-        "Register the host again with gh nibfin host add <claude|codex>",
+        "Register the station again with gh nibfin station add <claude|codex>",
     );
     this.stop();
     this.#setState("key-refused");

@@ -1,12 +1,14 @@
-// The slots every connection of one host shares: each provider's slots and the
-// verification slots (Proposal R5.97). A job takes one slot of its kind. When none is
-// free, or its connection already holds as many as its limit (R5.98), it waits here in
-// arrival order across connections. The pool also says how many slots of each kind a
-// connection's Worker is to be told, so that no Worker sends work into a slot another
-// connection holds. It keeps nothing on disk: after a restart, each Worker's replay
-// sends its jobs again.
+// The places every connection of one host shares: the station's concurrent jobs, one
+// count for all providers, and the verification places (Proposal R5.79, R5.94, R5.97).
+// A job takes one place of its kind. When none is free, or its connection already holds
+// as many as its limit (R5.98), it waits here in arrival order across connections. The
+// pool also says how many places of each kind a connection's Worker is to be told, so
+// that no Worker sends work into a place another connection holds. It keeps nothing on
+// disk: after a restart, each Worker's replay sends its jobs again.
 
-/** The kind of the verification slots; every other kind is a provider's name. */
+/** The kind of an agent job's place, whatever its provider. */
+export const agentKind = "agent";
+/** The kind of a verification place. */
 export const verificationKind = "verification";
 
 /** One connection's job: `owner` is the connection's id, `""` for the default one. */
@@ -31,7 +33,7 @@ export class SlotPool {
   /** Called after every change of what is held or waiting. */
   onChange: () => void = () => undefined;
 
-  /** `totals` are the slots per kind, `limits` the slot limits per owner. */
+  /** `totals` are the places per kind, `limits` the `slotLimit` per owner. */
   constructor(
     totals: ReadonlyMap<string, number>,
     limits: ReadonlyMap<string, number>,
@@ -48,7 +50,7 @@ export class SlotPool {
     return [...this.#held.values()].filter((claim) => claim.kind === kind).length;
   }
 
-  /** How many more slots, of any kind, `owner` may take before its limit. */
+  /** How many more places, of any kind, `owner` may take before its limit. */
   #room(owner: string): number {
     const held = [...this.#held.values()].filter((claim) => claim.owner === owner);
     return (this.#limits.get(owner) ?? Infinity) - held.length;
@@ -59,10 +61,10 @@ export class SlotPool {
   }
 
   /**
-   * Asks for a slot for a new job. `true`: the job holds one, or the host has no slot
+   * Asks for a place for a new job. `true`: the job holds one, or the host has none
    * of its kind at all, so there is nothing to wait for. `false`: it waits, and `start`
-   * is called once it holds a slot. A job that can start passes no earlier one: a
-   * waiting job that could take a free slot would have taken it already.
+   * is called once it holds one. A job that can start passes no earlier one: a
+   * waiting job that could take a free place would have taken it already.
    */
   request(owner: string, id: string, kind: string, start: () => void): boolean {
     if (this.#total(kind) === 0) {
@@ -80,7 +82,7 @@ export class SlotPool {
   }
 
   /**
-   * Gives a job that has already started its slot, even past the total or its
+   * Gives a job that has already started its place, even past the total or its
    * connection's limit: its container runs or has run, so only new starts wait.
    */
   claim(owner: string, id: string, kind: string): void {
@@ -123,7 +125,7 @@ export class SlotPool {
   }
 
   /**
-   * The slots of `kind` to declare to `owner`'s Worker, which counts only its own jobs:
+   * The places of `kind` to declare to `owner`'s Worker, which counts only its own jobs:
    * those jobs, waiting ones included, plus what is still free for it, never more than
    * the total. With one connection and no limit this is always the total.
    */

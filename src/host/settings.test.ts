@@ -6,7 +6,6 @@ import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { HostError } from "./errors.ts";
 import { digestImage, settingsJson } from "./fixtures.test.ts";
 import {
-  defaultLimits,
   hostDir,
   parseSettings,
   readHostKey,
@@ -121,12 +120,13 @@ describe("parseSettings", () => {
       user: 42,
       name: "desk",
       image: digestImage,
+      slots: 3,
       providers: [
-        { name: "codex", slots: 1 },
-        { name: "claude", slots: 2, model: "claude-opus-5-5" },
-        { name: "scripted", slots: 0 },
+        { name: "codex" },
+        { name: "claude", model: "claude-opus-5-5" },
       ],
-      limits: defaultLimits,
+      containerLimits: true,
+      jobMemory: "3g",
       verificationSlots: 1,
     });
   });
@@ -138,23 +138,81 @@ describe("parseSettings", () => {
     }
   });
 
-  it("takes partial limits and a tagged image", () => {
-    const settings = parseSettings("/h", JSON.stringify({
-      ...settingsJson,
-      worker: "https://w.example/",
-      image: "ghcr.io/taco3064/nibfin:main",
-      limits: { enabled: false, memory: "4g" },
-    }));
-    assert.equal(settings.connections[0].worker, "https://w.example");
-    assert.equal(settings.image, "ghcr.io/taco3064/nibfin:main");
-    assert.deepEqual(settings.limits, { ...defaultLimits, enabled: false, memory: "4g" });
-    const full = parseSettings("/h", JSON.stringify({
-      ...settingsJson,
-      limits: { enabled: true, memory: "2g", memoryHigh: "1g", pids: 10, cpus: "1.5" },
-    }));
-    assert.deepEqual(full.limits, {
-      enabled: true, memory: "2g", memoryHigh: "1g", pids: 10, cpus: "1.5",
+  it("reads the old form's limits and a tagged image", () => {
+    const parse = (limits: unknown) =>
+      parseSettings("/h", JSON.stringify({
+        ...settingsJson,
+        worker: "https://w.example/",
+        image: "ghcr.io/taco3064/nibfin:main",
+        limits,
+        cgroupSlice: "nibfin.slice",
+        jobMemory: "9g",
+      }));
+    const off = parse({ enabled: false });
+    assert.equal(off.connections[0].worker, "https://w.example");
+    assert.equal(off.image, "ghcr.io/taco3064/nibfin:main");
+    assert.deepEqual(
+      [off.containerLimits, off.jobMemory, off.cgroup], [false, "3g", undefined]);
+    assert.equal(parse({ enabled: true }).jobMemory, "3g");
+    const full = parse(
+      { enabled: true, memory: "2g", memoryHigh: "1g", pids: 10, cpus: "1.5" });
+    assert.deepEqual([full.containerLimits, full.jobMemory], [true, "2g"]);
+  });
+
+  it("sums the old form's slots, at most 64, leaving out empty providers", () => {
+    const parse = (providers: object) =>
+      parseSettings("/h", JSON.stringify({ ...settingsJson, providers }));
+    const many = parse({ claude: { slots: 64 }, codex: { slots: 64 } });
+    assert.equal(many.slots, 64);
+    refused({ ...settingsJson, providers: { claude: {} } }, ".slots");
+    const none = parse({ claude: { slots: 0 } });
+    assert.deepEqual([none.slots, none.providers], [0, []]);
+  });
+
+  const path = "/user.slice/user-1000.slice/user@1000.service/nibfin.slice";
+  const shared = {
+    ...settingsJson,
+    slots: 4,
+    providers: { claude: { slots: 4, model: "m" }, codex: {} },
+    limits: "ignored",
+  };
+
+  it("reads the new form with one count, with or without a slice", () => {
+    const parse = (extra: object) =>
+      parseSettings("/h", JSON.stringify({ ...shared, ...extra }));
+    const plain = parse({});
+    assert.deepEqual(plain.providers,
+      [{ name: "claude", model: "m" }, { name: "codex" }]);
+    assert.deepEqual(
+      [plain.slots, plain.containerLimits, plain.jobMemory, plain.cgroup],
+      [4, true, "2g", undefined]);
+    const full = parse({
+      cgroupSlice: "nibfin.slice", cgroupPath: path, containerLimits: false,
+      jobMemory: "512m",
     });
+    assert.deepEqual(full.cgroup, { slice: "nibfin.slice", path });
+    assert.deepEqual([full.containerLimits, full.jobMemory], [false, "512m"]);
+  });
+
+  it("refuses a malformed field of the new form", () => {
+    const slice = { cgroupSlice: "nibfin.slice", cgroupPath: path };
+    for (const [extra, field] of [
+      [{ slots: 0 }, "slots"],
+      [{ slots: 65 }, "slots"],
+      [{ slots: "2" }, "slots"],
+      [{ providers: {} }, "providers"],
+      [{ providers: { claude: { slots: 65 } } }, ".slots"],
+      [{ containerLimits: "no" }, "containerLimits"],
+      [{ jobMemory: "2 g" }, "jobMemory"],
+      [{ cgroupSlice: "nibfin.slice" }, "cgroupPath"],
+      [{ cgroupPath: path }, "cgroupSlice"],
+      [{ ...slice, cgroupSlice: "nibfin" }, "cgroupSlice"],
+      [{ ...slice, cgroupSlice: "other.slice" }, "cgroupPath"],
+      [{ ...slice, cgroupPath: "nibfin.slice" }, "cgroupPath"],
+      [{ ...slice, cgroupPath: "/a/../nibfin.slice" }, "cgroupPath"],
+    ] as const) {
+      refused({ ...shared, ...extra }, field);
+    }
   });
 
   it("takes an optional instance name", () => {

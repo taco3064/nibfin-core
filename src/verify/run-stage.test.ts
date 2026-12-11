@@ -140,6 +140,16 @@ describe("a verification line with run stages", () => {
     assert.ok(issue.body.includes(`nibfin host log ${jobId}`));
   });
 
+  it("says in the request that the memory budget ran out (R6.35)", async () => {
+    const t = world();
+    await t.run();
+    t.result("test", "JOB_MEMORY_EXHAUSTED", 137);
+    await t.run();
+    const [issue] = t.world.issues;
+    assert.match(issue.body, /ended `JOB_MEMORY_EXHAUSTED` with exit code 137\./);
+    assert.match(issue.body, /memory budget ran out.*\(`--jobs`\).*\(`--memory`\)/);
+  });
+
   it("files a request for a stage that could not start", async () => {
     const t = world();
     await t.run();

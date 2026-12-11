@@ -37,11 +37,8 @@ function harness() {
     base: "https://w.example",
     key: "k1",
     verificationSlots: 1,
-    providers: [
-      { name: "codex", slots: 1 },
-      { name: "scripted", slots: 0 },
-      { name: "claude", slots: 2 },
-    ],
+    jobs: 2,
+    providers: ["codex", "claude"],
     dial: (url, key, connectionEvents) => {
       const connection: FakeConnection = {
         url, key, events: connectionEvents, sent: [], pings: 0, terminated: false,
@@ -89,7 +86,8 @@ describe("WorkerLink", () => {
     assert.equal(h.link.state, "connecting");
     h.last().events.open();
     assert.deepEqual(h.last().sent, [
-      '{"type":"hello","slots":{"codex":1,"claude":2},"verification":1,"alive":true}',
+      '{"type":"hello","station":{"jobs":2,"providers":["codex","claude"]},' +
+        '"slots":{"codex":2,"claude":0},"verification":1,"alive":true}',
     ]);
     assert.equal(h.link.state, "connected");
     assert.deepEqual(h.states, ["connecting", "connected"]);
@@ -247,17 +245,19 @@ describe("WorkerLink", () => {
   });
 });
 
-describe("WorkerLink told to declare other slots", () => {
-  const one = (claude: number) =>
-    ({ providers: [{ name: "claude" as const, slots: claude }], verificationSlots: 1 });
+describe("WorkerLink told to declare other counts", () => {
+  const one = (jobs: number) =>
+    ({ jobs, providers: ["claude" as const], verificationSlots: 1 });
+  const said = (jobs: number) =>
+    `{"type":"hello","station":{"jobs":${jobs},"providers":["claude"]},` +
+    `"slots":{"claude":${jobs}},"verification":1,"alive":true}`;
 
   it("sends hello again only when connected and something changed", () => {
     const h = harness();
     h.link.start();
     h.link.redeclare(one(2));
     h.last().events.open();
-    assert.deepEqual(h.last().sent,
-      ['{"type":"hello","slots":{"claude":2},"verification":1,"alive":true}']);
+    assert.deepEqual(h.last().sent, [said(2)]);
     h.link.redeclare(one(2));
     assert.equal(h.last().sent.length, 1);
     h.link.redeclare(one(0));
@@ -267,8 +267,7 @@ describe("WorkerLink told to declare other slots", () => {
     h.link.redeclare(one(1));
     h.timers.advance(1_000);
     h.last().events.open();
-    assert.deepEqual(h.last().sent,
-      ['{"type":"hello","slots":{"claude":1},"verification":1,"alive":true}']);
+    assert.deepEqual(h.last().sent, [said(1)]);
   });
 
   it("sends nothing once it was stopped", () => {
@@ -281,15 +280,20 @@ describe("WorkerLink told to declare other slots", () => {
   });
 
   it("says verifyOnly for a connection that takes only stages", () => {
-    assert.equal(helloMessage([], 2, true),
+    assert.equal(helloMessage({ jobs: 0, providers: [], verificationSlots: 2 }, true),
       '{"type":"hello","slots":{},"verification":2,"alive":true,"verifyOnly":true}');
   });
 });
 
 describe("helloMessage", () => {
-  it("sends empty slots when no provider has any", () => {
-    assert.equal(helloMessage([{ name: "claude", slots: 0 }], 1),
-      '{"type":"hello","slots":{},"verification":1,"alive":true}');
+  it("sends no station when there is no job to take or no provider", () => {
+    for (const declared of [
+      { jobs: 0, providers: ["claude" as const] },
+      { jobs: 2, providers: [] },
+    ]) {
+      assert.equal(helloMessage({ ...declared, verificationSlots: 1 }),
+        '{"type":"hello","slots":{},"verification":1,"alive":true}');
+    }
   });
 });
 

@@ -13,18 +13,17 @@ export type Provider = (typeof providers)[number];
 
 export interface ProviderSettings {
   name: Provider;
-  slots: number;
-  /** `NIBFIN_MODEL` for this host's slots of the provider (R6.26). */
+  /** `NIBFIN_MODEL` for this station's jobs of the provider (R6.26). */
   model?: string;
 }
 
-/** The job container's limits (R6.2); `enabled: false` leaves them out (R6.3). */
-export interface Limits {
-  enabled: boolean;
-  memory: string;
-  memoryHigh: string;
-  pids: number;
-  cpus: string;
+/**
+ * The user's systemd slice that holds the station's resource budget (R6.2): its unit
+ * name, which `podman run` takes, and its full cgroup path, which a build takes.
+ */
+export interface Cgroup {
+  slice: string;
+  path: string;
 }
 
 /**
@@ -45,7 +44,7 @@ export interface ConnectionSettings {
   installation: number;
   /** The GitHub user id the host's registration at that Worker belongs to. */
   user: number;
-  /** How many slots, of any kind, its jobs may hold at once (R5.98). */
+  /** How many places, of any kind, its jobs may hold at once (R5.98). */
   slotLimit?: number;
 }
 
@@ -64,29 +63,37 @@ export interface HostSettings {
   name: string;
   /** The Nibfin image, by digest or by tag. */
   image: string;
+  /**
+   * How many agent jobs run here at once, one count for all providers (R5.79). Only
+   * the old form of the file can give 0.
+   */
+  slots: number;
   /** In the file's order, which is the order `hello` sends (R4.19). */
   providers: ProviderSettings[];
-  limits: Limits;
+  /** Absent where the platform has no resource budget to put containers in (R6.3). */
+  cgroup?: Cgroup;
+  /** Whether per-container process limits and CPU weights may be set. */
+  containerLimits: boolean;
+  /** What one agent job is expected to need, checked before it runs (R6.3). */
+  jobMemory: string;
   /**
-   * How many verification stages run here at once, apart from the providers' slots
+   * How many verification stages run here at once, apart from the concurrent jobs
    * (R5.94).
    */
   verificationSlots: number;
 }
 
-export const defaultLimits: Limits = {
-  enabled: true,
-  memory: "3g",
-  memoryHigh: "2560m",
-  pids: 4096,
-  cpus: "4",
-};
+/** The old form's memory limit per container, which its memory check required. */
+const oldFormMemory = "3g";
+const defaultJobMemory = "2g";
 
 const maxSlots = 64;
 const namePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const imagePattern = /^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$/;
 const sizePattern = /^[0-9]+[bkmg]?$/;
 const cpusPattern = /^[0-9]+(\.[0-9]+)?$/;
+const slicePattern = /^[A-Za-z0-9:_.-]+\.slice$/;
+const cgroupPathPattern = /^(\/[A-Za-z0-9:_.@-]+)+$/;
 
 /** A malformed settings field, named without its value. */
 function invalid(field: string, what: string): HostError {
@@ -222,7 +229,14 @@ function connectionList(
   return list;
 }
 
-function providerList(value: unknown): ProviderSettings[] {
+/** A provider of the file; `slots` is the old form's count for it. */
+type ProviderEntry = ProviderSettings & { slots: number };
+
+/**
+ * The providers in the file's order. The old form needs each one's `slots`; the new
+ * form ignores it, but a value that is there must still be valid.
+ */
+function providerList(value: unknown, oldForm: boolean): ProviderEntry[] {
   if (!isObject(value)) {
     throw invalid("providers", "is not an object");
   }
@@ -234,12 +248,12 @@ function providerList(value: unknown): ProviderSettings[] {
     if (!isObject(entry)) {
       throw invalid(field, "is not an object");
     }
-    const { slots, model } = entry;
+    const { slots = oldForm ? null : 0, model } = entry;
     if (!Number.isInteger(slots) || (slots as number) < 0 ||
       (slots as number) > maxSlots) {
       throw invalid(`${field}.slots`, `is not an integer from 0 to ${maxSlots}`);
     }
-    const settings: ProviderSettings = { name: name as Provider, slots: slots as number };
+    const settings: ProviderEntry = { name: name as Provider, slots: slots as number };
     if (model !== undefined) {
       settings.model = text(model, `${field}.model`, modelPattern);
     }
@@ -247,9 +261,22 @@ function providerList(value: unknown): ProviderSettings[] {
   });
 }
 
-function limitsOf(value: unknown): Limits {
+const withoutSlots = ({ name, model }: ProviderEntry): ProviderSettings =>
+  model === undefined ? { name } : { name, model };
+
+/** The fields of `HostSettings` that the two forms of the file write differently. */
+type Resources = Pick<
+  HostSettings,
+  "slots" | "providers" | "cgroup" | "containerLimits" | "jobMemory"
+>;
+
+/**
+ * What the old form's `limits` still decides: whether containers get limits of their
+ * own, and the memory its check requires. The whole block is validated as before.
+ */
+function oldLimits(value: unknown): Pick<Resources, "containerLimits" | "jobMemory"> {
   if (value === undefined) {
-    return { ...defaultLimits };
+    return { containerLimits: true, jobMemory: oldFormMemory };
   }
   if (!isObject(value)) {
     throw invalid("limits", "is not an object");
@@ -261,15 +288,72 @@ function limitsOf(value: unknown): Limits {
   if (pids !== undefined && !(Number.isSafeInteger(pids) && (pids as number) > 0)) {
     throw invalid("limits.pids", "is not a positive integer");
   }
-  const size = (entry: unknown, field: string, fallback: string) =>
-    entry === undefined ? fallback : text(entry, field, sizePattern);
+  if (memoryHigh !== undefined) {
+    text(memoryHigh, "limits.memoryHigh", sizePattern);
+  }
+  if (cpus !== undefined) {
+    text(cpus, "limits.cpus", cpusPattern);
+  }
   return {
-    enabled: enabled ?? defaultLimits.enabled,
-    memory: size(memory, "limits.memory", defaultLimits.memory),
-    memoryHigh: size(memoryHigh, "limits.memoryHigh", defaultLimits.memoryHigh),
-    pids: (pids as number | undefined) ?? defaultLimits.pids,
-    cpus:
-      cpus === undefined ? defaultLimits.cpus : text(cpus, "limits.cpus", cpusPattern),
+    containerLimits: enabled ?? true,
+    jobMemory: memory === undefined
+      ? oldFormMemory
+      : text(memory, "limits.memory", sizePattern),
+  };
+}
+
+/**
+ * The old form, with a count of slots for each provider, read until the release after
+ * the switch (R5.105): the shared count is their sum, at most 64, a provider with 0 is
+ * left out and there is no resource budget.
+ */
+function oldResources(value: Record<string, unknown>): Resources {
+  const list = providerList(value.providers, true);
+  const sum = list.reduce((total, { slots }) => total + slots, 0);
+  return {
+    slots: Math.min(maxSlots, sum),
+    providers: list.filter(({ slots }) => slots > 0).map(withoutSlots),
+    ...oldLimits(value.limits),
+  };
+}
+
+/** The resource slice; its name and path come together or not at all. */
+function cgroupOf(value: Record<string, unknown>): Pick<Resources, "cgroup"> {
+  const { cgroupSlice, cgroupPath } = value;
+  if (cgroupSlice === undefined && cgroupPath === undefined) {
+    return {};
+  }
+  const slice = text(cgroupSlice, "cgroupSlice", slicePattern);
+  const path = text(cgroupPath, "cgroupPath", cgroupPathPattern);
+  const segments = path.split("/");
+  if (segments.includes("..") || segments.at(-1) !== slice) {
+    throw invalid("cgroupPath", "is not the cgroup path of cgroupSlice");
+  }
+  return { cgroup: { slice, path } };
+}
+
+/** The new form, with one count of concurrent jobs for the station. */
+function sharedResources(value: Record<string, unknown>): Resources {
+  const { slots, containerLimits = true, jobMemory } = value;
+  if (!Number.isInteger(slots) || (slots as number) < 1 ||
+    (slots as number) > maxSlots) {
+    throw invalid("slots", `is not an integer from 1 to ${maxSlots}`);
+  }
+  const list = providerList(value.providers, false);
+  if (list.length === 0) {
+    throw invalid("providers", "names no provider");
+  }
+  if (typeof containerLimits !== "boolean") {
+    throw invalid("containerLimits", "is not a boolean");
+  }
+  return {
+    slots: slots as number,
+    providers: list.map(withoutSlots),
+    ...cgroupOf(value),
+    containerLimits,
+    jobMemory: jobMemory === undefined
+      ? defaultJobMemory
+      : text(jobMemory, "jobMemory", sizePattern),
   };
 }
 
@@ -302,8 +386,7 @@ export function parseSettings(dir: string, json: string): HostSettings {
     user,
     name: text(value.name, "name", namePattern),
     image: text(value.image, "image", imagePattern),
-    providers: providerList(value.providers),
-    limits: limitsOf(value.limits),
+    ...(value.slots === undefined ? oldResources(value) : sharedResources(value)),
     verificationSlots: verificationSlotsOf(value.verificationSlots),
   };
   if (value.instance !== undefined) {
@@ -332,8 +415,8 @@ export async function readSettings(dir: string): Promise<HostSettings> {
   } catch (error) {
     throw new HostError(
       "HOST_SETTINGS_INVALID",
-      "settings.json cannot be read; set the host up again with " +
-        "gh nibfin host add <claude|codex>",
+      "settings.json cannot be read; set the station up again with " +
+        "gh nibfin station add <claude|codex>",
       error,
     );
   }
@@ -373,8 +456,8 @@ export async function readHostKey(dir: string, id?: string): Promise<string> {
   if (!/^[\x21-\x7e]+$/.test(key)) {
     throw new HostError(
       "HOST_KEY_INVALID",
-      `${file} is missing or malformed; register the host again with ` +
-        "gh nibfin host add <claude|codex>",
+      `${file} is missing or malformed; register the station again with ` +
+        "gh nibfin station add <claude|codex>",
     );
   }
   return key;

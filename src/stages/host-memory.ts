@@ -32,8 +32,20 @@ export function readMeminfo(): Promise<string> {
 }
 
 /**
+ * How many processes of this container the system killed for lack of memory, from its
+ * own cgroup (`oom_kill` of `memory.events`, which also counts a limit set above it).
+ * 0 where it cannot be read, as without a memory controller.
+ */
+export async function readOomKills(
+  path = "/sys/fs/cgroup/memory.events",
+): Promise<number> {
+  const events = await readFile(path, "utf8").catch(() => "");
+  return Number(/^oom_kill (\d+)$/m.exec(events)?.[1] ?? 0);
+}
+
+/**
  * Before the first agent run: the host must have at least `required` bytes
- * available (`NIBFIN_MEMORY_REQUIRED`, the container's `--memory`), else
+ * available (`NIBFIN_MEMORY_REQUIRED`, the station's estimate for one job), else
  * `STAGE_HOST_MEMORY_LOW`. No requirement means no check.
  */
 export async function checkHostMemory(
@@ -47,8 +59,10 @@ export async function checkHostMemory(
   if (available === undefined || available < required) {
     const found = available === undefined ? "unknown" : `${available} bytes`;
     const message =
-      `The host has ${found} of memory available; the Job needs ${required} bytes ` +
-      "(NIBFIN_MEMORY_REQUIRED). Free memory on the Nibfin host or lower the limit.";
+      `The station has ${found} of memory available; a job needs ${required} bytes, ` +
+      "the station's estimate for one job (NIBFIN_MEMORY_REQUIRED). Free memory on " +
+      "the station or lower its concurrent jobs with " +
+      "`gh nibfin station add <claude|codex> --jobs N`.";
     throw new StageError("STAGE_HOST_MEMORY_LOW", message);
   }
 }

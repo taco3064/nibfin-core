@@ -10,7 +10,7 @@ import { digestImage, jobId, otherJobId } from "./fixtures.test.ts";
 import { type HostJob } from "./job.ts";
 import { containerName, hostLabel, Podman } from "./podman.ts";
 import { runArgs } from "./run-args.ts";
-import { SlotPool, verificationKind } from "./slots.ts";
+import { agentKind, SlotPool, verificationKind } from "./slots.ts";
 import { buildStatus } from "./status.ts";
 import { readUsage } from "./usage.ts";
 
@@ -25,7 +25,7 @@ const stageJob: HostJob = {
 const secondStage: HostJob = { ...stageJob, id: otherJobId };
 
 const onePool = () =>
-  new SlotPool(new Map([["claude", 1], [verificationKind, 1]]), new Map());
+  new SlotPool(new Map([[agentKind, 1], [verificationKind, 1]]), new Map());
 
 const states = (h: Awaited<ReturnType<typeof harness>>) =>
   h.host.jobs().map(({ id, state }) => [id, state]);

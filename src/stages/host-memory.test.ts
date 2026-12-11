@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { rejection } from "../github/fake-github.test.ts";
 import { StageError } from "./errors.ts";
 import {
@@ -7,6 +10,7 @@ import {
   memAvailable,
   parseMemory,
   readMeminfo,
+  readOomKills,
 } from "./host-memory.ts";
 
 const meminfo = (kb: number) =>
@@ -57,5 +61,16 @@ describe("checkHostMemory", () => {
     } catch (error) {
       assert.equal((error as { code?: string }).code, "ENOENT");
     }
+  });
+});
+
+describe("readOomKills", () => {
+  it("reads oom_kill of the cgroup's memory events", async () => {
+    const file = join(await makeTempDir("oom-"), "memory.events");
+    await writeFile(file, "low 0\noom 3\noom_kill 2\noom_group_kill 0\n");
+    assert.equal(await readOomKills(file), 2);
+    await writeFile(file, "low 0\n");
+    assert.equal(await readOomKills(file), 0);
+    assert.equal(await readOomKills(`${file}.missing`), 0);
   });
 });

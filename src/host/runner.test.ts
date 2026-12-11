@@ -22,6 +22,13 @@ import { runArgs } from "./run-args.ts";
 import { buildStatus } from "./status.ts";
 import { WorkerCallError } from "./worker-api.ts";
 
+const sliced = {
+  slots: 2,
+  providers: { codex: {}, claude: {} },
+  cgroupSlice: "nibfin.slice",
+  cgroupPath: "/user.slice/user-1000.slice/user@1000.service/nibfin.slice",
+};
+
 describe("Host: running a job", () => {
   it("runs an agent job like the stage template and acks success", async () => {
     const h = await harness();
@@ -40,13 +47,12 @@ describe("Host: running a job", () => {
       "--label", "io.github.taco3064.nibfin.stage=deliver",
       "--label", "io.github.taco3064.nibfin.provider=claude",
       "--label", "io.github.taco3064.nibfin.user=42",
+      "--pids-limit", "4096",
       "--volume", `${jobDir}/out:/nibfin/out:Z`,
       "--env", "NIBFIN_GITHUB_TOKEN",
       "--env", "NIBFIN_GITHUB_BOT",
       "--env", "NIBFIN_JOB",
       "--env", "NIBFIN_HOST_SOCKET=/nibfin/out/host.sock",
-      "--pids-limit", "4096", "--memory", "3g", "--cpus", "4",
-      "--cgroup-conf", "memory.high=2560m",
       "--volume", `${jobDir}/workspace:/workspace:Z`,
       "--volume", "nibfin-home-claude:/nibfin/home",
       "--volume", "nibfin-tools:/nibfin/tools",
@@ -146,9 +152,56 @@ describe("Host: running a job", () => {
     h.host.handle({ ...agentJob, provider: "codex", reason: undefined });
     await h.host.idle();
     const args = h.runs()[0].args;
-    assert.doesNotMatch(args.join(" "), /--pids-limit|--memory |--cpus|--cgroup-conf/);
+    assert.doesNotMatch(args.join(" "), /--pids-limit|--memory |--cpus|--cgroup/);
     assert.ok(args.includes("NIBFIN_MEMORY_REQUIRED=6g"));
     assert.deepEqual(args.slice(-2), ["--provider", "codex"]);
+  });
+
+  it("puts every container into the slice, with no memory or CPU limit", async () => {
+    for (const containerLimits of [true, false]) {
+      const h = await harness({ settings: { ...sliced, containerLimits } });
+      const finish = { ...agentJob, id: "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+        stage: "finish" as const, provider: undefined, reason: undefined };
+      const verify = { ...routeJob, id: "3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f",
+        stage: "verify" as const, sha: undefined };
+      for (const job of [agentJob, routeJob, finish, verify]) {
+        h.host.handle(job);
+      }
+      await h.host.idle();
+      assert.equal(h.runs().length, 4);
+      for (const { args } of h.runs()) {
+        assert.equal(args[args.indexOf("--cgroup-parent") + 1], "nibfin.slice");
+        assert.equal(args.includes("--pids-limit"), containerLimits);
+        assert.doesNotMatch(args.join(" "), /--memory|--cpus|memory\.high/);
+      }
+      const agent = h.runs().find((r) => r.args.includes("deliver"))!.args;
+      assert.ok(agent.includes("NIBFIN_MEMORY_REQUIRED=2g"));
+    }
+  });
+
+  it("shares one count between the providers, which come with the job", async () => {
+    const h = await harness({ settings: { ...sliced, slots: 1 } });
+    const gate = h.gate("podman wait");
+    h.host.handle(agentJob);
+    await gate.entered;
+    h.host.handle({ ...agentJob, id: otherJobId, provider: "codex" });
+    assert.deepEqual(h.host.jobs().map(({ state }) => state), ["running", "waiting"]);
+    gate.release();
+    await h.host.idle();
+    assert.deepEqual(
+      h.runs().map(({ args }) => args[args.indexOf("--provider") + 1]),
+      ["claude", "codex"]);
+  });
+
+  it("reports exit 137 as the memory budget running out", async () => {
+    const h = await harness();
+    h.world.exitCode = 137;
+    h.host.handle(agentJob);
+    await h.host.idle();
+    const cause = h.reports[0][3] as StageErrorLike;
+    assert.equal(cause.code, "JOB_MEMORY_EXHAUSTED");
+    assert.match(cause.message, /memory budget ran out.*--jobs.*--memory/);
+    assert.deepEqual(h.done, [[jobId, "JOB_MEMORY_EXHAUSTED"]]);
   });
 });
 

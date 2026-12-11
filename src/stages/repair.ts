@@ -475,11 +475,11 @@ const noHost = (handled: readonly string[]) =>
   advice(
     unknownCategory,
     handled,
-    "No Nibfin host of an Assignee has a slot that can run the repair agent.",
+    "No Nibfin station of an Assignee can run the repair agent.",
     "Read the latest Nibfin comment on this Issue, fix what it names, then remove " +
-      "the `pending` label; or add a slot on an Assignee's Nibfin host with " +
-      "`gh nibfin host add <claude|codex>`, then remove `pending` to have the " +
-      "repair agent look at the next stop.",
+      "the `pending` label; or add a provider on an Assignee's Nibfin station " +
+      "with `gh nibfin station add <claude|codex>`, then remove `pending` to have " +
+      "the repair agent look at the next stop.",
   );
 
 /**

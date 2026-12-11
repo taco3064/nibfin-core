@@ -489,6 +489,33 @@ export class JobFailedError extends Error {
   }
 }
 
+/** The exit code that says a job failed for lack of memory: that of `SIGKILL`. */
+export const memoryExit = 137;
+
+/**
+ * A Job that failed after the system ended one of its processes because the station's
+ * memory budget ran out (Proposal R6.35). `failure` is the error the Job saw, or the
+ * Job's stage where only its exit is known. Not temporary: the same budget would stop
+ * the stage again.
+ */
+export class MemoryExhaustedError extends Error {
+  readonly code = "JOB_MEMORY_EXHAUSTED";
+
+  constructor(failure: unknown) {
+    const seen = typeof failure === "string"
+      ? `The \`${failure}\` Job was ended by the system.`
+      : `The Job's own error: ${describeFailure(failure)}`;
+    super(
+      "The station's memory budget ran out and the system ended a process of this " +
+        "Job. Lower the station's concurrent jobs (`--jobs`) or raise its memory " +
+        "budget (`--memory`) with `gh nibfin station add <claude|codex>`, then " +
+        `remove the \`pending\` label. ${seen}`,
+      typeof failure === "string" ? undefined : { cause: failure },
+    );
+    this.name = "MemoryExhaustedError";
+  }
+}
+
 /**
  * A Job that failed while the Nibfin account's GitHub rate limit was exhausted
  * (checkout, image pull, container start or clean up). Temporary: the repair stage

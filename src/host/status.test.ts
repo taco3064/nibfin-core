@@ -7,7 +7,7 @@ import { settingsJson } from "./fixtures.test.ts";
 import { buildStatus, statusPath, writeStatus } from "./status.ts";
 
 describe("the status feed", () => {
-  it("counts agent jobs as busy slots of their provider", async () => {
+  it("counts agent jobs as busy, in total and by provider", async () => {
     const dir = await makeTempDir("host-status-");
     const settings = parseSettings(dir, JSON.stringify(settingsJson));
     const job = (stage: string, provider?: string) => ({
@@ -21,10 +21,11 @@ describe("the status feed", () => {
         job("shape", "codex")],
       Date.parse("2026-11-30T12:00:00Z"),
     );
+    assert.deepEqual(status.shared, { total: 3, busy: 2 });
+    assert.deepEqual(status.providers, { codex: { busy: 1 }, claude: { busy: 1 } });
     assert.deepEqual(status.slots, {
-      codex: { total: 1, busy: 1 },
-      claude: { total: 2, busy: 1 },
-      scripted: { total: 0, busy: 0 },
+      codex: { total: 3, busy: 1 },
+      claude: { total: 3, busy: 1 },
     });
     assert.equal(status.updatedAt, "2026-11-30T12:00:00.000Z");
     writeStatus(statusPath(dir), status);
