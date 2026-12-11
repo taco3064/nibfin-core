@@ -370,8 +370,8 @@ version, search it, list versions, compare two, apply a batch of edits, export a
 import. The routes below call all of them; the MCP tools (see "MCP") call the routes.
 
 Each route is under `/installations/{installation_id}` and takes a user access token of
-the App. A body is a JSON object of at most 64 KiB, else `413 BODY_TOO_LARGE`; the import's body
-is the markdown instead.
+the App. A body is a JSON object of at most 64 KiB, else `413 BODY_TOO_LARGE`; the
+import's body is the markdown instead.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
@@ -754,8 +754,9 @@ rows read, but not how many rows each is, so how this maps to its bill is not ve
 The Worker is a remote MCP server at `/mcp` (Streamable HTTP, protocol 2025-11-25,
 2025-06-18 or 2025-03-26) and the OAuth authorization server of its clients (R14.1,
 R14.2). Its tools are listed under "Tools" below. Each POST holds one JSON-RPC message, of at
-most 3 MiB and 64 KiB of characters, and is answered as JSON; there is no session, and
-`GET` and `DELETE` are `405`. An `Origin` other than the Worker's is `403`.
+most 64 KiB of characters (3 MiB more for `import_proposal`), and is answered as JSON;
+there is no session, and `GET` and `DELETE` are `405`. An `Origin` other than the
+Worker's is `403`.
 
 | Method and path | Answer |
 | --- | --- |
