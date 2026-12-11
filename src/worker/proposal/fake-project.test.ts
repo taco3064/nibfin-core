@@ -1,6 +1,7 @@
 // One installation's object and what GitHub says of its users' repositories, for the
 // tests of projects and Proposals.
 import {
+  appConfig,
   fakeDeps,
   FakeState,
   installationId,
@@ -50,9 +51,33 @@ export function repoList(
   };
 }
 
+/** The token GitHub mints for an announcement, and what it lists for that token. */
+export function announceRoutes(
+  repos: readonly Repo[] = [app, lib, web],
+): Record<string, Reply> {
+  return {
+    [`POST /app/installations/${installationId}/access_tokens`]: {
+      status: 201,
+      body: { token: "ghs_project", expires_at: "2026-01-01T00:00:00Z" },
+    },
+    "GET /installation/repositories": {
+      status: 200,
+      body: {
+        total_count: repos.length,
+        repositories: repos.map(({ id, name }) =>
+          ({ id, name: name.split("/")[1], full_name: name })),
+      },
+    },
+    ...Object.fromEntries(repos.map(({ name }) =>
+      [`POST /repos/${name}/dispatches`, { status: 204 }])),
+  };
+}
+
 export function fakeProjects() {
   const state = new FakeState();
   const installation = installationState(state);
+  /** The work every call left to run after its answer. */
+  const pending: Promise<unknown>[] = [];
 
   /** The calls of a user who was given `granted`. */
   const as = (
@@ -67,6 +92,7 @@ export function fakeProjects() {
         body: { installations: [{ id: installationId }] },
       },
       [listPath]: repoList(granted),
+      ...announceRoutes(),
       ...routes,
     });
     const context: ProposalContext = {
@@ -74,12 +100,15 @@ export function fakeProjects() {
       deps,
       installation: installationId,
       token: `ghu_${login}`,
+      config: appConfig,
+      later: (work) => pending.push(work),
+      requests: { used: 0 },
     };
     return context;
   };
 
   const owner = as("ann", [[app, "admin"], [lib, "admin"], [web, "admin"]]);
-  return { state, installation, as, owner };
+  return { state, installation, as, owner, pending };
 }
 
 /** A project of `app` whose Proposal has one numbered section with two rules. */

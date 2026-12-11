@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
 import { call, harness, type Harness, rpc, signedIn } from "./fake-mcp.test.ts";
 import { fakeWorker } from "./fake-worker.test.ts";
-import { app, lib, repoList, web } from "./proposal/fake-project.test.ts";
+import {
+  announceRoutes,
+  app,
+  lib,
+  repoList,
+  web,
+} from "./proposal/fake-project.test.ts";
 
 const { route } = await import("./routes.ts");
 const { failure } = await import("./http.ts");
@@ -27,6 +33,7 @@ type Tamper = (request: Request, answer: Response) => Promise<Response> | Respon
 async function started() {
   const fake = fakeWorker({
     routes: {
+      ...announceRoutes([app]),
       "GET /user": { status: 200, body: { id: 100, login: "ann" } },
       "GET /user/installations": {
         status: 200,
@@ -170,6 +177,25 @@ describe("project tools", () => {
 });
 
 describe("Proposal tools", () => {
+  it("announces a written version, and nothing for a preview", async () => {
+    const fake = await seeded();
+    const { h, access, project } = fake;
+    const { state, deps } = fake.fake;
+    const events = () =>
+      deps.calls.filter(({ url }) => url === `/repos/${app.name}/dispatches`)
+        .map(({ body }) =>
+          (body as { client_payload: { version: number } }).client_payload.version);
+    await state.idle();
+    assert.deepEqual(events(), [1]);
+    const edits = [{ kind: "editRule", id: "R1.1", text: "Gamma." }];
+    await run(h, access, "proposal_edit", { project, base: 1, edits });
+    await state.idle();
+    assert.deepEqual(events(), [1]);
+    await run(h, access, "proposal_edit", { project, base: 1, edits, yes: true });
+    await state.idle();
+    assert.deepEqual(events(), [1, 2]);
+  });
+
   it("preview a batch, write it and show the versions and difference", async () => {
     const fake = await seeded();
     const { h, access, project } = fake;

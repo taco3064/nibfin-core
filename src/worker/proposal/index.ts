@@ -2,13 +2,16 @@
 // R14.12). Each function checks the caller against GitHub first (`access.ts`) and then,
 // for a change, reads the project again under the lock, so that the check holds for
 // the repositories the project has when it is written. A preview of a change runs the
-// same checks and writes nothing. `routes.ts` exposes these functions, and the MCP
+// same checks and writes nothing. Each new version of a Proposal is then announced to
+// those repositories (`announce.ts`). `routes.ts` exposes these functions, and the MCP
 // tools call those routes. The one exception is `jobProposal`, which a host's job
 // reads through its own route and which checks no user.
 import type { DurableObjectStorage } from "cloudflare:workers";
+import type { Config } from "../config.ts";
 import type { GitHubDeps } from "../github.ts";
 import { WorkerError } from "../http.ts";
 import { adminOf, caller, mayRead, mayWrite, type Reach } from "./access.ts";
+import { announce, counted, type Requests } from "./announce.ts";
 import { exportMarkdown, parseMarkdown } from "./markdown.ts";
 import {
   applyBatch,
@@ -62,12 +65,25 @@ export async function jobProposal(storage: DurableObjectStorage, repoId: number)
   return { project: { id, name }, version: latest, markdown };
 }
 
-/** What every call needs: the installation's object and the caller's user token. */
+/**
+ * What every call needs: the installation's object and the caller's user token, and
+ * for the announcement of a new version the App's settings, a way to run work after
+ * the answer and the invocation's count of subrequests.
+ */
 export interface ProposalContext {
   storage: DurableObjectStorage;
   deps: GitHubDeps;
   installation: number;
   token: string | undefined;
+  config: Config;
+  /** Keeps `work`, which never rejects, running after the caller has its answer. */
+  later: (work: Promise<unknown>) => void;
+  /**
+   * One per invocation, holding the subrequests already made in it. A write is to be
+   * called only while `used` is at most 22, so that its access checks, up to 28
+   * requests that nothing caps, stay within the limit of 50.
+   */
+  requests: Requests;
 }
 
 function invalid(reasons: string[]): WorkerError {
@@ -354,16 +370,27 @@ async function checked<T>(
   });
 }
 
-/** Writes the checked change as one new version; otherwise nothing is written. */
-function write(
+/**
+ * Writes the checked change as one new version, which is announced after the answer;
+ * otherwise nothing is written.
+ */
+async function write(
   context: ProposalContext,
   id: string,
   base: number,
   change: Change,
 ): Promise<Version> {
-  const { storage, deps } = context;
-  return checked(context, id, base, change, ({ project, next, difference, by }) =>
-    writeVersion(storage, project, next, difference, by, deps.now()));
+  const { storage, config, installation, requests } = context;
+  const deps = counted(context.deps, requests);
+  const written = await checked({ ...context, deps }, id, base, change,
+    async ({ project, next, difference, by }) => {
+      const now = deps.now();
+      const version = await writeVersion(storage, project, next, difference, by, now);
+      return { project, version };
+    });
+  const target = { storage, deps, config, installation, requests };
+  context.later(announce(target, written.project, written.version));
+  return written.version;
 }
 
 function batch(edits: readonly Edit[]): Change {
