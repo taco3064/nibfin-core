@@ -285,6 +285,132 @@ describe("an organization installation with two members", () => {
   });
 });
 
+/** The whole `/status` answer to a host key or a user token. */
+const view = async (w: Worker, credential: string) => {
+  const answer = await call(w, "/status", { token: credential });
+  assert.equal(answer.status, 200);
+  return answer.body;
+};
+
+/** A job of each user, one done and one waiting, and a mistake in `lib`'s settings. */
+async function busy(organization = false, routes: Record<string, Reply> = {}) {
+  const made = await team(installation(organization, routes));
+  const { w, ann, bob } = made;
+  await w.storage.put("limit:acme/lib", {
+    readAt: w.deps.clock.now,
+    attemptedAt: w.deps.clock.now,
+    setting: { problem: "CONFIG_NOT_JSON" },
+  });
+  const diagnosis = { repo: "acme/lib", code: "CONFIG_NOT_JSON" };
+  await w.storage.put("diag:acme/lib", diagnosis);
+  await w.storage.put(`diagu:${ownerId}:acme/lib`, diagnosis);
+  await connect(w, ann, { claude: 1 });
+  await connect(w, bob, { claude: 1 });
+  const mine = await addJob(w, ann, shape(1, ownerId, "acme/lib"));
+  const theirs = await addJob(w, ann, shape(2, bobId));
+  await done(w, ann, mine.body.id as string);
+  await done(w, bob, theirs.body.id as string);
+  await addJob(w, ann, shape(3, ownerId, "acme/lib"));
+  await addJob(w, ann, shape(4, bobId));
+  return made;
+}
+
+describe("GET /status with a user token", () => {
+  const issues = (body: Record<string, unknown>, field: "jobs" | "records") =>
+    (body[field] as Array<{ issue: number }>).map(({ issue }) => issue).sort();
+  const hostNames = (body: Record<string, unknown>) =>
+    (body.hosts as Array<{ name: string }>).map(({ name }) => name).sort();
+  const diagnosed = (body: Record<string, unknown>) =>
+    (body.diagnostics as Array<{ repo: string }>).map(({ repo }) => repo);
+
+  const checkViews = async ({ w, ann, bob }: Awaited<ReturnType<typeof busy>>) => {
+    const all = await view(w, "ghu_ann");
+    assert.deepEqual(all, await view(w, ann));
+    assert.deepEqual(hostNames(all), ["anns", "bobs"]);
+    assert.deepEqual(issues(all, "jobs"), [3, 4]);
+    assert.deepEqual(issues(all, "records"), [1, 2]);
+    assert.deepEqual(diagnosed(all), ["acme/lib"]);
+    const own = await view(w, "ghu_bob");
+    assert.deepEqual(own, await view(w, bob));
+    assert.deepEqual(hostNames(own), ["bobs"]);
+    assert.deepEqual(issues(own, "jobs"), [4]);
+    assert.deepEqual(issues(own, "records"), [2]);
+    assert.deepEqual(diagnosed(own), []);
+  };
+
+  it("shows the account everything and a collaborator their own", async () => {
+    await checkViews(await busy());
+  });
+
+  const membership = (role: string, id: number): Reply =>
+    ({ status: 200, body: { state: "active", role, user: { id } } });
+  const asApp = {
+    "GET /orgs/acme/memberships/ann": membership("admin", ownerId),
+    "GET /orgs/acme/memberships/bob": membership("member", bobId),
+  };
+  /** The membership `GET /user/memberships/orgs/acme` answers to each user's token. */
+  const own = (w: Worker, reply: (token: string) => Response) => {
+    const real = w.deps.fetch;
+    w.deps.fetch = async (input, init) => {
+      if (new URL(input as string).pathname !== "/user/memberships/orgs/acme") {
+        return real(input, init);
+      }
+      return reply(new Headers(init?.headers).get("authorization")!);
+    };
+  };
+
+  it("shows an organization's admin everything and a member their own", async () => {
+    const made = await busy(true, asApp);
+    own(made.w, (auth) => Response.json(
+      { state: "active", role: auth.endsWith("ghu_ann") ? "admin" : "member" }));
+    await checkViews(made);
+  });
+
+  it("refuses when the membership cannot be read", async () => {
+    for (const [failed, code, name] of [
+      [403, 403, "ORG_MEMBERSHIP_UNREADABLE"],
+      [500, 502, "GITHUB_UNAVAILABLE"],
+    ] as const) {
+      const { w } = await team(installation(true, asApp));
+      own(w, () => new Response(null, { status: failed }));
+      const answer = await call(w, "/status", { token: "ghu_ann" });
+      assert.deepEqual([answer.status, answer.body.code], [code, name]);
+    }
+  });
+
+  it("answers empty lists to a user with nothing registered", async () => {
+    const w = installation();
+    const body = await view(w, "ghu_bob");
+    assert.deepEqual(
+      [body.hosts, body.jobs, body.records, body.diagnostics], [[], [], [], []]);
+  });
+
+  it("refuses a token that does not reach, before reading storage", async () => {
+    const reach = "GET /user/installations";
+    const none = { status: 200, body: { total_count: 0, installations: [] } };
+    const cases: Array<[Record<string, Reply>, number, string]> = [
+      [{ [reach]: none }, 403, "NOT_IN_INSTALLATION"],
+      [{ "GET /app/installations/42": { status: 404 } }, 404, "INSTALLATION_UNKNOWN"],
+      [{ "GET /user": { status: 401 } }, 401, "USER_TOKEN_INVALID"],
+    ];
+    for (const [routes, code, name] of cases) {
+      const user = { status: 200, body: { id: bobId, login: "bob" } };
+      const w = fakeWorker({ routes: { "GET /user": user, ...routes } });
+      const answer = await call(w, "/status", { token: "ghu_x" });
+      assert.deepEqual([answer.status, answer.body.code], [code, name]);
+      assert.equal(w.state.storage.rows.read, 0);
+    }
+  });
+
+  it("takes any other bearer for a host key", async () => {
+    const w = installation();
+    for (const token of ["gho_x", "nibfin_x"]) {
+      const answer = await call(w, "/status", { token });
+      assert.deepEqual([answer.status, answer.body.code], [401, "HOST_KEY_INVALID"]);
+    }
+  });
+});
+
 describe("PUT /repos", () => {
   const repoRead = "GET /repos/acme/app";
   const answered = (permissions: unknown, full_name = "acme/app"): Reply =>

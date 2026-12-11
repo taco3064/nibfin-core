@@ -141,8 +141,8 @@ The one exception is a user revoking the App (see "Webhooks").
 ## Credentials
 
 - **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, `/repos`,
-  `GET /hosts`, `DELETE /hosts/{user_id}/{name}`, `GET /installations`,
-  `GET /installed` and `GET /usage`. It is a user
+  `GET /hosts`, `DELETE /hosts/{user_id}/{name}`, `GET /status` (see "Status with a user
+  token"), `GET /installations`, `GET /installed` and `GET /usage`. It is a user
   access token of the Nibfin App itself (R5.104), which starts
   with `ghu_`. Any other token (a gh login token, a personal access token, an
   installation token) is `401 USER_TOKEN_REQUIRED` before GitHub is asked anything. The
@@ -189,7 +189,7 @@ other path below comes after
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
-| `GET /status` | host key | `{hosts: [{name, login, online, slots, verification, shared, busy}], slots, shared, providers, verification, queued, running, jobs, records, diagnostics}`, see "Job counts", "Status jobs" and "Offline limit" |
+| `GET /status` | host key or user token | `{hosts: [{name, login, online, slots, verification, shared, busy}], slots, shared, providers, verification, queued, running, jobs, records, diagnostics}`, see "Job counts", "Status jobs", "Status with a user token" and "Offline limit" |
 | `PUT /repos/{owner}/{repo}` | user token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | user token | `{state: "unregistered", repo}` |
 | `GET /repos` | user token | `{repos: [{repo, by, at}]}` |
@@ -478,7 +478,7 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 | `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories |
 | `installation` `deleted` | 0 |
 | `POST /jobs/{id}/token` | `Q + L`: the job user's registrations, which the token covers |
-| `GET /status` | `Q + K + 8 + L`: the hosts listed, and 2 for each diagnostic of the admin's or 1 of a member's; 8 records looked at to remove old ones |
+| `GET /status` | `Q + K + 8 + L`: the hosts listed, and 2 for each diagnostic of the admin's or 1 of a member's; 8 records looked at to remove old ones. The same for a host key and a user token |
 | `GET /live` | `Q + L`: the Owner's hosts, which it counts |
 | `GET /hosts` | `C + L`: the hosts listed |
 | `GET /repos` | `L`: the caller's registrations |
@@ -635,16 +635,17 @@ becomes the creator's own host with a new key, and the operator's key and socket
 `jobs` in `GET /status` lists the jobs in the queue (R5.43), so a reader can tell which
 job waits, where a running job sits and why a queued job does not start beside an idle
 slot. Every holder of a host key of the installation can read `/status`, except the key
-of a host registered with a code.
+of a host registered with a code, and so can every user whose token reaches the
+installation (see "Status with a user token").
 
-**What each user sees** depends on the user of the asking host. The installation's admin
+**What each user sees** depends on the user of the asking host, or of the user token. The installation's admin
 gets everything. Anyone else gets their own `hosts`, with `shared`, `providers`, `slots`
 and `verification` counted over those, the `jobs` and `diagnostics` of the repositories they registered, `queued`
 and `running` counting the listed jobs, and the `records` of what their own hosts ran
 (R5.60). The reasons are decided over the whole queue, so they are the same for every
 reader. For an organization the Worker reads the admin role as the App, with a token that
-may only read members (`GET /orgs/{org}/memberships/{username}`); when that fails, it
-answers as for a member and logs `ADMIN_UNREADABLE`.
+may only read members (`GET /orgs/{org}/memberships/{username}`) for a host key; when
+that fails, it answers as for a member and logs `ADMIN_UNREADABLE`.
 
 ```json
 {
@@ -699,6 +700,18 @@ GitHub for none of the items. A job past the offline limit therefore stays `runn
 repositories' settings in the background, without waiting for them (see "Offline
 limit"). A held back job whose host is connected is listed as running, with no
 `waiting`.
+
+### Status with a user token
+
+`GET /status` also takes a user token (R14.17), for a reader that holds no host key. A
+bearer starting with `ghu_` takes this route, and any other bearer is taken for a host
+key. The token is checked as for the other user-token endpoints (see "Credentials").
+
+- The answer has the same shape as with a host key, and "What each user sees" applies to
+  the token's user. A user with no host and no registration gets empty lists.
+- The admin check is the one of `GET /hosts`, with the user token
+  (`GET /user/memberships/orgs/{org}`). Its failure is returned and not answered with the
+  member's view: `403 ORG_MEMBERSHIP_UNREADABLE`, or `502 GITHUB_UNAVAILABLE`.
 
 ## Webhooks
 

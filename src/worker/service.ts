@@ -8,7 +8,12 @@
 // and the App's bot account (`bot.ts`) have their own modules.
 import type { HostSocket } from "cloudflare:workers";
 import { aliveMessage } from "./alive.ts";
-import { pruneRecords, type Sources, statusAnswer } from "./answers.ts";
+import {
+  pruneRecords,
+  type Sources,
+  statusAnswer,
+  type Viewer,
+} from "./answers.ts";
 import { keptBot } from "./bot.ts";
 import type { Config } from "./config.ts";
 import { Dispatch } from "./dispatch.ts";
@@ -456,15 +461,28 @@ export class Service {
     };
   }
 
-  /**
-   * `GET /status` (see `statusAnswer`), as far as the host's user may see it. It starts
-   * and takes back no job. The reads of offline limits it starts in the background show
-   * in a later answer.
-   */
+  /** `GET /status` with a host key, as far as the host's user may see it. */
   async status(installation: number, host: HostRecord): Promise<Response> {
     const { config, deps } = this;
     const admin = await isAdminHost(config, deps, installation, host);
-    const viewer = { userId: host.userId, admin };
+    return this.statusFor({ userId: host.userId, admin });
+  }
+
+  /**
+   * `GET /status` with a user token, as far as that user may see it. A failed read of
+   * the admin role is an error, as for `GET /hosts`, not the member's view.
+   */
+  async userStatus(installation: number, request: Request): Promise<Response> {
+    const { user, isAdmin } = await this.identify(installation, request);
+    return this.statusFor({ userId: user.id, admin: await isAdmin() });
+  }
+
+  /**
+   * The `/status` answer (see `statusAnswer`) as `viewer` may see it. It starts and
+   * takes back no job. The reads of offline limits it starts in the background show in
+   * a later answer.
+   */
+  private async statusFor(viewer: Viewer): Promise<Response> {
     const answer = await statusAnswer(this.sources, () => this.deps.now(), viewer);
     this.readLimitsLater({}, false);
     return json(200, answer);
