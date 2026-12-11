@@ -62,8 +62,9 @@ nothing for it.
 **Other tools of the server.** The same server also offers Nibfin's tools for projects
 (rename, add or remove a repository), setup and stations, answering Nibfin's questions,
 reading your repositories and Issues, showing the Dashboard's views of your Issues,
-repositories and stations, and planning and publishing Issues. No skill here calls them;
-Claude Code may when you ask it to.
+repositories and stations, upgrading your station or changing its jobs, providers and
+installations, and planning and publishing Issues. No skill here calls them; Claude Code
+may when you ask it to.
 
 **What you read stays local** unless you ask to store it: when drafting from code,
 Claude Code reads your files, and only the text you confirm goes to the server. A Notion
