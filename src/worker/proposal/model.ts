@@ -80,8 +80,9 @@ export function ruleNumbers(id: string): { section: number; rule: number } | und
     : { section: Number(match[1]), rule: Number(match[2]) };
 }
 
+// An edit is untyped input, so a refused batch may hold a block that is no object.
 const rulesOf = (section: Section) =>
-  section.blocks.filter((block): block is RuleBlock => block.kind === "rule");
+  section.blocks.filter((block): block is RuleBlock => block?.kind === "rule");
 
 /**
  * The highest rule number a section holds, deleted rules included; 0 without any. Only
@@ -107,8 +108,45 @@ function sizeReasons(what: string, text: string): string[] {
     : [];
 }
 
+const bodyKinds: ReadonlyArray<Block["kind"]> = ["rule", "text", "code"];
+const recordKinds: ReadonlyArray<Block["kind"]> = ["text", "code"];
+
+/** The string fields of each kind of block. */
+const stringFields = {
+  rule: ["id", "text"],
+  text: ["text"],
+  code: ["info", "text"],
+} as const;
+
+/**
+ * Why `block` has not the shape of one of the `kinds` its list may hold. Edits come
+ * from outside as JSON, so the declared types promise nothing about them.
+ */
+function shapeReasons(block: Block, kinds: typeof bodyKinds): string[] {
+  const value = Object(block) as Record<string, unknown>;
+  const kind = value.kind as Block["kind"];
+  if (!kinds.includes(kind)) {
+    return [`a block here is one of ${kinds.join(", ")}, not ${String(kind)}`];
+  }
+  const reasons = stringFields[kind]
+    .filter((field) => typeof value[field] !== "string")
+    .map((field) => `the ${field} of a ${kind} block must be a string`);
+  if (kind === "rule" && typeof value.deleted !== "boolean") {
+    reasons.push("the deleted mark of a rule block must be true or false");
+  }
+  return reasons;
+}
+
 /** What is wrong with a block of a section numbered `number`, if anything. */
-function blockReasons(block: Block, number: number | null): string[] {
+function blockReasons(
+  block: Block,
+  number: number | null,
+  kinds: typeof bodyKinds,
+): string[] {
+  const shape = shapeReasons(block, kinds);
+  if (shape.length > 0) {
+    return shape;
+  }
   if (block.kind === "rule") {
     const { id, text, deleted } = block;
     const numbers = ruleNumbers(id);
@@ -170,20 +208,25 @@ export function checkStructure(proposal: Proposal, lines?: Lines): string[] {
       }
       numbers.add(number);
     }
-    if (!oneLine(title)) {
+    if (typeof title !== "string" || !oneLine(title)) {
       fail(section, ["a section needs a title of one line"]);
+    } else {
+      fail(section, sizeReasons("a section title", title));
+      if (number === null && /^\d+\. /.test(title)) {
+        fail(section, [`a section without a number may not be titled ${title}`]);
+      }
     }
-    fail(section, sizeReasons("a section title", title));
-    if (number === null && /^\d+\. /.test(title)) {
-      fail(section, [`a section without a number may not be titled ${title}`]);
+    if (!Array.isArray(records)) {
+      fail(section, ["the records of a section must be a list"]);
+      continue;
     }
     if (rulesOf(section).length > limits.rulesPerSection) {
       const reason = `more than the limit of ${limits.rulesPerSection} rules per section`;
       fail(section, [reason]);
     }
     for (const block of blocks) {
-      fail(block, blockReasons(block, number));
-      if (block.kind === "rule") {
+      fail(block, blockReasons(block, number, bodyKinds));
+      if (block?.kind === "rule") {
         if (ids.has(block.id)) {
           fail(block, [`rule ${block.id} appears twice`]);
         }
@@ -191,7 +234,7 @@ export function checkStructure(proposal: Proposal, lines?: Lines): string[] {
       }
     }
     for (const block of records) {
-      fail(block, blockReasons(block, number));
+      fail(block, blockReasons(block, number, recordKinds));
     }
   }
   return reasons;
@@ -335,9 +378,12 @@ function applyEdit(proposal: Proposal, edit: Edit): string | undefined {
   }
   const rules = new Map(rulesOf(section).map((rule) => [rule.id, rule]));
   if (edit.blocks !== undefined) {
+    if (!Array.isArray(edit.blocks)) {
+      return `the blocks of ${section.title} must be a list`;
+    }
     const blocks: Block[] = [];
     for (const block of edit.blocks) {
-      if (block.kind !== "rule") {
+      if (block?.kind !== "rule") {
         blocks.push(block);
         continue;
       }
