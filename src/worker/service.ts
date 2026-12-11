@@ -24,6 +24,7 @@ import {
   attachmentOf,
   closeQuietly,
   slotsOf,
+  stationOf,
   verificationOf,
   verifyOnlyOf,
 } from "./host-messages.ts";
@@ -574,7 +575,8 @@ export class Service {
   }
 
   /**
-   * A host message. `hello` declares the host's slots per provider, its verification
+   * A host message. `hello` declares the host's shared job count with its providers
+   * (`station`; an older host sends only its slots per provider), its verification
    * slots and, with `verifyOnly`, that it takes only verification stages; a host sends
    * it again when its slots change. Jobs offline past
    * their known limit are taken back first, while this socket does not count yet, so
@@ -606,14 +608,19 @@ export class Service {
     const message = (value ?? {}) as {
       type?: unknown;
       slots?: unknown;
+      station?: unknown;
       verification?: unknown;
       alive?: unknown;
       verifyOnly?: unknown;
     };
     const slots = message.type === "hello" ? slotsOf(message.slots) : undefined;
+    const station = stationOf(message.station);
     const verification = verificationOf(message.verification);
     const verifyOnly = verifyOnlyOf(message.verifyOnly);
-    if (slots === undefined || verification === undefined || verifyOnly === undefined) {
+    if (
+      slots === undefined || station === undefined || verification === undefined ||
+      verifyOnly === undefined
+    ) {
       log("HOST_MESSAGE_INVALID", { host: attachment.hostId });
       closeQuietly(socket, 1008, "HOST_MESSAGE_INVALID");
       return;
@@ -624,6 +631,10 @@ export class Service {
     const alive = message.alive === true;
     const helloAt = this.deps.now();
     const said: Attachment = { ...attachment, slots, verification, helloAt, alive };
+    delete said.station;
+    if (station !== null) {
+      said.station = station;
+    }
     delete said.verifyOnly;
     if (verifyOnly) {
       said.verifyOnly = true;

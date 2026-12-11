@@ -78,6 +78,7 @@ describe("worker signs of life", () => {
           online: false,
           slots: {},
           verification: 0,
+          shared: { total: 0, busy: 0 },
           busy: 1,
         },
       ]);

@@ -23,6 +23,7 @@ import {
   takenBack,
   type Wake,
 } from "./queue.ts";
+import { declaredCounts } from "./host-messages.ts";
 import { slotCounts } from "./slot-counts.ts";
 
 let logs: string[] = [];
@@ -42,7 +43,7 @@ afterEach(() => {
 const [target, newer] = ["b", "c"].map((letter) => letter.repeat(40));
 
 const host = (id: string, userId: number, verification?: number): HostView =>
-  ({ id, userId, slots: [["claude", 1]], verification });
+  ({ id, userId, ...declaredCounts([["claude", 1]], undefined), verification });
 
 function job(seq: number, repo: string, extra: Partial<Job> = {}): Job {
   return {
