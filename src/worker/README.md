@@ -146,7 +146,8 @@ The one exception is a user revoking the App (see "Webhooks").
 - **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, `/repos`
   (the `init` routes included), `GET /hosts`, `DELETE /hosts/{user_id}/{name}`,
   `GET /status` (see "Status with a user token"), `GET /installations`, `GET /installed`,
-  `GET /usage` and `/exclusion`. It is a user
+  `GET /usage`, `/exclusion`, `POST /hosts/{user_id}/{name}/commands` and
+  `GET /commands/{id}`. It is a user
   access token of the Nibfin App itself (R5.104), which starts
   with `ghu_`. Any other token (a gh login token, a personal access token, an
   installation token) is `401 USER_TOKEN_REQUIRED` before GitHub is asked anything. The
@@ -193,7 +194,10 @@ root; every other path below comes after
 | `POST /hosts/codes` | admin's user token | `201 {code, expires_at}` |
 | `GET /hosts` | user token | `{hosts: [{user_id, name, login, code, online, created_at}]}`: the user's own, and every host for the admin |
 | `DELETE /hosts/{user_id}/{name}` | user token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self`; another user's host only for the admin, else `403 NOT_ADMIN` |
-| `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place and its stop notices are removed |
+| `POST /hosts/{user_id}/{name}/commands` `{command, value, mode}` | user token | `201 {id, state: "pending", ...}` or `200 {state: "run_on_host", reason, command}`, see "Host commands" |
+| `GET /commands/{id}` | user token | the record of the caller's command, else `404 COMMAND_NOT_FOUND` |
+| `POST /hosts/commands/{id}/done` `{result}` | host key | `{state: "done"}`; a host registered with a code gets `403 HOST_NOT_ALLOWED` |
+| `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place, its stop notices are removed and its pending commands end |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
@@ -847,7 +851,9 @@ reads, its background reads included, in these variables:
 - `C`: the hosts with an attached socket;
 - `G`: the registrations of the jobs' repositories;
 - `K`: the job records of the last 24 hours;
-- `L`: only what the answer lists or is built from, as named for each row.
+- `L`: only what the answer lists or is built from, as named for each row;
+- `M`: the installation's command records of the last 24 hours (and older ones not yet
+  removed).
 
 `Q = 3J + 2C + 2G + 40` is what an event that moves the queue on may read. The constant
 covers the single keys and the 4 due repositories a round takes from the due index.
@@ -855,7 +861,11 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 | Request or event | Most rows read |
 | --- | --- |
 | `POST /webhook` (every handled event), `POST /jobs`, `done`, `hosts/connect`, a socket's close or error, an invalid message, `POST /hosts`, `PUT` and `DELETE /repos` | `Q` |
-| `hello`, `DELETE /hosts/self`, `DELETE /hosts/{user_id}/{name}` | `Q + L`: the host's stop notices |
+| `hello` | `Q + L`: the host's stop notices |
+| `DELETE /hosts/self`, `DELETE /hosts/{user_id}/{name}` | `Q + M + L`: the host's stop notices |
+| `POST /hosts/{user_id}/{name}/commands` | `Q + M` |
+| `GET /commands/{id}` | `M` |
+| `POST /hosts/commands/{id}/done` | `M + 2`: the host's key and record |
 | `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories, 1 for each of them for its project, and that project |
 | `installation` `deleted` | 0 |
 | `POST /jobs/{id}/token` | `Q + L`: the job user's registrations, which the token covers |
@@ -948,6 +958,11 @@ behind `gh nibfin`, so the same permission checks apply.
 | `view_person` | none | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
 | `view_repo` | `repo` as `OWNER/REPO` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?` | the installation's stations, queue and 24 h records; see "Views" |
+| `host_upgrade` | `installation`, `host`, `mode` | the `upgrade` command (see "Host commands") |
+| `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`), `mode` | the `jobs` command |
+| `host_remove_provider` | `installation`, `host`, `provider`, `mode` | the `remove_provider` command |
+| `host_serve_installation` | `installation`, `host`, `target_installation`, `mode` | the `serve_installation` command |
+| `host_command` | `installation`, `id` | a command's state and result |
 
 **Publishing a plan.** `publish_plan` and `publish_apply` publish a plan made in chat
 with the Scope skill's Publish rules (R14.18). `manifest` is one object:
@@ -1006,6 +1021,9 @@ may be larger, enough for an export of the largest size.
   without it, the signed-in user's. `init` takes no `org`: it finds the installation
   from the repository. When the user reaches no installation on it, every tool that
   takes `org` but `setup` answers `NOT_INSTALLED`, pointing to `setup`.
+- **Host tools.** `installation` is the installation's id and `host` the name of one of
+  the signed-in user's own hosts. Their descriptions ask the model to run `mode: "plan"`
+  first and `apply` only after the user has confirmed (R14.3, R5.21).
 - **`yes`.** A tool that changes something only previews without `yes: true` and changes
   nothing; its description asks the model to call again with it only after the user has
   confirmed (R5.21). `init` takes the previewed plan's `hash` instead of `yes`, so it
@@ -1163,6 +1181,41 @@ of the response. A route set to fail open bypasses the Worker instead; fail clos
 the 1027 page. The HTTP status of that response, and which of the two a `workers.dev`
 address does, are not documented. A client therefore recognizes this case by an answer that
 is not the Worker's JSON and names error 1027.
+
+## Host commands
+
+The owner of a host can send it four fixed commands from MCP (R14.15): `upgrade`,
+`jobs`, `remove_provider` and `serve_installation`, each with `mode` `plan` or `apply`.
+The `value` is `null`, 1 to 64 or `"auto"`, one of the providers the host declared, or
+an installation id, in that order; anything else is `400 COMMAND_INVALID`.
+
+**Who may command.** Only the host's own user, on a host connected with a runner (see
+"Host messages"). A host of another user, one registered with a code (its machine is its
+operator's, R5.99), an offline one and one without a runner are answered
+`200 {state: "run_on_host", reason, command}`, and nothing is stored or sent:
+
+| Command | Reply |
+| --- | --- |
+| `upgrade` | `gh extension upgrade nibfin && gh nibfin upgrade` |
+| `jobs` | `gh nibfin station add <provider> --jobs <N\|auto>` |
+| `remove_provider` | `gh nibfin station remove <provider>` |
+| `serve_installation` | run `gh nibfin init` in a repository of installation `<n>` on that host |
+
+**The record** holds the command, the value, the mode, the host and its user, when it
+was issued and ended, its state (`pending`, `done` or `failed`) and the result. It is
+kept 24 hours (R2.12): each command request and revoke first removes older ones, and
+removing the installation removes all. Only its issuer reads it. A command that did not
+reach the host stays `pending` and is not sent again.
+
+**The result** the host posts is a JSON object of at most 64 KiB with a string `state`,
+else `400 COMMAND_RESULT_INVALID`. It makes a `pending` record `done`; a repeated post
+changes nothing.
+
+**A revoked host's pending commands end.** When the host revoked its own key and the
+command was removing its only declared provider with `apply`, it is `done` with
+`{state: "host_revoked"}`: that revoke is the read-back (R5.32). Every other one is
+`failed` with `{state: "failed", code: "HOST_REVOKED"}`, also such a removal when a user
+or an admin revoked the host.
 
 ## Registration codes
 
@@ -1614,6 +1667,10 @@ than 0, in the order sent. A connection that takes only verification stages need
 shared App (R5.105); after it, the old form, `slots` in `hello` and the `slots` of
 `/status` and `/live` can be removed.
 
+`runner` is optional, `{"version": "<text>"}` with a version matching
+`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`: the host has a runner for its owner's commands;
+anything else closes the socket like invalid `slots`.
+
 `alive` is optional and says
 that the host can send signs of life. `verification` is described in "Verification
 slots". `verifyOnly` is optional and must be `true` when present: the host takes only
@@ -1631,6 +1688,10 @@ revoked or replaced key closes it with 4001, a silent socket with 4002.
 
 The Worker sends `{"type": "job", id, repo, issue | sha, stage, reason?, provider?,
 assignee?, writers, unconditional}`; a `verify` job has neither `issue` nor `sha`. The host answers with `POST /jobs/{id}/done`.
+
+The Worker sends `{"type": "command", id, command, value, mode}` only to a host that
+declared a runner (see "Host commands"). The host answers with `POST
+/hosts/commands/{id}/done`.
 
 The Worker sends `{"type": "stop", "id": "<job id>"}` for a job it took back from the
 host (see "Offline hosts"). The host stops that run and acknowledges with `POST

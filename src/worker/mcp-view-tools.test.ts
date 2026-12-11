@@ -886,6 +886,7 @@ describe("the subrequest limit", () => {
       app: readConfig(h.env),
       origin: "https://w.example",
       count: { used },
+      userId: 7,
     };
   };
 

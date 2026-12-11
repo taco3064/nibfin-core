@@ -10,6 +10,9 @@
 // `/hosts/connect`, `/hosts/self` and the `token`, `done` and `proposal` of a job, and
 // gets a token only for a verification stage running on it and no Proposal. Everything
 // under `/projects` takes such a user access token (`proposal/routes.ts`).
+// `POST /hosts/{user_id}/{name}/commands` and `GET /commands/{id}` take a user token,
+// `POST /hosts/commands/{id}/done` the key of a host that was not registered with a
+// code.
 import type { HostRecord } from "./hosts.ts";
 import { json, WorkerError } from "./http.ts";
 import { hasUserToken } from "./identify.ts";
@@ -79,7 +82,11 @@ async function hostRoute(
     return service.connect(request, host);
   }
   if (method === "DELETE" && path === "/hosts/self") {
-    return service.revoke(host);
+    return service.revoke(host, true);
+  }
+  const command = /^\/hosts\/commands\/([0-9a-f-]{36})\/done$/.exec(path);
+  if (method === "POST" && command !== null) {
+    return service.commandDone(request, host, command[1]);
   }
   const answer = jobRoute(service, request, host, installation, path);
   if (answer === undefined) {
@@ -95,7 +102,9 @@ async function hostRoute(
   return answer();
 }
 
-const hostPaths = /^\/(hosts\/connect|hosts\/self|jobs(\/.*)?|status)$/;
+/** The paths that take a host key, but for `/status` with a user token. */
+const hostPaths = new RegExp(
+  "^/(hosts/connect|hosts/self|hosts/commands/[0-9a-f-]{36}/done|jobs(/.*)?|status)$");
 
 /** Answers one request to the Durable Object. */
 export async function route(service: Service, request: Request): Promise<Response> {
@@ -135,6 +144,14 @@ export async function route(service: Service, request: Request): Promise<Respons
   }
   if (method === "DELETE" && hostOf !== null) {
     return service.revokeHost(installation, request, hostOf[1], hostOf[2]);
+  }
+  const issued = /^\/hosts\/(\d+)\/([^/]+)\/commands$/.exec(path);
+  if (method === "POST" && issued !== null) {
+    return service.issueCommand(installation, request, issued[1], issued[2]);
+  }
+  const command = /^\/commands\/([^/]+)$/.exec(path);
+  if (method === "GET" && command !== null) {
+    return service.command(installation, request, command[1]);
   }
   if (method === "GET" && path === "/repos") {
     return service.repos(installation, request);

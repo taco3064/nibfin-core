@@ -43,10 +43,13 @@ export interface ToolContext {
   origin: string;
   /** The subrequests of this request so far, which `init` adds to. */
   count: Subrequests;
+  /** The signed-in GitHub user's id. */
+  userId: number;
 }
 
 interface Property {
-  type: "string" | "boolean" | "integer" | "array" | "object";
+  /** Left out when more than one type is allowed; the tool's run then checks it. */
+  type?: "string" | "boolean" | "integer" | "array" | "object";
   description: string;
   minLength?: number;
   pattern?: string;
@@ -58,6 +61,10 @@ interface Property {
   maxItems?: number;
   /** What the items of an array are, told to clients; the tool checks them itself. */
   items?: object;
+  /** The values allowed, told to clients; what runs the tool checks them itself. */
+  enum?: string[];
+  /** The alternatives of a value with no `type`, told to clients. */
+  anyOf?: object[];
 }
 
 /** The arguments of every tool; each takes the ones its schema names. */
@@ -91,6 +98,12 @@ export interface Arguments {
   option?: number;
   reply?: string;
   manifest?: object;
+  installation?: number;
+  jobs?: number | "auto";
+  provider?: string;
+  target_installation?: number;
+  mode?: string;
+  id?: string;
 }
 
 export interface Tool {
@@ -463,6 +476,9 @@ export const tools: readonly Tool[] = [
 /** Whether `value` is what `property` allows. */
 function allows(property: Property, value: unknown): boolean {
   const { type, minLength = 0, pattern, minimum, maximum, maxItems } = property;
+  if (type === undefined) {
+    return true;
+  }
   if (type === "integer") {
     return Number.isInteger(value) && (value as number) >= (minimum ?? -Infinity) &&
       (value as number) <= (maximum ?? Infinity);
@@ -478,7 +494,10 @@ function allows(property: Property, value: unknown): boolean {
       (pattern === undefined || new RegExp(pattern).test(value))));
 }
 
-/** The first argument that `schema` does not allow, or undefined when all are fine. */
+/**
+ * The first argument that `schema` does not allow, or undefined when all are fine. A
+ * list of values is left to what runs the tool, which refuses another with its own code.
+ */
 export function badArgument(
   { properties, required = [] }: Tool["definition"]["inputSchema"],
   args: unknown,

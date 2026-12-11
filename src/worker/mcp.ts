@@ -7,6 +7,7 @@ import { type Config, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
+import { hostTools } from "./mcp-host-tools.ts";
 import { parseToken } from "./mcp-token.ts";
 import { proposalTools } from "./mcp-proposal-tools.ts";
 import { repoTools } from "./mcp-repo-tools.ts";
@@ -25,7 +26,13 @@ const maxMessage = 64 * 1024;
  * for a byte of it; the rest is for the message around it.
  */
 const maxImportMessage = 3 * limits.exportBytes + maxMessage;
-const tools = [...stationTools, ...proposalTools, ...repoTools, ...viewTools];
+const tools = [
+  ...stationTools,
+  ...proposalTools,
+  ...repoTools,
+  ...viewTools,
+  ...hostTools,
+];
 
 interface Message {
   jsonrpc?: unknown;
@@ -140,7 +147,9 @@ async function serve(context: Context): Promise<Response> {
   try {
     const github = await githubToken();
     const received = { message, oversized };
-    return await answer(context, received, count, github, githubToken, signOut);
+    const { userId } = parsed;
+    return await answer(
+      context, received, count, userId, github, githubToken, signOut);
   } catch (error) {
     if (error instanceof GrantRefused && error.status === 401) {
       return unauthorized(url, true);
@@ -161,6 +170,7 @@ async function answer(
   context: Context,
   { message, oversized }: { message: Message | undefined; oversized: boolean },
   count: Subrequests,
+  userId: number,
   github: string,
   refresh: (refused: string) => Promise<string>,
   signOut: () => Promise<unknown>,
@@ -211,7 +221,7 @@ async function answer(
   }
   const { deps, env, app, url } = context;
   const run = (token: string) =>
-    tool.run({ deps, env, app, origin: url.origin, count }, token, args);
+    tool.run({ deps, env, app, origin: url.origin, count, userId }, token, args);
   const refused = (error: unknown) =>
     error instanceof WorkerError && error.code === "USER_TOKEN_INVALID";
   try {

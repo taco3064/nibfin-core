@@ -1,6 +1,7 @@
 // What passes between the Nibfin Worker and a host's WebSocket: what a socket keeps,
 // what a `hello` declares and the message that hands over a job.
 import type { HostSocket } from "cloudflare:workers";
+import type { Runner } from "./command.ts";
 import { type HostView, type Job, type Station, subjectFields } from "./queue.ts";
 
 /** What a socket keeps across hibernation: its host and what its `hello` said. */
@@ -18,6 +19,8 @@ export interface Attachment {
   verification?: number;
   /** Set when `hello` said that this host takes only verification stages. */
   verifyOnly?: true;
+  /** The runner `hello` declared, which the host's commands go to. */
+  runner?: Runner;
   /** When `hello` came. Worker code before the sign of life did not store it. */
   helloAt?: number;
   /** Whether the host said that it sends signs of life. */
