@@ -20,24 +20,32 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
+COPY skills ./skills
 # The Nibfin Worker bundled by the pinned wrangler (no Cloudflare login is needed for a
 # dry run of the config's top level), with its config pointing at the bundle; the
 # Owner's release flow deploys the two with .github/scripts/deploy-worker.sh. The bundle
 # answers the build commit on /live (the define inserts it as a JS string literal) and
 # build.json records the same commit for that script to check; the build fails unless
-# both hold it.
+# both hold it. The bundle also carries, in base64, the Scope and Shape skills of that
+# checkout for the MCP tool scope_guide; the build fails unless it holds both.
 COPY --from=commit /commit /tmp/nibfin-commit
 RUN commit="$(cat /tmp/nibfin-commit)" \
   && printf '%s' "$commit" | grep -Eqx '[0-9a-f]{40}' \
+  && scope="$(base64 -w0 skills/scope/SKILL.md)" \
+  && shape="$(base64 -w0 skills/shape/SKILL.md)" \
   && npm run build \
-  && WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --env="" \
+  && WRANGLER_SEND_METRICS=false node_modules/.bin/wrangler deploy --dry-run --env="" \
     --config src/worker/wrangler.jsonc --outdir /src/worker-dist \
     --define "NIBFIN_BUILD:\"$commit\"" \
+    --define "NIBFIN_SCOPE_SKILL:\"$scope\"" \
+    --define "NIBFIN_SHAPE_SKILL:\"$shape\"" \
   && sed 's/"main": "index.ts"/"main": "index.js"/' src/worker/wrangler.jsonc \
     > /src/worker-dist/wrangler.jsonc \
   && grep -q '"main": "index.js"' /src/worker-dist/wrangler.jsonc \
   && test -f /src/worker-dist/index.js \
   && grep -qF "\"$commit\"" /src/worker-dist/index.js \
+  && grep -qF "$scope" /src/worker-dist/index.js \
+  && grep -qF "$shape" /src/worker-dist/index.js \
   && printf '{"build": "%s"}\n' "$commit" > /src/worker-dist/build.json \
   && test "$(node -p 'require("/src/worker-dist/build.json").build')" = "$commit" \
   && rm -f /src/worker-dist/README.md \

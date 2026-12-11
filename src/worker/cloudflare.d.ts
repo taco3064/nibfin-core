@@ -9,6 +9,13 @@
  */
 declare const NIBFIN_BUILD: string | undefined;
 
+/**
+ * `skills/scope/SKILL.md` and `skills/shape/SKILL.md` of that commit in base64, which
+ * the image build inserts the same way; a bundle built without them has neither global.
+ */
+declare const NIBFIN_SCOPE_SKILL: string | undefined;
+declare const NIBFIN_SHAPE_SKILL: string | undefined;
+
 declare module "cloudflare:workers" {
   /** A WebSocket accepted by a Durable Object with the hibernation API. */
   export interface HostSocket {

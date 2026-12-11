@@ -8,6 +8,7 @@ import { bearer, failure, json, WorkerError } from "./http.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
 import { parseToken } from "./mcp-token.ts";
 import { proposalTools } from "./mcp-proposal-tools.ts";
+import { repoTools } from "./mcp-repo-tools.ts";
 import { badArgument, tools as stationTools } from "./mcp-tools.ts";
 import { type Context, oauthRoutes, resourceMetadataPath, resourceOf } from "./oauth.ts";
 import type { Subrequests } from "./subrequests.ts";
@@ -15,7 +16,7 @@ import type { Subrequests } from "./subrequests.ts";
 /** The protocol revisions answered, the latest first. */
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const maxMessage = 64 * 1024;
-const tools = [...stationTools, ...proposalTools];
+const tools = [...stationTools, ...proposalTools, ...repoTools];
 
 interface Message {
   jsonrpc?: unknown;
