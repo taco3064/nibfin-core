@@ -860,6 +860,9 @@ behind `gh nibfin`, so the same permission checks apply.
 | `repo_read` | `repo`, `path`, `ref?`, `start_line?`, `end_line?` | `path`, `ref`, `sha`, `start_line`, `end_line`, `total_lines`, `content`, `next_start_line?`, `line_cut?` |
 | `code_search` | `repo`, `query`, `page?` | `total_count`, `incomplete_results`, `items` (`path`, `sha`, `fragments`), `page`, `next_page?` |
 | `issue_search` | `repo`, `state?`, `labels?`, `query?`, `cursor?` | `issues` with labels, Assignees and `blocked_by`, `total_count`, `next_cursor` |
+| `view_person` | none | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
+| `view_repo` | `repo` as `OWNER/REPO` | the repository's open Issues, their dependency edges and health; see "Views" |
+| `view_hosts` | `org?` | the installation's stations, queue and 24 h records; see "Views" |
 
 The Proposal tools answer pages as under "Projects and Proposals"; `sections` takes
 section numbers, or `{position}` for a section without one; `sections` or `ids` are
@@ -925,6 +928,44 @@ may be larger, enough for an export of the largest size.
   included.
 - **Nothing is kept.** Code, Issues and queries pass through to the chat; the Worker
   neither stores nor logs them (R2.12).
+
+**Views** (R9.14, R14.3, R14.17). `view_person`, `view_repo` and `view_hosts` are
+read-only. Each answers a short text summary, then the data as JSON. GitHub is read with
+the user's token, and jobs and stations come from the installation's `GET /status` as
+that user may see it (R2.13, R5.43, R5.60). Data only a station has (the image version,
+memory) is not shown.
+
+- **Person.** The open Issues with `scope` assigned to the user, as `repos`. Each Issue
+  has its blockers, its finished Nibfin jobs under `jobs` and, with `pending`, its state
+  under `repair` (`repairing`, `choose` or `act`), by the same rule as `exclusion`.
+  `summary` holds the counts by stage (from labels alone), `needs_you`, `repairing`, the
+  latest conclusions and the user's own online stations.
+- **Repo.** All open Issues with the same data, `edges` (closed blockers too, told by
+  their `state`), the newest visible job record as `lastJob`, and `health`: `runs`
+  (`success`, `failed` or `none in 24 h`) and `worker` (whether it answered, with the
+  queue counts).
+- **Hosts.** The installation's stations, queue, running and waiting jobs with why they
+  wait, the records of the last 24 hours and the diagnostics.
+- **Schema** (R5.47). The objects follow gh-nibfin's `schema/status.schema.json`:
+  `repos[*]` is a `status.RepoIssues`, each Issue a `status.Issue`, `liveJobs[*]` a
+  `status.WorkerJob`, `lastJob` a `status.WorkerRecord`, `health.worker.queue` a
+  `status.WorkerQueue`, and the whole `view_hosts` data a `status.WorkerReport`. The
+  person and repo answers as a whole are the tools' own, as `PersonView` and `RepoView`
+  require local data. `testdata/status.schema.json` is a copy of gh-nibfin's at commit
+  `04a6c7f`, which the tests check against.
+- **Fixed gaps.** `runs` is always `null` with `RUNS_NOT_READ`, as workflow runs are not
+  read. Running and waiting jobs have no start time, so they are in `liveJobs`, not in
+  `jobs`. `repos` of `view_hosts` is `null` with `REPOS_NOT_READ`.
+- **Caps.** 100 Issues of the person and 200 of a repository (`truncated` marks more), 20
+  `pending` states and, for the person, 3 installations.
+- **Partial results.** What could not be read carries an error (`issuesError`,
+  `pendingCommentError`, `jobsError`, `lastJobError`, `statusError`) and the rest is
+  answered. `SUBREQUESTS_LIMITED` is a cap or the request's 50 subrequests;
+  `ISSUE_HISTORY_TOO_LONG` is a history beyond what one read holds (100 comments, 50
+  label removals), which `exclusion` reads. Only a failed first read of the user or of
+  the Issues, a repository the user cannot see and, for `view_hosts`, an account without
+  the App refuse the whole call.
+- **Nothing is kept** (R2.12).
 
 **Flow.** A client reads the metadata, then identifies itself by a Client ID Metadata
 Document (its `client_id` is the document's `https` URL) or by dynamic registration. The
