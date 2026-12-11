@@ -4,11 +4,13 @@
 // sends) need no credential; `POST /hosts` takes a user access token of the Nibfin App
 // or a one-time registration code, and `/repos`, `GET /hosts` and
 // `DELETE /hosts/{user_id}/{name}` such a token. `POST /hosts/codes` takes an
-// installation admin's token, everything else a host key; the key of a host registered
-// with a code reaches only `/hosts/connect`, `/hosts/self` and the `token` and `done`
-// of a job, and gets a token only for a verification stage running on it.
+// installation admin's token and `GET /status` such a token or a host key, everything
+// else a host key; the key of a host registered with a code reaches only
+// `/hosts/connect`, `/hosts/self` and the `token` and `done` of a job, and gets a token
+// only for a verification stage running on it.
 import type { HostRecord } from "./hosts.ts";
 import { WorkerError } from "./http.ts";
+import { hasUserToken } from "./identify.ts";
 import { userHeader } from "./my-installations.ts";
 import type { Service } from "./service.ts";
 
@@ -118,6 +120,10 @@ export async function route(service: Service, request: Request): Promise<Respons
     return method === "PUT"
       ? service.register(installation, request, owner, name)
       : service.unregister(installation, request, owner, name);
+  }
+  // Any other bearer of `/status` is taken for a host key.
+  if (method === "GET" && path === "/status" && hasUserToken(request)) {
+    return service.userStatus(installation, request);
   }
   if (hostPaths.test(path)) {
     return hostRoute(service, request, installation, path);

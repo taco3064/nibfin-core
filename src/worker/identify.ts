@@ -18,6 +18,11 @@ import { bearer, log, WorkerError } from "./http.ts";
 /** How a user access token of a GitHub App starts; no other kind of token does. */
 const userTokenPrefix = "ghu_";
 
+/** Whether the request's bearer is a user access token, as no host key is. */
+export function hasUserToken(request: Request): boolean {
+  return bearer(request)?.startsWith(userTokenPrefix) === true;
+}
+
 /**
  * The request's user access token. A token of another kind, such as a gh login token
  * or a personal access token, is refused before GitHub is asked anything.

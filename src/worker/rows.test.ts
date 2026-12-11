@@ -463,6 +463,13 @@ const cases: Case[] = [
       queue + recentRecords + 8 + hosts + diagnostics,
   },
   {
+    name: "status with a user token",
+    event: asUser("GET", "/status"),
+    lists: ({ hosts, diagnostics }) => hosts + diagnostics,
+    ceiling: ({ hosts, diagnostics }) =>
+      queue + recentRecords + 8 + hosts + diagnostics,
+  },
+  {
     name: "live",
     // The entry asks the Owner's installation and answers 200 also without it.
     event: async (run) => {
