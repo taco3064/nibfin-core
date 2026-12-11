@@ -84,8 +84,9 @@ development Issue, and each one must pass all five checks:
 4. Deliverable by the delivery flow: the change can be made by the Writer within the agent
    permission boundary. Work that must change an agent's own execution policy, Secrets or
    a protected path (`.github/workflows/`, `.nibfin.json`, `.nibfin/`, `.rulesync/`, the
-   CODEOWNERS files GitHub reads, every role skill file the base branch's `.nibfin/settings.json`
-   names; the product's built-in role skills, shipped in the image, are not protected)
+   CODEOWNERS files GitHub reads, every role skill file the base branch's
+   `.nibfin/settings.json` names; the product's built-in role skills, shipped in the image,
+   are not protected)
    belongs on a separately authorized maintenance route; split out ordinary code only when
    the rest stays independently useful.
 5. No accidental execution grant: a draft, tracking Issue, checklist, label or dependency
@@ -191,11 +192,13 @@ affected Issues and the next step.
   dropped. Overlaps with an open pull request that closes no planned Issue or Issue in
   delivery, and overlaps between two existing Issues, are only listed.
 - Add a conflict edge only when the code, the Investigation or the planned bootstrap
-  layout names the shared surface; otherwise list it as a possible overlap. Changes a
-  rebase settles without judgment need no edge: separate entries added to an export list,
-  a registry, a `switch` or a route table, a lockfile update, or separate sections of one
-  document. Do not serialize Issues for sharing a repository or a directory alone. Deliver
-  rebases and keeps both changes when an unplanned conflict still happens.
+  layout names the shared surface; otherwise list it as a possible overlap. A module's
+  entry and registration files are a shared surface too: when the code shows that several
+  planned Issues would each add to the same one, such as an index or entry module, a
+  registry, route or tool table, the module README or the entry's test file, order them
+  with conflict edges like any other overlap. Only a lockfile update needs no edge. Do not
+  serialize Issues for sharing a repository or a directory alone. Deliver rebases and
+  keeps both changes when an unplanned conflict still happens.
 - Check stable identities, external predecessors, cycles and native relationship support.
   Evaluate each suspected redundant edge on its own merits; do not bulk-delete.
 - For an empty project, show the single bootstrap root and every other Issue's path to it,
@@ -234,8 +237,8 @@ Each Issue body must be readable on its own:
    interface and credential table of each Issue that needs one.
 4. Dependency manifest: justified edges, each marked as an output or a conflict edge, a
    Mermaid DAG, the bootstrap root for empty projects, independent parallel branches, and
-   the overlaps you left without an edge (a rebase settles them, or the surface could not
-   be predicted).
+   the overlaps you left without an edge (a lockfile update, or a surface the code does
+   not name).
 5. Publication manifest: exact bodies, metadata (including `scope` and Assignees) and
    edges to write, the disclosure check, and the risks. List the Owner decisions needed.
 
