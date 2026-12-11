@@ -12,19 +12,23 @@ import {
 
 const reviewerResult: ResultDefinition<"clean" | "problems" | "blocked"> = {
   outcomes: {
-    clean: { required: ["reviewedHead"] },
-    problems: { required: ["reviewedHead", "problems"] },
-    blocked: { required: ["reviewedHead", "reason"] },
+    clean: { required: ["reviewedHead"], optional: ["notes"] },
+    problems: { required: ["reviewedHead", "problems"], optional: ["notes"] },
+    blocked: { required: ["reviewedHead", "reason"], optional: ["notes"] },
   },
   fields: {
     reviewedHead: text("The full SHA you reviewed."),
     problems: texts("Each problem Deliver can fix within the Shape."),
     reason: blockedReason,
+    notes: texts(
+      "Notes about this review that are not problems, such as a skipped comparison.",
+    ),
   },
   note:
     "`reviewedHead` must be the pinned head named in the input. The stage posts " +
-    "`problems` on the pull request and `reason` on the Issue as written, so follow " +
-    "the skill's Disclosure rules and never include credentials.",
+    "`problems` on the pull request and `reason` on the Issue as written, with " +
+    "`notes` beside either (a clean review only logs them), so follow the skill's " +
+    "Disclosure rules and never include credentials.",
 };
 
 export const reviewerRole: StageRole = {
@@ -36,10 +40,11 @@ export const reviewerRole: StageRole = {
   result: reviewerResult,
 };
 
-export type ReviewerResult =
-  | { outcome: "clean"; reviewedHead: string }
-  | { outcome: "problems"; reviewedHead: string; problems: string[] }
-  | { outcome: "blocked"; reviewedHead: string; reason: string };
+export type ReviewerResult = { reviewedHead: string; notes: string[] } & (
+  | { outcome: "clean" }
+  | { outcome: "problems"; problems: string[] }
+  | { outcome: "blocked"; reason: string }
+);
 
 /**
  * The reviewer's result; its `reviewedHead` must be `head`, the pinned head, or the
@@ -51,14 +56,16 @@ export function parseReviewerResult(value: unknown, head: string): ReviewerResul
   if (reviewedHead !== head) {
     throw invalidResult(`reviewedHead ${reviewedHead} is not the pinned head ${head}`);
   }
+  const notes = textList(result, "notes", true);
   if (result.outcome === "clean") {
-    return { outcome: "clean", reviewedHead };
+    return { outcome: "clean", reviewedHead, notes };
   }
   if (result.outcome === "blocked") {
-    return { outcome: "blocked", reviewedHead, reason: textField(result, "reason") };
+    const reason = textField(result, "reason");
+    return { outcome: "blocked", reviewedHead, notes, reason };
   }
   const problems = textList(result, "problems", false);
-  return { outcome: "problems", reviewedHead, problems };
+  return { outcome: "problems", reviewedHead, notes, problems };
 }
 
 /** The scripted reviewer's result when the Issue's script sets none: clean at `head`. */

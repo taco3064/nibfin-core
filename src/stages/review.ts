@@ -43,9 +43,17 @@ import { wakeDownstream } from "./wake.ts";
 /** The CI outcomes carry the required checks and their results. */
 type ReviewOutcome = Extract<DeliveryOutcome, { requiredChecks: unknown }>;
 
+function bulletList(items: readonly string[]): string {
+  return items.map((item) => `- ${item}`).join("\n");
+}
+
+/** `text` followed by the reviewer's notes, which are not problems, if it has any. */
+function withNotes(text: string, notes: readonly string[]): string {
+  return notes.length === 0 ? text : `${text}\n\nNotes:\n\n${bulletList(notes)}`;
+}
+
 function listProblems(problems: readonly string[]): string {
-  const items = problems.map((problem) => `- ${problem}`).join("\n");
-  return `Problems found in the review:\n\n${items}`;
+  return `Problems found in the review:\n\n${bulletList(problems)}`;
 }
 
 /**
@@ -188,11 +196,16 @@ async function reviewPullRequest(
     return noNextAction;
   }
   if (verdict.outcome === "problems") {
-    const text = listProblems(verdict.problems);
+    const text = withNotes(listProblems(verdict.problems), verdict.notes);
     return sendBackToDeliver(scope, pull.number, head, shapeVersion, text);
   }
   if (verdict.outcome === "blocked") {
-    return blockReview(scope, reviewerRole.title, verdict.reason);
+    const reason = withNotes(verdict.reason, verdict.notes);
+    return blockReview(scope, reviewerRole.title, reason);
+  }
+  // A clean review posts nothing, so its notes go to the Job log only.
+  for (const note of verdict.notes) {
+    deps.log(`Review note: ${note}`);
   }
   return mergeReviewed(scope, pull, head, shapeVersion);
 }

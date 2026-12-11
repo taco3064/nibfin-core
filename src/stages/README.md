@@ -933,7 +933,11 @@ Results:
   or `{ outcome: "blocked", reason }`.
 
 `shape`, `reason` and each finding are non-empty strings; `findings` is a non-empty
-list; `shape` must not start with `<!-- nibfin:`. A `blocked` result from either role
+list; `shape` must not start with `<!-- nibfin:`. A `shape` may hold at most one line
+starting with `Proposal rules:` at column 1 (fenced blocks included), and that line must
+be the label, a space and then `none` or distinct `R<digits>.<digits>` ids separated by
+`, `. A `shape` without the line is accepted: whether the product authority calls for
+one is the Validator's check. A `blocked` result from either role
 writes the marked `shape-blocked` comment with the reason and stops with
 `STAGE_BLOCKED`. The prompt tells both roles that `shape` and `reason` are posted as
 written, so they follow the skill's Disclosure rules.
@@ -1292,7 +1296,9 @@ A head that still needs the reviewer is never reviewed here: the run writes next
    the Shape text the reviewer got, then the problems as written) and asks for the
    `review` fix. Its body changes whenever the version does.
    `blocked` writes the marked `review-blocked` comment on the Issue and stops with
-   `STAGE_BLOCKED`. `clean` goes to the merge. A clean result never writes a `review`
+   `STAGE_BLOCKED`. The reviewer's `notes` (such as a comparison it skipped) are
+   appended to the problems or the blocked reason; on `clean` they go to the Job log
+   only. `clean` goes to the merge. A clean result never writes a `review`
    comment; a merge that waits for approvals records it in the `approval-wait`
    comment.
 
@@ -1431,8 +1437,8 @@ including a wait for approvals and every failure. `"progressed": true` also when
 or merging finds another stage, PR or head than the one pinned.
 
 Result: `{ outcome: "clean" | "problems" | "blocked", reviewedHead, problems?,
-reason? }`; `problems` is a non-empty list of non-empty strings, `reason` a non-empty
-string.
+reason?, notes? }`; `problems` is a non-empty list of non-empty strings, `reason` a
+non-empty string, `notes` a list of non-empty strings, read as empty when absent.
 
 ## Shape reported wrong
 

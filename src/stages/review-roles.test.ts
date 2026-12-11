@@ -15,23 +15,37 @@ describe("parseReviewerResult", () => {
     assert.deepEqual(parse({ outcome: "clean" }), {
       outcome: "clean",
       reviewedHead: head,
+      notes: [],
     });
     assert.deepEqual(parse({ outcome: "problems", problems: ["A"] }), {
       outcome: "problems",
       reviewedHead: head,
+      notes: [],
       problems: ["A"],
     });
     assert.deepEqual(parse({ outcome: "blocked", reason: "R" }), {
       outcome: "blocked",
       reviewedHead: head,
+      notes: [],
       reason: "R",
     });
   });
+
+  for (const value of [
+    { outcome: "clean" },
+    { outcome: "problems", problems: ["A"] },
+    { outcome: "blocked", reason: "R" },
+  ]) {
+    it(`reads the notes of a ${value.outcome} result`, () => {
+      assert.deepEqual(parse({ ...value, notes: ["N"] }).notes, ["N"]);
+    });
+  }
 
   for (const [name, value] of [
     ["another head", { outcome: "clean", reviewedHead: "b".repeat(40) }],
     ["no head", { outcome: "clean", reviewedHead: "" }],
     ["no problems", { outcome: "problems", problems: [] }],
+    ["a blank note", { outcome: "clean", notes: [" "] }],
     ["a blank problem", { outcome: "problems", problems: [" "] }],
     ["problems that are not a list", { outcome: "problems", problems: "A" }],
     ["a blocked result without reason", { outcome: "blocked" }],
