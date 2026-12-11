@@ -364,8 +364,41 @@ run ended, or the day was dropped) is absent.
 The Worker keeps projects and their Proposals (R14.5–R14.9, R14.12) in the
 installation's object. `proposal/index.ts` holds the functions on them: create and rename
 a project, attach and detach repositories, list projects, read the current Proposal or a
-version, list versions, compare two, apply a batch of edits, export and import. No route
-calls them yet.
+version, search it, list versions, compare two, apply a batch of edits, export and
+import. The routes below call all of them but import; the MCP tools (see "MCP") call
+the routes.
+
+Each route is under `/installations/{installation_id}` and takes a user access token of
+the App. A body is a JSON object of at most 64 KiB, else `413 BODY_TOO_LARGE`.
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `GET /projects` | none | `projects` |
+| `POST /projects` | `name`, `repo`, `preview?` | the project |
+| `POST /projects/{id}/name` | `name`, `preview?` | the project |
+| `PUT` / `DELETE /projects/{id}/repos` | `repo`, `preview?` | attach or detach: the project, and `repo` |
+| `POST /projects/{id}/read` | `version?`, `sections?` or `ids?`, `cursor?` | a page of `sections` or `rules`, with `missing` |
+| `POST /projects/{id}/search` | `query`, `version?`, `cursor?` | a page of `matches` |
+| `POST /projects/{id}/edits` | `base`, `edits`, `preview?` | the version written, or what it would change |
+| `POST /projects/{id}/versions` | `from?` | a page of `versions` |
+| `POST /projects/{id}/diff` | `from`, `to` | the ids and sections that differ, and `texts` |
+| `POST /projects/{id}/export` | `version?`, `cursor?` | a slice of `markdown` |
+
+With `preview: true` a change runs every check of the write, answers what it would write
+or refuses as the write would, and writes nothing.
+
+**Edits.** A batch holds edits of these kinds: `addSection`, `editSection`,
+`removeSection`, `addRule`, `editRule`, `deleteRule` and `addRecord`, which appends one
+record to a section without resending the others. An edit of another kind, or with a
+missing or mistyped field, is one of the `reasons`.
+
+**Pages.** An answer holds about 48 KiB: whole sections while they fit (a larger one is
+split between its blocks and records, marked `partial`), rules, search matches (at most
+100) and versions as many as fit, and an export slice that ends at a line's end unless
+one line is longer than a page. The slices joined are the export. `next` is the cursor
+of the following page; it names the version, so one read stays on one version while
+others edit. A difference lists every id, and `texts` before and after as far as a page
+holds them, with `texts_complete: false` when it stops early.
 
 A project belongs to one installation and has 1–20 of its repositories; a repository is
 in at most one project, and is held by its GitHub id, so a rename keeps the link. A
@@ -697,6 +730,22 @@ its own.
 | `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
+| `projects` | `org?` | the readable projects: `id`, `name`, `repos`, `latest` version |
+| `project_create` | `name`, `repo`, `org?`, `yes?` | preview; with `yes`, the project read back |
+| `project_rename` | `project`, `name`, `org?`, `yes?` | preview; with `yes`, the project read back |
+| `project_attach`, `project_detach` | `project`, `repo`, `org?`, `yes?` | preview; with `yes`, the repositories read back |
+| `proposal_read` | `project`, `version?`, `sections?`, `ids?`, `cursor?`, `org?` | a page of sections or rules; unknown ones in `missing` |
+| `proposal_search` | `project`, `query`, `version?`, `cursor?`, `org?` | the rules whose text holds the query without regard to case, deleted ones marked |
+| `proposal_edit` | `project`, `base`, `edits`, `org?`, `yes?` | preview of the ids and rules; with `yes`, the new version and its rules read back |
+| `proposal_versions` | `project`, `from?`, `org?` | a page of versions |
+| `proposal_diff` | `project`, `from`, `to`, `org?` | the ids and sections that differ, with texts |
+| `proposal_export` | `project`, `version?`, `cursor?`, `org?` | a slice of the markdown export |
+
+The Proposal tools answer pages as under "Projects and Proposals"; `sections` takes
+section numbers, or `{position}` for a section without one. `proposal_edit` and
+`project_create` carry the writing rules (R14.8) in their descriptions. A confirmed
+change that does not read back is `PROJECT_NOT_CONFIRMED` or `PROPOSAL_NOT_CONFIRMED`.
+One message, and so one batch, is at most 64 KiB.
 
 - **`org`** is the login of the account the App is installed on, matched without case;
   without it, the signed-in user's. `init` takes no `org`: it finds the installation
@@ -714,9 +763,11 @@ its own.
   subrequests; another user's station lists the shown one only. `complete` is false when
   installations were left out.
 - **Errors.** Arguments outside a tool's schema are the JSON-RPC error `-32602`. A refusal
-  is a tool result with `isError: true` and a text `<code>: <message>`, for example
-  `NOT_ADMIN`, `HOST_NOT_FOUND` or `REVOKE_NOT_CONFIRMED`, and in `structuredContent` any
-  further fields, such as `install_url`. A used up quota is told as
+  is a tool result with `isError: true` and a text `<code>: <message>`, followed by one
+  line for each reason; `structuredContent` holds `code`, `message` and any further
+  fields, such as `install_url` or `reasons`, and for a Proposal tool the Proposal `rule`
+  enforced. Codes are for example `NOT_ADMIN`, `HOST_NOT_FOUND` or
+  `REVOKE_NOT_CONFIRMED`. A used up quota is told as
   under "Cloudflare quota". A GitHub token GitHub refuses is refreshed once and the tool
   runs again; if it is still refused, the grant is signed out and the answer is `401`.
 
