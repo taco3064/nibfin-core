@@ -76,7 +76,10 @@ describe("runReviewStage closing", () => {
       progressed: true,
     });
     const url = "https://github.com/acme/app";
-    assert.deepEqual(delivered(w), [
+    const [closing, usage] = delivered(w)[0].split("\n\n### Token usage\n\n");
+    // No agent ran here.
+    assert.equal(usage, "No agent run was recorded.");
+    assert.deepEqual([closing], [
       [
         "<!-- nibfin:delivered -->",
         "Delivered: the merged work passed CD.",
@@ -85,6 +88,13 @@ describe("runReviewStage closing", () => {
         "",
         `- [#7](${url}/pull/7) \`${branch}\` → \`main\`: merged as \`merge-7\``,
         `- [#8](${url}/pull/8) \`${branch}-cd-1\` → \`main\`: merged as \`merge-8\``,
+        "",
+        "### Delivered",
+        "",
+        `- [#7](${url}/pull/7) \`Change 7\`: merge commit \`merge-7\`, ` +
+          "1 file changed, +5 / −2 lines",
+        `- [#8](${url}/pull/8) \`Change 8\`: merge commit \`merge-8\`, ` +
+          "1 file changed, +5 / −2 lines",
         "",
         "### CI of each merged head",
         "",

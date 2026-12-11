@@ -29,6 +29,8 @@ function runnerLines(text: string): string[] {
   return text.split(/\r\n|\r|\n/).filter((line) => line !== "");
 }
 
+const noTokens = "tokens: — uncached input, — cache read, — cache write, — output";
+
 describe("logText", () => {
   for (const [name, text] of [
     ["\\n", "one\ntwo"],
@@ -199,14 +201,14 @@ describe("claudeLogLines", () => {
       session_id: "s-1",
     };
     assert.deepEqual(claudeLog(result), [
-      "session ended: success, is_error false, 7 turns, 1234 ms",
+      `session ended: success, is_error false, 7 turns, 1234 ms, ${noTokens}`,
       "error: first",
       "result: All done.",
       'structured output: {"outcome":"done"}',
     ]);
     const failed = { type: "result", is_error: true, result: "" };
     assert.deepEqual(claudeLog(failed), [
-      "session ended: (no subtype), is_error true, ? turns, ? ms",
+      `session ended: (no subtype), is_error true, ? turns, ? ms, ${noTokens}`,
     ]);
   });
 
@@ -264,7 +266,7 @@ describe("codexLogLines", () => {
       "turn failed: You've hit your usage limit.",
       "turn failed: ",
       "turn failed: ",
-      "turn completed",
+      `turn completed, tokens: 1 uncached input, — cache read, — cache write, — output`,
     ]);
   });
 

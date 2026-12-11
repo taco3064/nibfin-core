@@ -15,6 +15,17 @@ export interface Progress {
 
 type Request = ActingClient["request"];
 
+/**
+ * A progress-tracking client also carries the client it wraps, for a write that must
+ * not count as progress.
+ */
+type Tracked = ActingClient & { readonly untracked?: ActingClient };
+
+/** `client` without progress tracking. */
+export function untracked(client: ActingClient): ActingClient {
+  return (client as Tracked).untracked ?? client;
+}
+
 /** True for a request that changes GitHub; Nibfin's GraphQL calls only read. */
 export function isWriteRoute(route: unknown): boolean {
   const text =
@@ -44,6 +55,7 @@ export function trackProgress(client: ActingClient): Progress {
     client: shareReadCache(
       {
         actor: client.actor,
+        untracked: client,
         paginate: client.paginate,
         request,
         ...(client.ownAuthors === undefined ? {} : { ownAuthors: client.ownAuthors }),

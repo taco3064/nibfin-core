@@ -663,8 +663,13 @@ describe("mergeReviewed under after-merge verification (#919)", () => {
     assert.equal(w.issues.main.state, "closed");
     assert.ok(w.issues.main.labels.includes("delivered"));
     const url = "https://github.com/acme/app";
+    const [closing, usage] = w.issues
+      .marked("delivered")[0]
+      .body.split("\n\n### Token usage\n\n");
+    // No agent ran here.
+    assert.equal(usage, "No agent run was recorded.");
     assert.deepEqual(
-      w.issues.marked("delivered").map((comment) => comment.body),
+      [closing],
       [
         [
           "<!-- nibfin:delivered -->",
@@ -674,6 +679,11 @@ describe("mergeReviewed under after-merge verification (#919)", () => {
           "",
           `- [#7](${url}/pull/7) \`nibfin/issue-1\` → \`main\`: ` +
             "merged as `merge-7`",
+          "",
+          "### Delivered",
+          "",
+          `- [#7](${url}/pull/7) \`Change 7\`: merge commit \`merge-7\`, ` +
+            "1 file changed, +5 / −2 lines",
         ].join("\n"),
       ],
     );

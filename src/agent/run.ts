@@ -23,6 +23,7 @@ import {
 import { resolveCommand } from "./resolve-command.ts";
 import { generateAgentConfig } from "./rulesync.ts";
 import type { StructuredReport, UsageLimitReport } from "./stream.ts";
+import type { RunUsage, UsageCollector } from "./usage.ts";
 
 export type AgentExecutables = Record<CliProvider | "rulesync", Command>;
 
@@ -40,6 +41,8 @@ export interface RunAgentOptions {
    * rulesync, `prepareHome` and `beforeStart` do not run again.
    */
   resume?: string;
+  /** The usage of the run this one resumes; a cumulative report is reduced by it. */
+  previousUsage?: RunUsage;
   /** The CLI's config home on the login volume. */
   home: string;
   model?: string;
@@ -79,6 +82,8 @@ export interface AgentResult {
   structured: unknown;
   /** The session id the CLI reported, which `resume` takes. */
   session: string | undefined;
+  /** The tokens this run used. */
+  usage: RunUsage;
 }
 
 export const defaultExecutables: AgentExecutables = {
@@ -95,6 +100,7 @@ interface Observation {
   session: string | undefined;
   /** The latest structured-output report. */
   structured: StructuredReport | undefined;
+  usage: UsageCollector;
 }
 
 function observe(spec: ProviderSpec, observation: Observation, event: JsonRecord) {
@@ -105,6 +111,7 @@ function observe(spec: ProviderSpec, observation: Observation, event: JsonRecord
   observation.result = spec.resultFromEvent(event) ?? observation.result;
   observation.session = spec.sessionFromEvent(event) ?? observation.session;
   observation.structured = spec.structuredFromEvent(event) ?? observation.structured;
+  observation.usage.add(event);
 }
 
 /**
@@ -164,7 +171,11 @@ async function loginStatusFails(spec: ProviderSpec, base: ProcessRequest) {
   return status.exitCode === 1;
 }
 
-function loginRequired(provider: CliProvider, status: ExitStatus): AgentError {
+function loginRequired(
+  provider: CliProvider,
+  status: ExitStatus,
+  usage: RunUsage,
+): AgentError {
   const name = providerSpecs[provider].displayName;
   const login = loginCommand(provider);
   const exit = describeExit(status);
@@ -174,6 +185,7 @@ function loginRequired(provider: CliProvider, status: ExitStatus): AgentError {
   return new AgentError("AGENT_LOGIN_REQUIRED", message, {
     exitCode: status.exitCode,
     loginCommand: login,
+    usage,
   });
 }
 
@@ -185,6 +197,7 @@ export function usageLimitError(
   name: string,
   status: ExitStatus,
   report: Pick<UsageLimitReport, "type" | "reset">,
+  usage?: RunUsage,
 ): AgentError {
   const limit = report.type === undefined ? "its" : `its ${report.type}`;
   const exit = describeExit(status);
@@ -198,6 +211,7 @@ export function usageLimitError(
   return new AgentError("AGENT_USAGE_LIMIT", message, {
     exitCode: status.exitCode,
     ...(reset === undefined ? {} : { usageLimitReset: reset }),
+    ...(usage === undefined ? {} : { usage }),
   });
 }
 
@@ -206,22 +220,24 @@ async function failure(
   status: ExitStatus,
   observation: Observation,
   base: ProcessRequest,
+  usage: RunUsage,
 ): Promise<AgentError> {
   const spec = providerSpecs[provider];
   const name = spec.displayName;
   const exit = describeExit(status);
   if (observation.loginSignal) {
-    return loginRequired(provider, status);
+    return loginRequired(provider, status, usage);
   }
   // Known before the login-status command, so that command does not run for it.
   if (observation.usageLimit?.rejected === true) {
-    return usageLimitError(name, status, observation.usageLimit);
+    return usageLimitError(name, status, observation.usageLimit, usage);
   }
   if (await loginStatusFails(spec, base)) {
-    return loginRequired(provider, status);
+    return loginRequired(provider, status, usage);
   }
   const message = `${name} failed with ${exit}; its output is in the log above`;
-  return new AgentError("AGENT_RUN_FAILED", message, { exitCode: status.exitCode });
+  const details = { exitCode: status.exitCode, usage };
+  return new AgentError("AGENT_RUN_FAILED", message, details);
 }
 
 /**
@@ -289,15 +305,16 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
     if (spec.schemaInFile) {
       await writeSchemaFile(schemaFile, schema);
     }
+    const model = options.model ?? spec.defaultModel;
     const observation: Observation = {
       loginSignal: false,
       usageLimit: undefined,
       result: undefined,
       session: undefined,
       structured: undefined,
+      usage: spec.usageCollector(model),
     };
     const log = { sink: output.stdout, state: newLogState() };
-    const model = options.model ?? spec.defaultModel;
     // The raw stdout is not forwarded: it holds tool results, which can carry
     // credentials. The log gets the summary written per line instead.
     const status = await runStreaming({
@@ -308,9 +325,10 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
       stderr: output.stderr,
       onLine: (line) => onStdoutLine(spec, observation, log, line),
     });
+    const usage = observation.usage.usage(options.previousUsage);
     const exhausted = structuredExhausted(observation);
     if (status.exitCode !== 0 && !exhausted) {
-      throw await failure(provider, status, observation, base);
+      throw await failure(provider, status, observation, base, usage);
     }
     const finalMessage = await spec.readFinalMessage(observation.result, lastMessageFile);
     const structured = exhausted
@@ -321,6 +339,7 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
       finalMessage: finalMessage ?? "",
       structured,
       session: observation.session,
+      usage,
     };
   } finally {
     await rm(lastMessageFile, { force: true });

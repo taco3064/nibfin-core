@@ -141,7 +141,8 @@ describe("publishRequestPlan", () => {
       comment.body,
       `${marker}\nNibfin's Scope stage published this request, so it is closed as ` +
         "completed.\n\nIssues:\n- parser: https://github.com/acme/lib/issues/51\n" +
-        "- cli: https://github.com/acme/app/issues/4",
+        "- cli: https://github.com/acme/app/issues/4\n\n### Token usage\n\n" +
+        "No agent run was recorded.",
     );
     assert.deepEqual(t.writes(), [
       "POST /repos/acme/lib/issues",
@@ -619,8 +620,9 @@ describe("publishRequestPlan moves the request's Blocked by", () => {
     ]);
     const moved = url("app/issues/20");
     assert.ok(
-      t.request.comments[0].body.endsWith(
-        `- done: ${url("lib/issues/8")}\n\nMoved Blocked by:\n- ${moved}`,
+      t.request.comments[0].body.includes(
+        `- done: ${url("lib/issues/8")}\n\nMoved Blocked by:\n- ${moved}` +
+          "\n\n### Token usage",
       ),
     );
     assert.ok(t.logs.includes(`Moved the request's Blocked by of ${moved}`));
@@ -741,7 +743,10 @@ describe("publishRequestPlan moves the request's Blocked by", () => {
       "POST /repos/acme/app/issues/1/comments",
       "PATCH /repos/acme/app/issues/1",
     ]);
-    assert.match(t.request.comments[0].body, /Moved Blocked by:\n- .*issues\/20$/);
+    assert.match(
+      t.request.comments[0].body,
+      /Moved Blocked by:\n- .*issues\/20\n\n### Token usage\n/,
+    );
   });
 });
 

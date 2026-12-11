@@ -4,7 +4,12 @@
 // judges.
 import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { AgentError, childEnvironment, usageLimitError } from "../agent/index.ts";
+import {
+  AgentError,
+  childEnvironment,
+  type RunUsage,
+  usageLimitError,
+} from "../agent/index.ts";
 import { isRecord, type JsonRecord } from "../agent/json.ts";
 import { runCaptured } from "../agent/process.ts";
 import { readIssueText } from "../github/index.ts";
@@ -299,7 +304,17 @@ export interface ScriptedOutput {
   structured: JsonRecord;
   /** The session a retry continues; a scripted run has only this one. */
   session: string;
+  /** No AI runs, so every count is zero. */
+  usage: RunUsage;
 }
+
+/** What a scripted run, returned or failed, records as used. */
+export const scriptedUsage: RunUsage = {
+  models: [
+    { model: "scripted", uncachedInput: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+  ],
+  partial: false,
+};
 
 /** The session id every scripted run reports. */
 export const scriptedSession = "scripted";
@@ -338,5 +353,6 @@ export async function runScripted(run: ScriptedRun): Promise<ScriptedOutput> {
     result = { ...result, reviewedHead: defaults.reviewedHead };
   }
   const finalMessage = JSON.stringify(result);
-  return { finalMessage, structured: result, session: scriptedSession };
+  const session = scriptedSession;
+  return { finalMessage, structured: result, session, usage: scriptedUsage };
 }

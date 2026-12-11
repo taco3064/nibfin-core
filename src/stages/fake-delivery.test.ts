@@ -143,7 +143,10 @@ function dynamicRoute(world: DeliveryWorld, request: FakeRequest) {
   const found = world.pulls.find((pull) => pull.number === Number(single?.[1]));
   if (found) {
     const mergeable = found.mergeable === undefined ? true : found.mergeable;
-    return { data: { ...pullJson(found), mergeable, mergeable_state: "clean" } };
+    const size = { additions: 5, deletions: 2, changed_files: 1 };
+    return {
+      data: { ...pullJson(found), ...size, mergeable, mergeable_state: "clean" },
+    };
   }
   const commit = /^\/repos\/acme\/app\/git\/commits\/([^/]+)$/.exec(request.path);
   if (commit) {

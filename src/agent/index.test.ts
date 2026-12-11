@@ -6,12 +6,14 @@ import { defaultExecutables } from "./run.ts";
 test("the agent module exports its public API", () => {
   assert.deepEqual(Object.keys(agent).toSorted(), [
     "AgentError",
+    "addCounts",
     "childEnvironment",
     "jobProviders",
     "loginCommand",
     "providerSpecs",
     "providers",
     "runAgent",
+    "tokenColumns",
     "usageLimitError",
   ]);
   assert.deepEqual(defaultExecutables, {

@@ -12,6 +12,7 @@ import {
   readCommitsAhead,
   readForcePushedHeads,
   readIssueSnapshot,
+  readPullRequest,
   readPullRequestCommits,
   readCiResults,
   readRequiredChecks,
@@ -28,6 +29,7 @@ import {
   pullTarget,
   type ReviewScope,
 } from "./review-scope.ts";
+import { readUsageSummary } from "./usage.ts";
 import { wakeDownstream } from "./wake.ts";
 
 /**
@@ -85,6 +87,30 @@ function pullLine(pull: PullRequestState): string {
   return pull.state === "open"
     ? `- ${where}: open`
     : `- ${where}: closed without merging`;
+}
+
+/**
+ * A pull request title as inert text: in a code span it mentions nobody, links
+ * nothing and starts no HTML. The span's own backticks and line breaks are removed.
+ */
+function inertTitle(title: string): string {
+  const text = title.replace(/[`\r\n]+/g, " ").trim();
+  return `\`${text === "" ? "(no title)" : text}\``;
+}
+
+/** What each merged pull request delivered: title, merge commit and size. */
+async function deliveredLines(scope: ReviewScope, merged: PullRequestState[]) {
+  const lines: string[] = [];
+  for (const { number } of merged) {
+    const pull = await readPullRequest(scope.client, scope.context.repo, number);
+    const files = pull.changedFiles === 1 ? "file" : "files";
+    lines.push(
+      `- [#${number}](${pull.url}) ${inertTitle(pull.title)}: merge commit ` +
+        `\`${pull.mergeCommitSha ?? "(unknown)"}\`, ${pull.changedFiles} ${files} ` +
+        `changed, +${pull.additions} / −${pull.deletions} lines`,
+    );
+  }
+  return lines;
 }
 
 /** A head's CI results; none only when its base requires no checks and it has none. */
@@ -186,23 +212,33 @@ async function reviewRounds(scope: ReviewScope, pulls: PullRequestState[]) {
 
 /**
  * The closing comment, built only from GitHub data: every pull request of the
- * Issue's branches with its merge commit. Only the traditional delivery mode adds
- * (Proposal R3.31) the CI of each merged head (its required
- * checks, or every check on it when the base requires none),
- * the CD runs of each merge (and of the newer base head that passed for a red merge,
- * #772), and the fix and review counts.
+ * Issue's branches with its merge commit, what each merged one delivered and the
+ * Issue's token usage so far (Proposal R3.31). Only the traditional delivery mode adds
+ * the CI of each merged head (its required checks, or every check on it when the base
+ * requires none), the CD runs of each merge (and of the newer base head that passed
+ * for a red merge, #772), and the fix and review counts.
  */
 export async function closingComment(
   scope: ReviewScope,
   snapshot: IssueSnapshot,
 ): Promise<string> {
   const pulls = snapshot.pullRequests.toSorted((a, b) => a.number - b.number);
-  const pullSection = ["### Pull requests", "", ...pulls.map(pullLine)];
+  const merged = pulls.filter((pull) => pull.merged);
+  const pullSection = [
+    "### Pull requests",
+    "",
+    ...pulls.map(pullLine),
+    "",
+    "### Delivered",
+    "",
+    ...(await deliveredLines(scope, merged)),
+  ];
+  const usage = () =>
+    readUsageSummary(scope.client, issueOf(scope.context), scope.deps.log);
   if (snapshot.delivery === "verify-after-merge") {
     const intro = "Delivered: the pull request merged under after-merge verification.";
-    return [intro, "", ...pullSection].join("\n");
+    return [intro, "", ...pullSection, "", await usage()].join("\n");
   }
-  const merged = pulls.filter((pull) => pull.merged);
   const ci = new CiReader(scope);
   const ciSection: string[] = [];
   for (const pull of merged) {
@@ -231,6 +267,8 @@ export async function closingComment(
     "### Counts",
     "",
     ...counts,
+    "",
+    await usage(),
   ].join("\n");
 }
 
