@@ -6,7 +6,8 @@
 // is touched, so no timer is needed (R1.15).
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { readMcpConfig, type WorkerEnv } from "./config.ts";
-import { type GitHubDeps, userTokens, type UserTokens } from "./github.ts";
+import { userTokens, type UserTokens } from "./github-user.ts";
+import type { GitHubDeps } from "./github.ts";
 import { json, log, WorkerError } from "./http.ts";
 import { challengeOf, open, randomText, seal, sha256Hex } from "./mcp-crypto.ts";
 import { newGrantId, newToken, parseToken, type TokenKind } from "./mcp-token.ts";

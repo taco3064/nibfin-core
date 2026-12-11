@@ -18,12 +18,9 @@ import { keptBot } from "./bot.ts";
 import type { Config } from "./config.ts";
 import { Dispatch } from "./dispatch.ts";
 import { decideDelivery, defaultBranchPush } from "./events.ts";
-import {
-  type GitHubDeps,
-  installationAccount,
-  installationOf,
-  repoAccess,
-} from "./github.ts";
+import { installationAccount, installationOf } from "./github-app.ts";
+import { repoAccess } from "./github-user.ts";
+import type { GitHubDeps } from "./github.ts";
 import {
   type Attachment,
   attachmentOf,

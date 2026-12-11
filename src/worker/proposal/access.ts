@@ -2,11 +2,8 @@
 // own token for this request only; the token is never stored, logged or forwarded.
 // Only explicit access counts: GitHub lists for a user the installation's repositories
 // they were given access to, not every public one they could look at.
-import {
-  accessibleRepos,
-  type GitHubDeps,
-  type ReachedRepo,
-} from "../github.ts";
+import { accessibleRepos, type ReachedRepo } from "../github-user.ts";
+import type { GitHubDeps } from "../github.ts";
 import { WorkerError } from "../http.ts";
 import { asUserToken, reachingUser } from "../identify.ts";
 import type { Project } from "./store.ts";

@@ -3,15 +3,9 @@
 // installation's admin. The token is used for this request only and is never stored,
 // logged or forwarded.
 import type { Config } from "./config.ts";
-import {
-  type Account,
-  appMembershipOf,
-  type GitHubDeps,
-  installationAccount,
-  membershipOf,
-  reachesInstallation,
-  userOf,
-} from "./github.ts";
+import { type Account, appMembershipOf, installationAccount } from "./github-app.ts";
+import { membershipOf, reachesInstallation, userOf } from "./github-user.ts";
+import type { GitHubDeps } from "./github.ts";
 import type { HostRecord } from "./hosts.ts";
 import { bearer, log, WorkerError } from "./http.ts";
 

@@ -5,13 +5,9 @@
 // registration, so it tells nothing about what the user cannot reach. No object is
 // asked, nothing is stored and the token is used for this request only.
 import type { Config } from "./config.ts";
-import {
-  appRegistration,
-  coveredRepos,
-  type GitHubDeps,
-  type UserInstallation,
-  userInstallations,
-} from "./github.ts";
+import { appRegistration } from "./github-app.ts";
+import { coveredRepos, type UserInstallation, userInstallations } from "./github-user.ts";
+import type { GitHubDeps } from "./github.ts";
 import { json, WorkerError } from "./http.ts";
 import { userToken } from "./identify.ts";
 import { repoName } from "./registry.ts";

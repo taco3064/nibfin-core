@@ -6,19 +6,19 @@ import { appConfig, fakeDeps, type Reply } from "./fake-worker.test.ts";
 import {
   appSlug,
   botOf,
-  call,
   installationAccount,
   installationToken,
-  maxInstallationPages,
   maxListPages,
-  maxRetries,
   maxTokenRepos,
+  stageToken,
+} from "./github-app.ts";
+import {
+  maxInstallationPages,
   membershipOf,
   reachesInstallation,
-  realDeps,
-  stageToken,
   userOf,
-} from "./github.ts";
+} from "./github-user.ts";
+import { call, maxRetries, realDeps } from "./github.ts";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const pkcs1 = privateKey.export({ type: "pkcs1", format: "pem" }).toString();

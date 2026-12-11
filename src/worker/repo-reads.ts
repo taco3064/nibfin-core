@@ -7,9 +7,9 @@ import {
   CallFailed,
   type GitHubDeps,
   record,
-  repoAccess,
   unavailable,
 } from "./github.ts";
+import { repoAccess } from "./github-user.ts";
 import { WorkerError } from "./http.ts";
 
 const treePage = 1000;

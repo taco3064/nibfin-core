@@ -2,7 +2,8 @@
 // host, and the installation token it may get.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { Config } from "./config.ts";
-import { type GitHubDeps, installationToken, stageToken } from "./github.ts";
+import { installationToken, stageToken } from "./github-app.ts";
+import type { GitHubDeps } from "./github.ts";
 import type { HostRecord } from "./hosts.ts";
 import { WorkerError } from "./http.ts";
 import { jobKey } from "./keys.ts";
