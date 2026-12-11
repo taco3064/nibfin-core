@@ -29,6 +29,10 @@ export const initTool: Tool["definition"] = {
     properties: {
       repo: { type: "string", description: "OWNER/REPO, or github.com/OWNER/REPO" },
       hash: { type: "string", description: "The hash of the plan the user confirmed" },
+      discovery: {
+        type: "string",
+        description: "The `discovery` of the answer before; pass it back unchanged",
+      },
     },
     required: ["repo"],
     additionalProperties: false,
@@ -54,6 +58,7 @@ interface Body {
   code?: string;
   message?: string;
   hash?: string;
+  discovery?: string;
   stations?: number;
   steps?: Array<Partial<Step> & { id: string; done?: boolean; confirmed?: boolean }>;
   notes?: string[];
@@ -90,7 +95,7 @@ async function ask(
   installation: number,
   repo: string,
   step: InitStep,
-  body?: object,
+  body: object,
 ): Promise<Answer> {
   const { env, origin, token, count } = call;
   count.used += 1;
@@ -98,7 +103,7 @@ async function ask(
   const answer = await queueOf(env, installation).fetch(new Request(url, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, [usedHeader]: String(count.used) },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: JSON.stringify(body),
   }));
   const used = answer.headers.get(usedHeader);
   if (used !== null) {
@@ -131,10 +136,15 @@ const noStation = ({ stations }: Body, repo: string) =>
 
 const failureLine = ({ code, message }: Body) => `${code}: ${message}`;
 
+/** What to add to a "call init again" so that the search for CI jobs continues. */
+const withDiscovery = (discovery: string | undefined, word = "and") =>
+  (discovery === undefined ? "" : ` ${word} discovery "${discovery}"`);
+
 /** A plan for the user to confirm, after the lines of `first`. */
 function planned(body: Body, repo: string, first: string[] = []): ToolResult {
   if (body.hash === undefined) {
-    const again = "The plan did not fit in one request; call init again.";
+    const cursor = withDiscovery(body.discovery, "with");
+    const again = `The plan did not fit in one request; call init again${cursor}.`;
     return text([...first, again, ...planLines(body)], body);
   }
   return text([
@@ -143,7 +153,7 @@ function planned(body: Body, repo: string, first: string[] = []): ToolResult {
     ...planLines(body),
     ...noStation(body, repo),
     "Show this plan to the user and ask whether to apply it. Only if they agree, " +
-    `call init again with hash "${body.hash}".`,
+    `call init again with hash "${body.hash}"${withDiscovery(body.discovery)}.`,
   ], body);
 }
 
@@ -153,8 +163,9 @@ async function applied(
   installation: number,
   repo: string,
   hash: string,
+  discovery: string | undefined,
 ): Promise<ToolResult> {
-  const apply = await ask(call, installation, repo, "apply", { hash });
+  const apply = await ask(call, installation, repo, "apply", { hash, discovery });
   if (apply.body.code === "PLAN_CHANGED") {
     return planned(apply.body.plan!, repo, [failureLine(apply.body)]);
   }
@@ -163,14 +174,17 @@ async function applied(
   }
   const done = apply.body.steps!
     .map((step) => `- ${step.id}: ${step.done === true ? "done" : "not done"}`);
-  const again = `Call init again with the same hash "${hash}" to finish.`;
+  const again = (cursor: string | undefined) =>
+    `Call init again with the same hash "${hash}"${withDiscovery(cursor)} to finish.`;
+  const cursor = apply.body.discovery ?? discovery;
   const lines = [`Apply: ${apply.body.state}`, ...done];
   // The object's own call is one more subrequest, and its reads need room after it.
   if (call.count.used + 1 >= subrequestLimit) {
     const skipped = "The read-back did not fit in this request.";
-    return text([...lines, skipped, again], { apply: apply.body });
+    return text([...lines, skipped, again(cursor)], { apply: apply.body });
   }
-  const read = await ask(call, installation, repo, "readback");
+  const read =
+    await ask(call, installation, repo, "readback", { discovery: cursor });
   const cut = read.body.state === "partial";
   const partial = apply.body.state === "partial" || cut;
   const checks = (read.body.steps ?? []).map((step) =>
@@ -181,7 +195,7 @@ async function applied(
     ...(cut ? [] : checks),
     ...(read.body.notes ?? []).map((note) => `Note: ${note}`),
     ...noStation(read.body, repo),
-    ...(partial ? [again] : []),
+    ...(partial ? [again(read.body.discovery ?? cursor)] : []),
   );
   const data = { apply: apply.body, readback: read.body };
   return text(lines, data, !read.ok && !partial);
@@ -190,20 +204,20 @@ async function applied(
 /** Runs the tool; a failure before the object answers is thrown as a `WorkerError`. */
 export async function init(
   call: InitCall,
-  args: { repo?: string; hash?: string },
+  args: { repo?: string; hash?: string; discovery?: string },
 ): Promise<ToolResult> {
   // The tool's schema has made sure of the types and that `repo` is there.
   const repo = repository(args.repo!);
-  const { hash } = args;
+  const { hash, discovery } = args;
   if (hash !== undefined && !/^[0-9a-f]{64}$/.test(hash)) {
     const message = "`hash` must be the hash of a plan";
     throw new WorkerError(400, "INVALID_ARGUMENT", message);
   }
   const installation = await installationFor(call, repo);
   if (hash !== undefined) {
-    return applied(call, installation, repo, hash);
+    return applied(call, installation, repo, hash, discovery);
   }
-  const plan = await ask(call, installation, repo, "plan");
+  const plan = await ask(call, installation, repo, "plan", { discovery });
   return plan.ok
     ? planned(plan.body, repo)
     : text([failureLine(plan.body)], plan.body, true);

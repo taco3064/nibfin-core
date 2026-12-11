@@ -1,13 +1,15 @@
 // `init` of one repository, as `gh nibfin init` does its GitHub and Worker parts
 // (Proposal R5.20): the check that the App's installation covers it, the user's
 // registration and, for the repository's admin, the Nibfin labels, the repository
-// settings, the default branch's ruleset and one PR that deletes old Nibfin workflow
-// files. It writes no file besides that PR's deletions (R5.35–R5.37, R5.87).
+// settings, the default branch's up-to-date rule and ruleset and one PR that deletes
+// old Nibfin workflow files. It writes no file besides that PR's deletions
+// (R5.35–R5.37, R5.87).
 //
 // `plan` says what would change, `apply` plans again and writes only when the new plan
 // has the hash of the one the user confirmed, and `readback` plans once more to say
-// what holds. No plan is stored. A request that has no subrequest left answers
-// `partial`, and calling it again continues.
+// what holds. No plan is stored. A request that has no subrequest left, or that has read
+// its share of workflow files, answers `partial`, and calling it again continues. How
+// far the search for CI jobs got travels with the caller as `discovery`.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { Config } from "./config.ts";
 import { appSlug, installationOf } from "./github-app.ts";
@@ -16,11 +18,15 @@ import type { GitHubDeps } from "./github.ts";
 import { hashKey, listHosts } from "./hosts.ts";
 import { failure, json, readBody, WorkerError } from "./http.ts";
 import { identify, userToken } from "./identify.ts";
+import { decodeCursor, discover, type Progress, readMode } from "./init-checks.ts";
 import { type Label, type PullRequest, RepoCalls } from "./init-github.ts";
 import {
   completedRuleset,
+  type Missing,
   missingOf,
   newRuleset,
+  noCi,
+  noneMissing,
   noPlanNote,
   nothingMissing,
   repositoryRulesets,
@@ -41,6 +47,18 @@ import {
   settingsUrl,
   settingSteps,
 } from "./init-settings.ts";
+import {
+  isUpToDate,
+  protectionBody,
+  readUpToDate,
+  type Source,
+  strictOf,
+  strictOff,
+  type UpToDate,
+  upToDateResult,
+  upToDateStates,
+  upToDateSteps,
+} from "./init-uptodate.ts";
 import { requestBudget } from "./offline-limit.ts";
 import { isRegisteredBy, register, requireWritable } from "./registry.ts";
 import {
@@ -137,8 +155,10 @@ interface Reading {
     current: boolean;
     pull?: PullRequest;
   };
-  /** Undefined for a user who is not an admin. */
+  /** Undefined for a user who is not an admin, as is `upToDate`. */
   ruleset?: RulesetReading;
+  upToDate?: UpToDate;
+  progress: Progress;
   /** Where an admin of another account's repository chooses its repositories. */
   install?: string;
 }
@@ -228,38 +248,75 @@ async function readRepository(deps: GitHubDeps, token: string, repo: string) {
   return access;
 }
 
-/** The default branch's rules and the repository ruleset that gets what is missing. */
-async function readRuleset({ plan, calls, defaultBranch }: Reading) {
+/**
+ * The default branch's up-to-date sources, delivery mode, CI jobs and the repository
+ * ruleset that gets what is missing, with the notes about them.
+ */
+async function readProtection({ plan, calls, defaultBranch, progress }: Reading) {
   const rules = await calls.branchRules(defaultBranch);
+  const read = new Map<number, Promise<Record<string, unknown>>>();
+  const rulesetOf = (id: number) => {
+    const data = read.get(id) ?? calls.ruleset(id);
+    read.set(id, data);
+    return data;
+  };
+  const upToDate = await readUpToDate({ calls, repo: plan.repo, branch: defaultBranch,
+    rules: rules ?? [], ruleset: rulesetOf });
+
   const have = summarize(rules ?? []);
   const rulesUrl = `${settingsUrl(plan.repo)}/rules`;
-  const found: RulesetReading = {
+  const ruleset: RulesetReading = {
     noPlan: rules === undefined,
     have,
-    // No CI job is looked for, so no status check is ever missing (R5.77).
     missing: missingOf(have, []),
+    afterMerge: true,
+    found: [],
+    branch: defaultBranch,
     name: "default branch",
     url: rulesUrl,
   };
   if (rules === undefined) {
-    return found;
+    progress.cursor = undefined;
+    return { upToDate, ruleset, notes: [noPlanNote(plan.repo)] };
   }
+
+  const mode = await readMode(calls, plan.repo, defaultBranch);
+  const notes = mode.note === undefined ? [] : [mode.note];
+  let skipped: string[] = [];
+  ruleset.afterMerge = mode.afterMerge;
+  if (mode.afterMerge) {
+    progress.cursor = undefined;
+  } else {
+    const jobs = await discover(calls, plan.repo, defaultBranch, progress);
+    ruleset.found = jobs.checks;
+    ruleset.missing = missingOf(have, jobs.checks);
+    skipped = jobs.notes;
+  }
+
   for (const id of repositoryRulesets(rules)) {
-    const data = await calls.ruleset(id);
+    const data = await rulesetOf(id);
     if (data.enforcement === "active") {
-      const url = rulesetUrl(data, `${rulesUrl}/${id}`);
-      return { ...found, target: { id, data }, name: String(data.name), url };
+      ruleset.target = { id, data };
+      ruleset.name = String(data.name);
+      ruleset.url = rulesetUrl(data, `${rulesUrl}/${id}`);
+      break;
     }
   }
-  if (!nothingMissing(found.missing)) {
-    found.name = rulesetName;
+  if (ruleset.target === undefined && !nothingMissing(ruleset.missing)) {
+    ruleset.name = rulesetName;
   }
-  return found;
+  if (noCi(ruleset)) {
+    notes.push(`no CI job of ${plan.repo} that runs on every pull request was found, ` +
+      "so the ruleset requires no status checks and Nibfin merges without waiting for " +
+      "CI; run gh nibfin init again after CI has run on a pull request, or add the " +
+      `checks at ${ruleset.url}`);
+  }
+  return { upToDate, ruleset, notes: [...notes, ...skipped] };
 }
 
 /**
- * The labels, repository settings, ruleset and old workflow files, which only an
- * admin's `init` changes.
+ * The labels, repository settings, up-to-date rules, ruleset and old workflow files,
+ * which only an admin's `init` changes.
  */
 async function readAdminSteps(
   reading: Reading,
@@ -274,9 +331,11 @@ async function readAdminSteps(
   }));
   plan.steps.push(...reading.labels.map(labelStep));
 
-  const ruleset = await readRuleset(reading);
+  const { upToDate, ruleset, notes } = await readProtection(reading);
   reading.ruleset = ruleset;
-  const protection = [...settingSteps(access), ...rulesetSteps(ruleset)];
+  reading.upToDate = upToDate;
+  const protection =
+    [...settingSteps(access), ...upToDateSteps(upToDate), ...rulesetSteps(ruleset)];
   // Said before any write: a refused one would leave the others half done (R5.106).
   if (protection.some((step) => !step.noChange) &&
     permissions.administration !== "write") {
@@ -310,7 +369,8 @@ async function readAdminSteps(
 
   plan.notes.push(
     `set in the web UI ${settingsUrl(plan.repo)}: ${issuesManual}`,
-    ...(ruleset.noPlan ? [noPlanNote(plan.repo)] : []),
+    ...upToDate.notes,
+    ...notes,
   );
   const earlier = await calls.openPull(oldInitBranch);
   if (earlier !== undefined) {
@@ -325,6 +385,7 @@ async function read(
   deps: GitHubDeps,
   repo: string,
   plan: Plan,
+  progress: Progress,
 ): Promise<Reading> {
   const { config, installation, request, storage } = context;
   const { user, account } = await identify(config, deps, request, installation);
@@ -360,9 +421,10 @@ async function read(
 
   const calls = new RepoCalls(deps, token, fullName);
   const reading: Reading = {
-    plan, user, calls, access, defaultBranch, registered, labels: [],
+    plan, user, calls, access, defaultBranch, registered, labels: [], progress,
   };
   if (!admin) {
+    progress.cursor = undefined;
     plan.notes.push(
       `you are not an admin of ${fullName}: init changes no repository setting`);
     return reading;
@@ -380,21 +442,32 @@ async function read(
  * What the user confirms: what `init` would make true, of which repository and for
  * whom. A step that something else finished meanwhile does not change it.
  */
-function planHash({ plan, user }: Reading): Promise<string> {
+function planHash({ plan, user, ruleset }: Reading): Promise<string> {
   const { repo, installation, admin, steps } = plan;
   // A label is present once done, whether it is created, renamed or already there.
-  // The status checks are never written, so ones added meanwhile change nothing.
-  const states = steps.map(({ id, next }) => {
-    if (id === rulesetIds.checks) {
-      return [id, "unchanged"];
-    }
-    return [id, id.startsWith("label:") ? "present" : next];
-  });
+  // The status checks count as the CI jobs `init` would require, so that ones someone
+  // else requires meanwhile change nothing.
+  const found = ruleset?.found ?? [];
+  const checks = found
+    .map(({ context, integration_id: app }) => JSON.stringify([context, app ?? 0]))
+    .sort();
+  const states: unknown[] = steps.filter(({ id }) => !isUpToDate(id))
+    .map(({ id, next }) => {
+      if (id === rulesetIds.checks) {
+        return [id, checks];
+      }
+      return [id, id.startsWith("label:") ? "present" : next];
+    });
+  states.push(...upToDateStates(steps, ruleset?.target?.id, found.length > 0));
   return hashKey(JSON.stringify([repo, installation, user.id, admin, states]));
 }
 
-const planned = async (reading: Reading) =>
-  ({ state: "planned", ...reading.plan, hash: await planHash(reading) });
+const planned = async (reading: Reading) => ({
+  state: "planned",
+  ...reading.plan,
+  hash: await planHash(reading),
+  discovery: reading.progress.cursor,
+});
 
 /** Writes the cleanup branch as one commit on the default branch's head. */
 async function writeBranch(
@@ -414,29 +487,62 @@ async function writeBranch(
     : calls.forceBranch(cleanupBranch, commit));
 }
 
+/**
+ * Writes a ruleset back as read, with `missing` added and up to date off. `doing` and
+ * `url` say what failed where GitHub did not return the ruleset in full.
+ */
+async function rewrite(
+  { plan, calls }: Reading,
+  { id, data }: { id: number; data: Record<string, unknown> },
+  missing: Missing,
+  { doing, url }: { doing: string; url: string },
+): Promise<void> {
+  const body = completedRuleset(data, missing);
+  if (typeof body === "string") {
+    const message = `${doing} of ${plan.repo}: ${body}; init does not write it, since ` +
+      `that could reset what is missing; change it at ${url}`;
+    throw new WorkerError(502, "REPO_UNREADABLE", message);
+  }
+  body.rules = strictOff(body.rules as Array<Record<string, unknown>>);
+  await calls.putRuleset(id, body);
+}
+
 /** Completes the target ruleset, or creates one, with one write. */
 async function writeRuleset(
-  { plan, calls, defaultBranch }: Reading,
-  { target, missing, name, url }: RulesetReading,
+  reading: Reading,
+  { target, missing, found, name, url }: RulesetReading,
 ): Promise<void> {
+  const { calls, defaultBranch } = reading;
   if (target === undefined) {
     const holds = async () => {
       const rules = await calls.branchRules(defaultBranch);
-      return rules !== undefined && nothingMissing(missingOf(summarize(rules), []));
+      return rules !== undefined && nothingMissing(missingOf(summarize(rules), found));
     };
     await calls.createRuleset(newRuleset(missing), holds);
     return;
   }
-  const body = completedRuleset(target.data, missing);
-  if (typeof body === "string") {
-    const message = `complete the ruleset ${name} of ${plan.repo}: ${body}; init does ` +
-      `not write it, since that could reset what is missing; change it at ${url}`;
-    throw new WorkerError(502, "REPO_UNREADABLE", message);
-  }
-  await calls.putRuleset(target.id, body);
+  const doing = nothingMissing(missing)
+    ? `turn off up to date in the ruleset ${name}`
+    : `complete the ruleset ${name}`;
+  await rewrite(reading, target, missing, { doing, url });
 }
 
-/** The one write of the settings and the one of the ruleset, each only where needed. */
+/** Turns up to date off in one source that the target ruleset's write does not cover. */
+async function turnOff(reading: Reading, source: Source): Promise<void> {
+  const { plan, calls, defaultBranch } = reading;
+  if ("protection" in source) {
+    const body = protectionBody(source, plan.repo);
+    await calls.patchProtectionChecks(defaultBranch, body);
+    return;
+  }
+  const doing = `turn off up to date in the ruleset ${source.name}`;
+  await rewrite(reading, source, noneMissing, { doing, url: source.url });
+}
+
+/**
+ * The write of the settings, one for each other source of up to date and one of the
+ * ruleset, each only where needed.
+ */
 async function applyProtection(
   reading: Reading,
   ruleset: RulesetReading,
@@ -447,10 +553,26 @@ async function applyProtection(
     await reading.calls.updateSettings(changes);
     mark(...Object.values(settingIds));
   }
+  const { target, missing, noPlan } = ruleset;
+  // The target's up to date goes off in its one write below: a second write from the
+  // same copy would turn it on again.
+  const own: string[] = [];
+  for (const source of reading.upToDate!.sources) {
+    if (!source.strict) {
+      continue;
+    }
+    if ("id" in source && source.id === target?.id) {
+      own.push(source.step);
+      continue;
+    }
+    await turnOff(reading, source);
+    mark(source.step);
+  }
   // A plan without rulesets gets none (R5.78).
-  if (!ruleset.noPlan && !nothingMissing(ruleset.missing)) {
+  const strict = target !== undefined && strictOf(target.data);
+  if (!noPlan && (!nothingMissing(missing) || strict)) {
     await writeRuleset(reading, ruleset);
-    mark(...Object.values(rulesetIds));
+    mark(...Object.values(rulesetIds), ...own);
   }
 }
 
@@ -511,11 +633,13 @@ async function apply(
     count.used += requestBudget;
     context.readLimits(plan.repo);
   }
-  return json(200, { state, steps, used: count.used });
+  const discovery = reading.progress.cursor;
+  return json(200, { state, steps, used: count.used, discovery });
 }
 
 /** How a step of a fresh plan reads back: it holds when nothing is left to change. */
-function readBackStep(step: Step, { plan, defaultBranch }: Reading) {
+function readBackStep(step: Step, reading: Reading) {
+  const { plan, defaultBranch } = reading;
   const { id, current, noChange: confirmed } = step;
   const answer = (state: string, problem: string) =>
     ({ id, confirmed, state, ...(confirmed ? {} : { problem }) });
@@ -525,8 +649,19 @@ function readBackStep(step: Step, { plan, defaultBranch }: Reading) {
   if (id.startsWith("setting:")) {
     return answer(current, settingProblem(step));
   }
+  if (isUpToDate(id)) {
+    const source = reading.upToDate!.sources.find((found) => found.step === id);
+    const state = source === undefined ? current : source.strict ? "required" : "off";
+    return answer(state, `${source?.name} still requires branches to be up to date`);
+  }
   if (id.startsWith("ruleset:")) {
-    return answer(rulesetState(step), `the default branch lacks: ${step.action}`);
+    const ruleset = reading.ruleset!;
+    const added = ruleset.missing.checks.map((check) => check.context).join(", ");
+    const lacked = id === rulesetIds.checks
+      ? `require status check ${added}`
+      : step.action;
+    return answer(
+      rulesetState(step, ruleset), `the default branch lacks: ${lacked}`);
   }
   if (id.startsWith("label:")) {
     return answer(current, `label ${id.slice("label:".length)} is ${current}`);
@@ -571,11 +706,15 @@ function readBack(reading: Reading): Response {
     visibility: access.visibility,
     ...(admin ? { labels: present } : {}),
     ...(ruleset === undefined ? {} : protectionResult(reading, ruleset)),
+    ...(reading.upToDate === undefined
+      ? {}
+      : { upToDate: upToDateResult(reading.upToDate) }),
     ...(cleanup?.pull === undefined ? {} : { cleanupPr: cleanup.pull.url }),
     ...(install === undefined ? {} : { install: { url: install } }),
     notes,
     stations,
     steps,
+    discovery: reading.progress.cursor,
   };
   const different = steps.flatMap((step) => ("problem" in step ? [step.problem] : []));
   if (different.length > 0) {
@@ -586,8 +725,7 @@ function readBack(reading: Reading): Response {
 }
 
 /** The hash of the plan an `apply` confirms. */
-async function confirmedHash(request: Request): Promise<string> {
-  const { hash } = await readBody(request);
+function confirmedHash(hash: unknown): string {
   if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) {
     throw new WorkerError(400, "BODY_INVALID", "`hash` must be the hash of a plan");
   }
@@ -601,18 +739,24 @@ async function run(
   count: Subrequests,
 ): Promise<Response> {
   const { request, installation } = context;
-  const hash = step === "apply" ? await confirmedHash(request) : undefined;
+  const body = await readBody(request);
+  const hash = step === "apply" ? confirmedHash(body.hash) : undefined;
+  // A cursor that cannot be used is ignored, and the search starts again.
+  const progress: Progress = decodeCursor(body.discovery) === undefined
+    ? {}
+    : { cursor: body.discovery as string };
   const plan: Plan = { repo, installation, steps: [], notes: [] };
   let reading: Reading;
   try {
-    reading = await read(context, counted(context.deps, count), repo, plan);
+    reading = await read(context, counted(context.deps, count), repo, plan, progress);
   } catch (error) {
     if (!(error instanceof OutOfRoom)) {
       throw error;
     }
+    const discovery = progress.cursor;
     return json(200, step === "apply"
-      ? { state: "partial", steps: [], used: count.used }
-      : { state: "partial", ...plan });
+      ? { state: "partial", steps: [], used: count.used, discovery }
+      : { state: "partial", ...plan, discovery });
   }
   if (step === "plan") {
     return json(200, await planned(reading));

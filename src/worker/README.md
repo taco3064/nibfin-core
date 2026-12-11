@@ -198,9 +198,9 @@ root; every other path below comes after
 | `PUT /repos/{owner}/{repo}` | user token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | user token | `{state: "unregistered", repo}` |
 | `GET /repos` | user token | `{repos: [{repo, by, at}]}` |
-| `POST /repos/{owner}/{repo}/init/plan` | user token | `{state: "planned", repo, installation, admin, steps, notes, stations, hash}`, see "Init" |
-| `POST /repos/{owner}/{repo}/init/apply` `{hash}` | user token | `{state: "applied" \| "partial", steps: [{id, done}], used}` |
-| `POST /repos/{owner}/{repo}/init/readback` | user token | `{state: "confirmed", …, visibility, steps: [{id, confirmed, state, problem}]}`, for an admin also the settings and ruleset fields, see "Init" |
+| `POST /repos/{owner}/{repo}/init/plan` `{discovery?}` | user token | `{state: "planned", repo, installation, admin, steps, notes, stations, hash, discovery?}`, see "Init" |
+| `POST /repos/{owner}/{repo}/init/apply` `{hash, discovery?}` | user token | `{state: "applied" \| "partial", steps: [{id, done}], used, discovery?}` |
+| `POST /repos/{owner}/{repo}/init/readback` `{discovery?}` | user token | `{state: "confirmed", …, visibility, steps: [{id, confirmed, state, problem}]}`, for an admin also the settings and ruleset fields, see "Init" |
 | `POST /projects/{project id}/import` | user token with write on a project repository | markdown body: `{version, matches}`; with `?check=1`, `{latest, added, sections, rules, deleted}` and nothing written (see "Projects and Proposals") |
 
 `build` on `/live` is the nibfin-core commit the bundle was built from (R5.93), inserted at
@@ -616,6 +616,8 @@ The three `init` routes do for one repository what `gh nibfin init` does on GitH
 the Worker (R5.20); joining a station stays with `gh` (R5.97). All three take the user
 token, so GitHub enforces the user's own rights on every write (R14.1). No plan is stored.
 
+- **`discovery`.** All three routes take an optional `discovery` in their body (an empty
+  body stays valid), see "Required status checks" below.
 - **`plan`** reads what would change. `apply {hash}` plans again and, only when that plan
   has the hash of the one the user confirmed, writes the steps that change something;
   otherwise it is `409 PLAN_CHANGED` with the new `plan`, and nothing is written.
@@ -627,8 +629,8 @@ token, so GitHub enforces the user's own rights on every write (R14.1). No plan 
   before these checks.
 - **Steps.** `register` records the user's registration. For the repository's admin only
   (R5.87): `label:<name>` for each of `request`, `scope`, `shaped`, `delivered`, `pause`
-  and `pending` (a missing one is created, one of another case renamed); the settings
-  and ruleset steps below; then either `old-workflows`, when the default branch has no
+  and `pending` (a missing one is created, one of another case renamed); the settings,
+  up-to-date and ruleset steps below; then either `old-workflows`, when the default branch has no
   old Nibfin workflow file, or `file:<path>`, `branch:nibfin-maint/remove-workflows`
   and `pr`: one commit on the default branch's head that deletes them, and one PR from
   it (R5.37). No other file is written.
@@ -637,41 +639,71 @@ token, so GitHub enforces the user's own rights on every write (R14.1). No plan 
   R5.67), written by one `PATCH` of the fields that differ. One GitHub does not report
   counts as differing. Who may create Issues has no API, so an admin's first note links
   the settings page where the user sets it (R4.15).
+- **Up to date** (R5.68). "Require branches to be up to date before merging" is turned
+  off wherever the default branch requires status checks:
+  `up-to-date:ruleset:<id>` for each repository ruleset and
+  `up-to-date:branch-protection` for classic protection, or the single step `up-to-date`
+  when there is neither. Only that flag changes. An inherited ruleset that requires it
+  is not written; a note names it and links to where it is turned off.
 - **Ruleset** (R5.76). `ruleset:pull-request` (0 approvals), `ruleset:stale-approvals`,
   `ruleset:conversations`, `ruleset:status-checks`, `ruleset:force-push` and
   `ruleset:deletion`. A part counts as present when any active rule on the default
   branch provides it, inherited ones included. What is missing goes into the active
   repository ruleset with the lowest id that applies to the branch, keeping the rest of
   it, or else into a new ruleset "Nibfin protected default branch". Allowed merge methods
-  are not restricted. No required status check is added, since CI job names are not
-  guessed (R5.77); those already required stay. A ruleset GitHub does not return in full
-  is not written back (`REPO_UNREADABLE`). A private repository on a plan without
+  are not restricted. Status checks already required stay. A ruleset GitHub does not
+  return in full is not written back (`REPO_UNREADABLE`). A private repository on a plan without
   rulesets gets the single step `ruleset:unavailable` and a note, and neither a ruleset
   nor branch protection is written (R5.78).
-- **Permissions.** Changing a setting or the ruleset needs the installation to have
+- **Required status checks** (R3.58, R5.76, R5.77). Only when
+  `.nibfin/settings.json` on the default branch sets `"waitForCi": true`; otherwise
+  none is added and `ruleset:status-checks` says so. A file that cannot be parsed, or
+  only the old root `.nibfin.json`, counts as not waiting, with a note. The checks are
+  the job names of the latest pull request run of each active workflow that runs on
+  every pull request into the default branch (no `paths`, `paths-ignore`,
+  `branches-ignore`, `branches` without it, or `types` without `synchronize`;
+  `nibfin-*` files are skipped), required with their app and without up to date. A
+  pull request workflow that gives none gets a note. With no CI job found, none is
+  added, and the step, the read-back and a note ask the user to set one.
+- **`discovery`.** One request reads at most 5 workflow files. With more left it answers
+  `partial`, like a request out of subrequests. While the repository waits for CI every
+  answer, `partial` ones included, has `discovery`: an opaque cursor of what was found
+  so far, at most 12288 characters. Pass it back unchanged and the next request
+  continues; given the complete one, no workflow file is read again. It is ignored when
+  it cannot be read or the default branch has a new commit, and entries of workflows no
+  longer listed are dropped. The caller holds it: nothing about the search is stored
+  (R2.12). Changing it can only change the check names the plan proposes, which are part
+  of the hash the user confirms.
+- **Permissions.** Changing a setting, up to date or the ruleset needs the installation to have
   accepted the App's Administration write permission (R5.106), and deleting workflow
   files its Workflows write permission; else `403 SCOPE_MISSING` with the
-  installation's settings page, before any write.
+  installation's settings page, before any write. Finding CI jobs reads Actions and
+  Checks; GitHub refusing them is `WORKFLOWS_UNREADABLE`.
 - **Read-back fields.** Every answer has `visibility`. An admin's also has `labels`,
   `pullRequestCreation`, `deleteBranchOnMerge`, `mergeMethods`,
   `ruleset: {available, name, url, rules, requiredChecks}` (only `available: false`
-  on a plan without rulesets) and `manual: {url, instruction}`.
+  on a plan without rulesets), `upToDate: [{source, name, strict}]` (inherited
+  rulesets that require it included) and `manual: {url, instruction}`.
 - **Hash.** SHA-256 over the repository, the installation, the user, whether they are
-  admin and what each step makes true (the status checks, which are never written,
-  excepted). A step that was finished meanwhile leaves it
-  unchanged; another set of files or another right does not.
+  admin and what each step makes true; for the status checks, the CI jobs `init` would
+  require, so ones someone else requires meanwhile do not count. The ruleset `init`
+  completes counts as one up-to-date source from before its checks are added. A step
+  that was finished meanwhile leaves the hash unchanged; another set of files, another
+  CI job or another right does not.
 - **Codes.** `APP_NOT_INSTALLED`, `REPO_WRITE_REQUIRED`, `REPO_UNREADABLE` (repository,
   file, branch and PR reads, and a ruleset not returned in full), `GITHUB_API_FAILED`
-  (labels, settings and rulesets), `REPO_WRITE_FAILED` (tree,
+  (labels, settings, rulesets and branch protection), `WORKFLOWS_UNREADABLE` (listing,
+  reading or parsing workflows, their runs and jobs, and a cursor that would be too
+  long), `REPO_WRITE_FAILED` (tree,
   commit, branch and PR writes), `SCOPE_MISSING`, `PLAN_CHANGED`, `NOT_APPLIED` and
-  `BODY_INVALID` (`apply` without a hash), besides the credential codes above. A label,
+  `BODY_INVALID` (`apply` without a hash, or a body that is not a small JSON object), besides the credential codes above. A label,
   branch, ruleset or PR is read again before its creation is sent again (R4.38).
 
 **Subrequests.** A Workers Free invocation may make 50. The entry tells the object how
 many it has made in the `Nibfin-Subrequests-Used` header, which it always sets itself;
 without a usable value nothing runs. Every GitHub attempt, retries and followed redirects
 included, adds one, and none starts that would not fit. `plan` and `readback` then answer
-`{state: "partial"}` with what they read and no hash; `apply` answers `partial` with the
+`{state: "partial"}` with what they read and no hash (and the `discovery` to pass back); `apply` answers `partial` with the
 steps done, and the same call with the same hash continues. Every answer repeats the
 count in that header. A registration made by `apply` starts the offline limit read only
 when its 24 requests still fit after the writes; otherwise the installation's next event
@@ -842,7 +874,7 @@ behind `gh nibfin`, so the same permission checks apply.
 | `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete` |
 | `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
-| `init` | `repo` as `OWNER/REPO`, `hash?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
+| `init` | `repo` as `OWNER/REPO`, `hash?`, `discovery?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
 | `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"); with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back |
 | `projects` | `org?` | the readable projects: `id`, `name`, `repos`, `latest` version |
 | `project_create` | `name`, `repo`, `org?`, `yes?` | preview; with `yes`, the project read back |
@@ -878,8 +910,8 @@ may be larger, enough for an export of the largest size.
   confirmed (R5.21). `init` takes the previewed plan's `hash` instead of `yes`, so it
   applies only that plan.
 - **`init`.** It says to call again with the same `hash` when applying or reading back
-  did not fit in the request, and when none of the user's stations serves the
-  installation.
+  did not fit in the request, names the `discovery` to pass back with any call again, and
+  says when none of the user's stations serves the installation.
 - **`serves` and `complete`.** Only the user's own stations are looked up in other
   installations, at most 14 of them besides the shown one, to stay within a request's 50
   subrequests; another user's station lists the shown one only. `complete` is false when

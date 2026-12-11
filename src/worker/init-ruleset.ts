@@ -1,10 +1,11 @@
 // The protection `init` makes sure the default branch has, in one repository ruleset
 // (R5.76): a pull request before merging, with stale approvals dismissed on push and
-// every conversation resolved, no force push and no deletion. A part counts as present
-// when any active rule on the branch provides it, inherited ones included. `init` adds
-// no required status check, since it does not guess CI job names (R5.77); those already
-// required stay. The helpers take the checks to require, so that a caller that has
-// found the CI jobs can have them added.
+// every conversation resolved, no force push and no deletion; and, in a repository whose
+// delivery waits for PR CI, its CI jobs as required status checks. A part counts as
+// present when any active rule on the branch provides it, inherited ones included.
+// `init` does not guess CI job names (R5.77): without a job that has run on a pull
+// request it adds no check. Checks already required stay.
+import { configFileName } from "../config/file-name.ts";
 import type { Step } from "./init.ts";
 
 /** The name of the ruleset `init` creates. */
@@ -98,6 +99,12 @@ export function missingOf(have: Effective, checks: readonly Check[]): Missing {
     deletion: !deletion,
   };
 }
+
+/** Nothing to add: for a write that only changes what is there. */
+export const noneMissing: Missing = {
+  pullRequest: false, stale: false, thread: false, checks: [], noForce: false,
+  deletion: false,
+};
 
 export const nothingMissing = (missing: Missing) =>
   Object.values(missing).every((part) =>
@@ -234,6 +241,12 @@ export interface RulesetReading {
   noPlan: boolean;
   have: Effective;
   missing: Missing;
+  /** The repository's delivery does not wait for PR CI, so no check is added. */
+  afterMerge: boolean;
+  /** The CI jobs found to require. */
+  found: Check[];
+  /** The default branch, whose settings file decides the delivery mode. */
+  branch: string;
   /** The repository ruleset that gets the missing parts; without one, a new one. */
   target?: { id: number; data: Record<string, unknown> };
   name: string;
@@ -259,12 +272,53 @@ export const rulesetIds = {
   unavailable: "ruleset:unavailable",
 };
 
+/** Neither CI found a job nor does the branch require a check already. */
+export const noCi = ({ afterMerge, found, have }: RulesetReading) =>
+  !afterMerge && found.length === 0 && have.contexts.length === 0;
+
+/** The step of the required status checks, the one rule that depends on the mode. */
+function checksStep(reading: RulesetReading, where: string): Step {
+  const { have, missing, found, name, url, branch, afterMerge } = reading;
+  const step = { id: rulesetIds.checks, target: `ruleset ${name}` };
+  const unchanged = (action: string, detail: string, state: string): Step =>
+    ({ ...step, action, detail, current: state, next: state, noChange: true });
+  const required = have.contexts.length > 0;
+  if (afterMerge) {
+    const then = required
+      ? "those already required are kept as they are"
+      : "merges do not wait for PR CI";
+    return unchanged(
+      "no required status check added (after-merge mode)",
+      `the repository uses after-merge delivery (no "waitForCi": true in ` +
+        `${configFileName} on ${branch}), so init adds no required status check; ` +
+        then,
+      required ? "present" : "not set");
+  }
+  if (noCi(reading)) {
+    return unchanged(
+      "no required status check",
+      "no CI job was found, so none is added; set the required status check yourself " +
+        `at ${url}`,
+      "not set");
+  }
+  const contexts = [...new Set([...have.contexts, ...found.map((c) => c.context)])];
+  const action = `require status check ${contexts.join(", ")}`;
+  const added = missing.checks.map((check) => check.context);
+  if (added.length === 0) {
+    return unchanged(action, "", "present");
+  }
+  const detail = added.length < contexts.length
+    ? `add ${added.join(", ")}; ${where}`
+    : where;
+  return { ...step, action, detail, current: "absent", next: "present", noChange: false };
+}
+
 /**
  * One step per wanted rule in a fixed order, or the single step that says a plan
  * without rulesets gets none.
  */
 export function rulesetSteps(reading: RulesetReading): Step[] {
-  const { noPlan, have, missing, target, name } = reading;
+  const { noPlan, missing, target, name } = reading;
   if (noPlan) {
     return [{
       id: rulesetIds.unavailable,
@@ -289,29 +343,32 @@ export function rulesetSteps(reading: RulesetReading): Step[] {
     next: "present",
     noChange: !lacks,
   });
-  const required = have.contexts.join(", ") || "not set";
   const { pullRequest, stale, thread, noForce, deletion } = missing;
   return [
     rule(rulesetIds.pullRequest, "require pull request (0 approvals)", pullRequest),
     rule(rulesetIds.stale, "dismiss stale approvals on push", pullRequest || stale),
     rule(rulesetIds.thread, "require all conversations resolved", pullRequest || thread),
-    {
-      id: rulesetIds.checks,
-      action: "no required status check added",
-      target: `ruleset ${name}`,
-      detail: have.contexts.length > 0
-        ? "init adds none; those already required are kept as they are"
-        : "init adds none",
-      current: required,
-      next: required,
-      noChange: true,
-    },
+    checksStep(reading, where),
     rule(rulesetIds.noForce, "block force push", noForce),
     rule(rulesetIds.deletion, "block deletion", deletion),
   ];
 }
 
 /** How a ruleset step reads back. */
-export function rulesetState({ id, current }: Step): string {
-  return id === rulesetIds.unavailable ? noPlanConfirm : current;
+export function rulesetState({ id, current }: Step, reading: RulesetReading): string {
+  if (id === rulesetIds.unavailable) {
+    return noPlanConfirm;
+  }
+  if (id !== rulesetIds.checks) {
+    return current;
+  }
+  if (reading.afterMerge) {
+    return reading.have.contexts.length > 0
+      ? "kept: after-merge mode, none added"
+      : "not added: after-merge mode";
+  }
+  return noCi(reading)
+    ? "not set: no CI job found, set the required status check yourself at " +
+      reading.url
+    : current;
 }

@@ -36,6 +36,18 @@ export type Ruleset = Record<string, unknown> & {
   rules?: Array<Record<string, unknown>>;
 };
 
+export interface FakeWorkflow {
+  id: number;
+  name: string;
+  file: string;
+  /** The file's text; without one it runs on every pull request. */
+  text?: string;
+  state?: string;
+  /** The job names of its latest pull request run; without any it never ran. */
+  jobs?: string[];
+  app?: number;
+}
+
 /** A repository ruleset that provides all of what `init` wants. */
 export const fullRuleset = (): Ruleset => ({
   name: "main rules",
@@ -75,6 +87,11 @@ export class FakeGitHub {
   };
 
   rulesets = new Map<number, Ruleset>([[7, fullRuleset()]]);
+  /** The default branch's classic protection of required status checks. */
+  protection: Record<string, unknown> | undefined;
+  /** Text files by path, or the raw contents answer. */
+  files: Record<string, string | object> = {};
+  actions: FakeWorkflow[] = [];
   labels: string[] = [];
   commits = new Map<string, { files: string[]; parents: string[] }>(
     [["c0", { files: ["README.md"], parents: [] }]]);
@@ -177,6 +194,36 @@ export class FakeGitHub {
       this.labels[at] = body.new_name as string;
       return [200, {}];
     }
+    const checks = "/branches/main/protection/required_status_checks";
+    if (path === checks) {
+      if (this.protection === undefined) {
+        return [404, {}];
+      }
+      if (method === "PATCH") {
+        Object.assign(this.protection, body);
+      }
+      return [200, this.protection];
+    }
+    if (method === "GET" && path.startsWith("/actions/")) {
+      return this.inActions(path, url);
+    }
+    if (method === "GET" && path.startsWith("/check-runs/")) {
+      const run = Math.floor(Number(path.slice("/check-runs/".length)) / 1000);
+      const { app } = this.actions.find((workflow) => workflow.id === run)!;
+      return [200, { app: app === undefined ? {} : { id: app } }];
+    }
+    if (method === "GET" && path.startsWith("/contents/") &&
+      path !== "/contents/.github/workflows") {
+      const found = this.files[path.slice("/contents/".length)];
+      if (found === undefined) {
+        return [404, {}];
+      }
+      if (typeof found !== "string") {
+        return [200, found];
+      }
+      const content = Buffer.from(found).toString("base64");
+      return [200, { type: "file", encoding: "base64", content }];
+    }
     if (route === "GET /contents/.github/workflows") {
       const ref = url.searchParams.get("ref")!;
       const files = this.commits.get(this.refs.get(ref) ?? ref)!.files
@@ -265,6 +312,35 @@ export class FakeGitHub {
     return [500, {}];
   }
 
+  /** A workflow's run has its id, and its jobs ids of a thousand times that and on. */
+  private inActions(path: string, url: URL): [number, unknown] {
+    const page = Number(url.searchParams.get("page"));
+    const paged = <T>(items: T[]) => items.slice((page - 1) * 100, page * 100);
+    if (path === "/actions/workflows") {
+      const workflows = paged(this.actions).map(({ id, name, file, state }) => ({
+        id, name, path: `.github/workflows/${file}`, state: state ?? "active",
+      }));
+      return [200, { total_count: this.actions.length, workflows }];
+    }
+    const [, kind, id] = /^\/actions\/(workflows|runs)\/(\d+)\//.exec(path)!;
+    const { jobs } = this.actions.find((workflow) => workflow.id === Number(id))!;
+    if (kind === "workflows") {
+      return [200, { workflow_runs: jobs === undefined ? [] : [{ id: Number(id) }] }];
+    }
+    const named = jobs!.map((name, at) => ({ id: Number(id) * 1000 + at, name }));
+    return [200, { total_count: named.length, jobs: paged(named) }];
+  }
+
+  /** Adds workflows, with their files, and makes the repository wait for CI. */
+  withCi(...workflows: FakeWorkflow[]): this {
+    this.files[".nibfin/settings.json"] = '{"waitForCi": true}';
+    this.actions.push(...workflows);
+    for (const { file, text } of workflows) {
+      this.files[`.github/workflows/${file}`] = text ?? "on: pull_request\n";
+    }
+    return this;
+  }
+
   /** A repository as GitHub creates one: every setting differs and no ruleset. */
   unprotected(): this {
     Object.assign(this.settings, {
@@ -291,6 +367,8 @@ export interface Body {
   hash?: string;
   used?: number;
   stations?: number;
+  discovery?: string;
+  upToDate?: Array<{ source: string; name: string; strict: boolean }>;
   registered?: boolean;
   labels?: string[];
   cleanupPr?: string;
@@ -342,9 +420,18 @@ export function installationObject(github = new FakeGitHub()) {
   /** One `init` request, as the entry forwards it with `used` subrequests made. */
   const init = async (
     step: string,
-    { hash, used = "1", repo = github.repo }:
-      { hash?: string; used?: string | null; repo?: string } = {},
+    { hash, discovery, used = "1", repo = github.repo, raw }: {
+      hash?: string;
+      discovery?: string;
+      used?: string | null;
+      repo?: string;
+      /** The body as sent, instead of one of `hash` and `discovery`. */
+      raw?: string;
+    } = {},
   ) => {
+    const sent = hash === undefined && discovery === undefined
+      ? raw
+      : JSON.stringify({ hash, discovery });
     const headers = new Headers({ authorization: `Bearer ${token}` });
     if (used !== null) {
       headers.set("nibfin-subrequests-used", used);
@@ -354,7 +441,7 @@ export function installationObject(github = new FakeGitHub()) {
     const answer = await handle(new Request(url, {
       method: "POST",
       headers,
-      body: hash === undefined ? undefined : JSON.stringify({ hash }),
+      body: sent,
     }));
     await state.idle();
     const count = Number(answer.headers.get("nibfin-subrequests-used"));

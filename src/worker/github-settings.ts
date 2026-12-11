@@ -9,6 +9,7 @@ import {
 import { configFileName, legacyConfigFileName } from "../config/file-name.ts";
 import { appJwt } from "./app-jwt.ts";
 import type { Config } from "./config.ts";
+import { contentsOf } from "./contents.ts";
 import { mint } from "./github-app.ts";
 import {
   call,
@@ -23,29 +24,17 @@ import { WorkerError } from "./http.ts";
 /** How long one attempt of a read of a repository's settings may take. */
 export const settingTimeoutMs = 10_000;
 
-/**
- * What a repository's `.nibfin/settings.json` answer means for the offline limit. A
- * directory, a submodule or a symlink GitHub does not follow is no regular file. A file
- * too large to be answered inline has the encoding `none`; an empty file does not.
- */
+/** What a repository's `.nibfin/settings.json` answer means for the offline limit. */
 function settingOfContents(data: unknown): OfflineRequeueSetting {
-  if (Array.isArray(data)) {
-    return { problem: "CONFIG_NOT_FILE" };
+  const file = contentsOf(data);
+  if (file === undefined) {
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no file");
   }
-  const { type, encoding, content } = record(data);
-  if (typeof type === "string" && type !== "file") {
-    return { problem: "CONFIG_NOT_FILE" };
+  if ("text" in file) {
+    return offlineRequeueOf(file.text);
   }
-  if (type === "file" && encoding === "none") {
-    return { problem: "CONFIG_TOO_LARGE" };
-  }
-  if (type === "file" && encoding === "base64" && typeof content === "string") {
-    const bytes = Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
-    // A byte order mark is kept, so the file is judged as Core reads it.
-    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
-    return offlineRequeueOf(text);
-  }
-  throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no file");
+  const notFile = file.problem === "not-file";
+  return { problem: notFile ? "CONFIG_NOT_FILE" : "CONFIG_TOO_LARGE" };
 }
 
 /**

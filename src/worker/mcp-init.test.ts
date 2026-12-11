@@ -132,7 +132,6 @@ describe("the MCP tool init", () => {
     // The new registration's offline limit read leaves the read-back too little room.
     assert.equal(data.readback!.state, "partial");
     assert.match(done.said, /- register: done/);
-    assert.match(done.said, /None of your stations/);
     assert.equal(done.result.isError, undefined);
     // The read-back's request carries the apply's count and itself.
     assert.equal(Number(w.seen[2]), data.apply!.used! + 1);
@@ -140,6 +139,7 @@ describe("the MCP tool init", () => {
     const again = await w.call({ repo: "acme/app", hash });
     assert.match(again.said, /Apply: applied\nRead-back: confirmed/);
     assert.match(again.said, /- register: confirmed/);
+    assert.match(again.said, /None of your stations/);
     const shown = await w.call({ repo: "acme/app" });
     assert.match(shown.said, /register acme\/app: no change needed/);
   });
@@ -155,7 +155,7 @@ describe("the MCP tool init", () => {
     const hash = await w.hashOf();
     const { handle } = w;
     w.object.handle = (request) => {
-      request.headers.set("nibfin-subrequests-used", "38");
+      request.headers.set("nibfin-subrequests-used", "35");
       return handle(request);
     };
     const done = await w.call({ repo: "acme/app", hash });
@@ -177,6 +177,8 @@ describe("the MCP tool init", () => {
     const { handle } = w;
     w.object.handle = (request) => {
       if (request.url.endsWith("/readback")) {
+        // Room for the read-back after the new registration's offline limit read.
+        request.headers.set("nibfin-subrequests-used", "10");
         w.github.fail["GET /repos/acme/app"] = { status: 404 };
       }
       return handle(request);
@@ -318,5 +320,55 @@ describe("the MCP tool init", () => {
       new Error("Exceeded allowed rows read in Durable Objects free tier.")));
     const answer = await w.call({ repo: "acme/app" });
     assert.equal(answer.error!.data!.code, "CLOUDFLARE_QUOTA_EXCEEDED");
+  });
+});
+
+describe("the MCP tool init's discovery cursor", () => {
+  const ci = (count: number) => new FakeGitHub().withCi(
+    ...Array.from({ length: count }, (_, at) =>
+      ({ id: at + 1, name: `W${at}`, file: `w${at}.yml`, jobs: [`job ${at}`] })));
+  const named = (said: string) => /discovery "([^"]+)"/.exec(said)![1];
+
+  it("passes the cursor from the plan to apply and read-back", async () => {
+    const w = await signedIn(ci(7));
+    const first = await w.call({ repo: "acme/app" });
+    assert.match(first.said, /did not fit[^]*call init again with discovery "/);
+    const plan = await w.call({ repo: "acme/app", discovery: named(first.said) });
+    assert.match(plan.said, /call init again with hash "[^"]+" and discovery "/);
+    const { hash } = plan.result.structuredContent!;
+    const discovery = named(plan.said);
+
+    const { handle } = w;
+    const sent: unknown[] = [];
+    w.object.handle = async (request) => {
+      sent.push(await request.clone().json());
+      return handle(request);
+    };
+    const done = await w.call({ repo: "acme/app", hash, discovery });
+    assert.match(done.said, /Apply: applied/);
+    assert.deepEqual(sent, [{ hash, discovery }, { discovery }]);
+    assert.match(done.said, new RegExp(`hash "${hash}" and discovery "${discovery}"`));
+  });
+
+  it("names the cursor of a read-back that did not fit or fit at all", async () => {
+    for (const used of ["45", "49"]) {
+      const w = await signedIn(ci(1));
+      const plan = await w.call({ repo: "acme/app" });
+      const { hash } = plan.result.structuredContent!;
+      const discovery = named(plan.said);
+      const { handle } = w;
+      w.object.handle = async (request) => {
+        if (used === "45" && request.url.endsWith("/readback")) {
+          request.headers.set("nibfin-subrequests-used", used);
+        }
+        const answer = await handle(request);
+        if (used === "49") {
+          answer.headers.set("nibfin-subrequests-used", used);
+        }
+        return answer;
+      };
+      const done = await w.call({ repo: "acme/app", hash, discovery });
+      assert.equal(named(done.said), discovery);
+    }
   });
 });
