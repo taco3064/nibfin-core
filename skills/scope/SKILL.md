@@ -75,23 +75,26 @@ development Issue, and each one must pass all five checks:
 2. No verification or release masquerade: standalone E2E or security audit, incident
    diagnosis, live host proof, release publication, deployment approval or support
    certification stay with their existing owners and processes. They are not development
-   Issues.
+   Issues. A manual Issue (see Manual Issues) is not one of them either: it is a step a
+   person must do before development, not verification or release.
 3. Grounded route and prerequisites: inspect the existing implementation and official
    provider capabilities before writing "reuse existing" or "already supported". If the
    capability does not exist, scope it as new work with a feasible route, or return the
    affected product decision. Never make an absent capability both a prerequisite and the
    deliverable, and never add a research Issue to hide the gap.
 4. Deliverable by the delivery flow: the change can be made by the Writer within the agent
-   permission boundary. Work that must change an agent's own execution policy, Secrets or
+   permission boundary. The flow cannot change an agent's own execution policy, Secrets or
    a protected path (`.github/workflows/`, `.nibfin.json`, `.nibfin/`, `.rulesync/`, the
    CODEOWNERS files GitHub reads, every role skill file the base branch's
    `.nibfin/settings.json` names; the product's built-in role skills, shipped in the
-   image, are not protected) belongs on a separately authorized maintenance route; split
-   out ordinary code only when
+   image, are not protected), nor make settings that need an Owner or admin account, web
+   settings, sign-ins or third-party accounts. Plan such a step as a manual Issue (see
+   Manual Issues), not as part of a development Issue; split out ordinary code only when
    the rest stays independently useful.
 5. No accidental execution grant: a draft, tracking Issue, checklist, label or dependency
-   is not a deliverable. Publish only eligible implementation Issues, with approved
-   metadata and a provider read-back.
+   is not a deliverable. Publish only eligible implementation Issues and the manual Issues
+   they wait on, with approved metadata and a provider read-back. A manual Issue is not a
+   tracking Issue: it owns a step a person must do first.
 
 If any proposed Issue fails a check, the Plan is not `PLAN_READY` for it. Keep the real
 verification or release obligation with its accountable owner so it does not disappear.
@@ -190,7 +193,8 @@ affected Issues and the next step.
   or an Assignee, has `pending` or `pause`, or is itself blocked by an Issue not in
   delivery. A closed Issue, reused or not, is never compared: its work is merged or
   dropped. Overlaps with an open pull request that closes no planned Issue or Issue in
-  delivery, and overlaps between two existing Issues, are only listed.
+  delivery, and overlaps between two existing Issues, are only listed. These rules are
+  about existing Issues (see Manual Issues for the ones this Plan creates).
 - Add a conflict edge only when the code, the Investigation or the planned bootstrap
   layout names the shared surface; otherwise list it as a possible overlap. A module's
   entry and registration files are a shared surface too: when the code shows that several
@@ -205,6 +209,26 @@ affected Issues and the next step.
   plus the independent branches after it.
 - For product-critical assumptions, state their basis and what changes if they prove
   false. A real contradiction with binding requirements returns to the authority owner.
+
+### Manual Issues
+
+When planned work needs a step the delivery flow cannot do (check 4 of the gate), plan
+that step as its own manual Issue. Do not leave it only in the Plan, and do not write it
+into an automatic Issue. A manual Issue:
+
+- has no `scope`, so no stage takes it up, and is assigned to the person who will do it,
+  by default the person who approves the manifest;
+- has a body of exactly three sections instead of the development Issue body:
+  `## What to do`, the steps the person takes and the result the automatic Issues need;
+  `## Why a person`, why the delivery flow cannot do it, naming which of the kinds in
+  check 4 it is; and `## When done`, saying to add `delivered` and close the Issue, in
+  either order, and that closing it without `delivered` does not release the Issues
+  waiting on it.
+
+Every automatic Issue that needs its result is `Blocked by` it with a native output edge.
+Only a manual Issue the same Plan creates may block its automatic Issues. An existing
+open Issue without `scope` still never does, since nothing shows whether it is a manual
+step or untracked work; a person adds `Blocked by` to an existing manual Issue.
 
 ### Issue body
 
@@ -240,7 +264,8 @@ Each Issue body must be readable on its own:
    the overlaps you left without an edge (a lockfile update, or a surface the code does
    not name).
 5. Publication manifest: exact bodies, metadata (including `scope` and Assignees) and
-   edges to write, the disclosure check, and the risks. List the Owner decisions needed.
+   edges to write, which Issues are manual Issues, the disclosure check, and the risks.
+   List the Owner decisions needed.
 
 Plan verdicts:
 
@@ -354,6 +379,8 @@ For a request, Plan also:
 - does not plan the request's own blocking edges (the Issues the request blocks): after
   publication, Core moves them onto the open published Issues before it closes the
   request, so they are not edges that block another existing Issue.
+- plans no manual Issue, since no person watches this stage. When the request needs a step
+  only a person can do first, it is `PLAN_BLOCKED`, naming that step.
 - gives every Issue `scope`, the request's Assignees and the origin line, and every new
   Issue a title that exactly matches no other Issue in its repository. The origin line is
   `Origin: ` followed by the request's full URL, as plain text outside any code
