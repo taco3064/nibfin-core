@@ -1,0 +1,15 @@
+{
+  "name": "nibfin",
+  "description": "Claude Code plugins for Nibfin.",
+  "owner": {
+    "name": "taco3064",
+    "url": "https://github.com/taco3064"
+  },
+  "plugins": [
+    {
+      "name": "nibfin",
+      "source": "./plugin",
+      "description": "Draft, import and edit a Nibfin Proposal."
+    }
+  ]
+}

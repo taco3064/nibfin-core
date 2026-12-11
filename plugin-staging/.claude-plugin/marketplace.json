@@ -1,0 +1,15 @@
+{
+  "name": "nibfin-staging",
+  "description": "Test-only marketplace for Nibfin's own tests. Not for users.",
+  "owner": {
+    "name": "taco3064",
+    "url": "https://github.com/taco3064"
+  },
+  "plugins": [
+    {
+      "name": "nibfin-staging",
+      "source": "./",
+      "description": "The nibfin plugin against the staging Worker."
+    }
+  ]
+}
