@@ -210,7 +210,7 @@ async function writing<T>(operation: string, run: () => Promise<T>): Promise<T> 
     if (refused || error instanceof Unconfirmed) {
       throw error;
     }
-    // A `CallFailed` says the status GitHub answered.
+    // A `CallFailed` says what GitHub's last answer said, or else its status.
     throw new Unconfirmed(operation, (error as Error).message);
   }
 }
