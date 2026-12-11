@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "nibfin": {
+      "type": "http",
+      "url": "https://nibfin-worker-staging.june-shoal.workers.dev/mcp"
+    }
+  }
+}
