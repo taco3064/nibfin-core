@@ -38,6 +38,7 @@ export interface FakePull {
   sha: string;
   mergeSha: string | null;
   title?: string;
+  changedFiles?: number;
   body?: string;
   base?: string;
   /** GitHub's `mergeable` of the pull request itself; `true` when left out. */

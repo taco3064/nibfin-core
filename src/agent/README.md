@@ -90,7 +90,8 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   outcome (`ok` or `error`; for Codex the item's status and a command's exit code,
   or `done`); the agent's own text messages; the CLI's API retries, usage-limit
   reports and error texts; the final result with its subtype, turns, duration,
-  errors, result text and structured output; and the end of each Codex turn. Tool
+  errors, result text and structured output; and the end of each Codex turn. The
+  session end and each Codex turn end also show the four token counts. Tool
   inputs, tool results, search queries and the agent's thinking are never printed,
   and other events print nothing. A stdout line that is not JSON is the CLI's own
   output and is printed as it is. Every printed text is split at `\n`, `\r` and
@@ -99,6 +100,21 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   `::`). Stages still read the full stream in memory for the login, usage-limit,
   session and result signals. The failed-Job log tails that the Writer, Acceptor,
   Scope and repair prompts read therefore hold these summaries, not tool results.
+- **Token usage.** `AgentResult.usage`, and `usage` on every `AgentError` thrown after
+  the CLI started, hold per model the uncached input, cache read, cache write and
+  output tokens read from the stream (`usage.ts`, Proposal R6.36); a count the
+  provider does not report stays absent. `partial` marks a run without a final
+  report.
+  - Claude Code: the `result` message's `modelUsage`, which covers sub agents. A
+    resumed run reports the whole conversation, so `previousUsage` (the first run's) is
+    taken off. Without a `result`, or when an error `result` carries only zeros while
+    earlier messages reported tokens (a crashed session), the run is partial and
+    counted from the `assistant` messages' `usage`, once per message id; there the
+    output count is understated, sub agents are missing and nothing is taken off.
+  - Codex: the sum of each `turn.completed.usage`, with uncached input as
+    `input_tokens − cached_input_tokens`. No event names the model, so it is the one
+    passed with `-m`, or `default`. A turn that started and never completed, or a run
+    without a completed turn, is partial.
 - **Final message.** Claude Code: the `result` message of `--output-format stream-json`.
   Codex: the `-o` file, kept at `git rev-parse --git-path nibfin-last-message` and
   removed after the run. Empty when the CLI gave none.

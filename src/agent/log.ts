@@ -23,6 +23,11 @@ import {
 export interface LogState {
   /** Claude Code's tool names by `tool_use` id, so a result line can name its tool. */
   toolNames: Map<string, string>;
+  /**
+   * The run's usage as its stream shows it so far, a resumed run's without the
+   * earlier run's counts; without it the session end shows its own event's counts.
+   */
+  runUsage?: () => RunUsage;
 }
 
 export function newLogState(): LogState {
@@ -145,16 +150,21 @@ function tokensText({ models }: RunUsage): string {
   );
 }
 
-function claudeEnd(event: AgentEvent): string[] {
+function endUsage(event: AgentEvent): RunUsage {
+  const collector = claudeUsageCollector(undefined);
+  collector.add(event);
+  return collector.usage();
+}
+
+function claudeEnd(event: AgentEvent, state: LogState): string[] {
   const subtype = stringField(event, "subtype") ?? "(no subtype)";
   const turns = numberField(event, "num_turns") ?? "?";
   const duration = numberField(event, "duration_ms") ?? "?";
   const isError = event.is_error === true;
-  const collector = claudeUsageCollector(undefined);
-  collector.add(event);
+  const usage = state.runUsage?.() ?? endUsage(event);
   const lines = [
     `session ended: ${subtype}, is_error ${isError}, ${turns} turns, ${duration} ms, ` +
-      tokensText(collector.usage()),
+      tokensText(usage),
   ];
   const errors = Array.isArray(event.errors) ? event.errors : [];
   for (const error of errors) {
@@ -187,7 +197,7 @@ export function claudeLogLines(event: AgentEvent, state: LogState): string[] {
     case "rate_limit_event":
       return claudeRateLimit(event);
     case "result":
-      return claudeEnd(event);
+      return claudeEnd(event, state);
     default:
       return [];
   }

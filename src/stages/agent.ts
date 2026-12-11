@@ -335,6 +335,7 @@ export async function runStageAgent<T>(
         output = await runCli(job, context.provider, role, turn);
       }
     } catch (error) {
+      freshReads(job.client);
       // Only a run that started reports what it used.
       if (error instanceof AgentError) {
         const usage = context.provider === "scripted" ? scriptedUsage : error.usage;

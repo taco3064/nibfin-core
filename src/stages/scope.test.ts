@@ -279,6 +279,9 @@ describe("runScopeStage Investigation", () => {
     assert.match(comment.body, /already covered, so it is closed as not planned/);
     assert.match(comment.body, new RegExp(`Covering Issue: ${covering}`));
     assert.match(comment.body, /main already parses X\./);
+    // The Investigation that judged it is counted.
+    const total = /\n### Token usage\n[\s\S]*\n\| \*\*Total\*\* \| 1 \| 10 \|/;
+    assert.match(comment.body, total);
     assert.doesNotMatch(comment.body, /nibfin:stop/);
     assert.equal(t.main.state, "closed");
     assert.ok(!t.main.labels.includes("pending"));

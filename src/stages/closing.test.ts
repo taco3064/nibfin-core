@@ -11,7 +11,7 @@ import {
   type ReviewWorld,
   reviewWorld,
 } from "./fake-review.test.ts";
-import { fakeIssue, seedComment } from "./fake-job.test.ts";
+import { fakeIssue, fakeReviewRow, recordFakeRun, seedComment } from "./fake-job.test.ts";
 
 const noNext = { stage: null, reason: null };
 
@@ -65,6 +65,7 @@ describe("runReviewStage closing", () => {
     const dead = fakeIssue({ number: 12, state: "closed", labels: ["scope"] });
     addDownstream(w, { number: 11 }, { blockers: [w.issues.main, dead] });
     shape.labels.push("shaped");
+    await recordFakeRun(w.issues.github, "review");
     assert.equal(await w.review(), 0);
     assert.deepEqual(w.next(), {
       ...noNext,
@@ -77,8 +78,7 @@ describe("runReviewStage closing", () => {
     });
     const url = "https://github.com/acme/app";
     const [closing, usage] = delivered(w)[0].split("\n\n### Token usage\n\n");
-    // No agent ran here.
-    assert.equal(usage, "No agent run was recorded.");
+    assert.ok(usage.includes(`\n${fakeReviewRow}\n`), usage);
     assert.deepEqual([closing], [
       [
         "<!-- nibfin:delivered -->",
@@ -127,6 +127,22 @@ describe("runReviewStage closing", () => {
     assert.match(logs, /Not waking other\/lib#6: it cannot be read/);
     assert.match(logs, /Waking acme\/app#10 \(scope\)/);
     assert.match(logs, /Waking acme\/app#11: .*issues\/12 closed without delivered/);
+  });
+
+  it("keeps a pull request title inert in the delivered list", async () => {
+    for (const [title, shown] of [
+      ["Add `@taco` <!-- x\ny", "`Add  @taco  <!-- x y`"],
+      ["``", "`(no title)`"],
+    ]) {
+      const w = await reviewWorld();
+      mergePull(w, w.pull);
+      Object.assign(w.pull, { title, changedFiles: 2 });
+      assert.equal(await w.review(), 0);
+      const line = delivered(w)[0]
+        .split("\n")
+        .find((each) => each.includes("2 files changed"));
+      assert.ok(line?.includes(`) ${shown}: merge commit`), line);
+    }
   });
 
   it("lists open and unmerged pull requests and runs without checks", async () => {

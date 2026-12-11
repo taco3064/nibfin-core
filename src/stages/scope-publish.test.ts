@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { recordFakeRun } from "./fake-job.test.ts";
 import { describe, it } from "node:test";
 import { failure, type FakeRequest } from "../github/fake-github.test.ts";
 import { operationOf } from "../github/fake-issue-record.test.ts";
@@ -106,6 +107,17 @@ function person(outcome: PublishOutcome) {
 }
 
 describe("publishRequestPlan", () => {
+  it("ends the published comment with the request's token usage", async () => {
+    const t = setup();
+    await recordFakeRun(t.world.github, "scope");
+    const outcome = await t.publish([fresh("parser", "acme/lib", "P")]);
+    assert.equal(outcome.kind, "published");
+    const comment = t.request.comments.find((each) =>
+      each.body.startsWith(marker),
+    );
+    assert.match(comment!.body, /\n\n### Token usage\n[\s\S]*\n\| Scope \| 1 \| 10 \|/);
+  });
+
   it("creates, links, assigns and labels, then comments and closes", async () => {
     const t = setup();
     const outcome = await t.publish([

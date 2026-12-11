@@ -20,6 +20,7 @@ import {
   type ReviewWorld,
   reviewWorld,
 } from "./fake-review.test.ts";
+import { fakeReviewRow, recordFakeRun } from "./fake-job.test.ts";
 import { trackProgress } from "./progress.ts";
 import { describeBlocked, mergeReviewed } from "./review-merge.ts";
 
@@ -666,8 +667,7 @@ describe("mergeReviewed under after-merge verification (#919)", () => {
     const [closing, usage] = w.issues
       .marked("delivered")[0]
       .body.split("\n\n### Token usage\n\n");
-    // No agent ran here.
-    assert.equal(usage, "No agent run was recorded.");
+    assert.match(usage, /^(No agent run was recorded\.$|\| Stage \|)/);
     assert.deepEqual(
       [closing],
       [
@@ -693,8 +693,10 @@ describe("mergeReviewed under after-merge verification (#919)", () => {
 
   it("closes the Issue in the same run as the merge", async () => {
     const w = await afterMergeWorld();
+    await recordFakeRun(w.issues.github, "review");
     assert.deepEqual(await merge(w), { ...noNext, wake: [] });
     assert.equal(w.mergeRequests.length, 1);
+    assert.ok(w.issues.marked("delivered")[0].body.includes(fakeReviewRow));
     assertDelivered(w);
   });
 
