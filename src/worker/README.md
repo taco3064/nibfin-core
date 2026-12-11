@@ -141,8 +141,8 @@ The one exception is a user revoking the App (see "Webhooks").
 
 ## Credentials
 
-- **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, `/repos`,
-  `GET /hosts`, `DELETE /hosts/{user_id}/{name}`, `GET /status` (see "Status with a user
+- **user token** (`Authorization: Bearer`): `POST /hosts` without a `code`, `/repos`
+  (the `init` routes included), `GET /hosts`, `DELETE /hosts/{user_id}/{name}`, `GET /status` (see "Status with a user
   token"), `GET /installations`, `GET /installed` and `GET /usage`. It is a user
   access token of the Nibfin App itself (R5.104), which starts
   with `ghu_`. Any other token (a gh login token, a personal access token, an
@@ -194,6 +194,9 @@ other path below comes after
 | `PUT /repos/{owner}/{repo}` | user token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | user token | `{state: "unregistered", repo}` |
 | `GET /repos` | user token | `{repos: [{repo, by, at}]}` |
+| `POST /repos/{owner}/{repo}/init/plan` | user token | `{state: "planned", repo, installation, admin, steps, notes, stations, hash}`, see "Init" |
+| `POST /repos/{owner}/{repo}/init/apply` `{hash}` | user token | `{state: "applied" \| "partial", steps: [{id, done}], used}` |
+| `POST /repos/{owner}/{repo}/init/readback` | user token | `{state: "confirmed", …, steps: [{id, confirmed, state, problem}]}` |
 
 `build` on `/live` is the nibfin-core commit the bundle was built from (R5.93), inserted at
 build time; a bundle built without one (tests, `wrangler dev`) answers `build: null`.
@@ -291,8 +294,9 @@ rerun ends. A run still in progress when the App is removed, or one that never e
 not counted. A run that crosses midnight counts on the day it ends.
 
 **When a day is counted.** An installation's object counts a day from the job records it
-keeps anyway, at its first request on a later day, however much later that is, or when the
-App is removed. There is no timer (R1.15), so a quiet installation is counted at its next
+keeps anyway, at its first request on a later day other than an `init` request (those keep
+within the subrequest limit, and there is one send for each unsettled day), however much
+later that is, or when the App is removed. There is no timer (R1.15), so a quiet installation is counted at its next
 request. A count that cannot be written (`USAGE_COUNT_FAILED`) is tried again at the next
 request. A day is dropped (`USAGE_DAY_DROPPED`) only when writing its count fails at a
 request made more than 48 hours after the day started.
@@ -483,11 +487,56 @@ about write access. One request makes at most 24 GitHub requests, retries and fo
 redirects included; a repository renamed between steps 2 and 3 can add at most 4. How
 many repositories the installation covers does not matter.
 
+`init` (see "Init") registers a user too, with the same checks.
+
 `GET /installations` answers the installations of this App that the user reaches and has
 a registration or a host in, with their names, so a client need not know the ids. The
 entry reads `GET /user` and `GET /user/installations` and asks each listed
 installation's object about that user only, in id order and at most 30; `complete` is
 `false` when GitHub listed more.
+
+## Init
+
+The three `init` routes do for one repository what `gh nibfin init` does on GitHub and in
+the Worker (R5.20); joining a station stays with `gh` (R5.97), and repository settings
+and rulesets are not part of them. All three take the user token, so GitHub enforces the
+user's own rights on every write (R14.1). No plan is stored.
+
+- **`plan`** reads what would change. `apply {hash}` plans again and, only when that plan
+  has the hash of the one the user confirmed, writes the steps that change something;
+  otherwise it is `409 PLAN_CHANGED` with the new `plan`, and nothing is written.
+  `readback` plans once more: a step is confirmed when nothing is left to change, else
+  the answer is `409 NOT_APPLIED` with the same fields.
+- **Order.** The repository is read, then the installation must cover it
+  (`409 APP_NOT_INSTALLED` with `install_url`; a non-admin is told to ask an admin), and
+  the user must be able to write to it (`403 REPO_WRITE_REQUIRED`). Nothing is written
+  before these checks.
+- **Steps.** `register` records the user's registration. For the repository's admin only
+  (R5.87): `label:<name>` for each of `request`, `scope`, `shaped`, `delivered`, `pause`
+  and `pending` (a missing one is created, one of another case renamed); then either
+  `old-workflows`, when the default branch has no old Nibfin workflow file, or
+  `file:<path>`, `branch:nibfin-maint/remove-workflows` and `pr`: one commit on the
+  default branch's head that deletes them, and one PR from it (R5.37). No other file is
+  written. Deleting them needs the installation to have accepted the App's Workflows
+  write permission, else `403 SCOPE_MISSING` with its settings page.
+- **Hash.** SHA-256 over the repository, the installation, the user, whether they are
+  admin and what each step makes true. A step that was finished meanwhile leaves it
+  unchanged; another set of files or another right does not.
+- **Codes.** `APP_NOT_INSTALLED`, `REPO_WRITE_REQUIRED`, `REPO_UNREADABLE` (repository,
+  file, branch and PR reads), `GITHUB_API_FAILED` (labels), `REPO_WRITE_FAILED` (tree,
+  commit, branch and PR writes), `SCOPE_MISSING`, `PLAN_CHANGED`, `NOT_APPLIED` and
+  `BODY_INVALID` (`apply` without a hash), besides the credential codes above. A label,
+  branch or PR is read again before its creation is sent again (R4.38).
+
+**Subrequests.** A Workers Free invocation may make 50. The entry tells the object how
+many it has made in the `Nibfin-Subrequests-Used` header, which it always sets itself;
+without a usable value nothing runs. Every GitHub attempt, retries and followed redirects
+included, adds one, and none starts that would not fit. `plan` and `readback` then answer
+`{state: "partial"}` with what they read and no hash; `apply` answers `partial` with the
+steps done, and the same call with the same hash continues. Every answer repeats the
+count in that header. A registration made by `apply` starts the offline limit read only
+when its 24 requests still fit after the writes; otherwise the installation's next event
+reads the repository. An `init` request sends no usage count (see "Usage counts").
 
 ## Tokens
 
@@ -587,12 +636,13 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 | `GET /live` | `Q + L`: the Owner's hosts, which it counts |
 | `GET /hosts` | `C + L`: the hosts listed |
 | `GET /repos` | `L`: the caller's registrations |
+| the `init` routes | `L`: the caller's registration of the repository and hosts; `Q + L` when `apply` registers |
 | `GET /installations` | in each installation the caller reaches, `L`: the caller's registrations and hosts |
 | `POST /hosts/codes` | 16, the codes it looks at to remove expired ones |
 
 **Usage counts** add to these:
 
-- every request of an installation: 1 row, `meta:counted`, once for each instance;
+- every request of an installation but `init`'s: 1 row, `meta:counted`, once for each instance;
 - the first request after a day with jobs: 1 row to find that day, and its job records,
   for each day not yet counted;
 - `installation` `deleted`: the same for each day not yet counted, today included;
@@ -646,20 +696,27 @@ its own.
 | `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete` |
 | `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
+| `init` | `repo` as `OWNER/REPO`, `hash?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
 
 - **`org`** is the login of the account the App is installed on, matched without case;
-  without it, the signed-in user's. When the user reaches no installation on it, every
+  without it, the signed-in user's. `init` takes no `org`: it finds the installation
+  from the repository. When the user reaches no installation on it, every
   tool but `setup` answers `NOT_INSTALLED`, pointing to `setup`.
 - **`yes`.** A tool that changes something only previews without `yes: true` and changes
   nothing; its description asks the model to call again with it only after the user has
-  confirmed (R5.21).
+  confirmed (R5.21). `init` takes the previewed plan's `hash` instead of `yes`, so it
+  applies only that plan.
+- **`init`.** It says to call again with the same `hash` when applying or reading back
+  did not fit in the request, and when none of the user's stations serves the
+  installation.
 - **`serves` and `complete`.** Only the user's own stations are looked up in other
   installations, at most 14 of them besides the shown one, to stay within a request's 50
   subrequests; another user's station lists the shown one only. `complete` is false when
   installations were left out.
 - **Errors.** Arguments outside a tool's schema are the JSON-RPC error `-32602`. A refusal
   is a tool result with `isError: true` and a text `<code>: <message>`, for example
-  `NOT_ADMIN`, `HOST_NOT_FOUND` or `REVOKE_NOT_CONFIRMED`. A used up quota is told as
+  `NOT_ADMIN`, `HOST_NOT_FOUND` or `REVOKE_NOT_CONFIRMED`, and in `structuredContent` any
+  further fields, such as `install_url`. A used up quota is told as
   under "Cloudflare quota". A GitHub token GitHub refuses is refreshed once and the tool
   runs again; if it is still refused, the grant is signed out and the answer is `401`.
 
