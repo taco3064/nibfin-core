@@ -32,6 +32,31 @@ interface Failure {
   body?: unknown;
 }
 
+export type Ruleset = Record<string, unknown> & {
+  rules?: Array<Record<string, unknown>>;
+};
+
+/** A repository ruleset that provides all of what `init` wants. */
+export const fullRuleset = (): Ruleset => ({
+  name: "main rules",
+  target: "branch",
+  enforcement: "active",
+  source_type: "Repository",
+  bypass_actors: [],
+  conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
+  rules: [
+    {
+      type: "pull_request",
+      parameters: {
+        dismiss_stale_reviews_on_push: true,
+        required_review_thread_resolution: true,
+      },
+    },
+    { type: "non_fast_forward" },
+    { type: "deletion" },
+  ],
+});
+
 export class FakeGitHub {
   repo = "acme/app";
   admin = true;
@@ -39,6 +64,17 @@ export class FakeGitHub {
   login = "acme";
   installed: number | undefined = installationId;
   workflows = "write";
+  administration = "write";
+  settings: Record<string, unknown> = {
+    pull_request_creation_policy: "collaborators_only",
+    delete_branch_on_merge: false,
+    allow_rebase_merge: true,
+    allow_squash_merge: false,
+    allow_merge_commit: false,
+    visibility: "public",
+  };
+
+  rulesets = new Map<number, Ruleset>([[7, fullRuleset()]]);
   labels: string[] = [];
   commits = new Map<string, { files: string[]; parents: string[] }>(
     [["c0", { files: ["README.md"], parents: [] }]]);
@@ -92,7 +128,8 @@ export class FakeGitHub {
     }
     if (path === `/app/installations/${installationId}`) {
       const account = { id: ownerId, login: "acme", type: "User" };
-      const permissions = { workflows: this.workflows };
+      const permissions =
+        { workflows: this.workflows, administration: this.administration };
       return [200, { account, permissions, html_url: "https://github.com/settings/x" }];
     }
     if (path === "/app") {
@@ -104,8 +141,13 @@ export class FakeGitHub {
         : [200, { id: this.installed, app_slug: "nibfin-acme" }];
     }
     if (path.toLowerCase() === base.toLowerCase()) {
+      if (method === "PATCH") {
+        Object.assign(this.settings, body);
+        return [200, {}];
+      }
       const permissions = { push: this.push, admin: this.admin };
-      return [200, { full_name: this.repo, default_branch: "main", permissions }];
+      const repo = { full_name: this.repo, default_branch: "main", permissions };
+      return [200, { ...repo, ...this.settings }];
     }
     return this.inRepo(method, path.slice(base.length), url, body);
   }
@@ -187,7 +229,52 @@ export class FakeGitHub {
       this.pulls.push({ number: 10 + this.pulls.length, head: body.head as string });
       return [201, {}];
     }
+    return this.inRules(method, path, url, body);
+  }
+
+  private inRules(
+    method: string,
+    path: string,
+    url: URL,
+    body: Record<string, unknown>,
+  ): [number, unknown] {
+    if (method === "GET" && path === "/rules/branches/main") {
+      const rules = [...this.rulesets].flatMap(([id, ruleset]) =>
+        (ruleset.enforcement === "active" ? ruleset.rules ?? [] : []).map((rule) =>
+          ({ ...rule, ruleset_id: id, ruleset_source_type: ruleset.source_type })));
+      const page = Number(url.searchParams.get("page"));
+      return [200, rules.slice((page - 1) * 100, page * 100)];
+    }
+    if (method === "POST" && path === "/rulesets") {
+      if ([...this.rulesets.values()].some(({ name }) => name === body.name)) {
+        return [422, { message: "Validation Failed" }];
+      }
+      const id = 900 + this.rulesets.size;
+      this.rulesets.set(id, { ...body, source_type: "Repository" });
+      return [201, { id }];
+    }
+    const id = Number(/^\/rulesets\/(\d+)$/.exec(path)?.[1]);
+    const found = this.rulesets.get(id);
+    if (found !== undefined && method === "GET") {
+      return [200, found];
+    }
+    if (found !== undefined && method === "PUT") {
+      this.rulesets.set(id, { ...body, source_type: found.source_type });
+      return [200, {}];
+    }
     return [500, {}];
+  }
+
+  /** A repository as GitHub creates one: every setting differs and no ruleset. */
+  unprotected(): this {
+    Object.assign(this.settings, {
+      pull_request_creation_policy: "all",
+      delete_branch_on_merge: true,
+      allow_squash_merge: true,
+      allow_merge_commit: true,
+    });
+    this.rulesets.clear();
+    return this;
   }
 
   /** Leaves old workflow files on the default branch. */
@@ -211,12 +298,21 @@ export interface Body {
   install_url?: string;
   notes?: string[];
   plan?: Body;
+  visibility?: string;
+  pullRequestCreation?: string;
+  deleteBranchOnMerge?: boolean;
+  mergeMethods?: string[];
+  ruleset?: Record<string, unknown>;
+  manual?: { url: string; instruction: string };
   steps?: Array<{
     id: string;
     action?: string;
     current?: string;
     detail?: string;
+    target?: string;
+    next?: string;
     state?: string;
+    problem?: string;
     noChange?: boolean;
     done?: boolean;
     confirmed?: boolean;

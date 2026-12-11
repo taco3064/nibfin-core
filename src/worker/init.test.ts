@@ -26,6 +26,17 @@ const labelNames = ["request", "scope", "shaped", "delivered", "pause", "pending
 const ids = (steps: Array<{ id: string }> = []) => steps.map((step) => step.id);
 const changing = (steps: Array<{ id: string; noChange?: boolean }> = []) =>
   ids(steps.filter((step) => !step.noChange));
+const settingIds = [
+  "setting:pull_request_creation_policy",
+  "setting:delete_branch_on_merge",
+  "setting:merge_method",
+];
+const ruleIds = [
+  "pull-request", "stale-approvals", "conversations", "status-checks", "force-push",
+  "deletion",
+].map((name) => `ruleset:${name}`);
+const manualNote = "set in the web UI https://github.com/acme/app/settings: Issues → " +
+  "Creation allowed by: Collaborators only (GitHub has no API for it)";
 const cleanupIds = [
   `file:${workflow("issue")}`, `file:${workflow("job")}`, `branch:${cleanup}`, "pr",
 ];
@@ -40,8 +51,9 @@ describe("init of a repository", () => {
     assert.equal(plan.body.state, "planned");
     assert.equal(plan.body.stations, 0);
     const labels = labelNames.map((name) => `label:${name}`);
-    assert.deepEqual(ids(plan.body.steps), ["register", ...labels, "old-workflows"]);
-    assert.deepEqual(plan.body.notes, []);
+    assert.deepEqual(ids(plan.body.steps),
+      ["register", ...labels, ...settingIds, ...ruleIds, "old-workflows"]);
+    assert.deepEqual(plan.body.notes, [manualNote]);
     assert.equal(apply.body.state, "applied");
     assert.equal(apply.body.used, apply.count);
     assert.deepEqual(ids(apply.body.steps), ["register", ...labels]);
@@ -225,7 +237,7 @@ describe("init with old workflow files", () => {
     w.github.pulls = [{ number: 3, head: "nibfin/init" }];
     const { plan, apply } = await w.run();
     assert.deepEqual(changing(plan.body.steps).slice(-4), cleanupIds);
-    assert.match(plan.body.notes![0], /earlier init PR #3/);
+    assert.match(plan.body.notes![1], /earlier init PR #3/);
     assert.equal(apply.body.state, "applied");
     assert.ok(apply.body.steps!.every((step) => step.done));
     const head = w.github.refs.get(cleanup)!;

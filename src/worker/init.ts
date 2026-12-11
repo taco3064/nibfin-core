@@ -1,7 +1,8 @@
 // `init` of one repository, as `gh nibfin init` does its GitHub and Worker parts
 // (Proposal R5.20): the check that the App's installation covers it, the user's
-// registration and, for the repository's admin, the Nibfin labels and one PR that
-// deletes old Nibfin workflow files. It writes no other file (R5.35–R5.37, R5.87).
+// registration and, for the repository's admin, the Nibfin labels, the repository
+// settings, the default branch's ruleset and one PR that deletes old Nibfin workflow
+// files. It writes no file besides that PR's deletions (R5.35–R5.37, R5.87).
 //
 // `plan` says what would change, `apply` plans again and writes only when the new plan
 // has the hash of the one the user confirmed, and `readback` plans once more to say
@@ -9,11 +10,41 @@
 // `partial`, and calling it again continues.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { Config } from "./config.ts";
-import { appSlug, type GitHubDeps, installationOf, repoAccess } from "./github.ts";
+import {
+  appSlug,
+  type GitHubDeps,
+  installationOf,
+  repoAccess,
+  type RepositoryAccess,
+} from "./github.ts";
 import { hashKey, listHosts } from "./hosts.ts";
 import { failure, json, readBody, WorkerError } from "./http.ts";
 import { identify, userToken } from "./identify.ts";
 import { type Label, type PullRequest, RepoCalls } from "./init-github.ts";
+import {
+  completedRuleset,
+  missingOf,
+  newRuleset,
+  noPlanNote,
+  nothingMissing,
+  repositoryRulesets,
+  rulesetIds,
+  rulesetName,
+  type RulesetReading,
+  rulesetState,
+  rulesetSteps,
+  rulesetUrl,
+  summarize,
+} from "./init-ruleset.ts";
+import {
+  allowedMerges,
+  issuesManual,
+  settingChanges,
+  settingIds,
+  settingProblem,
+  settingsUrl,
+  settingSteps,
+} from "./init-settings.ts";
 import { requestBudget } from "./offline-limit.ts";
 import { isRegisteredBy, register, requireWritable } from "./registry.ts";
 import {
@@ -96,6 +127,7 @@ interface Reading {
   plan: Plan;
   user: { id: number; login: string };
   calls: RepoCalls;
+  access: RepositoryAccess;
   defaultBranch: string;
   registered: boolean;
   /** Each Nibfin label with the name it has now; empty unless the user is an admin. */
@@ -109,6 +141,8 @@ interface Reading {
     current: boolean;
     pull?: PullRequest;
   };
+  /** Undefined for a user who is not an admin. */
+  ruleset?: RulesetReading;
   /** Where an admin of another account's repository chooses its repositories. */
   install?: string;
 }
@@ -198,19 +232,64 @@ async function readRepository(deps: GitHubDeps, token: string, repo: string) {
   return access;
 }
 
-/** The labels and old workflow files, which only an admin's `init` changes. */
-async function readSettings(
+/** The default branch's rules and the repository ruleset that gets what is missing. */
+async function readRuleset({ plan, calls, defaultBranch }: Reading) {
+  const rules = await calls.branchRules(defaultBranch);
+  const have = summarize(rules ?? []);
+  const rulesUrl = `${settingsUrl(plan.repo)}/rules`;
+  const found: RulesetReading = {
+    noPlan: rules === undefined,
+    have,
+    // No CI job is looked for, so no status check is ever missing (R5.77).
+    missing: missingOf(have, []),
+    name: "default branch",
+    url: rulesUrl,
+  };
+  if (rules === undefined) {
+    return found;
+  }
+  for (const id of repositoryRulesets(rules)) {
+    const data = await calls.ruleset(id);
+    if (data.enforcement === "active") {
+      const url = rulesetUrl(data, `${rulesUrl}/${id}`);
+      return { ...found, target: { id, data }, name: String(data.name), url };
+    }
+  }
+  if (!nothingMissing(found.missing)) {
+    found.name = rulesetName;
+  }
+  return found;
+}
+
+/**
+ * The labels, repository settings, ruleset and old workflow files, which only an
+ * admin's `init` changes.
+ */
+async function readAdminSteps(
   reading: Reading,
   permissions: Record<string, string>,
-  settingsUrl: string,
+  installationUrl: string,
 ): Promise<void> {
-  const { plan, calls, defaultBranch } = reading;
+  const { plan, calls, access, defaultBranch } = reading;
   const names = await calls.labels();
   reading.labels = labels.map((label) => ({
     ...label,
     found: names.find((name) => name.toLowerCase() === label.name),
   }));
   plan.steps.push(...reading.labels.map(labelStep));
+
+  const ruleset = await readRuleset(reading);
+  reading.ruleset = ruleset;
+  const protection = [...settingSteps(access), ...rulesetSteps(ruleset)];
+  // Said before any write: a refused one would leave the others half done (R5.106).
+  if (protection.some((step) => !step.noChange) &&
+    permissions.administration !== "write") {
+    const message = "Changing the repository's settings and rulesets needs the App's " +
+      "Administration write permission, which this installation has not accepted: " +
+      installationUrl;
+    throw new WorkerError(403, "SCOPE_MISSING", message);
+  }
+  plan.steps.push(...protection);
 
   const cleanup = await readCleanup(calls, defaultBranch);
   reading.cleanup = cleanup;
@@ -227,12 +306,16 @@ async function readSettings(
   } else {
     if (permissions.workflows !== "write") {
       const message = "Deleting the old workflow files needs the App's Workflows write " +
-        `permission, which this installation has not accepted: ${settingsUrl}`;
+        `permission, which this installation has not accepted: ${installationUrl}`;
       throw new WorkerError(403, "SCOPE_MISSING", message);
     }
     plan.steps.push(...cleanupSteps(cleanup, defaultBranch));
   }
 
+  plan.notes.push(
+    `set in the web UI ${settingsUrl(plan.repo)}: ${issuesManual}`,
+    ...(ruleset.noPlan ? [noPlanNote(plan.repo)] : []),
+  );
   const earlier = await calls.openPull(oldInitBranch);
   if (earlier !== undefined) {
     plan.notes.push(`an earlier init PR #${earlier.number} (${earlier.url}) would add ` +
@@ -281,14 +364,14 @@ async function read(
 
   const calls = new RepoCalls(deps, token, fullName);
   const reading: Reading = {
-    plan, user, calls, defaultBranch, registered, labels: [],
+    plan, user, calls, access, defaultBranch, registered, labels: [],
   };
   if (!admin) {
     plan.notes.push(
       `you are not an admin of ${fullName}: init changes no repository setting`);
     return reading;
   }
-  await readSettings(reading, account.permissions, account.htmlUrl);
+  await readAdminSteps(reading, account.permissions, account.htmlUrl);
   if (fullName.split("/")[0].toLowerCase() !== user.login.toLowerCase()) {
     reading.install = installUrl(slug);
     plan.notes.push("the Nibfin App reaches only the repositories its installation " +
@@ -304,8 +387,13 @@ async function read(
 function planHash({ plan, user }: Reading): Promise<string> {
   const { repo, installation, admin, steps } = plan;
   // A label is present once done, whether it is created, renamed or already there.
-  const states = steps.map(({ id, next }) =>
-    [id, id.startsWith("label:") ? "present" : next]);
+  // The status checks are never written, so ones added meanwhile change nothing.
+  const states = steps.map(({ id, next }) => {
+    if (id === rulesetIds.checks) {
+      return [id, "unchanged"];
+    }
+    return [id, id.startsWith("label:") ? "present" : next];
+  });
   return hashKey(JSON.stringify([repo, installation, user.id, admin, states]));
 }
 
@@ -330,12 +418,52 @@ async function writeBranch(
     : calls.forceBranch(cleanupBranch, commit));
 }
 
+/** Completes the target ruleset, or creates one, with one write. */
+async function writeRuleset(
+  { plan, calls, defaultBranch }: Reading,
+  { target, missing, name, url }: RulesetReading,
+): Promise<void> {
+  if (target === undefined) {
+    const holds = async () => {
+      const rules = await calls.branchRules(defaultBranch);
+      return rules !== undefined && nothingMissing(missingOf(summarize(rules), []));
+    };
+    await calls.createRuleset(newRuleset(missing), holds);
+    return;
+  }
+  const body = completedRuleset(target.data, missing);
+  if (typeof body === "string") {
+    const message = `complete the ruleset ${name} of ${plan.repo}: ${body}; init does ` +
+      `not write it, since that could reset what is missing; change it at ${url}`;
+    throw new WorkerError(502, "REPO_UNREADABLE", message);
+  }
+  await calls.putRuleset(target.id, body);
+}
+
+/** The one write of the settings and the one of the ruleset, each only where needed. */
+async function applyProtection(
+  reading: Reading,
+  ruleset: RulesetReading,
+  mark: (...ids: string[]) => void,
+): Promise<void> {
+  const changes = settingChanges(reading.access);
+  if (Object.keys(changes).length > 0) {
+    await reading.calls.updateSettings(changes);
+    mark(...Object.values(settingIds));
+  }
+  // A plan without rulesets gets none (R5.78).
+  if (!ruleset.noPlan && !nothingMissing(ruleset.missing)) {
+    await writeRuleset(reading, ruleset);
+    mark(...Object.values(rulesetIds));
+  }
+}
+
 async function apply(
   context: InitContext,
   reading: Reading,
   count: Subrequests,
 ): Promise<Response> {
-  const { plan, calls, cleanup, user, defaultBranch } = reading;
+  const { plan, calls, ruleset, cleanup, user, defaultBranch } = reading;
   const steps = plan.steps
     .filter((step) => !step.noChange)
     .map(({ id }) => ({ id, done: false }));
@@ -358,6 +486,9 @@ async function apply(
         ? calls.createLabel({ name, color, description })
         : calls.renameLabel(found, name));
       mark(`label:${name}`);
+    }
+    if (ruleset !== undefined) {
+      await applyProtection(reading, ruleset, mark);
     }
     if (cleanup !== undefined && !cleanup.current) {
       await writeBranch(reading, cleanup);
@@ -395,6 +526,12 @@ function readBackStep(step: Step, { plan, defaultBranch }: Reading) {
   if (id === "register") {
     return answer(current, `${plan.repo} is not registered with the Nibfin Worker`);
   }
+  if (id.startsWith("setting:")) {
+    return answer(current, settingProblem(step));
+  }
+  if (id.startsWith("ruleset:")) {
+    return answer(rulesetState(step), `the default branch lacks: ${step.action}`);
+  }
   if (id.startsWith("label:")) {
     return answer(current, `label ${id.slice("label:".length)} is ${current}`);
   }
@@ -411,8 +548,21 @@ function readBackStep(step: Step, { plan, defaultBranch }: Reading) {
     `${cleanupBranch} is not one commit on ${defaultBranch} that deletes ${step.target}`);
 }
 
+/** What an admin's read-back says of the repository's settings and ruleset. */
+function protectionResult({ plan, access }: Reading, ruleset: RulesetReading) {
+  const { noPlan, name, url, have } = ruleset;
+  const found = { name, url, rules: have.types, requiredChecks: have.contexts };
+  return {
+    pullRequestCreation: access.prPolicy ?? "not reported by GitHub",
+    deleteBranchOnMerge: access.deleteOnMerge,
+    mergeMethods: allowedMerges(access),
+    ruleset: noPlan ? { available: false } : { available: true, ...found },
+    manual: { url: settingsUrl(plan.repo), instruction: issuesManual },
+  };
+}
+
 function readBack(reading: Reading): Response {
-  const { plan, cleanup, install } = reading;
+  const { plan, access, ruleset, cleanup, install } = reading;
   const { repo, admin, installation, notes, stations } = plan;
   const steps = plan.steps.map((step) => readBackStep(step, reading));
   const present = reading.labels.flatMap(
@@ -422,7 +572,9 @@ function readBack(reading: Reading): Response {
     admin,
     installation,
     registered: reading.registered,
+    visibility: access.visibility,
     ...(admin ? { labels: present } : {}),
+    ...(ruleset === undefined ? {} : protectionResult(reading, ruleset)),
     ...(cleanup?.pull === undefined ? {} : { cleanupPr: cleanup.pull.url }),
     ...(install === undefined ? {} : { install: { url: install } }),
     notes,
