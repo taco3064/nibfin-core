@@ -78,7 +78,12 @@ export async function readMcpApp(
       `The in-chat view answered ${response.status}`,
     );
   }
-  const html = await response.text();
+  let html: string;
+  try {
+    html = await response.text();
+  } catch {
+    return refuse("MCP_APP_UNAVAILABLE", "The in-chat view could not be read");
+  }
   const version = contractOf(html);
   if (version === undefined) {
     return refuse(
