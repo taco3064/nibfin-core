@@ -176,7 +176,6 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
   // Read once, like the settings (R6.26).
   const runner = await readRunner(dir, log);
   const commands = new HostCommands(dir, log);
-  const watcher = await commands.watch();
   for (const { connection, key } of keyed) {
     const { id, installation } = connection;
     // Every endpoint of the installation is under this prefix on the Worker's origin.
@@ -261,6 +260,8 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       log(`Could not list exited job containers: ${describeFailure(error)}`);
     }
   }
+  // Opened last, so that a failed start leaves nothing that keeps the process alive.
+  const watcher = await commands.watch();
   void commands.deliver();
   for (const { link } of served) {
     // What the swept jobs hold is declared from the first `hello`.
