@@ -102,6 +102,15 @@ describe("readMcpApp", () => {
     assert.equal(got.refused?.code, "MCP_APP_UNAVAILABLE");
   });
 
+  it("is refused when the body stream errors after a 200", async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.error(new TypeError("stream dropped"));
+      },
+    });
+    assert.equal(await code(() => new Response(body)), "MCP_APP_UNAVAILABLE");
+  });
+
   it("is refused for a missing, invalid or different version", async () => {
     for (const html of [
       page(""),
