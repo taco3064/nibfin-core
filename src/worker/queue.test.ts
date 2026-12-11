@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { declaredCounts } from "./host-messages.ts";
 import {
   decide as decideFor,
   type HostView,
@@ -45,7 +46,7 @@ const job = (overrides: Partial<Job> = {}): Job => {
 };
 
 const host = (id: string, userId: number, slots: Array<[string, number]> = []) =>
-  ({ id, userId, slots }) satisfies HostView;
+  ({ id, userId, ...declaredCounts(slots, undefined) }) satisfies HostView;
 
 const started = (jobBase: Job, hostId: string, provider?: string): Job => ({
   ...jobBase,
@@ -135,6 +136,24 @@ describe("queue plan", () => {
       { job: a, host: "h", provider: "codex" },
       { job: b, host: "h", provider: "claude" },
     ]);
+  });
+
+  it("gives a job the provider with fewer running jobs, then by order", () => {
+    const shared = (jobs: number): HostView => ({
+      ...host("h", 100),
+      station: { jobs, providers: ["codex", "claude"] },
+    });
+    const waiting = [1, 2].map((issue) => job({ stage: "shape", subject: { issue } }));
+    const providers = (running: Job[], jobs: number) =>
+      plan([...running, ...waiting], [shared(jobs)]).map(({ provider }) => provider);
+    const busy = (issue: number, provider: string) =>
+      started(job({ stage: "deliver", subject: { issue } }), "h", provider);
+    assert.deepEqual(providers([], 4), ["codex", "claude"]);
+    assert.deepEqual(providers([busy(3, "codex")], 4), ["claude", "codex"]);
+    assert.deepEqual(providers([busy(3, "codex"), busy(4, "codex")], 4),
+      ["claude", "claude"]);
+    // A job of a provider the host no longer declares still counts toward the total.
+    assert.deepEqual(providers([busy(3, "scripted")], 2), ["codex"]);
   });
 
   it("sends a job with a known Assignee only to that user's hosts", () => {

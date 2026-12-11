@@ -1,12 +1,12 @@
 // The queue rules of the Nibfin Worker, as pure functions over the stored jobs: one
 // job at a time per Issue, commit or repository's verification line, in arrival order
 // (R4.25, R4.57); duplicate wakes merge (R4.36); light jobs never wait for agent
-// slots (R5.70); slots count per provider (R5.79); a job that runs a verification
-// stage takes a verification slot instead, of a host of a user who registered its
-// repository or of a code host (R5.94, R5.96); a job whose host stays offline past the
-// limit is taken back for another host of the same user (R4.23, R4.62), with the limit
-// its repository sets (R7.14). The Durable Object stores and sends what they plan
-// (`dispatch.ts`).
+// slots (R5.70); a host has one job count that all its providers share (R5.79); a job
+// that runs a verification stage takes a verification slot instead, of a host of a user
+// who registered its repository or of a code host (R5.94, R5.96); a job whose host stays
+// offline past the limit is taken back for another host of the same user (R4.23,
+// R4.62), with the limit its repository sets (R7.14). The Durable Object stores and
+// sends what they plan (`dispatch.ts`).
 
 import type { VerifyStageName } from "../verify/line.ts";
 
@@ -153,12 +153,27 @@ export function merged(job: Job, wake: Wake): Job {
 }
 
 /**
- * A connected host that said `hello`: its user, its slots per provider, in order, and
- * its verification slots.
+ * The agent jobs a host runs at once, one count for all its providers (R5.79), and
+ * those providers in the host's order.
+ */
+export interface Station {
+  jobs: number;
+  providers: readonly string[];
+}
+
+/**
+ * A connected host that said `hello`: its user, its shared job count and its
+ * verification slots.
  */
 export interface HostView {
   id: string;
   userId: number;
+  station: Station;
+  /**
+   * What the per-provider `slots` of `/status` and `/live` count for this host, for
+   * readers of that older form: the numbers an old `hello` declared, else the shared
+   * count under each provider. Dispatch reads only `station`.
+   */
   slots: ReadonlyArray<readonly [string, number]>;
   /** Absent for a host that declares none, which runs no verification stage. */
   verification?: number;
@@ -263,10 +278,11 @@ interface Decision {
  * starts now and why anything else does not, from the same conditions. Only the oldest
  * queued job of each subject may start, and only while none of its subject runs; later
  * jobs of the same subject never pass it. Across subjects jobs pass each other: a light
- * job takes any eligible host and no slot, and an agent job takes the first provider, in
- * the host's declared order, that has more slots than running agent jobs. A job that
- * runs a verification stage takes a verification slot of an eligible host, hosted ones
- * included, and never a provider's slot.
+ * job takes any eligible host and no slot. An agent job takes the first eligible host
+ * that runs fewer agent jobs, all providers together, than its shared count (R5.79),
+ * and there the provider with fewer running agent jobs, ties by the host's order
+ * (R4.19). A job that runs a verification stage takes a verification slot of an
+ * eligible host, hosted ones included, and never one of the shared count.
  */
 export function decide(
   jobs: readonly Job[],
@@ -274,17 +290,23 @@ export function decide(
   registrants: Registrants,
 ): Decision[] {
   const ordered = [...jobs].sort((a, b) => a.seq - b.seq);
+  /** The agent jobs each host runs, and those of each of its providers. */
+  const agents = new Map<string, number>();
   const used = new Map<string, number>();
   /** The verification stages each host runs. */
   const verifying = new Map<string, number>();
   const take = (counts: Map<string, number>, key: string) =>
     counts.set(key, (counts.get(key) ?? 0) + 1);
+  const takeAgent = (host: string, provider: string) => {
+    take(agents, host);
+    take(used, slotKey(host, provider));
+  };
   const seen = new Set<string>();
   // Every started job counts first: it holds its subject and slot wherever it stands.
   for (const job of ordered.filter(isStarted)) {
     seen.add(subjectKey(job));
     if (job.provider !== undefined && job.host !== undefined) {
-      take(used, slotKey(job.host, job.provider));
+      takeAgent(job.host, job.provider);
     }
     if (job.verifyStage !== undefined) {
       take(verifying, job.host!);
@@ -318,16 +340,16 @@ export function decide(
     if (isLight(job.stage)) {
       return { job, start: { job, host: candidates[0].id } };
     }
-    const free = candidates
-      .flatMap((host) =>
-        host.slots.map(([provider, count]) => ({ host, provider, count })))
-      .find(({ host, provider, count }) =>
-        (used.get(slotKey(host.id, provider)) ?? 0) < count);
+    const free = candidates.find(({ id, station }) =>
+      (agents.get(id) ?? 0) < station.jobs);
     if (free === undefined) {
       return { job, waiting: "NO_FREE_SLOT" };
     }
-    take(used, slotKey(free.host.id, free.provider));
-    return { job, start: { job, host: free.host.id, provider: free.provider } };
+    const running = (provider: string) => used.get(slotKey(free.id, provider)) ?? 0;
+    const provider = free.station.providers.reduce((best, next) =>
+      running(next) < running(best) ? next : best);
+    takeAgent(free.id, provider);
+    return { job, start: { job, host: free.id, provider } };
   });
 }
 

@@ -8,6 +8,7 @@ import {
   type Attachment,
   attachmentOf,
   closeQuietly,
+  declaredCounts,
   jobMessage,
 } from "./host-messages.ts";
 import type { HostRecord } from "./hosts.ts";
@@ -118,7 +119,8 @@ export class HostSockets {
         const hosted = record.code === true ? { hosted: true as const } : {};
         const { verification, verifyOnly } = attachment;
         const only = verifyOnly === true ? { verifyOnly } : {};
-        hosts.set(id, { id, userId, slots, verification, ...hosted, ...only });
+        const counts = declaredCounts(slots, attachment.station);
+        hosts.set(id, { id, userId, ...counts, verification, ...hosted, ...only });
       }
     }
     for (const [id, since] of lost) {

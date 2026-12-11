@@ -177,7 +177,7 @@ other path below comes after
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
-| `GET /status` | host key | `{hosts: [{name, login, online, slots, verification, busy}], slots, verification, queued, running, jobs, records, diagnostics}`, see "Status jobs" and "Offline limit" |
+| `GET /status` | host key | `{hosts: [{name, login, online, slots, verification, shared, busy}], slots, shared, providers, verification, queued, running, jobs, records, diagnostics}`, see "Job counts", "Status jobs" and "Offline limit" |
 | `PUT /repos/{owner}/{repo}` | user token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | user token | `{state: "unregistered", repo}` |
 | `GET /repos` | user token | `{repos: [{repo, by, at}]}` |
@@ -195,6 +195,8 @@ one installation, in the shape the website's Live Worker reads (R9.57):
   "build": "<commit>",
   "hosts": { "online": 1, "total": 2 },
   "slots": { "claude": { "total": 2, "busy": 1 } },
+  "shared": { "total": 2, "busy": 1 },
+  "providers": { "claude": { "busy": 1 } },
   "verification": { "total": 1, "busy": 0 },
   "queued": 1,
   "running": 1,
@@ -207,14 +209,16 @@ one installation, in the shape the website's Live Worker reads (R9.57):
 
 It covers only the installation's account user, the Owner:
 
-- `hosts`, `slots` and `verification`: the Owner's own hosts, those registered with a code
-  the Owner created included.
+- `hosts`, `shared`, `providers`, `slots` and `verification`: the Owner's own hosts,
+  those registered with a code the Owner created included. The busy and idle job slots
+  are those of `shared`: `busy`, and `total` less `busy` (never below 0), see "Job
+  counts".
 - `queued`, `running` and `jobs`: only jobs of repositories the Owner registered that are
   the Owner's (the first Assignee, or the user whose host a job was taken back from), have
   no Assignee, or are verification stages. A running one counts only on an Owner's host.
   Another user's job is never counted or listed, also in a repository both registered.
-- `jobs` lists each busy provider slot, in arrival order. `title` is absent when the
-  Worker has none. It is untrusted text: a reader escapes it.
+- `jobs` lists each busy job slot, in arrival order, with its job's `provider`.
+  `title` is absent when the Worker has none. It is untrusted text: a reader escapes it.
 
 No host, slot, job or user id or name is in it, and nothing of another installation.
 Answering starts and takes back no job. The account is read from GitHub once for each
@@ -540,7 +544,7 @@ installation (R5.99).
 
 A host registered with a code takes **only verification stages** (R5.102): `verify` jobs
 with `verifyStage`, in its verification slots. It gets no agent, `route`, `finish` or
-`verify` pass job, and its providers' slots are not counted in the `slots` of
+`verify` pass job, and its job count is not counted in the `shared` or `slots` of
 `/status`; its verification slots are counted, it counts in the host numbers, and
 `/status` lists the stage jobs running on it. It does not make anyone a first Assignee
 the installation serves: only a registration does. Its key reaches only `GET /hosts/connect`, `DELETE /hosts/self`,
@@ -562,8 +566,8 @@ slot. Every holder of a host key of the installation can read `/status`, except 
 of a host registered with a code.
 
 **What each user sees** depends on the user of the asking host. The installation's admin
-gets everything. Anyone else gets their own `hosts`, `slots` and `verification` counted
-over those, the `jobs` and `diagnostics` of the repositories they registered, `queued`
+gets everything. Anyone else gets their own `hosts`, with `shared`, `providers`, `slots`
+and `verification` counted over those, the `jobs` and `diagnostics` of the repositories they registered, `queued`
 and `running` counting the listed jobs, and the `records` of what their own hosts ran
 (R5.60). The reasons are decided over the whole queue, so they are the same for every
 reader. For an organization the Worker reads the admin role as the App, with a token that
@@ -604,7 +608,7 @@ answers as for a member and logs `ADMIN_UNREADABLE`.
 | --- | --- |
 | `EARLIER_JOB` | Another job of the same Issue, commit or verification line is running or is ahead in the queue. That job's own item says what it waits for. |
 | `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same user, and a job without an Assignee, or a verification stage, while no user of its repository has a host connected. |
-| `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts that declare no slots. `route`, `finish` and a `verify` pass take no slot and never have it; a verification stage job has it while no host has a free verification slot. |
+| `NO_FREE_SLOT` | Hosts that may run it are connected, but none has a free slot. This includes hosts whose job count is 0. `route`, `finish` and a `verify` pass take no slot and never have it; a verification stage job has it while no host has a free verification slot. |
 | `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
 | `INSTALLATION_SUSPENDED` | The installation is suspended, so no job starts. Every queued job has it, before any other reason. |
 | `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |
@@ -657,9 +661,28 @@ A wake without a sender (a commit or a check) is `unconditional`.
 A host's `hello` may declare `"verification": <0 to 64>`, its verification slots
 (R5.94); without it the host has none, so a host of an earlier version gets no stage
 job. Any other value closes the socket like invalid `slots`. `/status` counts
-them apart from `slots`, as `verification: {total, busy}` over every connected host,
-hosted and `verifyOnly` ones included, and each host of `/status` has its own count as
+them apart from `shared` and `slots`, as `verification: {total, busy}` over every
+connected host, hosted and `verifyOnly` ones included, and each host of `/status` has its own count as
 `verification`.
+
+## Job counts
+
+A host runs a number of agent jobs at once that all its providers share (R5.79).
+`/status` and `/live` count it over the connected hosts that take agent jobs:
+
+- `shared`: `{total, busy}`, the sum of the hosts' counts and the agent jobs running
+  on them. `busy` can be above `total` after a host lowers its count.
+- `providers`: `{"<provider>": {busy}}`, the running agent jobs of each provider.
+- Each host of `/status` has its own `shared: {total, busy}`. `total` is 0 while it
+  is offline or takes only verification stages. Its `busy` outside `shared` counts
+  every job on it, light jobs and verification stages included.
+
+`slots` (`{"<provider>": {total, busy}}` at the top, `{"<provider>": <n>}` for each
+host) is the older, per-provider form of these counts. For a host that sends an old
+`hello` it holds the declared numbers, as before. For a host that sends `station` it
+repeats the shared count under each of its providers, so adding its providers up
+over-counts. It is answered until the Nibfin release after the switch to the shared App
+(R5.105); readers use `shared` and `providers`, which replace it.
 
 ## Queue
 
@@ -675,13 +698,15 @@ hosted and `verifyOnly` ones included, and each host of `/status` has its own co
   runs (R4.25, R4.57). Jobs of different subjects pass each other.
 - A `verify` job with `verifyStage` takes a free verification slot of a connected host
   whose user registered its repository, or of a host registered with a code, a job taken
-  back included (R5.96), and never a provider's slot. A host of a user who only uses
+  back included (R5.96), and never one of the shared job count. A host of a user who only uses
   other repositories never gets it. Hosts whose `hello` says
   `verifyOnly` take these jobs too.
 - `route`, `finish` and a `verify` pass are light: they start on any eligible connected host and take
-  no slot (R5.70). Other stages take a slot of the first provider, in the host's
-  `hello` order, with more slots than running agent jobs (R5.79); the job carries
-  that `provider`.
+  no slot (R5.70).
+- Other stages are agent jobs. One starts on the first eligible host that runs fewer
+  agent jobs, all providers together, than its shared count (R5.79). It takes the
+  provider of that host with fewer running agent jobs, ties by the host's order
+  (R4.19), and the job carries that `provider`.
 - A job with a known `assignee` runs only on that user's hosts. A job taken back
   without one runs only on the hosts of the user whose host ran it. Any other job
   runs on a host of a user who registered its repository. None of these jobs, a `verify`
@@ -919,16 +944,31 @@ A code never changes its meaning. A later version may add codes, so a reader sho
 
 ## Host messages
 
-The host sends `{"type": "hello", "slots": {"<provider>": <n>}, "alive": true}` after
-connecting and after every reconnect. Provider names match `^[a-z][a-z0-9-]{0,31}$`,
-counts are integers from 0 to 64, at most 16 providers. `alive` is optional and says
+The host sends `{"type": "hello", "station": {"jobs": <n>, "providers": [...]}, "slots":
+{"<provider>": <n>}, "alive": true}` after connecting and after every reconnect.
+`station.jobs` is the host's shared job count, an integer from 1 to 64, and
+`station.providers` its 1 to 16 providers, each once, in the host's order. Provider
+names match `^[a-z][a-z0-9-]{0,31}$`. An invalid `station` closes the socket like
+invalid `slots`.
+
+`slots` is still required: at most 16 providers, counts that are integers from 0 to 64.
+A host that sends `station` gives its first provider the shared count and every other
+provider 0, so that a Worker without `station` accepts the message and never sends more
+jobs than the count. A `hello` without `station` is the old form: its shared count is
+the sum of the numbers in `slots`, at most 64, and its providers are those with more
+than 0, in the order sent. A connection that takes only verification stages needs no
+`station`. The old form is accepted until the Nibfin release after the switch to the
+shared App (R5.105); after it, the old form, `slots` in `hello` and the `slots` of
+`/status` and `/live` can be removed.
+
+`alive` is optional and says
 that the host can send signs of life. `verification` is described in "Verification
 slots". `verifyOnly` is optional and must be `true` when present: the host takes only
 verification stages, as a nibfin-host does for a connection it serves as a hosting
 operator; any other value closes the socket like invalid `slots`.
 
-A host sends `hello` again on the same socket when the slots it has for this Worker
-change, as when it shares them with other Workers. Each `hello` replaces what the last
+A host sends `hello` again on the same socket when the count it has for this Worker
+changes, as when it shares them with other Workers. Each `hello` replaces what the last
 one declared and is otherwise handled like the first: stops and started jobs are sent
 again, which the host ignores for what it already has, and a read round of the offline
 limits starts, which still reads a repository only when it is due ("Offline limit").

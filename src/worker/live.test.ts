@@ -151,6 +151,33 @@ describe("/live", () => {
     }
   });
 
+  it("counts the shared jobs of old and new hosts for each reader", async () => {
+    const w = worker();
+    await registerRepo(w);
+    await registerRepo(w, "acme/app", "ghu_bob");
+    const old = await checkIn(w, "old");
+    const bob = await checkIn(w, "bobs", "ghu_bob");
+    const shared = await checkIn(w, "shared");
+    await connect(w, old, { claude: 1, codex: 1 });
+    await connect(w, bob, { codex: 7 });
+    await connect(w, shared, { claude: 3, codex: 0 },
+      { station: { jobs: 3, providers: ["claude", "codex"] } });
+    await addJob(w, old, agent(1, ownerId));
+    await addJob(w, old, agent(2, bobId));
+    const found = await live(w);
+    assert.deepEqual(found.shared, { total: 5, busy: 1 });
+    assert.deepEqual(found.providers, { claude: { busy: 1 }, codex: { busy: 0 } });
+    assert.deepEqual(found.slots,
+      { claude: { total: 4, busy: 1 }, codex: { total: 4, busy: 0 } });
+    const own = (await call(w, "/status", { token: bob })).body;
+    assert.deepEqual(own.shared, { total: 7, busy: 1 });
+    assert.deepEqual(own.providers, { codex: { busy: 1 } });
+    // The admin reads every host.
+    const all = (await call(w, "/status", { token: old })).body;
+    assert.deepEqual(all.shared, { total: 12, busy: 2 });
+    assert.deepEqual(all.providers, { claude: { busy: 1 }, codex: { busy: 1 } });
+  });
+
   it("shows a busy slot's title", async () => {
     const w = worker();
     await registerRepo(w);

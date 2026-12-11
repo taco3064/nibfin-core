@@ -506,10 +506,13 @@ describe("worker records and summaries", () => {
           online: true,
           slots: { claude: 2, codex: 1 },
           verification: 0,
+          shared: { total: 3, busy: 1 },
           busy: 1,
         },
       ],
       slots: { claude: { total: 2, busy: 1 }, codex: { total: 1, busy: 0 } },
+      shared: { total: 3, busy: 1 },
+      providers: { claude: { busy: 1 }, codex: { busy: 0 } },
       verification: { total: 0, busy: 0 },
       queued: 1,
       running: 1,
@@ -546,6 +549,8 @@ describe("worker records and summaries", () => {
     assert.deepEqual(await counts(w), {
       hosts: { online: 1, total: 1 },
       slots: { claude: { total: 2, busy: 1 }, codex: { total: 1, busy: 0 } },
+      shared: { total: 3, busy: 1 },
+      providers: { claude: { busy: 1 }, codex: { busy: 0 } },
       verification: { total: 0, busy: 0 },
       queued: 1,
       running: 1,
@@ -560,6 +565,7 @@ describe("worker records and summaries", () => {
         online: false,
         slots: {},
         verification: 0,
+        shared: { total: 0, busy: 1 },
         busy: 1,
       },
     ]);
@@ -578,6 +584,72 @@ describe("worker records and summaries", () => {
       codex: { total: 1, busy: 0 },
       claude: { total: 0, busy: 1 },
     });
+  });
+});
+
+describe("worker shared job count", () => {
+  const shape = (issue: number) =>
+    ({ repo: "acme/app", issue, stage: "shape", assignee: ownerId });
+  /** The providers of the job messages a socket got, in order. */
+  const providers = (socket: FakeSocket) =>
+    socket.messages().flatMap(({ type, provider }) =>
+      (type === "job" ? [provider] : []));
+  /** What a host sends so that a Worker without `station` never over-sends. */
+  const transition = (jobs: number) =>
+    ({ station: { jobs, providers: ["claude", "codex"] } });
+
+  async function ready(
+    slots: Record<string, number>,
+    extra: Record<string, unknown> = {},
+  ) {
+    const w = worker();
+    await registerRepo(w);
+    const key = await checkIn(w);
+    const socket = await connect(w, key, slots, extra);
+    return { w, key, socket };
+  }
+
+  it("never runs more agent jobs than the count, whatever the providers", async () => {
+    const { w, key, socket } = await ready({ claude: 2, codex: 0 }, transition(2));
+    for (const issue of [1, 2, 3]) {
+      await addJob(w, key, shape(issue));
+    }
+    assert.deepEqual(providers(socket), ["claude", "codex"]);
+    const found = await counts(w);
+    assert.deepEqual(found.shared, { total: 2, busy: 2 });
+    assert.deepEqual(found.providers, { claude: { busy: 1 }, codex: { busy: 1 } });
+    assert.deepEqual(found.slots,
+      { claude: { total: 2, busy: 1 }, codex: { total: 2, busy: 1 } });
+    const status = (await call(w, "/status", { token: key })).body;
+    const [item] = status.hosts as Array<Record<string, unknown>>;
+    assert.deepEqual(item.shared, { total: 2, busy: 2 });
+    assert.deepEqual(item.slots, { claude: 2, codex: 2 });
+    await done(w, key, jobIds(socket)[0] as string);
+    assert.deepEqual(providers(socket), ["claude", "codex", "claude"]);
+  });
+
+  it("sums an old hello, caps it at 64 and drops a provider with 0", async () => {
+    const summed = await ready({ claude: 0, codex: 1, scripted: 1 });
+    for (const issue of [1, 2, 3]) {
+      await addJob(summed.w, summed.key, shape(issue));
+    }
+    assert.deepEqual(providers(summed.socket), ["codex", "scripted"]);
+    const capped = await ready({ claude: 64, codex: 64 });
+    assert.deepEqual((await counts(capped.w)).shared, { total: 64, busy: 0 });
+  });
+
+  it("gives no agent job to an old hello without any slot", async () => {
+    const { w, key, socket } = await ready({ claude: 0, codex: 0 });
+    await addJob(w, key, shape(1));
+    assert.deepEqual(providers(socket), []);
+    assert.deepEqual((await counts(w)).shared, { total: 0, busy: 0 });
+  });
+
+  it("forgets the count when a later hello is the old form", async () => {
+    const { w, socket } = await ready({ claude: 5 }, transition(5));
+    const hello = { type: "hello", slots: { claude: 1 } };
+    await w.service.message(socket, JSON.stringify(hello));
+    assert.deepEqual((await counts(w)).shared, { total: 1, busy: 0 });
   });
 });
 
@@ -723,6 +795,24 @@ describe("worker host messages", () => {
       JSON.stringify({ type: "hello", slots: { claude: 65 } }),
       JSON.stringify({ type: "hello", slots: { claude: -1 } }),
       JSON.stringify({ type: "hello", slots: { claude: 1.5 } }),
+      ...[
+        null,
+        2,
+        [],
+        {},
+        { jobs: 1 },
+        { providers: ["claude"] },
+        { jobs: 0, providers: ["claude"] },
+        { jobs: 65, providers: ["claude"] },
+        { jobs: 1.5, providers: ["claude"] },
+        { jobs: "1", providers: ["claude"] },
+        { jobs: 1, providers: [] },
+        { jobs: 1, providers: "claude" },
+        { jobs: 1, providers: ["Claude"] },
+        { jobs: 1, providers: [1] },
+        { jobs: 1, providers: ["claude", "claude"] },
+        { jobs: 1, providers: Array.from({ length: 17 }, (_, i) => `p${i}`) },
+      ].map((station) => JSON.stringify({ type: "hello", slots: {}, station })),
       JSON.stringify({
         type: "hello",
         slots: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`p${i}`, 1])),

@@ -5,7 +5,13 @@ import { listHosts } from "./hosts.ts";
 import { countedKey, recordPrefix, recordRange, suspendedKey } from "./keys.ts";
 import { jobItems } from "./job-items.ts";
 import { limitDiagnostics } from "./offline-limit.ts";
-import { type HostView, type Job, type JobRecord, recordAge } from "./queue.ts";
+import {
+  type HostView,
+  type Job,
+  type JobRecord,
+  recordAge,
+  stagesOnly,
+} from "./queue.ts";
 import { registrantsOf } from "./registry.ts";
 import { slotCounts } from "./slot-counts.ts";
 import { dayOf } from "./usage-days.ts";
@@ -60,12 +66,12 @@ export interface Viewer {
 }
 
 /**
- * The body of `GET /status`: hosts with slots and busy counts, the queue's counts, each
- * of its jobs with its host and waiting reason, the records of the 24 hours before
- * `now()` and the diagnostics of the repositories' offline limits. The admin gets all
- * of it. Another user gets their own hosts and the slots of those, the jobs and
- * diagnostics of the repositories they registered (R5.43) and the records of what their
- * hosts ran (R5.60).
+ * The body of `GET /status`: hosts with job counts and busy counts, the queue's
+ * counts, each of its jobs with its host and waiting reason, the records of the 24
+ * hours before `now()` and the diagnostics of the repositories' offline limits. The
+ * admin gets all of it. Another user gets their own hosts and the counts of those, the
+ * jobs and diagnostics of the repositories they registered (R5.43) and the records of
+ * what their hosts ran (R5.60).
  */
 export async function statusAnswer(
   sources: Sources,
@@ -81,17 +87,22 @@ export async function statusAnswer(
   const visible = ({ repo }: { repo: string }) =>
     admin || registrants.get(repo.toLowerCase())?.has(userId) === true;
   const online = connected.filter((host) => admin || host.userId === userId);
-  const { slots, verification } = slotCounts(queue, online);
+  const { slots, shared, providers, verification } = slotCounts(queue, online);
   const listed = await listHosts(storage, admin ? undefined : userId);
   const hosts = listed.map((host) => {
     const view = online.find((item) => item.id === host.id);
+    // A host that is offline or takes only stages has no job count to give.
+    const total = view === undefined || stagesOnly(view) ? 0 : view.station.jobs;
+    const running = queue.filter((job) => job.host === host.id);
+    const agents = running.filter((job) => job.provider !== undefined).length;
     return {
       name: host.name,
       login: host.login,
       online: view !== undefined,
       slots: Object.fromEntries(view?.slots ?? []),
       verification: view?.verification ?? 0,
-      busy: queue.filter((job) => job.host === host.id).length,
+      shared: { total, busy: agents },
+      busy: running.length,
     };
   });
   const time = now();
@@ -106,6 +117,7 @@ export async function statusAnswer(
   const jobs = items.filter(visible);
   const running = jobs.filter((job) => job.state === "running").length;
   const diagnostics = await limitDiagnostics(storage, { userId, admin });
-  const counted = { slots, verification, queued: jobs.length - running, running };
+  const totals = { slots, shared, providers, verification };
+  const counted = { ...totals, queued: jobs.length - running, running };
   return { hosts, ...counted, jobs, records, diagnostics };
 }

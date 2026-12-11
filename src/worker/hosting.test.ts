@@ -139,13 +139,21 @@ describe("a hosted host", () => {
       assert.deepEqual(jobIds(socket), []);
       const id = await stageWake(w, key);
       assert.deepEqual(jobIds(socket), [id]);
-      const counted = { slots: {}, verification: { total: 2, busy: 1 } };
-      const live = (await counts(w));
-      assert.deepEqual(
-        { slots: live.slots, verification: live.verification }, counted);
+      const counted = {
+        slots: {},
+        shared: { total: 0, busy: 0 },
+        providers: {},
+        verification: { total: 2, busy: 1 },
+      };
+      const shown = ({ slots, shared, providers, verification }: object & {
+        slots?: unknown;
+        shared?: unknown;
+        providers?: unknown;
+        verification?: unknown;
+      }) => ({ slots, shared, providers, verification });
+      assert.deepEqual(shown(await counts(w)), counted);
       const status = (await call(w, "/status", { token: key })).body;
-      assert.deepEqual(
-        { slots: status.slots, verification: status.verification }, counted);
+      assert.deepEqual(shown(status), counted);
       const jobs = status.jobs as Array<{ state: string; host?: string }>;
       assert.deepEqual(jobs.filter((job) => job.state === "running").map((j) => j.host),
         [owned ? "laptop" : "hosted"]);
