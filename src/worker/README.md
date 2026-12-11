@@ -662,6 +662,11 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 409 | `REPO_RENAMED` | Registering a repository by a name GitHub redirects |
 | 426 | `UPGRADE_REQUIRED` | `/hosts/connect` without a WebSocket upgrade |
 | 500 | `WORKER_CONFIG_MISSING`, `WORKER_CONFIG_INVALID`, `APP_KEY_INVALID`, `APP_AUTH_REJECTED`, `WORKER_FAILED` | The Worker's own setup |
+| 400 | `NOT_A_FILE`, `NOT_A_DIRECTORY`, `QUERY_INVALID` | An MCP read tool was given the wrong kind of path, or GitHub did not accept a search |
+| 404 | `NOT_FOUND` | An MCP read tool: no such repository, path or ref for the user |
+| 413 | `FILE_TOO_LARGE` | `repo_read` on a file over 1 MB |
+| 415 | `BINARY_FILE` | `repo_read` on a file that is not UTF-8 text |
+| 503 | `GUIDE_NOT_BUNDLED` | `scope_guide` on a bundle without the guide texts |
 | 502 | `GITHUB_UNAVAILABLE` | GitHub failed after 3 retries (R4.37) |
 | 503 | `CLOUDFLARE_QUOTA_EXCEEDED` | A Cloudflare daily limit is used up (see "Cloudflare quota") |
 
@@ -766,6 +771,11 @@ its own.
 | `proposal_versions` | `project`, `from?`, `org?` | a page of versions |
 | `proposal_diff` | `project`, `from`, `to`, `org?` | the ids and sections that differ, with texts |
 | `proposal_export` | `project`, `version?`, `cursor?`, `org?` | a slice of the markdown export |
+| `scope_guide` | none | `scope_skill`, `shape_investigation`, `writing_rules`, `chat_steps` and `build`, under "Planning in a chat" |
+| `repo_tree` | `repo`, `ref?`, `path?`, `page?` | `entries` (`path`, `type`, `size?`), `page`, `next_page?`, `truncated?` |
+| `repo_read` | `repo`, `path`, `ref?`, `start_line?`, `end_line?` | `path`, `ref`, `sha`, `start_line`, `end_line`, `total_lines`, `content`, `next_start_line?`, `line_cut?` |
+| `code_search` | `repo`, `query`, `page?` | `total_count`, `incomplete_results`, `items` (`path`, `sha`, `fragments`), `page`, `next_page?` |
+| `issue_search` | `repo`, `state?`, `labels?`, `query?`, `cursor?` | `issues` with labels, Assignees and `blocked_by`, `total_count`, `next_cursor` |
 
 The Proposal tools answer pages as under "Projects and Proposals"; `sections` takes
 section numbers, or `{position}` for a section without one; `sections` or `ids` are
@@ -797,6 +807,39 @@ One message, and so one batch, is at most 64 KiB.
   `REVOKE_NOT_CONFIRMED`. A used up quota is told as
   under "Cloudflare quota". A GitHub token GitHub refuses is refreshed once and the tool
   runs again; if it is still refused, the grant is signed out and the answer is `401`.
+
+**Planning in a chat** (R14.18). `scope_guide`, `repo_tree`, `repo_read`, `code_search` and
+`issue_search` are read-only.
+
+- **Guide.** `scope_guide` answers `skills/scope/SKILL.md` and the "Investigation for
+  Scope" section of `skills/shape/SKILL.md` from the commit the bundle is built from (the
+  image build inserts both with `--define`), the Proposal writing rules (R14.8) and the
+  steps of planning in a chat. It calls no GitHub API. A bundle built without them, as
+  under `wrangler dev`, answers `503 GUIDE_NOT_BUNDLED`.
+- **Tree.** Without `path`, the whole tree at `ref` or the default branch, 1,000 entries a
+  page. When GitHub truncates it, the answer holds the root entries only with
+  `truncated: true`, and each directory is listed with `path` (at most 1,000 entries,
+  marked `truncated` at that many). A `path` that is a file is `400 NOT_A_DIRECTORY`.
+- **Read.** At most 1,000 lines and 64 KiB of text an answer, continued at
+  `next_start_line`; a single line over 64 KiB is cut (`line_cut`). Errors:
+  `400 NOT_A_FILE` (a directory or submodule), `413 FILE_TOO_LARGE` (over 1 MB),
+  `415 BINARY_FILE` (not UTF-8 text) and `400 INVALID_ARGUMENT` for a range past the end.
+- **Code search.** One repository, its default branch, files under 384 KB, 50 results a
+  page and at most 1,000; GitHub allows 10 searches a minute. A query holds at most 256
+  characters and five `AND`, `OR` or `NOT`, no `repo:`, `org:` or `user:`, and closes its
+  quotes. A search GitHub does not accept is `400 QUERY_INVALID`, which it also answers
+  for a repository the user cannot see.
+- **Issues.** One GraphQL call a page of 50: newest first, or what `query` finds (at most
+  1,000 results). Pull requests are not listed. `labels_complete`, `assignees_complete`
+  or `blocked_by_complete` is `false` where an Issue has more than the 20 labels, 10
+  Assignees or 20 blockers listed.
+- **Refusals and retries.** A repository, path or ref GitHub does not show the user,
+  one outside the App's installation included, is `404 NOT_FOUND` without a retry
+  (R4.39). Every other GitHub failure, a GraphQL error in a 200 answer included, is
+  retried 3 times (R4.37) and then `502 GITHUB_UNAVAILABLE`, a 403 or a rate limit
+  included.
+- **Nothing is kept.** Code, Issues and queries pass through to the chat; the Worker
+  neither stores nor logs them (R2.12).
 
 **Flow.** A client reads the metadata, then identifies itself by a Client ID Metadata
 Document (its `client_id` is the document's `https` URL) or by dynamic registration. The

@@ -6,6 +6,7 @@ import { appConfig, fakeDeps, type Reply } from "./fake-worker.test.ts";
 import {
   appSlug,
   botOf,
+  call,
   installationAccount,
   installationToken,
   maxInstallationPages,
@@ -550,5 +551,39 @@ describe("real platform", () => {
     }
     await realDeps.wait(0);
     assert.ok(Math.abs(realDeps.now() - Date.now()) < 1000);
+  });
+});
+
+describe("a call with its own accept and answer check", () => {
+  it("sends the accept header and retries a 2xx body that is no answer", async () => {
+    const deps = fakeDeps({
+      "POST /graphql":
+        [{ status: 200, body: { no: 1 } }, { status: 200, body: { ok: 1 } }],
+    });
+    const accepted: Array<string | null> = [];
+    const answer = await call({
+      ...deps,
+      fetch: (input, init) => {
+        accepted.push(new Headers(init?.headers).get("accept"));
+        return deps.fetch(input, init);
+      },
+    }, {
+      method: "POST",
+      path: "/graphql",
+      auth: "t",
+      accept: "application/x-test",
+      answered: (data) => (data as { ok?: number }).ok === 1,
+    });
+    assert.deepEqual(answer.data, { ok: 1 });
+    assert.deepEqual(accepted, ["application/x-test", "application/x-test"]);
+    assert.deepEqual(deps.waits, [1]);
+  });
+
+  it("fails with the status after the last body that is no answer", async () => {
+    const deps = fakeDeps({ "POST /graphql": { status: 200, body: {} } });
+    const request = { method: "POST", path: "/graphql", auth: "t" };
+    await assert.rejects(call(deps, { ...request, answered: () => false }),
+      { status: 200 });
+    assert.deepEqual(deps.waits, [1, 4, 9]);
   });
 });

@@ -66,18 +66,25 @@ interface Call {
    * (R4.38).
    */
   done?: () => Promise<boolean>;
+  /** The `accept` header, for another representation than the default JSON. */
+  accept?: string;
+  /**
+   * Whether a 2xx body is an answer; one that is not is retried like any failure, as
+   * for a GraphQL error GitHub answers with 200. Without it every 2xx is an answer.
+   */
+  answered?: (data: unknown) => boolean;
 }
 
 async function attempt(
   deps: GitHubDeps,
-  { method, path, auth, body, timeoutMs }: Call,
+  { method, path, auth, body, timeoutMs, accept }: Call,
 ): Promise<Answer> {
   let response: Response;
   try {
     response = await deps.fetch(`${api}${path}`, {
       method,
       headers: {
-        accept: "application/vnd.github+json",
+        accept: accept ?? "application/vnd.github+json",
         authorization: `Bearer ${auth}`,
         "user-agent": "nibfin-worker",
         "x-github-api-version": "2022-11-28",
@@ -116,7 +123,8 @@ export async function call(
       }
     }
     answer = await attempt(deps, request);
-    const ok = answer.status >= 200 && answer.status < 300;
+    const ok = answer.status >= 200 && answer.status < 300 &&
+      (request.answered?.(answer.data) ?? true);
     if (ok || (absent && answer.status === 404)) {
       return answer;
     }
@@ -198,7 +206,11 @@ type Caller = "user" | "app" | "installation";
  * client ID or key is wrong), anything else, including an installation token the
  * Worker has just minted, `502 GITHUB_UNAVAILABLE`.
  */
-function unavailable(what: string, error: unknown, caller: Caller = "user"): WorkerError {
+export function unavailable(
+  what: string,
+  error: unknown,
+  caller: Caller = "user",
+): WorkerError {
   if (error instanceof OutOfRoom) {
     throw error;
   }

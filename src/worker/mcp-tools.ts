@@ -39,6 +39,8 @@ interface Property {
   pattern?: string;
   /** The smallest integer allowed. */
   minimum?: number;
+  /** The largest integer allowed. */
+  maximum?: number;
   /** The most items of an array. */
   maxItems?: number;
   /** What the items of an array are, told to clients; the tool checks them itself. */
@@ -63,6 +65,13 @@ export interface Arguments {
   edits?: unknown[];
   from?: number;
   to?: number;
+  path?: string;
+  ref?: string;
+  state?: string;
+  labels?: string;
+  page?: number;
+  start_line?: number;
+  end_line?: number;
 }
 
 export interface Tool {
@@ -344,9 +353,10 @@ export const tools: readonly Tool[] = [
 
 /** Whether `value` is what `property` allows. */
 function allows(property: Property, value: unknown): boolean {
-  const { type, minLength = 0, pattern, minimum, maxItems } = property;
+  const { type, minLength = 0, pattern, minimum, maximum, maxItems } = property;
   if (type === "integer") {
-    return Number.isInteger(value) && (value as number) >= (minimum ?? -Infinity);
+    return Number.isInteger(value) && (value as number) >= (minimum ?? -Infinity) &&
+      (value as number) <= (maximum ?? Infinity);
   }
   if (type === "array") {
     return Array.isArray(value) && value.length <= (maxItems ?? Infinity);
