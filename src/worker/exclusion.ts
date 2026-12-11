@@ -20,15 +20,14 @@ import {
 import type { Config } from "./config.ts";
 import { type BugReport, type Option, parseRecordText, type Step, validOptions }
   from "./exclusion-text.ts";
+import { appSlug } from "./github-app.ts";
+import { repoAccess, userOf } from "./github-user.ts";
 import {
-  appSlug,
   call,
   type GitHubDeps,
   perPage,
   record as fields,
-  repoAccess,
   unavailable,
-  userOf,
 } from "./github.ts";
 import { json, readBody, WorkerError } from "./http.ts";
 import { userToken } from "./identify.ts";
