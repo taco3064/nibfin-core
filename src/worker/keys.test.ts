@@ -16,6 +16,8 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.stopKey("7:box", "x"), "stop:7:box:x");
   assert.equal(keys.recordPrefix, "rec:");
   assert.equal(keys.recordKey(record, "x"), "rec:000000000000042:x");
+  assert.equal(keys.commandPrefix, "cmd:");
+  assert.equal(keys.commandKey("x"), "cmd:x");
   assert.equal(keys.hostPrefix, "host:");
   assert.equal(keys.hostKey("7:box"), "host:7:box");
   assert.equal(keys.keyIndex("ab"), "key:ab");
@@ -81,6 +83,7 @@ test("no prefix or fixed key starts another", () => {
     [upToColon(keys.countKey("d", 1)), ["countKey", "countRange"]],
     [upToColon(keys.totalKey("d")), ["totalKey", "totalRange"]],
     [keys.hostPrefix, ["hostPrefix", "hostKey"]],
+    [keys.commandPrefix, ["commandPrefix", "commandKey"]],
     [keys.keyIndex(""), ["keyIndex"]],
     [keys.codePrefix, ["codePrefix", "codeKey"]],
     [keys.repoPrefix, ["repoPrefix", "repoKey", "repoRegistrants"]],

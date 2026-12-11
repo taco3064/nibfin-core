@@ -225,5 +225,5 @@ export function toolContext(github: FakePublishGitHub, used = 0): ToolContext {
     },
   } as unknown as ToolContext["env"];
   const origin = "https://w.example";
-  return { deps, env, app: appConfig, origin, count: { used } };
+  return { deps, env, app: appConfig, origin, count: { used }, userId: 7 };
 }

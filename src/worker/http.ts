@@ -100,11 +100,14 @@ export function bearer(request: Request): string | undefined {
 const maxBody = 16 * 1024;
 
 /** The JSON object of a small request body; anything else is `400 BODY_INVALID`. */
-export async function readBody(request: Request): Promise<Record<string, unknown>> {
+export async function readBody(
+  request: Request,
+  limit = maxBody,
+): Promise<Record<string, unknown>> {
   const text = await request.text();
   let value: unknown;
   try {
-    value = text.length > maxBody ? undefined : JSON.parse(text === "" ? "{}" : text);
+    value = text.length > limit ? undefined : JSON.parse(text === "" ? "{}" : text);
   } catch {
     value = undefined;
   }

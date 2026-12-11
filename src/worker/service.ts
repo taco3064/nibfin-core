@@ -15,8 +15,15 @@ import {
   type Viewer,
 } from "./answers.ts";
 import { keptBot } from "./bot.ts";
+import { runnerOf } from "./command.ts";
 import type { Config } from "./config.ts";
 import { Dispatch } from "./dispatch.ts";
+import {
+  commandAnswer,
+  finishCommand,
+  issueCommand,
+  settleCommands,
+} from "./host-commands.ts";
 import { decideDelivery, defaultBranchPush } from "./events.ts";
 import { installationAccount, installationOf } from "./github-app.ts";
 import { repoAccess } from "./github-user.ts";
@@ -589,6 +596,37 @@ export class Service {
   }
 
   /**
+   * `POST /hosts/{user_id}/{name}/commands`: a command for the token user's own host
+   * (see `host-commands.ts`).
+   */
+  async issueCommand(
+    installation: number,
+    request: Request,
+    userId: string,
+    name: string,
+  ): Promise<Response> {
+    const { user } = await this.identify(installation, request);
+    const host = { userId, name };
+    const now = this.deps.now();
+    return issueCommand(this.storage, this.hostSockets, now, user, host, request);
+  }
+
+  /** `GET /commands/{id}`: the token user's own command and its result. */
+  async command(
+    installation: number,
+    request: Request,
+    id: string,
+  ): Promise<Response> {
+    const { user } = await this.identify(installation, request);
+    return commandAnswer(this.storage, this.deps.now(), user, id);
+  }
+
+  /** `POST /hosts/commands/{id}/done`: the result of a command sent to `host`. */
+  commandDone(request: Request, host: HostRecord, id: string): Promise<Response> {
+    return finishCommand(this.storage, this.deps.now(), host, id, request);
+  }
+
+  /**
    * `DELETE /hosts/{user_id}/{name}`: a user revokes their own host, and the
    * installation's admin any of its hosts, with the same effects as the host revoking
    * itself (R5.99).
@@ -604,15 +642,16 @@ export class Service {
       const message = `${user.login} may revoke only their own hosts`;
       throw new WorkerError(403, "NOT_ADMIN", message);
     }
-    return this.revoke(await namedHost(this.storage, userId, name));
+    return this.revoke(await namedHost(this.storage, userId, name), false);
   }
 
   /**
    * `DELETE /hosts/self` and a user's or admin's revoke: revokes the host's key at once
    * (R6.33), closes its sockets, puts its unfinished jobs back at their original place
-   * in the queue and drops its stop notices.
+   * in the queue, drops its stop notices and ends its pending commands. `bySelf` says
+   * that the host asked with its own key.
    */
-  async revoke(host: HostRecord): Promise<Response> {
+  async revoke(host: HostRecord, bySelf: boolean): Promise<Response> {
     await removeHost(this.storage, host);
     this.hostSockets.closeHost(host.id, 4001, "HOST_KEY_INVALID");
     for (const job of await this.dispatch.jobs()) {
@@ -624,6 +663,7 @@ export class Service {
     for (const key of notices.keys()) {
       await this.storage.delete(key);
     }
+    await settleCommands(this.storage, this.deps.now(), host.id, bySelf);
     log("HOST_REVOKED", { host: host.name });
     await this.pump();
     return json(200, { state: "revoked" });
@@ -643,7 +683,8 @@ export class Service {
   }
 
   /**
-   * A host message. `hello` declares the host's shared job count with its providers
+   * A host message. `hello` declares the runner that takes the owner's commands, if
+   * the host has one, and the host's shared job count with its providers
    * (`station`; an older host sends only its slots per provider), its verification
    * slots and, with `verifyOnly`, that it takes only verification stages; a host sends
    * it again when its slots change. Jobs offline past
@@ -680,14 +721,16 @@ export class Service {
       verification?: unknown;
       alive?: unknown;
       verifyOnly?: unknown;
+      runner?: unknown;
     };
     const slots = message.type === "hello" ? slotsOf(message.slots) : undefined;
     const station = stationOf(message.station);
     const verification = verificationOf(message.verification);
     const verifyOnly = verifyOnlyOf(message.verifyOnly);
+    const runner = runnerOf(message.runner);
     if (
       slots === undefined || station === undefined || verification === undefined ||
-      verifyOnly === undefined
+      verifyOnly === undefined || runner === undefined
     ) {
       log("HOST_MESSAGE_INVALID", { host: attachment.hostId });
       closeQuietly(socket, 1008, "HOST_MESSAGE_INVALID");
@@ -706,6 +749,10 @@ export class Service {
     delete said.verifyOnly;
     if (verifyOnly) {
       said.verifyOnly = true;
+    }
+    delete said.runner;
+    if (runner !== null) {
+      said.runner = runner;
     }
     socket.serializeAttachment(said);
     this.hostSockets.closeHost(hostId, 4000, "HOST_RECONNECTED", socket);

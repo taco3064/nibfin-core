@@ -162,7 +162,9 @@ describe("MCP sign-in", () => {
         "project_detach", "proposal_read", "proposal_search", "proposal_edit",
         "proposal_versions", "proposal_diff", "proposal_export", "import_proposal",
         "scope_guide", "repo_tree", "repo_read", "code_search", "issue_search",
-        "view_person", "view_repo", "view_hosts"]);
+        "view_person", "view_repo", "view_hosts",
+        "host_upgrade", "host_jobs", "host_remove_provider", "host_serve_installation",
+        "host_command"]);
     const who = await body(await rpc(h, access, whoami));
     const found = who.result as { structuredContent: object; content: object[] };
     assert.deepEqual(found.structuredContent, {

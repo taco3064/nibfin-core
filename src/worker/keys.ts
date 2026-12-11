@@ -40,6 +40,9 @@ export const keyIndex = (hash: string) => `key:${hash}`;
 export const codePrefix = "code:";
 /** An unspent registration code, by its hash. */
 export const codeKey = (hash: string) => `${codePrefix}${hash}`;
+/** The record of a host command, kept 24 hours. */
+export const commandPrefix = "cmd:";
+export const commandKey = (id: string) => `${commandPrefix}${id}`;
 export const repoPrefix = "repo:";
 /**
  * The prefix of a repository's registrations, one for each user; the name is matched
