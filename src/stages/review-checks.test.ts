@@ -8,6 +8,7 @@ import { branch } from "./fake-delivery.test.ts";
 import { commitFile, git } from "./fake-git.test.ts";
 import { addPullComment, type ReviewWorld, reviewWorld } from "./fake-review.test.ts";
 import { shapeVersion } from "./fake-job.test.ts";
+import { outputCollector } from "./review-checks.ts";
 
 const refRoute = "GET /repos/acme/app/git/ref/heads/main";
 const settingsRoute = "GET /repos/acme/app/contents/.nibfin/settings.json";
@@ -307,5 +308,26 @@ describe("the pre-merge recheck", () => {
       await assert.rejects(w.review());
       assert.equal(w.agent.runs.length, 1);
     }
+  });
+});
+
+describe("outputCollector", () => {
+  it("cuts a long unended line, keeping its end for later redaction", () => {
+    const logged: string[] = [];
+    const output = outputCollector(
+      (text) => text.replaceAll("secret", "***"),
+      (line) => logged.push(line),
+    );
+    const sink = output.sink();
+    sink.write(Buffer.from("a".repeat(8000)));
+    assert.deepEqual(logged, []);
+    // Past twice the limit the head is logged and the last 4000 characters wait.
+    sink.write(Buffer.from(`${"b".repeat(3997)}sec`));
+    assert.deepEqual(logged, ["a".repeat(8000)]);
+    sink.write(Buffer.from("ret"));
+    const rest = `${"b".repeat(3997)}***`;
+    // The kept output is the last 4000 characters, the final newline included.
+    assert.equal(output.end(), rest.slice(1));
+    assert.deepEqual(logged, ["a".repeat(8000), rest]);
   });
 });

@@ -55,7 +55,10 @@ export async function declaredChecks(
  * Collects one command's output: each line is redacted, written to the Job log and
  * kept up to `outputLimit` characters from the end.
  */
-function outputCollector(redact: (text: string) => string, log: (line: string) => void) {
+export function outputCollector(
+  redact: (text: string) => string,
+  log: (line: string) => void,
+) {
   let tail = "";
   const emit = (line: string) => {
     log(line);
