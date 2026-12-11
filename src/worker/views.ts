@@ -367,12 +367,10 @@ async function pendingStates(
       const post = { method: "POST", path: "/graphql", auth: token, answered };
       body = (await call(deps, { ...post, body: historyRequest(batch) })).data;
     } catch (error) {
-      try {
-        throw unavailable("Reading the Issues' history", error);
-      } catch (refusal) {
-        failed(batch, unread(refusal));
-        continue;
-      }
+      failed(batch, error instanceof OutOfRoom
+        ? outOfRoom
+        : unread(unavailable("Reading the Issues' history", error)));
+      continue;
     }
     const { data, errors } = record(body);
     for (const [i, item] of batch.entries()) {
