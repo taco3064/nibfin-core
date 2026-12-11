@@ -267,8 +267,9 @@ code the plan does not change is recorded in the evidence, not fixed in this Iss
 Agents never change their own execution policy or Secrets, nor the protected paths Deliver
 enforces: `.github/workflows/`, `.nibfin.json`, `.nibfin/`, `.rulesync/`, the CODEOWNERS
 files GitHub reads, and every role skill file the base branch's `.nibfin/settings.json`
-names (wherever it lies). If the Issue needs a change to one of these protected paths, name the
-path and the separately authorized maintenance route instead of planning it for Deliver.
+names (wherever it lies). If the Issue needs a change to one of these protected paths,
+name the path and the separately authorized maintenance route instead of planning it for
+Deliver.
 The product's built-in role skills (shipped in the image) are not protected paths.
 
 ### Disclosure
@@ -388,8 +389,8 @@ own; write no ranges. Nowhere else in the Shape does a line start with `Proposal
   in Evidence; the gap does not by itself block the Shape, for the Author or the
   Validator.
 - If the authority cannot be read, list the ids the Issue writes out one by one, plus
-  every id a supplied Validator finding requires; say in Evidence that the authority was not
-  readable, and continue. If the Issue cites any range or section, return blocked
+  every id a supplied Validator finding requires; say in Evidence that the authority was
+  not readable, and continue. If the Issue cites any range or section, return blocked
   instead: the line cannot be complete without the authority.
 
 ### Checking the line (Shape Validator)
