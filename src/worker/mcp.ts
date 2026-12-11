@@ -1,8 +1,8 @@
 // The MCP server at `/mcp` (Streamable HTTP, one JSON message per POST, no session) and
 // the root paths of its sign-in (`oauth.ts`). Every message needs an access token the
 // Worker issued; a tool (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`,
-// `mcp-view-tools.ts`) then acts with that user's own GitHub token, so it can do no more
-// than the user may (Proposal R14.1).
+// `mcp-view-tools.ts`, `mcp-host-tools.ts`) then acts with that user's own GitHub token,
+// so it can do no more than the user may (Proposal R14.1).
 import { type Config, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
