@@ -219,7 +219,8 @@ describe("the announcement of a version", () => {
     assert.ok(failures().some(([, reason]) => reason === "RangeError"));
   });
 
-  it("asks once more for the repositories a removal left", async () => {
+  /** Writes a version whose first mint is refused while the project becomes `repos`. */
+  async function changedDuringMint(repos: Project["repos"]) {
     const fake = await project();
     const context = caller(fake, {
       [mintPath]: [
@@ -237,7 +238,7 @@ describe("the announcement of a version", () => {
       // GitHub's webhook arrives while the mint is retried.
       await fake.installation.storage.put(`project:${fake.id}`, {
         ...(await fake.installation.storage.get<Project>(`project:${fake.id}`))!,
-        repos: [{ id: app.id, name: app.name }],
+        repos,
       });
       await wait(seconds);
     };
@@ -245,12 +246,22 @@ describe("the announcement of a version", () => {
     await Promise.all(fake.pending);
     const ids = mints(context).map(({ body }) =>
       (body as { repository_ids: number[] }).repository_ids);
-    assert.deepEqual(ids.slice(3), [[1, 2], [1]]);
-    assert.deepEqual(dispatches(context).map(({ url }) => url),
-      ["/repos/acme/app/dispatches"]);
-    assert.deepEqual(sent(), [1]);
-    assert.deepEqual(failures(), []);
-  });
+    return { context, ids };
+  }
+
+  for (const [title, attached] of [
+    ["asks once more for the repositories a removal left", []],
+    ["leaves out a repository that was attached in place of the removed one", [web]],
+  ] as const) {
+    it(title, async () => {
+      const { context, ids } = await changedDuringMint([app, ...attached]);
+      assert.deepEqual(ids.slice(3), [[1, 2], [1]]);
+      assert.deepEqual(dispatches(context).map(({ url }) => url),
+        ["/repos/acme/app/dispatches"]);
+      assert.deepEqual(sent(), [1]);
+      assert.deepEqual(failures(), []);
+    });
+  }
 
   it("starts no attempt above the cap and logs what it did not reach", async () => {
     const fake = await project();

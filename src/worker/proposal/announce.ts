@@ -122,7 +122,9 @@ async function tokenFor(target: AnnounceTarget, project: Project) {
   if ("ids" in first) {
     return first;
   }
-  const left = (await readProject(storage, project.id))?.repos.map(({ id }) => id) ?? [];
+  const now = (await readProject(storage, project.id))?.repos ?? [];
+  // A repository attached since the version was written gets no event for it.
+  const left = asked.filter((id) => now.some((repo) => repo.id === id));
   const shrunk = left.length > 0 && left.length < asked.length;
   return shrunk ? mint(left) : first;
 }
