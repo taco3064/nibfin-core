@@ -3,13 +3,8 @@
 // retry and report errors like every other call of the Worker (`github.ts`).
 import { appJwt } from "./app-jwt.ts";
 import type { Config } from "./config.ts";
-import {
-  call,
-  type GitHubDeps,
-  installedRepos,
-  mint,
-  unavailable,
-} from "./github.ts";
+import { installedRepos, mint } from "./github-app.ts";
+import { call, type GitHubDeps, unavailable } from "./github.ts";
 
 /**
  * A token of the installation that may only write the contents of the repositories
