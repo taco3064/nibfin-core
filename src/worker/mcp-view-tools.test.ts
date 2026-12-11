@@ -320,6 +320,23 @@ const errorsOf = (issues: Row[], field: string) =>
   issues.map((issue) => code(issue[field]));
 
 describe("view_person", () => {
+  it("names the tools that act on an Issue, as listed", async () => {
+    const { h, access } = await started();
+    const answer = await rpc(h, access, call("tools/list"));
+    const { result } = await answer.json() as {
+      result: { tools: Array<{ name: string; description: string }> };
+    };
+    const names = result.tools.map((item) => item.name);
+    for (const name of ["view_person", "view_repo"]) {
+      const { description } = result.tools.find((item) => item.name === name)!;
+      for (const named of ["answer", "exclusion", "pause", "resume"]) {
+        assert.ok(description.includes(`\`${named}\``), `${name}: ${named}`);
+        assert.ok(names.includes(named), named);
+      }
+      assert.ok(!description.includes("happen elsewhere"));
+    }
+  });
+
   it("shows stages, pending states, jobs and the counts", async () => {
     const choose = await record("waiting-for-choice", "options", options);
     const repairing = await record("repairing", "agent");
