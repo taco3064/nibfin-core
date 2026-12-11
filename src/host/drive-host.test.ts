@@ -21,7 +21,7 @@ import { Podman } from "./podman.ts";
 import { ProjectImages } from "./project-image.ts";
 import { Host } from "./runner.ts";
 import { parseSettings } from "./settings.ts";
-import { SlotPool, verificationKind } from "./slots.ts";
+import { agentKind, SlotPool, verificationKind } from "./slots.ts";
 import type { JobToken } from "./worker-api.ts";
 
 export const sha = "c".repeat(40);
@@ -213,7 +213,7 @@ export async function harness(options: {
   let changes = 0;
   const pool = options.pool ?? new SlotPool(
     new Map<string, number>([
-      ...settings.providers.map(({ name, slots }) => [name, slots] as const),
+      [agentKind, settings.slots],
       [verificationKind, settings.verificationSlots],
     ]),
     new Map(),

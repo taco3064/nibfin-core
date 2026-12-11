@@ -441,7 +441,7 @@ describe("runRepair", () => {
     assert.equal(state.action, "advice");
     assert.match(
       body,
-      new RegExp("- Reason: No Nibfin host of an Assignee has a slot that " +
+      new RegExp("- Reason: No Nibfin station of an Assignee " +
         "can run the repair agent\\."),
     );
     assert.ok(issues.main.labels.includes("pending"));

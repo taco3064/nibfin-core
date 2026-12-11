@@ -7,6 +7,8 @@ import { entrypointPath, jobMounts, jobUser } from "./official-layout.ts";
 import { containerName, hostLabel, labelPrefix } from "./podman.ts";
 import { connectionDir, type HostSettings, isHosting } from "./settings.ts";
 
+/** A job container's process limit (R6.2). */
+const pidsLimit = 4096;
 /** The CPU weight of a verification stage's container; agent jobs keep 100 (R5.95). */
 const verifyCpuWeight = 10;
 /**
@@ -14,6 +16,10 @@ const verifyCpuWeight = 10;
  * place of a weight: the lowest, so agent jobs get the CPU first.
  */
 export const verifyBuildCpuShares = 2;
+
+/** Puts a container into the station's resource budget, where it has one (R6.2). */
+export const sliceArgs = ({ cgroup }: HostSettings): string[] =>
+  cgroup === undefined ? [] : ["--cgroup-parent", cgroup.slice];
 
 /** The project image a job runs in, in place of the official one (R7.20). */
 export interface ProjectRun {
@@ -61,16 +67,13 @@ export function runArgs(
         "--workdir", project.workdir,
         "--entrypoint", JSON.stringify([entrypointPath]),
       ];
-  const { limits } = settings;
-  const limitArgs = limits.enabled
-    ? ["--pids-limit", String(limits.pids), "--memory", limits.memory,
-        "--cpus", limits.cpus, "--cgroup-conf", `memory.high=${limits.memoryHigh}`]
-    : [];
   const named = [
     "--name", containerName(job.id, settings, connection),
     `--userns=keep-id:uid=${jobUser.uid},gid=${jobUser.gid}`,
     ...labels,
     ...official,
+    ...sliceArgs(settings),
+    ...(settings.containerLimits ? ["--pids-limit", String(pidsLimit)] : []),
   ];
   const workspace = ["--volume", `${join(jobDir, "workspace")}:${jobMounts.workspace}:Z`];
   // A hosting connection has a tool cache of its own, shared by its jobs only, so no
@@ -85,13 +88,13 @@ export function runArgs(
     "--env", `NIBFIN_TOOL_CACHE=${jobMounts.tools}`,
   ];
   // A verification stage gets the checkout and the tools only: no token, job socket or
-  // login (R3.69). Its lower CPU weight is a per-container setting like the limits,
-  // so it is left out with them (R6.3).
+  // login (R3.69). Its lower CPU weight is a per-container setting like the process
+  // limit, so it is left out with it (R6.3).
   if (job.verifyStage !== undefined) {
-    const weight = limits.enabled
+    const weight = settings.containerLimits
       ? ["--cgroup-conf", `cpu.weight=${verifyCpuWeight}`]
       : [];
-    return [...named, ...limitArgs, ...weight, ...workspace, ...tools, ...toolEnv,
+    return [...named, ...weight, ...workspace, ...tools, ...toolEnv,
       image, "nibfin", "verify-run", "--stage", job.verifyStage.stage];
   }
   const args = [
@@ -119,14 +122,13 @@ export function runArgs(
   const provider = job.provider!;
   return [
     ...args,
-    ...limitArgs,
     ...workspace,
     "--volume", `nibfin-home-${provider}:${jobMounts.home}`,
     ...tools,
     ...next,
     "--env", `NIBFIN_AGENT_HOME=${jobMounts.home}`,
     ...toolEnv,
-    "--env", `NIBFIN_MEMORY_REQUIRED=${limits.memory}`,
+    "--env", `NIBFIN_MEMORY_REQUIRED=${settings.jobMemory}`,
     image, "nibfin", "run", "--stage", job.stage, "--repo", job.repo, ...target,
     "--provider", provider,
     ...(model === undefined ? [] : ["--model", model]),

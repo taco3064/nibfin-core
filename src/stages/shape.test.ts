@@ -393,7 +393,7 @@ describe("runShapeStage workspace and login", () => {
     assert.equal(await rejection(t.run()), login);
     const [comment] = t.issues.marked("agent-login");
     assert.match(comment.body, /the Claude Code login is missing or expired/);
-    assert.match(comment.body, /Run `gh nibfin login claude` on the Nibfin host/);
+    assert.match(comment.body, /Run `gh nibfin login claude` on the Nibfin station/);
     assert.deepEqual(t.issues.marked("shape"), []);
     assert.equal(await t.run(), 0);
     assert.equal(

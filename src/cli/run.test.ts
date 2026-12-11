@@ -192,6 +192,26 @@ describe("run --stage", () => {
     assert.doesNotMatch(shape.issues.marked("pending")[0].body, /- Stage:/);
   });
 
+  it("reports a failure after an OOM kill as the memory budget (R6.35)", async () => {
+    const error = new StageError("STAGE_RESULT_INVALID", "bad result");
+    const t = stageDeps(() => Promise.reject(error));
+    t.deps.oomKills = () => Promise.resolve(2);
+    const result = await runAs(t, "shape");
+    assert.equal(result.code, 137);
+    const [comment] = t.issues.marked("pending");
+    assert.match(comment.body, /- Code: `JOB_MEMORY_EXHAUSTED`/);
+    assert.match(comment.body, /STAGE_RESULT_INVALID: bad result/);
+    assert.doesNotMatch(comment.body, /This looks temporary/);
+  });
+
+  it("exits 137 after an OOM kill before it could connect", async () => {
+    const t = stageDeps(() => Promise.resolve(0));
+    t.deps.oomKills = () => Promise.resolve(1);
+    t.deps.connectJob = () => Promise.reject(new Error("no token"));
+    assert.equal((await runAs(t, "shape")).code, 137);
+    assert.deepEqual(t.issues.marked("pending"), []);
+  });
+
   it("runs the finish stage without the agent fields", async () => {
     const t = stageDeps(() => Promise.resolve(0));
     const finish = ["--repo", "acme/app", "--issue", "1"];

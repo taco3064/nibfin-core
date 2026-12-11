@@ -1,5 +1,6 @@
 import type { ActingClient, IssueRef } from "../github/index.ts";
 import { describeFailure, type PendingStage, requestPerson } from "../stages/index.ts";
+import { MemoryExhaustedError, memoryExit } from "../stages/pending.ts";
 
 export { describeFailure };
 
@@ -15,6 +16,45 @@ export interface CliIo {
 /** Prints a failure to stderr. */
 export function printFailure(io: CliIo, error: unknown): void {
   io.stderr.write(`nibfin: ${describeFailure(error)}\n`);
+}
+
+/** Reads how many processes of the job's container ran out of memory. */
+export type ReadOomKills = () => Promise<number>;
+
+/**
+ * The cause to report for `error`: when the system ended a process of the job for lack
+ * of memory, that, with `error` as its cause (Proposal R6.35); otherwise `error`.
+ */
+export async function memoryCause(
+  error: unknown,
+  oomKills: ReadOomKills,
+): Promise<unknown> {
+  return (await oomKills()) > 0 ? new MemoryExhaustedError(error) : error;
+}
+
+/**
+ * The exit code of a job command that ended with `code`. A failed one whose container
+ * lost a process for lack of memory says so and exits `memoryExit`, which is all a
+ * verification stage's container can tell nibfin-host. One that succeeded anyway only
+ * logs it.
+ */
+export async function memoryAwareExit(
+  io: CliIo,
+  code: number,
+  oomKills: ReadOomKills,
+): Promise<number> {
+  if ((await oomKills()) === 0) {
+    return code;
+  }
+  if (code === 0) {
+    io.stdout.write(
+      "The system ended a process of this job for lack of memory; the job still " +
+        "succeeded\n",
+    );
+    return code;
+  }
+  printFailure(io, new MemoryExhaustedError(`the command exited ${code}`));
+  return memoryExit;
 }
 
 /**

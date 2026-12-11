@@ -42,8 +42,7 @@ describe("Host: a verification stage's container", () => {
       "--label", "io.github.taco3064.nibfin.verify-stage=test",
       "--label", `io.github.taco3064.nibfin.verify-target=${sha}`,
       "--label", "io.github.taco3064.nibfin.user=42",
-      "--pids-limit", "4096", "--memory", "3g", "--cpus", "4",
-      "--cgroup-conf", "memory.high=2560m",
+      "--pids-limit", "4096",
       "--cgroup-conf", "cpu.weight=10",
       "--volume", `${jobDir}/workspace:/workspace:Z`,
       "--volume", "nibfin-tools:/nibfin/tools",
@@ -64,6 +63,17 @@ describe("Host: a verification stage's container", () => {
     const h = await ran({ limits: { enabled: false } });
     assert.doesNotMatch(h.runs()[0].args.join(" "),
       /--pids-limit|--memory|--cpus|--cgroup-conf|cpu\.weight/);
+  });
+
+  it("runs in the slice with the low CPU weight", async () => {
+    const h = await ran({
+      slots: 1, providers: { claude: {} }, cgroupSlice: "nibfin.slice",
+      cgroupPath: "/user.slice/nibfin.slice",
+    });
+    const { args } = h.runs()[0];
+    assert.equal(args[args.indexOf("--cgroup-parent") + 1], "nibfin.slice");
+    assert.ok(args.includes("cpu.weight=10"));
+    assert.doesNotMatch(args.join(" "), /--memory|--cpus|memory\.high/);
   });
 
   it("checks out exactly the target, with the token only for the fetch", async () => {
@@ -101,6 +111,16 @@ describe("Host: a verification stage's result", () => {
     assert.deepEqual(h.statuses,
       [written(`test run: job ${jobId} failed JOB_FAILED (exit 2)`)]);
     assert.deepEqual(h.done, [[jobId, "JOB_FAILED"]]);
+  });
+
+  it("writes the memory cause of exit 137", async () => {
+    const h = await harness();
+    h.world.exitCode = 137;
+    h.host.handle(stageJob);
+    await h.host.idle();
+    assert.deepEqual(h.statuses,
+      [written(`test run: job ${jobId} failed JOB_MEMORY_EXHAUSTED (exit 137)`)]);
+    assert.deepEqual(h.done, [[jobId, "JOB_MEMORY_EXHAUSTED"]]);
   });
 
   for (const [code, arrange] of [

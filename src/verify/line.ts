@@ -9,7 +9,7 @@ export type VerifyStageName = (typeof stageOrder)[number];
 
 /**
  * One stage of the line: the workflow file GitHub runs for it, or the command a
- * Nibfin host runs for it in a verification slot (R7.15).
+ * Nibfin station runs for it in a verification place (R7.15).
  */
 export type LineStep = { stage: VerifyStageName } & (
   | { workflow: string; run?: never }

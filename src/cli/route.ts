@@ -37,6 +37,7 @@ import {
   StageError,
   systemClock,
 } from "../stages/index.ts";
+import { readOomKills } from "../stages/host-memory.ts";
 import type { HostPost } from "../stages/host-socket.ts";
 import {
   checkJobSubject,
@@ -46,7 +47,13 @@ import {
   type WorkerRoute,
 } from "../stages/job-route.ts";
 import { verificationLine } from "../verify/line.ts";
-import { askPerson, type CliIo, printFailure } from "./failure.ts";
+import {
+  askPerson,
+  type CliIo,
+  memoryCause,
+  printFailure,
+  type ReadOomKills,
+} from "./failure.ts";
 import {
   type ConnectJob,
   connectJob,
@@ -125,10 +132,11 @@ export function readRouteInput(
   return { ...input, route };
 }
 
-/** How a job reaches GitHub and the Worker; tests replace both. */
+/** How a job reaches GitHub and the Worker and reads its OOM kills; for tests. */
 export interface WorkerDeps {
   connectJob?: ConnectJob;
   post?: HostPost;
+  oomKills?: ReadOomKills;
 }
 
 /** Writes one line to the Job log (stdout). */
@@ -166,6 +174,8 @@ export async function runRoute(
   worker: WorkerDeps = {},
 ): Promise<number> {
   const connect = worker.connectJob ?? connectJob;
+  const cause = (error: unknown) =>
+    memoryCause(error, worker.oomKills ?? readOomKills);
   let input: RouteInput;
   let client: ActingClient;
   let issues: number[];
@@ -205,7 +215,7 @@ export async function runRoute(
     // A `--sha` job names no Issue yet, so there is nowhere to ask a person.
     if ("issue" in target) {
       const ref = { ...repo, number: target.issue };
-      await askPerson(io, client, ref, error, runReference(input));
+      await askPerson(io, client, ref, await cause(error), runReference(input));
     }
     return 1;
   }
@@ -234,7 +244,7 @@ export async function runRoute(
             // The repair stage failed: R4.5's comment names it, so it does not start
             // again for this stop (Proposal R4.50).
             printFailure(io, error);
-            await askPerson(io, client, ref, error, url, "repair");
+            await askPerson(io, client, ref, await cause(error), url, "repair");
             code = 1;
             continue;
           }
@@ -263,7 +273,7 @@ export async function runRoute(
       }
     } catch (error) {
       printFailure(io, error);
-      await askPerson(io, client, ref, error, url);
+      await askPerson(io, client, ref, await cause(error), url);
       code = 1;
     }
   }
@@ -274,7 +284,8 @@ export async function runRoute(
       printFailure(io, error);
       const first = issues[0];
       if (first !== undefined) {
-        await askPerson(io, client, { ...repo, number: first }, error, url);
+        const ref = { ...repo, number: first };
+        await askPerson(io, client, ref, await cause(error), url);
       }
       code = 1;
     }

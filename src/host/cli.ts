@@ -27,7 +27,7 @@ import {
   readHostKey,
   readSettings,
 } from "./settings.ts";
-import { SlotPool, verificationKind } from "./slots.ts";
+import { agentKind, SlotPool, verificationKind } from "./slots.ts";
 import { buildStatus, type LinkStatus, statusPath, writeStatus } from "./status.ts";
 import { readUsage } from "./usage.ts";
 import { WorkerApi } from "./worker-api.ts";
@@ -97,30 +97,30 @@ status  Prints status.json; --follow prints it again on every change; --usage
 log     Prints one job's log
 `;
 
-/** The slots of the host, shared by every connection, and the connections' limits. */
+/** The places of the host, shared by every connection, and the connections' limits. */
 function slotPool(settings: HostSettings): SlotPool {
-  const totals = new Map<string, number>(
-    settings.providers.map(({ name, slots }) => [name, slots]));
-  totals.set(verificationKind, settings.verificationSlots);
+  const totals = new Map([
+    [agentKind, settings.slots],
+    [verificationKind, settings.verificationSlots],
+  ]);
   const limits = new Map(settings.connections.flatMap(({ id, slotLimit }) =>
     slotLimit === undefined ? [] : [[id ?? "", slotLimit] as const]));
   return new SlotPool(totals, limits);
 }
 
-/**
- * What `connection`'s Worker is told now; a hosting connection gets no provider slots.
- */
+/** What `connection`'s Worker is told now; a hosting connection gets no agent jobs. */
 function declaredTo(
   settings: HostSettings,
   pool: SlotPool,
   { id }: ConnectionSettings,
 ): Declared {
   const owner = id ?? "";
-  const providers = isHosting(settings, id)
-    ? []
-    : settings.providers.map((provider) =>
-        ({ ...provider, slots: pool.declared(owner, provider.name) }));
-  return { providers, verificationSlots: pool.declared(owner, verificationKind) };
+  const hosting = isHosting(settings, id);
+  return {
+    jobs: hosting ? 0 : pool.declared(owner, agentKind),
+    providers: hosting ? [] : settings.providers.map(({ name }) => name),
+    verificationSlots: pool.declared(owner, verificationKind),
+  };
 }
 
 /** One connection the service runs. */
@@ -153,7 +153,7 @@ function writeHostStatus(
 
 /**
  * The service: connects to each connection's Worker, runs the jobs they send in the
- * host's shared slots and keeps `status.json` current. It finishes every exited job
+ * host's shared places and keeps `status.json` current. It finishes every exited job
  * container first. On SIGTERM it closes the links and returns; job containers keep
  * running and the next start re-attaches to them.
  */

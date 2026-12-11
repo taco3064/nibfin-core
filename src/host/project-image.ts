@@ -13,7 +13,7 @@ import type { JobLog } from "./job-log.ts";
 import type { After } from "./link.ts";
 import { officialEntrypoint, projectVariables } from "./official-layout.ts";
 import { containerName, hostLabel, labelPrefix, type Podman } from "./podman.ts";
-import { verifyBuildCpuShares } from "./run-args.ts";
+import { sliceArgs, verifyBuildCpuShares } from "./run-args.ts";
 import { type HostSettings, isHosting } from "./settings.ts";
 
 /** The longest a build and its check may take (R7.19). */
@@ -261,8 +261,17 @@ export class ProjectImages {
     };
     const deadline = new AbortController();
     const cancel = this.#after(buildLimitMs, () => deadline.abort());
-    const check = containerName(job.id, settings, connection)
-      .replace("nibfin-job-", "nibfin-check-");
+    const named = (role: string) => containerName(job.id, settings, connection)
+      .replace("nibfin-job-", `nibfin-${role}-`);
+    const check = named("check");
+    // With a resource slice, one container stays in it for the whole build. Without a
+    // member systemd may not have the slice, and Podman would then create the build's
+    // cgroup itself, outside the budget.
+    const holder = settings.cgroup === undefined ? undefined : named("slice");
+    // A verification stage's build and its check yield the CPU to agent jobs (R5.95).
+    const shares = settings.containerLimits && job.verifyStage !== undefined
+      ? ["--cpu-shares", String(verifyBuildCpuShares)]
+      : [];
     let before: Set<string> | undefined;
     /** Runs one podman step of the build within its deadline. */
     const step = async (what: string, args: string[]) => {
@@ -285,13 +294,27 @@ export class ProjectImages {
       await mkdir(context, { recursive: true });
       const file = join(context, "Containerfile");
       await writeFile(file, input.containerfile.text);
-      const limits = buildLimits(job, settings);
+      if (holder !== undefined) {
+        // A build of this job that a crash cut off may have left one behind.
+        await this.#podman.remove(holder);
+        await step("starting the container that keeps the resource slice active", [
+          "run", "-d", "--rm", "--name", holder, "--network", "none",
+          ...sliceArgs(settings), input.ref,
+          "node", "-e", `setTimeout(() => {}, ${buildLimitMs})`,
+        ]);
+      }
+      // The build's processes cannot share a cgroup that has children, so each build
+      // gets a child of the slice of its own.
+      const parent = settings.cgroup === undefined
+        ? []
+        : ["--cgroup-parent", `${settings.cgroup.path}/build-${job.id}`];
       await step("podman build", [
         "build", "--from", input.ref, "--pull=never", "-f", file,
         "--tag", target.candidate,
         ...Object.entries(target.labels)
           .flatMap(([key, value]) => ["--label", `${key}=${value}`]),
-        ...limits,
+        ...parent,
+        ...shares,
         // No layer cache is shared with or between customers.
         ...(isHosting(settings, connection) ? ["--no-cache", "--layers=false"] : []),
         context,
@@ -307,7 +330,7 @@ export class ProjectImages {
         "run", "--rm", "--name", check, "--network", "none", "--user", "0",
         "--mount", `type=image,source=${input.ref},destination=/official`,
         "--mount", `type=image,source=${candidate.Id},destination=/project`,
-        ...limits, input.ref, "nibfin", "image-check",
+        ...sliceArgs(settings), ...shares, input.ref, "nibfin", "image-check",
         "--official", "/official", "--root", "/project",
         "--official-path", pathOf(official),
         "--project-path", pathOf(candidate),
@@ -316,10 +339,14 @@ export class ProjectImages {
       await this.#podman.required(["tag", target.candidate, target.name]);
       await this.#podman.required(["untag", target.candidate, target.candidate]);
       cancel();
+      if (holder !== undefined) {
+        await this.#removeLeft(holder, log);
+      }
       return candidate.Id;
     } catch (error) {
       cancel();
-      await this.#cleanUp(check, target, before, log);
+      const containers = holder === undefined ? [check] : [check, holder];
+      await this.#cleanUp(containers, target, before, log);
       const cause = (error as Error).message;
       throw new StageError(
         "STAGE_IMAGE_BUILD_FAILED",
@@ -346,9 +373,18 @@ export class ProjectImages {
     return all.filter((id) => !own.has(id));
   }
 
+  /** Removes a container of the build; one that cannot be removed is logged. */
+  async #removeLeft(name: string, log: JobLog): Promise<void> {
+    try {
+      await this.#podman.remove(name);
+    } catch (error) {
+      log.line(`Left over from the build: ${(error as Error).message}`);
+    }
+  }
+
   /** Removes what a failed build left; what cannot be removed is logged. */
   async #cleanUp(
-    check: string,
+    containers: readonly string[],
     target: Target,
     before: ReadonlySet<string> | undefined,
     log: JobLog,
@@ -360,7 +396,9 @@ export class ProjectImages {
         log.line(`Left over from the build: ${(error as Error).message}`);
       }
     };
-    await attempt(() => this.#podman.remove(check));
+    for (const name of containers) {
+      await this.#removeLeft(name, log);
+    }
     if (before !== undefined) {
       const left = async () =>
         (await this.#externalContainers()).filter((id) => !before.has(id));
@@ -403,19 +441,4 @@ export class ProjectImages {
       log.line(`Kept older project images: ${(error as Error).message}`);
     }
   }
-}
-
-/** The build's limits (R6.3); a verification stage's build also yields the CPU. */
-function buildLimits(job: HostJob, { limits }: HostSettings): string[] {
-  if (!limits.enabled) {
-    return [];
-  }
-  const quota = Math.round(Number(limits.cpus) * 100_000);
-  return [
-    "--memory", limits.memory,
-    "--cpu-period", "100000", "--cpu-quota", String(quota),
-    ...(job.verifyStage === undefined
-      ? []
-      : ["--cpu-shares", String(verifyBuildCpuShares)]),
-  ];
 }

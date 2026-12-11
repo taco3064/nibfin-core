@@ -187,9 +187,7 @@ describe("Host: a project image", () => {
     ]) {
       assert.ok(build.includes(expected), expected);
     }
-    assert.equal(valueOf(build, "--memory"), "3g");
-    assert.equal(valueOf(build, "--cpu-quota"), "400000");
-    assert.ok(!build.includes("--cpu-shares"));
+    assert.doesNotMatch(build.join(" "), /--memory|--cpu|--pids|--cgroup/);
     assert.ok(!build.includes("--no-cache"));
     const [check] = h.calls("run");
     assert.equal(valueOf(check, "--network"), "none");
@@ -333,6 +331,80 @@ describe("Host: a project image", () => {
     for (const args of [h.builds()[0], h.calls("run")[0]]) {
       assert.doesNotMatch(args.join(" "), /--memory|--cpu/);
     }
+  });
+
+  const slice = {
+    slots: 1, providers: { claude: {} }, cgroupSlice: "nibfin.slice",
+    cgroupPath: "/user.slice/nibfin.slice",
+  };
+  const holderName = `nibfin-slice-${jobId}`;
+  const holds = (args: readonly string[]) => args[1] === "-d";
+  /** The Podman calls that start, build in and clear the slice, in order. */
+  const sequence = (h: Awaited<ReturnType<typeof setup>>) =>
+    h.podman.calls.flatMap(({ args }) => {
+      if (args[0] === "build") {
+        return ["build"];
+      }
+      if (args[0] === "run") {
+        return [holds(args) ? "hold" : args[1] === "--rm" ? "check" : "job"];
+      }
+      return args[0] === "rm" && args.includes(holderName) ? ["remove holder"] : [];
+    });
+
+  it("keeps a container in the slice for the whole build", async () => {
+    const h = await setup({ settings: slice });
+    await h.run();
+    assert.deepEqual(sequence(h),
+      ["remove holder", "hold", "build", "check", "remove holder", "job"]);
+    const [holder, check] = h.calls("run");
+    assert.deepEqual(holder, [
+      "run", "-d", "--rm", "--name", holderName, "--network", "none",
+      "--cgroup-parent", "nibfin.slice", digestImage,
+      "node", "-e", `setTimeout(() => {}, ${buildLimitMs})`,
+    ]);
+    assert.equal(valueOf(h.builds()[0], "--cgroup-parent"),
+      `/user.slice/nibfin.slice/build-${jobId}`);
+    assert.equal(valueOf(check, "--cgroup-parent"), "nibfin.slice");
+    assert.doesNotMatch([holder, check, h.builds()[0]].flat().join(" "),
+      /--memory|--cpu|--pids/);
+  });
+
+  it("removes the slice's container after a failed build", async () => {
+    const h = await setup({ settings: slice });
+    h.store.buildExit = 1;
+    await h.run();
+    assert.deepEqual(sequence(h),
+      ["remove holder", "hold", "build", "remove holder"]);
+    assert.deepEqual(h.done, [[jobId, "STAGE_IMAGE_BUILD_FAILED"]]);
+  });
+
+  it("logs a slice container it cannot remove and keeps the build", async () => {
+    const h = await setup({ settings: slice });
+    let removals = 0;
+    h.world.override = (args) =>
+      args[0] === "rm" && args.includes(holderName) && ++removals > 1
+        ? { exitCode: 125, stderr: "busy\n" }
+        : h.answer(args);
+    await h.run();
+    assert.deepEqual(h.done, [[jobId, "success"]]);
+    assert.match(await h.log(jobId), /Left over from the build: .*busy/);
+  });
+
+  it("builds nothing when the slice's container does not start", async () => {
+    const h = await setup({ settings: slice });
+    h.world.override = (args) =>
+      args[0] === "run" && holds(args) ? { exitCode: 125 } : h.answer(args);
+    await h.run();
+    assert.deepEqual(h.builds(), []);
+    assert.deepEqual(h.done, [[jobId, "STAGE_IMAGE_BUILD_FAILED"]]);
+  });
+
+  it("gives the verification build's check the low share in the slice", async () => {
+    const h = await setup({ settings: slice });
+    await h.run(verifyJob);
+    const check = h.calls("run").find((args) => args[1] === "--rm")!;
+    assert.equal(valueOf(check, "--cpu-shares"), "2");
+    assert.equal(valueOf(h.builds()[0], "--cpu-shares"), "2");
   });
 
   it("gives a verification stage's build a low CPU share", async () => {

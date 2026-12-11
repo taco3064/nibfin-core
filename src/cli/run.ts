@@ -22,7 +22,15 @@ import {
   type WorkerRoute,
 } from "../stages/job-route.ts";
 import { runHost } from "../host/cli.ts";
-import { askPerson, type CliIo, printFailure } from "./failure.ts";
+import { readOomKills } from "../stages/host-memory.ts";
+import {
+  askPerson,
+  type CliIo,
+  memoryAwareExit,
+  memoryCause,
+  printFailure,
+  type ReadOomKills,
+} from "./failure.ts";
 import { runImageCheck } from "./image-check.ts";
 import { lineLog, routeAfterStage, runRoute } from "./route.ts";
 import { runVerify } from "./verify.ts";
@@ -89,6 +97,8 @@ export interface RunDeps {
   connectJob?: ConnectJob;
   /** The job socket call; `postHost` by default. */
   post?: HostPost;
+  /** The container's OOM kills; `readOomKills` by default. */
+  oomKills?: ReadOomKills;
 }
 
 export const defaultRunDeps: RunDeps = {
@@ -196,7 +206,7 @@ async function runStage(
       io,
       client,
       issue,
-      error,
+      await memoryCause(error, deps.oomKills ?? readOomKills),
       url,
       stage === "repair" ? "repair" : undefined,
     );
@@ -204,10 +214,24 @@ async function runStage(
   }
 }
 
+/** The commands that run as a job in a container of its own. */
+const jobCommands: readonly string[] = ["run", "route", "verify", "verify-run"];
+
 export async function run(
   args: readonly string[],
   io: CliIo,
   deps: RunDeps = defaultRunDeps,
+): Promise<number> {
+  const code = await runCommand(args, io, deps);
+  return jobCommands.includes(args[0])
+    ? memoryAwareExit(io, code, deps.oomKills ?? readOomKills)
+    : code;
+}
+
+async function runCommand(
+  args: readonly string[],
+  io: CliIo,
+  deps: RunDeps,
 ): Promise<number> {
   if (args[0] === "run") {
     return runStage(args.slice(1), io, deps);
@@ -216,6 +240,7 @@ export async function run(
     return runRoute(args.slice(1), io, deps.env, deps.clock, {
       connectJob: deps.connectJob,
       post: deps.post,
+      oomKills: deps.oomKills,
     });
   }
   if (args[0] === "verify") {

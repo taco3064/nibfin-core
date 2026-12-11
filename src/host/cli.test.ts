@@ -171,13 +171,14 @@ describe("nibfin host run", () => {
     assert.equal((await status()).worker.state, "connecting");
     events!.open();
     assert.deepEqual(sent, [
-      '{"type":"hello","slots":{"codex":1,"claude":2},"verification":1,"alive":true}',
+      '{"type":"hello","station":{"jobs":3,"providers":["codex","claude"]},' +
+        '"slots":{"codex":3,"claude":0},' +
+        '"verification":1,"alive":true}',
     ]);
     assert.equal((await status()).worker.state, "connected");
     assert.deepEqual((await status()).slots, {
-      codex: { total: 1, busy: 0 },
-      claude: { total: 2, busy: 0 },
-      scripted: { total: 0, busy: 0 },
+      codex: { total: 3, busy: 0 },
+      claude: { total: 3, busy: 0 },
     });
     // An invalid job is acked; a job whose token the Worker refuses stops the link.
     events!.message(JSON.stringify({ type: "job", id: jobId, stage: "x" }));
@@ -325,15 +326,16 @@ describe("nibfin host run with a named connection", () => {
     const acme = links.get("key-acme")!;
     own.events.open();
     acme.events.open();
-    const hello = (extra: string) =>
-      `{"type":"hello","slots":${extra},"alive":true`;
-    assert.deepEqual(own.sent,
-      [`${hello('{"codex":1,"claude":2},"verification":1')}}`]);
+    const hello = (extra: string) => `{"type":"hello",${extra},"alive":true`;
+    const station = '"station":{"jobs":3,"providers":["codex","claude"]},' +
+      '"slots":{"codex":3,"claude":0}';
+    assert.deepEqual(own.sent, [`${hello(`${station},"verification":1`)}}`]);
     assert.deepEqual(acme.sent,
-      [`${hello('{},"verification":1')},"verifyOnly":true}`]);
+      [`${hello('"slots":{},"verification":1')},"verifyOnly":true}`]);
     own.events.message(stage(jobId));
     // The only verification slot is taken: the other Worker is told it has none.
-    assert.equal(acme.sent[1], `${hello('{},"verification":0')},"verifyOnly":true}`);
+    assert.equal(acme.sent[1],
+      `${hello('"slots":{},"verification":0')},"verifyOnly":true}`);
     assert.equal(own.sent.length, 1);
     const other = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
     acme.events.message(stage(other));
@@ -431,14 +433,16 @@ describe("nibfin host run with a named connection", () => {
     for (const link of links.values()) {
       link.events.open();
     }
-    const hello = (slots: string) =>
-      `{"type":"hello","slots":${slots},"verification":1,"alive":true`;
-    const owned = [`${hello('{"codex":1,"claude":2}')}}`];
+    const hello = (said: string) =>
+      `{"type":"hello",${said},"verification":1,"alive":true`;
+    const owned = [`${hello(
+      '"station":{"jobs":3,"providers":["codex","claude"]},' +
+      '"slots":{"codex":3,"claude":0}')}}`];
     for (const key of ["key-own", "key-org", "key-team"]) {
       assert.deepEqual(links.get(key)!.sent, owned);
     }
     assert.deepEqual(links.get("key-acme")!.sent,
-      [`${hello("{}")},"verifyOnly":true}`]);
+      [`${hello('"slots":{}')},"verifyOnly":true}`]);
     stop!();
     assert.equal(await running, 0);
   });

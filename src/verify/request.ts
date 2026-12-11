@@ -137,6 +137,11 @@ function jobLines(failure: Extract<Failure, { kind: "job" }>): string[] {
   return [
     `Run: job ${jobId}`,
     `The host job ended \`${code}\`${ended}.`,
+    ...(code === "JOB_MEMORY_EXHAUSTED"
+      ? ["The station's memory budget ran out and the system ended a process of the " +
+          "job. Lower the station's concurrent jobs (`--jobs`) or raise its memory " +
+          "budget (`--memory`) with `gh nibfin station add <claude|codex>`."]
+      : []),
     "The command's output is in that job's log on the host that ran it: " +
       `\`nibfin host log ${jobId}\`. The Nibfin Worker's job record names the host.`,
   ];

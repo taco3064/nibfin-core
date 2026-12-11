@@ -191,7 +191,7 @@ describe("runAgent with Claude Code", () => {
         loginCommand: "gh nibfin login claude",
         message:
           "Claude Code login is missing or expired (exit code 1). " +
-          "Run on the Nibfin host: gh nibfin login claude",
+          "Run on the Nibfin station: gh nibfin login claude",
       });
       assert.equal((await t.fake.calls()).length, 1);
     });

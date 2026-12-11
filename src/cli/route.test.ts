@@ -163,6 +163,19 @@ describe("nibfin route --issue", () => {
   });
 });
 
+describe("nibfin route in a container that ran out of memory", () => {
+  it("reports its failure as the memory budget and exits 137", async () => {
+    const t = routeDeps({ labels: ["scope"] });
+    t.socket.answer = () => refused;
+    t.deps.oomKills = () => Promise.resolve(1);
+    const result = await capture([...route, "--issue", "1"], t.deps);
+    assert.equal(result.code, 137);
+    const [comment] = t.issues.marked("pending");
+    assert.match(comment.body, /- Code: `JOB_MEMORY_EXHAUSTED`/);
+    assert.match(comment.body, /HOST_WAKE_OUT_OF_SCOPE/);
+  });
+});
+
 describe("nibfin route when the writer check cannot read GitHub", () => {
   const permission = "GET /repos/acme/app/collaborators/ann/permission";
   const refusedRead = failure(403, "Resource not accessible by integration");
@@ -680,7 +693,7 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
     const [record] = t.issues.marked("repair");
     assert.match(record.body, /status=needs-person action=advice/);
     assert.match(record.body,
-      /No Nibfin host of an Assignee has a slot that can run the repair agent/);
+      /No Nibfin station of an Assignee can run the repair agent/);
     assert.equal(status(t), "needs-person");
   });
 

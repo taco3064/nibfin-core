@@ -1,12 +1,11 @@
 // How nibfin-host runs the jobs the Worker pushes: each one in its own rootless Podman
 // container from the Nibfin image (check out, pull, `podman run`, clean up), then a
 // failure report on the Issue and the job's `done`.
-// Light jobs (`route`, `finish`) start at once (R5.70). An agent job takes a slot of
-// its provider (R5.79) and a job that runs one verification stage a verification slot
-// (R5.94), from the pool all connections of the host share (`slots.ts`); when that has
-// none free the job waits. A verification stage's container gets a checkout of the
-// commit to verify and no token or job socket; the host writes its result on that
-// commit.
+// Light jobs (`route`, `finish`) start at once (R5.70). An agent job takes one of the
+// station's concurrent jobs (R5.79) and a verification stage job a verification place
+// (R5.94), from the pool all connections share (`slots.ts`), or waits for one. A
+// verification stage's container gets a checkout of the commit to verify and no token
+// or job socket; the host writes its result on that commit.
 //
 // A host serves each Worker it is connected to with one `Host` of its own. Every named
 // connection has job directories, logs and container labels of its own, so that each
@@ -35,7 +34,13 @@ import type { IssueRef } from "../github/repo.ts";
 import type { writeVerifyStatus } from "../github/verification.ts";
 import type { LogLine, Wait } from "../github/retry.ts";
 import type { GitRunner } from "../stages/git.ts";
-import { codeOf, describeFailure, reportJobFailed } from "../stages/pending.ts";
+import {
+  codeOf,
+  describeFailure,
+  memoryExit,
+  MemoryExhaustedError,
+  reportJobFailed,
+} from "../stages/pending.ts";
 import { describeResult } from "../verify/round.ts";
 import { cloneRepository, fetchTarget } from "./checkout.ts";
 import { HostError } from "./errors.ts";
@@ -53,7 +58,7 @@ import {
 import type { ProjectImages } from "./project-image.ts";
 import { runArgs } from "./run-args.ts";
 import { connectionDir, type HostSettings, isHosting } from "./settings.ts";
-import { type SlotPool, verificationKind } from "./slots.ts";
+import type { SlotPool } from "./slots.ts";
 import type { StatusJob } from "./status.ts";
 import { appendUsage } from "./usage.ts";
 import type { JobToken, WorkerAnswer } from "./worker-api.ts";
@@ -62,7 +67,7 @@ export interface HostDeps {
   settings: HostSettings;
   /** The named connection this serves; absent for the default connection. */
   connection?: string;
-  /** The slots shared with the host's other connections. */
+  /** The places shared with the host's other connections. */
   pool: SlotPool;
   worker: {
     token(id: string): Promise<JobToken>;
@@ -139,7 +144,7 @@ interface Entry {
    * work: no GitHub request, no relayed wake, no report and no result of its own.
    */
   stop: AbortController;
-  /** A stopped job's container is removed: it takes no slot and is not listed. */
+  /** A stopped job's container is removed: it takes no place and is not listed. */
   freed?: boolean;
 }
 
@@ -154,8 +159,17 @@ function failure(error: unknown): Outcome {
   return { result: codeOf(cause) ?? "HOST_JOB_FAILED", failed: true, cause };
 }
 
-function exitOutcome(code: number): Outcome {
-  return code === 0 ? success : { result: "JOB_FAILED", failed: true, exit: code };
+// Exit 137 is a `SIGKILL`: Core's, for a failed job the memory budget cost a process,
+// or the container's own first process being killed (R6.35).
+function exitOutcome(code: number, stage: string): Outcome {
+  if (code === 0) {
+    return success;
+  }
+  if (code === memoryExit) {
+    const cause = new MemoryExhaustedError(stage);
+    return { result: cause.code, failed: true, exit: code, cause };
+  }
+  return { result: "JOB_FAILED", failed: true, exit: code };
 }
 
 /** What a job without a job socket closes in its place. */
@@ -166,15 +180,6 @@ class Stop extends Error {}
 
 /** The result that acks a stop notice. */
 const stoppedResult = "JOB_STOPPED";
-
-/** The slot a job takes: its provider's, a verification slot, or none. */
-function slotKind(job: HostJob): string | undefined {
-  const kind = kindOf(job);
-  if (kind === undefined) {
-    return undefined;
-  }
-  return kind === "verification" ? verificationKind : job.provider;
-}
 
 function isStopped(entry: Entry): boolean {
   return entry.stop.signal.aborted;
@@ -243,9 +248,9 @@ export class Host {
 
   /**
    * A job from the Worker. A job still running or waiting is a replay and is ignored,
-   * keeping its place, as is one being stopped; a held job continues in the slot it
-   * kept. A new job starts now, or waits for a slot of its kind. One that has already
-   * `started`, as an exited container found on start, takes its slot at once. A hosting
+   * keeping its place, as is one being stopped; a held job continues in the place it
+   * kept. A new job starts now, or waits for a place of its kind. One that has already
+   * `started`, as an exited container found on start, takes its place at once. A hosting
    * connection takes only verification stages.
    */
   handle(job: HostJob, started = false): void {
@@ -268,13 +273,13 @@ export class Host {
       stop: new AbortController(),
     };
     this.#jobs.set(job.id, entry);
-    const kind = slotKind(job);
+    const kind = kindOf(job);
     const { pool } = this.#deps;
     if (kind !== undefined && started) {
       pool.claim(this.#owner, job.id, kind);
     } else if (kind !== undefined &&
       !pool.request(this.#owner, job.id, kind, () => this.#start(job.id))) {
-      this.#deps.log(`job ${job.id}: waiting for a free slot`);
+      this.#deps.log(`job ${job.id}: waiting for a free place on this station`);
       this.#deps.onChange();
       this.#track(this.#findContainer(entry, kind));
       return;
@@ -284,7 +289,7 @@ export class Host {
 
   /**
    * A job that has to wait may have started before a restart. When its container
-   * exists, it takes its slot at once.
+   * exists, it takes its place at once.
    */
   async #findContainer(entry: Entry, kind: string): Promise<void> {
     const { id } = entry.job;
@@ -296,7 +301,7 @@ export class Host {
       this.#deps.log(`job ${id}: ${describeFailure(error)}`);
       return;
     }
-    // Meanwhile a slot may have freed, or a stop may have taken the job out.
+    // Meanwhile a place may have freed, or a stop may have taken the job out.
     if (this.#jobs.get(id) !== entry || entry.state !== "waiting") {
       return;
     }
@@ -319,7 +324,7 @@ export class Host {
 
   /**
    * The Worker took the job `id` back (R4.62): marks it stopped, removes its container
-   * and directory, frees its slot and acks the stop with `done`. It never waits for the
+   * and directory, frees its place and acks the stop with `done`. It never waits for the
    * job's run, because a clone, pull or Podman call may not return: a run still under
    * way cleans up again and acks whenever it ends. A held job, and an id this host does
    * not know (such as a container left from before a restart), have no such run. When
@@ -329,7 +334,7 @@ export class Host {
   async stop(id: string): Promise<void> {
     const entry = this.#jobs.get(id);
     if (entry?.state === "waiting") {
-      // Out of the wait first, so that no freed slot starts it. It has no run.
+      // Out of the wait first, so that no freed place starts it. It has no run.
       entry.state = "held";
       entry.freed = true;
       this.#deps.pool.release(this.#owner, id);
@@ -405,14 +410,14 @@ export class Host {
     // The cause of an earlier hold no longer says why the job waits.
     delete entry.reason;
     delete entry.freed;
-    const kind = slotKind(entry.job);
+    const kind = kindOf(entry.job);
     if (kind !== undefined) {
       this.#deps.pool.claim(this.#owner, entry.job.id, kind);
     }
     this.#deps.onChange();
   }
 
-  /** A stopped job's container is gone: its slot is free and its directory goes. */
+  /** A stopped job's container is gone: its place is free and its directory goes. */
   async #release(id: string, entry: Entry | undefined): Promise<void> {
     if (entry !== undefined) {
       entry.freed = true;
@@ -424,7 +429,7 @@ export class Host {
     });
   }
 
-  /** The job leaves the host, and its slot goes to the next job waiting for it. */
+  /** The job leaves the host, and its place goes to the next job waiting for it. */
   #forget(id: string): void {
     this.#jobs.delete(id);
     this.#deps.pool.release(this.#owner, id);
@@ -617,7 +622,7 @@ export class Host {
     unlessStopped(entry);
     if (found !== undefined && !found.running) {
       log.line(`Found the exited container ${name} (exit code ${found.exitCode})`);
-      return exitOutcome(found.exitCode);
+      return exitOutcome(found.exitCode, job.stage);
     }
     if (found !== undefined) {
       log.line(`Re-attached to the running container ${name}`);
@@ -659,7 +664,7 @@ export class Host {
     await socket.close();
     unlessStopped(entry);
     log.line(`The container exited with code ${code}`);
-    return exitOutcome(code);
+    return exitOutcome(code, entry.job.stage);
   }
 
   #openSocket(entry: Entry, log: JobLog): Promise<JobSocket> {
