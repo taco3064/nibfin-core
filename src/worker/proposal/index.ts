@@ -3,7 +3,8 @@
 // for a change, reads the project again under the lock, so that the check holds for
 // the repositories the project has when it is written. A preview of a change runs the
 // same checks and writes nothing. `routes.ts` exposes these functions, and the MCP
-// tools call those routes.
+// tools call those routes. The one exception is `jobProposal`, which a host's job
+// reads through its own route and which checks no user.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { GitHubDeps } from "../github.ts";
 import { WorkerError } from "../http.ts";
@@ -41,6 +42,25 @@ import {
 
 export { exportMarkdown };
 export type { Difference, Edit, Project, Proposal, Version };
+
+/**
+ * The current Proposal of the project that holds the repository with this GitHub id,
+ * as its markdown export; undefined without such a project or before its first
+ * version. It asks nothing of a user: the caller has checked that the host asking
+ * runs a job of that repository (Proposal R14.10).
+ */
+export async function jobProposal(storage: DurableObjectStorage, repoId: number) {
+  const holder = await projectOfRepo(storage, repoId);
+  const project = holder === undefined
+    ? undefined
+    : await readProject(storage, holder);
+  if (project === undefined || project.latest === 0) {
+    return undefined;
+  }
+  const { id, name, latest } = project;
+  const markdown = exportMarkdown(await readVersion(storage, project, latest));
+  return { project: { id, name }, version: latest, markdown };
+}
 
 /** What every call needs: the installation's object and the caller's user token. */
 export interface ProposalContext {

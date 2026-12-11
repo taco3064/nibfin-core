@@ -24,6 +24,7 @@ import {
   type IssueRef,
   upsertMarkedComment,
 } from "../github/index.ts";
+import { withAuthority } from "./authority.ts";
 import type { JobContext } from "./context.ts";
 import { StageError } from "./errors.ts";
 import { checkHostMemory, readMeminfo } from "./host-memory.ts";
@@ -108,6 +109,9 @@ export async function prepareStageJob(
   skills: readonly RoleName[],
 ): Promise<StageJob> {
   await checkHostMemory(context.memoryRequired, deps.readMeminfo);
+  if (context.proposal !== undefined) {
+    deps.log(`Product authority: Proposal version ${context.proposal.version}`);
+  }
   const config = await deps.readNibfinConfig(context.workspace);
   const resolved = new Map<RoleName, string>();
   for (const skill of new Set(skills)) {
@@ -362,7 +366,11 @@ export async function runStageAgent<T>(
     return output;
   };
   const first = await run({
-    prompt: composePrompt({ skill, role, sections }),
+    prompt: composePrompt({
+      skill,
+      role,
+      sections: withAuthority(sections, job.context.proposal),
+    }),
     schema,
     resume: undefined,
     beforeStart: role.readOnly ? recordWorkspace : undefined,

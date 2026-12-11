@@ -23,6 +23,7 @@ import {
   installationAccount,
   installationOf,
   repoAccess,
+  repoIdOf,
 } from "./github.ts";
 import {
   type Attachment,
@@ -51,11 +52,13 @@ import { jobToken, ownJob, tokenJob } from "./job-token.ts";
 import {
   hostKey,
   jobKey,
+  projectPrefix,
   stopKey,
   stopPrefix,
   suspendedKey,
 } from "./keys.ts";
 import { liveSummary, OwnerAccount } from "./live.ts";
+import { jobProposal } from "./proposal/index.ts";
 import {
   forgetLimit,
   limitKeys,
@@ -468,6 +471,31 @@ export class Service {
     // Another event may have taken the job back while GitHub was answering.
     await tokenJob(this.storage, host, id);
     return json(200, { token, expires_at, bot });
+  }
+
+  /**
+   * `GET /jobs/{id}/proposal`: the current Proposal of the project the job's
+   * repository belongs to, or `null`, for the host the job runs on, whoever owns it
+   * (R2.13, R14.10). A light-stage job runs no agent and gets none, so a host
+   * registered with a code never receives one. Writes nothing.
+   */
+  async proposal(
+    installation: number,
+    host: HostRecord,
+    id: string,
+  ): Promise<Response> {
+    const { storage, config, deps } = this;
+    const job = await ownJob(storage, host, id);
+    // Without any project there is nothing to ask GitHub for.
+    if (isLight(job.stage) ||
+      (await storage.list({ prefix: projectPrefix, limit: 1 })).size === 0) {
+      return json(200, { proposal: null });
+    }
+    const repoId = await repoIdOf(deps, config, installation, job.repo);
+    const proposal = (await jobProposal(storage, repoId)) ?? null;
+    // Another event may have taken the job back while GitHub was answering.
+    await ownJob(storage, host, id);
+    return json(200, { proposal });
   }
 
   /** Where the `/status` answer reads from. */

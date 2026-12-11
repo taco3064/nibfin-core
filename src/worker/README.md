@@ -161,8 +161,8 @@ The one exception is a user revoking the App (see "Webhooks").
 - **host key** (`Authorization: Bearer`): every other endpoint under the installation.
   `POST /hosts` returns it once; only its SHA-256 is stored, and it is valid in that
   installation only. The key of a host registered with a code reaches only
-  `GET /hosts/connect`, `DELETE /hosts/self`, `POST /jobs/{id}/token` and
-  `POST /jobs/{id}/done` (see "Registration codes").
+  `GET /hosts/connect`, `DELETE /hosts/self`, `POST /jobs/{id}/token`,
+  `GET /jobs/{id}/proposal` and `POST /jobs/{id}/done` (see "Registration codes").
 - **registration code** (`code` in the body): `POST /hosts`, instead of a user token (see
   "Registration codes").
 - **webhook signature**: `/webhook` needs a valid `X-Hub-Signature-256`.
@@ -190,6 +190,7 @@ other path below comes after
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
+| `GET /jobs/{id}/proposal` | host key | `{proposal: null}` or `{proposal: {project: {id, name}, version, markdown}}`, see "Projects and Proposals" |
 | `GET /status` | host key or user token | `{hosts: [{name, login, online, slots, verification, shared, busy}], slots, shared, providers, verification, queued, running, jobs, records, diagnostics}`, see "Job counts", "Status jobs", "Status with a user token" and "Offline limit" |
 | `PUT /repos/{owner}/{repo}` | user token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | user token | `{state: "unregistered", repo}` |
@@ -402,6 +403,16 @@ others edit. A read of chosen `sections` or `ids` sends them again, unchanged, w
 `422 CURSOR_INVALID`. A difference lists every id, and `texts` before and after as far as a page
 holds them, with `texts_complete: false` when it stops early.
 
+**A job's Proposal (R14.10).** `GET /jobs/{id}/proposal` gives the host a job runs on,
+whoever owns the host, the latest version of the project that holds the job's repository,
+as its markdown export. Any other job is `403 JOB_NOT_YOURS`. It is `{proposal: null}`
+for a repository in no project, a project without a version, and a job that runs no agent
+(`route`, `finish`, `verify`), so a host registered with a code receives none. The
+repository's GitHub id, by which projects hold it, is read with a token narrowed to that
+repository and `metadata: read`, which is neither answered, stored nor logged (at most
+3 GitHub calls, none when the installation has no project). A failed read is an error,
+never "no Proposal". The request writes nothing.
+
 A project belongs to one installation and has 1–20 of its repositories; a repository is
 in at most one project, and is held by its GitHub id, so a rename keeps the link. A
 Proposal is a list of sections: a title, a number or none, rules and id-less paragraphs
@@ -451,7 +462,9 @@ hand).
 
 **Rows read (R2.15).** Listing projects reads only the installation's project records. Any
 other call reads only one project's record and, of it, the versions it asks about or one
-page of the version list.
+page of the version list. A job's Proposal reads the job, one project record to see
+whether there is any project, the repository's index entry, its project and that
+project's latest version.
 
 ### Proposal export format
 
@@ -696,6 +709,7 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 | `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories, 1 for each of them for its project, and that project |
 | `installation` `deleted` | 0 |
 | `POST /jobs/{id}/token` | `Q + L`: the job user's registrations, which the token covers |
+| `GET /jobs/{id}/proposal` | `L`: the job, and what "Projects and Proposals" lists for it |
 | `GET /status` | `Q + K + 8 + L`: the hosts listed, and 2 for each diagnostic of the admin's or 1 of a member's; 8 records looked at to remove old ones. The same for a host key and a user token |
 | `GET /live` | `Q + L`: the Owner's hosts, which it counts |
 | `GET /hosts` | `C + L`: the hosts listed |
@@ -929,7 +943,8 @@ with `verifyStage`, in its verification slots. It gets no agent, `route`, `finis
 `/status`; its verification slots are counted, it counts in the host numbers, and
 `/status` lists the stage jobs running on it. It does not make anyone a first Assignee
 the installation serves: only a registration does. Its key reaches only `GET /hosts/connect`, `DELETE /hosts/self`,
-`POST /jobs/{id}/done` and `POST /jobs/{id}/token`, the last only for its own running
+`POST /jobs/{id}/done`, `GET /jobs/{id}/proposal` (which answers its jobs with none) and
+`POST /jobs/{id}/token`, the last only for its own running
 stage jobs, with a narrowed token (above). It cannot wake jobs or read `/status`.
 
 When the creator runs `POST /hosts` with their user token and the name of such a host, it

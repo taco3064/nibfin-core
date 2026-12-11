@@ -25,7 +25,7 @@
 // The Worker takes a job back from a host that was offline too long and tells it to
 // stop that job (R4.62). The job's container and directory are removed, nothing of the
 // job is written to GitHub any more, and the stop is acked.
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pullImage } from "./pull-image.ts";
 import type { ActingClient } from "../github/client.ts";
@@ -37,8 +37,6 @@ import type { GitRunner } from "../stages/git.ts";
 import {
   codeOf,
   describeFailure,
-  memoryExit,
-  MemoryExhaustedError,
   reportJobFailed,
 } from "../stages/pending.ts";
 import { describeResult } from "../verify/round.ts";
@@ -50,18 +48,25 @@ import { containerfileOf, projectImageOf } from "./job-image.ts";
 import { JobLog, logPath, pruneLogs } from "./job-log.ts";
 import { type JobSocket, type JobSocketDeps, socketName } from "./job-socket.ts";
 import {
+  exitOutcome,
+  failure,
+  type Outcome,
+  reportNext,
+  resultNext,
+} from "./outcome.ts";
+import {
   containerName,
   type ContainerRun,
   kindOf,
   type Podman,
 } from "./podman.ts";
 import type { ProjectImages } from "./project-image.ts";
-import { runArgs } from "./run-args.ts";
+import { proposalFile, runArgs } from "./run-args.ts";
 import { connectionDir, type HostSettings, isHosting } from "./settings.ts";
 import type { SlotPool } from "./slots.ts";
 import type { StatusJob } from "./status.ts";
 import { appendUsage } from "./usage.ts";
-import type { JobToken, WorkerAnswer } from "./worker-api.ts";
+import type { JobProposal, JobToken, WorkerAnswer } from "./worker-api.ts";
 
 export interface HostDeps {
   settings: HostSettings;
@@ -71,6 +76,7 @@ export interface HostDeps {
   pool: SlotPool;
   worker: {
     token(id: string): Promise<JobToken>;
+    proposal(id: string): Promise<JobProposal | undefined>;
     done(id: string, result: string): Promise<void>;
     call(
       method: string,
@@ -107,15 +113,6 @@ export interface HostDeps {
   onChange(): void;
 }
 
-/** How a job ended: the result `done` carries, and the cause of a failure. */
-interface Outcome {
-  result: string;
-  failed: boolean;
-  cause?: Error;
-  /** The exit code of a container that ran and failed. */
-  exit?: number;
-}
-
 interface Entry {
   job: HostJob;
   state: "running" | "held" | "waiting";
@@ -150,27 +147,6 @@ interface Entry {
 
 /** A job token used for a report must be good for at least this long. */
 const tokenMarginMs = 5 * 60 * 1000;
-
-const success: Outcome = { result: "success", failed: false };
-
-/** A failure in steps 3 to 6; every error there is an `Error`. */
-function failure(error: unknown): Outcome {
-  const cause = error as Error;
-  return { result: codeOf(cause) ?? "HOST_JOB_FAILED", failed: true, cause };
-}
-
-// Exit 137 is a `SIGKILL`: Core's, for a failed job the memory budget cost a process,
-// or the container's own first process being killed (R6.35).
-function exitOutcome(code: number, stage: string): Outcome {
-  if (code === 0) {
-    return success;
-  }
-  if (code === memoryExit) {
-    const cause = new MemoryExhaustedError(stage);
-    return { result: cause.code, failed: true, exit: code, cause };
-  }
-  return { result: "JOB_FAILED", failed: true, exit: code };
-}
 
 /** What a job without a job socket closes in its place. */
 const noSocket: JobSocket = { close: () => Promise.resolve() };
@@ -629,9 +605,13 @@ export class Host {
       return this.#follow(entry, log);
     }
     const token = await this.#token(entry, log, "APP_NOT_INSTALLED");
+    // Only an agent stage reads a product authority.
+    const proposal = isLight(job.stage)
+      ? undefined
+      : await this.#proposal(entry, log);
     let socket: JobSocket;
     try {
-      socket = await this.#prepare(entry, token, log);
+      socket = await this.#prepare(entry, token, log, proposal);
     } catch (error) {
       unlessStopped(entry);
       log.line(describeFailure(error));
@@ -702,21 +682,12 @@ export class Host {
     } catch (error) {
       const code = codeOf(error);
       log.line(`No job token: ${describeFailure(error)}`);
-      if (code !== "HOST_KEY_INVALID") {
-        unlessStopped(entry);
+      if (code !== "APP_NOT_INSTALLED") {
+        return this.#refused(entry, log, code);
       }
-      if (code === "JOB_NOT_YOURS" || code === "HOST_NOT_ALLOWED") {
-        log.line("The Worker no longer runs this job on this host; nothing is reported");
-        await this.#cleanUp(entry, log);
-      } else if (code === "HOST_KEY_INVALID") {
-        this.#forget(id);
-        this.#deps.onKeyRefused();
-      } else if (code === "APP_NOT_INSTALLED") {
-        log.line("Install the Nibfin App on the repository; the next event wakes it");
-        await this.#ack(entry, noApp, log);
-      } else {
-        this.#hold(entry, code ?? "HOST_WORKER_UNREACHABLE", log);
-      }
+      unlessStopped(entry);
+      log.line("Install the Nibfin App on the repository; the next event wakes it");
+      await this.#ack(entry, noApp, log);
       throw new Stop();
     }
     unlessStopped(entry);
@@ -727,10 +698,53 @@ export class Host {
   }
 
   /**
+   * What a Worker call the job cannot go on without came to: `JOB_NOT_YOURS` and
+   * `HOST_NOT_ALLOWED` drop the job, `HOST_KEY_INVALID` stops the link and any other
+   * code holds the job. A job stopped meanwhile ends as stopped, except that a
+   * refused host key still counts.
+   */
+  async #refused(entry: Entry, log: JobLog, code: string | undefined): Promise<never> {
+    if (code !== "HOST_KEY_INVALID") {
+      unlessStopped(entry);
+    }
+    if (code === "JOB_NOT_YOURS" || code === "HOST_NOT_ALLOWED") {
+      log.line("The Worker no longer runs this job on this host; nothing is reported");
+      await this.#cleanUp(entry, log);
+    } else if (code === "HOST_KEY_INVALID") {
+      this.#forget(entry.job.id);
+      this.#deps.onKeyRefused();
+    } else {
+      this.#hold(entry, code ?? "HOST_WORKER_UNREACHABLE", log);
+    }
+    throw new Stop();
+  }
+
+  /**
+   * The Proposal of the job's project, if it has one. A job whose Proposal cannot be
+   * read does not run, so that it never runs with another authority.
+   */
+  async #proposal(entry: Entry, log: JobLog): Promise<JobProposal | undefined> {
+    let proposal: JobProposal | undefined;
+    try {
+      proposal = await this.#deps.worker.proposal(entry.job.id);
+    } catch (error) {
+      log.line(`No Proposal: ${describeFailure(error)}`);
+      return this.#refused(entry, log, codeOf(error));
+    }
+    unlessStopped(entry);
+    return proposal;
+  }
+
+  /**
    * Steps 3 to 6: directories, checkout, image, then the job socket and the container
    * start. Returns the open socket, which a verification stage's job does not have.
    */
-  async #prepare(entry: Entry, token: JobToken, log: JobLog): Promise<JobSocket> {
+  async #prepare(
+    entry: Entry,
+    token: JobToken,
+    log: JobLog,
+    proposal: JobProposal | undefined,
+  ): Promise<JobSocket> {
     const { job } = entry;
     const { settings } = this.#deps;
     const provider = isLight(job.stage)
@@ -745,6 +759,13 @@ export class Host {
     const jobDir = this.#jobDir(job.id);
     await removeTree(jobDir);
     await mkdir(join(jobDir, "out"), { recursive: true });
+    if (proposal !== undefined) {
+      // Beside the checkout, not in it: the job reads it and cannot commit it.
+      await mkdir(join(jobDir, "proposal"));
+      await writeFile(join(jobDir, "proposal", proposalFile), proposal.markdown);
+      const { project, version } = proposal;
+      log.line(`Proposal: project ${project.id} version ${version}`);
+    }
     if (this.#hosting) {
       // The source of a bind mount must exist.
       await mkdir(join(this.#dir, "tools"), { recursive: true });
@@ -792,7 +813,8 @@ export class Host {
     try {
       unlessStopped(entry);
       const args = runArgs(
-        job, settings, jobDir, ref, provider?.model, connection, project);
+        job, settings, jobDir, ref, provider?.model, connection, project,
+        proposal?.version);
       const env: Record<string, string> = {};
       if (job.verifyStage === undefined) {
         env.NIBFIN_GITHUB_TOKEN = token.token;
@@ -973,26 +995,4 @@ export class Host {
     line(`Held with ${code}; ${next}`);
     this.#deps.log(`job ${entry.job.id}: held with ${code}`);
   }
-}
-
-/** The next step of a job held because its stage's result could not be written. */
-function resultNext(repo: string): string {
-  return (
-    "the stage's result could not be written or confirmed: fix the Nibfin App's " +
-    `access to GitHub for ${repo}. The write is retried on this host's next event ` +
-    "(a reconnect, a new job, another job leaving the host) or when nibfin-host " +
-    "restarts"
-  );
-}
-
-/**
- * The next step of a job held because its failure report failed: no timer retries the
- * report (Proposal R1.15), a host event does.
- */
-function reportNext(repo: string): string {
-  return (
-    "pending could not be added or confirmed: fix the Nibfin App's access to " +
-    `GitHub for ${repo}. The report is retried on this host's next event (a ` +
-    "reconnect, a new job, another job leaving the host) or when nibfin-host restarts"
-  );
 }

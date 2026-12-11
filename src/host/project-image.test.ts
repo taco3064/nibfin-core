@@ -174,6 +174,10 @@ describe("Host: a repository without .nibfin/Containerfile", () => {
 describe("Host: a project image", () => {
   it("builds on the official image, checks it and runs the job in it", async () => {
     const h = await setup();
+    // With a Proposal, so that every mount of an agent job is there.
+    h.proposals.push({
+      project: { id: jobId, name: "Plan" }, version: 1, markdown: "## 1. Goals\n",
+    });
     await h.run();
     const [build] = h.builds();
     const base = digestImage.split("@")[1];

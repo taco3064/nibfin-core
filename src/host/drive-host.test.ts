@@ -22,7 +22,7 @@ import { ProjectImages } from "./project-image.ts";
 import { Host } from "./runner.ts";
 import { parseSettings } from "./settings.ts";
 import { agentKind, SlotPool, verificationKind } from "./slots.ts";
-import type { JobToken } from "./worker-api.ts";
+import type { JobProposal, JobToken } from "./worker-api.ts";
 
 export const sha = "c".repeat(40);
 export const now = Date.parse("2026-11-30T12:00:00Z");
@@ -193,6 +193,8 @@ export async function harness(options: {
   const done: Array<[string, string]> = [];
   const doneFailures: Error[] = [];
   const tokenCalls: string[] = [];
+  const proposals: Array<JobProposal | Error> = [];
+  const proposalCalls: string[] = [];
   const gitCalls: GitCall[] = [];
   let gitFails = false;
   const reports: unknown[][] = [];
@@ -233,6 +235,15 @@ export async function harness(options: {
         tokenCalls.push(id);
         await pass("token");
         const next = tokens.shift() ?? token();
+        if (next instanceof Error) {
+          throw next;
+        }
+        return next;
+      },
+      proposal: async (id) => {
+        proposalCalls.push(id);
+        await pass("proposal");
+        const next = proposals.shift();
         if (next instanceof Error) {
           throw next;
         }
@@ -336,7 +347,8 @@ export async function harness(options: {
   const runs = () => podman.calls.filter((c) => c.args[0] === "run");
   const log = (id: string) => readFile(join(dir, "logs", `${id}.log`), "utf8");
   return {
-    dir, settings, world, host, podman, runs, tokens, tokenCalls, done, doneFailures,
+    dir, settings, world, host, podman, runs, tokens, tokenCalls, proposals,
+    proposalCalls, done, doneFailures,
     gitCalls, reports, reportFailures, sockets, workerCalls, lines, log, gate, signals,
     setGitFails: (value: boolean) => (gitFails = value),
     setSocketFails: (value: boolean) => (socketFails = value),
