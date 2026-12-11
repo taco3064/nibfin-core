@@ -108,6 +108,43 @@ function resultInvalid(error: unknown): StageError {
   return error;
 }
 
+describe("runStageAgent with a Proposal", () => {
+  const authority = { title: "Product authority", body: "git show the base." };
+  const proposal = { file: "/nibfin/proposal/proposal.md", version: 7 };
+
+  async function promptFor(
+    given: typeof proposal | undefined,
+    role: StageRole = reader,
+  ) {
+    const issues = fakeIssues(fakeIssue());
+    const fake = fakeDeps([done], { tools: {}, skills: {}, models: {} });
+    const context = { ...jobContext(workspace), proposal: given };
+    const prepared = await prepareStageJob(
+      context, issues.github.client, fake.deps, [role.skill]);
+    await runStageAgent(prepared, role, [...sections, authority], defaults, check);
+    return { prompt: fake.runs[0].prompt, logs: fake.logs };
+  }
+
+  it("names the file and version as the one product authority of any role", async () => {
+    for (const role of [reader, writer]) {
+      const { prompt, logs } = await promptFor(proposal, role);
+      assert.ok(logs.includes("Product authority: Proposal version 7"));
+      assert.equal(prompt.split("## Product authority\n").length, 2);
+      assert.match(prompt, /version 7 of its project's Proposal/);
+      assert.ok(prompt.includes("`/nibfin/proposal/proposal.md`"));
+      assert.match(prompt, /It overrides any product authority/);
+      assert.doesNotMatch(prompt, /git show the base/);
+      assert.match(prompt, /## Task\n\nRead\./);
+    }
+  });
+
+  it("keeps the stage's own sections without one", async () => {
+    const { prompt } = await promptFor(undefined);
+    assert.match(prompt, /## Product authority\n\ngit show the base\./);
+    assert.doesNotMatch(prompt, /Proposal/);
+  });
+});
+
 describe("runStageAgent", () => {
   it("runs the role with its skill text and schema and returns its result", async () => {
     const t = await job([done]);

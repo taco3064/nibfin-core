@@ -223,8 +223,14 @@ kind has them under `connections/<id>/`.
    job without an ack; `HOST_KEY_INVALID` stops the link;
    `APP_NOT_INSTALLED` acks the job with that code (the Worker's 24 h record shows it);
    any other failure holds the job (below).
+   An agent stage then reads `GET /jobs/{id}/proposal`, the Proposal of the project the
+   repository belongs to (R14.10). `JOB_NOT_YOURS`, `HOST_NOT_ALLOWED` and
+   `HOST_KEY_INVALID` do what they do for the token; any other failure holds the job,
+   so that it never runs with another product authority. A Worker without the endpoint
+   (`404 NOT_FOUND`) has no Proposals.
 3. `jobs/<id>` is emptied (directories made writable, links never followed) and
-   `out/` is created.
+   `out/` is created. A Proposal is written to `proposal/proposal.md`, outside the
+   checkout, and the job log names its project and version.
 4. Agent stages only: `git clone --depth 1` of the repository into `workspace`, with
    the token only in that Git child's environment (`gitAuthEnvironment`), no hooks and
    no credential helper. The stored URL has no credential. A failure is
@@ -379,7 +385,8 @@ list. It never gets the Podman socket, the host key, the host settings,
   `nibfin-tools`.
 - Volumes: `jobs/<id>/out:/nibfin/out:Z` for every job; agent stages add
   `jobs/<id>/workspace:/workspace:Z`, `nibfin-home-<provider>:/nibfin/home` (the CLI's
-  login, R6.12) and `nibfin-tools:/nibfin/tools`.
+  login, R6.12) and `nibfin-tools:/nibfin/tools`. With a Proposal they also add
+  `jobs/<id>/proposal:/nibfin/proposal:ro,Z`, read-only.
 - Every container, light ones included, gets `--cgroup-parent <cgroupSlice>` where the
   settings name a slice, so that one memory and CPU budget holds them all (R6.2), and
   `--pids-limit 4096` unless `containerLimits` is false. None has a memory or CPU limit
@@ -402,7 +409,9 @@ list. It never gets the Podman socket, the host key, the host settings,
   podman-remote child's environment, which podman-remote reads on the client side, so
   no value is in an argument (R3.49). Finish and agent stages add
   `NIBFIN_NEXT_FILE=/nibfin/out/next.json`; agent stages add `NIBFIN_AGENT_HOME`,
-  `NIBFIN_WORKSPACE`, `NIBFIN_TOOL_CACHE` and `NIBFIN_MEMORY_REQUIRED` (`jobMemory`).
+  `NIBFIN_WORKSPACE`, `NIBFIN_TOOL_CACHE` and `NIBFIN_MEMORY_REQUIRED` (`jobMemory`),
+  and with a Proposal `NIBFIN_PROPOSAL_FILE=/nibfin/proposal/proposal.md` and
+  `NIBFIN_PROPOSAL_VERSION=<n>`.
 - Command: `nibfin route --repo R (--issue N | --sha S)`, `nibfin verify --repo R`
   (the same mounts and environment as `route`), `nibfin run --stage finish
   --repo R --issue N`, or `nibfin run --stage S --repo R --issue N --provider P

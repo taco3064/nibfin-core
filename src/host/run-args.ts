@@ -30,7 +30,13 @@ export interface ProjectRun {
   buildStartedAt?: number;
 }
 
-/** The `podman run` arguments for the job's stage, after `run --detach`. */
+/** The file of the job's Proposal, in the `proposal` directory of its job directory. */
+export const proposalFile = "proposal.md";
+
+/**
+ * The `podman run` arguments for the job's stage, after `run --detach`.
+ * `proposalVersion` is the version of the Proposal written for an agent stage.
+ */
 export function runArgs(
   job: HostJob,
   settings: HostSettings,
@@ -39,6 +45,7 @@ export function runArgs(
   model: string | undefined,
   connection?: string,
   project?: ProjectRun,
+  proposalVersion?: number,
 ): string[] {
   const labels = [
     ["repo", job.repo],
@@ -120,11 +127,19 @@ export function runArgs(
       "--repo", job.repo, ...target];
   }
   const provider = job.provider!;
+  const proposal = proposalVersion === undefined
+    ? []
+    : [
+        "--volume", `${join(jobDir, "proposal")}:${jobMounts.proposal}:ro,Z`,
+        "--env", `NIBFIN_PROPOSAL_FILE=${jobMounts.proposal}/${proposalFile}`,
+        "--env", `NIBFIN_PROPOSAL_VERSION=${proposalVersion}`,
+      ];
   return [
     ...args,
     ...workspace,
     "--volume", `nibfin-home-${provider}:${jobMounts.home}`,
     ...tools,
+    ...proposal,
     ...next,
     "--env", `NIBFIN_AGENT_HOME=${jobMounts.home}`,
     ...toolEnv,

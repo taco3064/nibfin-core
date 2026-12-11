@@ -45,6 +45,9 @@ naming the field, never its value.
 | `NIBFIN_MEMORY_REQUIRED` | Optional: memory the station must have available before the |
 |                          | first agent run (`2g`, Podman units), the station's         |
 |                          | estimate for one job; unset means no check                  |
+| `NIBFIN_PROPOSAL_FILE`   | Optional: the Proposal of the repository's project          |
+|                          | (absolute, outside the workspace); see Product authority    |
+| `NIBFIN_PROPOSAL_VERSION` | Its version; set exactly when the file is                  |
 
 The provider never comes from Issue text or the repository. The token is used only
 for the GitHub client and Core's own Git remote calls, and is never printed or passed
@@ -55,6 +58,16 @@ user's own credentials. Unknown stages and malformed options print the usage and
 exit 1. Any other failure prints its code and message, sets `pending` (see Pending)
 or reports that it could not, and exits 1, so a non-zero exit always means a person
 must act.
+
+### Product authority
+
+With `NIBFIN_PROPOSAL_FILE`, the repository belongs to a project in the Nibfin Worker and
+that file is the Job's product authority (R14.10, R8.22). Every role of every agent stage
+gets one "Product authority" section that names the file and its version and says that it
+overrides any authority the repository's agent instructions or files name. It takes the
+place of what Review (the file on the base branch) and Repair (`CLAUDE.md` or
+`AGENTS.md`) say otherwise. Without it, a repository keeps the authority it designates
+and the prompts are unchanged.
 
 ### Worker job
 

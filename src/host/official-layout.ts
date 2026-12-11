@@ -46,6 +46,8 @@ export const jobMounts = {
   tools: "/nibfin/tools",
   out: "/nibfin/out",
   home: "/nibfin/home",
+  /** The directory of the project's Proposal, mounted read-only. */
+  proposal: "/nibfin/proposal",
 } as const;
 
 /** The destinations Podman and the container runtime mount by default. */

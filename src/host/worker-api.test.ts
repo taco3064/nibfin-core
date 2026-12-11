@@ -36,6 +36,52 @@ describe("WorkerApi", () => {
     assert.deepEqual(init.headers, { authorization: "Bearer host-key-1" });
   });
 
+  const proposal = {
+    project: { id: "11111111-2222-4333-8444-555555555555", name: "Plan" },
+    version: 2,
+    markdown: "## 1. Goals\n",
+  };
+
+  it("reads a job's Proposal, or none", async () => {
+    const h = api(Response.json({ proposal }), Response.json({ proposal: null }));
+    assert.deepEqual(await h.worker.proposal(jobId), proposal);
+    assert.equal(await h.worker.proposal(jobId), undefined);
+    const [{ url, init }] = h.requests;
+    assert.equal(url, `https://w.example/jobs/${jobId}/proposal`);
+    assert.equal(init.method, "GET");
+    assert.equal(init.redirect, "error");
+    assert.deepEqual(init.headers, { authorization: "Bearer host-key-1" });
+  });
+
+  it("takes a Worker without the endpoint for no Proposal", async () => {
+    const missing = () => Response.json({ code: "NOT_FOUND" }, { status: 404 });
+    const h = api(missing(), missing(), missing(), missing());
+    assert.equal(await h.worker.proposal(jobId), undefined);
+    assert.match(h.lines.at(-1)!, /no Proposal endpoint/);
+  });
+
+  it("refuses an unusable Proposal and keeps any other failure", async () => {
+    for (const broken of [
+      undefined,
+      { ...proposal, version: 0 },
+      { ...proposal, project: undefined },
+      { ...proposal, project: { id: "x", name: "Plan" } },
+      { ...proposal, project: { id: proposal.project.id } },
+      { ...proposal, markdown: 1 },
+      { ...proposal, markdown: "a".repeat(2 * 1024 * 1024) },
+    ]) {
+      const h = api(Response.json({ proposal: broken }));
+      await assert.rejects(h.worker.proposal(jobId), (error: WorkerCallError) =>
+        error.code === "HOST_WORKER_ANSWER_INVALID");
+    }
+    const empty = api(new Response(""));
+    await assert.rejects(empty.worker.proposal(jobId), /without a usable Proposal/);
+    const down = () => Response.json({ code: "GITHUB_UNAVAILABLE" }, { status: 502 });
+    const h = api(down(), down(), down(), down());
+    await assert.rejects(h.worker.proposal(jobId), (error: WorkerCallError) =>
+      error.code === "GITHUB_UNAVAILABLE");
+  });
+
   it("acks a job with its result as JSON", async () => {
     const h = api(Response.json({ state: "done" }));
     await h.worker.done(jobId, "success");

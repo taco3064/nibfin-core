@@ -3,7 +3,7 @@
 // only as `Authorization` to the Worker's origin and refuses redirects.
 import { maxRetries, type LogLine, type Wait } from "../github/retry.ts";
 import { HostError } from "./errors.ts";
-import { isCode } from "./job.ts";
+import { isCode, isJobId } from "./job.ts";
 
 /** The Worker's answer: its status and its JSON body (`null` when it sent none). */
 export interface WorkerAnswer {
@@ -23,6 +23,25 @@ export interface JobToken {
   /** When the token expires, as epoch milliseconds. */
   expiresAt: number;
   bot: Bot;
+}
+
+/** `GET /jobs/{id}/proposal`'s Proposal: the current version of a project's. */
+export interface JobProposal {
+  project: { id: string; name: string };
+  version: number;
+  markdown: string;
+}
+
+/** The Worker exports at most 1 MiB; a little more is still read. */
+const maxProposalBytes = 1024 * 1024 + 64 * 1024;
+
+function isProposal(value: unknown): value is JobProposal {
+  const { project, version, markdown } = (value ?? {}) as Record<string, unknown>;
+  const { id, name } = (project ?? {}) as Record<string, unknown>;
+  // A project's id is a UUID, as a job's is.
+  return isJobId(id) && typeof name === "string" && Number.isSafeInteger(version) &&
+    (version as number) > 0 && typeof markdown === "string" &&
+    Buffer.byteLength(markdown) <= maxProposalBytes;
 }
 
 /** A Worker call that did not succeed; `status` is absent when no answer came. */
@@ -172,6 +191,36 @@ export class WorkerApi {
       );
     }
     return { token, expiresAt, bot: { login, id: botId as number } };
+  }
+
+  /**
+   * The Proposal of the project the job's repository belongs to, or undefined without
+   * one (R14.10). A Worker that has no such endpoint yet has no Proposals either.
+   */
+  async proposal(id: string): Promise<JobProposal | undefined> {
+    let body: unknown;
+    try {
+      body = await this.#required("GET", `/jobs/${id}/proposal`);
+    } catch (error) {
+      const { status, code } = error as WorkerCallError;
+      if (status === 404 && code === "NOT_FOUND") {
+        this.#deps.log("The Worker has no Proposal endpoint; the job runs without one");
+        return undefined;
+      }
+      throw error;
+    }
+    const { proposal } = (body ?? {}) as Record<string, unknown>;
+    if (proposal === null) {
+      return undefined;
+    }
+    if (!isProposal(proposal)) {
+      throw new WorkerCallError(
+        "HOST_WORKER_ANSWER_INVALID",
+        `Worker GET /jobs/${id}/proposal answered without a usable Proposal`,
+        200,
+      );
+    }
+    return proposal;
   }
 
   /** Acks the job with `result` (idempotent at the Worker). */

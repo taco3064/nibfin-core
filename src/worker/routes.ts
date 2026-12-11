@@ -7,9 +7,9 @@
 // `/repos`. `POST /hosts/codes` takes an
 // installation admin's token and `GET /status` such a token or a host key, everything
 // else a host key; the key of a host registered with a code reaches only
-// `/hosts/connect`, `/hosts/self` and the `token` and `done` of a job, and gets a token
-// only for a verification stage running on it. Everything under `/projects` takes such a
-// user access token (`proposal/routes.ts`).
+// `/hosts/connect`, `/hosts/self` and the `token`, `done` and `proposal` of a job, and
+// gets a token only for a verification stage running on it and no Proposal. Everything
+// under `/projects` takes such a user access token (`proposal/routes.ts`).
 import type { HostRecord } from "./hosts.ts";
 import { json, WorkerError } from "./http.ts";
 import { hasUserToken } from "./identify.ts";
@@ -49,6 +49,7 @@ function jobRoute(
 ): (() => Promise<Response>) | undefined {
   const { method } = request;
   const job = /^\/jobs\/([0-9a-f-]{36})\/(done|token)$/.exec(path);
+  const read = /^\/jobs\/([0-9a-f-]{36})\/proposal$/.exec(path);
   if (method === "POST" && path === "/jobs") {
     return () => service.addJob(request);
   }
@@ -59,6 +60,9 @@ function jobRoute(
     return job[2] === "done"
       ? () => service.done(request, host, job[1])
       : () => service.token(installation, host, job[1]);
+  }
+  if (method === "GET" && read !== null) {
+    return () => service.proposal(installation, host, read[1]);
   }
   return undefined;
 }
@@ -83,7 +87,8 @@ async function hostRoute(
   }
   // A hosted operator must not see or change the owner's work (R5.100, R5.102): it
   // gets only what running its verification stages takes.
-  if (host.code === true && !/^\/jobs\/[0-9a-f-]{36}\/(done|token)$/.test(path)) {
+  const open = /^\/jobs\/[0-9a-f-]{36}\/(done|token|proposal)$/;
+  if (host.code === true && !open.test(path)) {
     const message = "A host registered with a code may not use this endpoint";
     throw new WorkerError(403, "HOST_NOT_ALLOWED", message);
   }

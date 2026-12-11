@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { fakeToken } from "../github/fake-github.test.ts";
 import {
   isAgentContext,
@@ -254,4 +255,38 @@ describe("parseJobOptions", () => {
       inputError(() => parseJobOptions(options), message);
     });
   }
+});
+
+describe("readJobContext with a Proposal", () => {
+  const file = fileURLToPath(import.meta.url);
+  const set = {
+    ...env,
+    NIBFIN_PROPOSAL_FILE: file,
+    NIBFIN_PROPOSAL_VERSION: "4",
+  };
+  const read = (variables: NodeJS.ProcessEnv) => () =>
+    readJobContext(withProvider, variables);
+
+  it("reads the file and version", () => {
+    assert.deepEqual(read(set)().proposal, { file, version: 4 });
+    assert.equal("proposal" in read(env)(), false);
+  });
+
+  it("needs both, a file outside the workspace and a positive version", () => {
+    inputError(read({ ...env, NIBFIN_PROPOSAL_VERSION: "4" }),
+      "NIBFIN_PROPOSAL_FILE is missing");
+    inputError(read({ ...env, NIBFIN_PROPOSAL_FILE: file }),
+      "NIBFIN_PROPOSAL_VERSION is missing");
+    inputError(read({ ...set, NIBFIN_PROPOSAL_FILE: "proposal.md" }),
+      "NIBFIN_PROPOSAL_FILE must be an absolute path");
+    inputError(
+      read({ ...set, NIBFIN_PROPOSAL_FILE: join(workspace, "proposal.md") }),
+      "NIBFIN_PROPOSAL_FILE must be outside NIBFIN_WORKSPACE");
+    for (const missing of [resolve("/no/such/file"), resolve("/")]) {
+      inputError(read({ ...set, NIBFIN_PROPOSAL_FILE: missing }),
+        "NIBFIN_PROPOSAL_FILE names no file");
+    }
+    inputError(read({ ...set, NIBFIN_PROPOSAL_VERSION: "0" }),
+      "NIBFIN_PROPOSAL_VERSION must be a positive integer");
+  });
 });

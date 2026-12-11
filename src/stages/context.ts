@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { jobProviders, type Provider, providers } from "../agent/index.ts";
 import type { Repo } from "../github/index.ts";
@@ -27,6 +28,12 @@ export interface JobContext {
   toolCache: string;
   /** Why a Deliver run is a fix run; only with `--stage deliver`. */
   reason?: FixReason;
+  /**
+   * The Proposal of the project the repository belongs to, which is the Job's product
+   * authority: the file nibfin-host wrote (`NIBFIN_PROPOSAL_FILE`) and its version
+   * (`NIBFIN_PROPOSAL_VERSION`). Absent outside a project.
+   */
+  proposal?: { file: string; version: number };
   /** Where the stage writes its next action, from `NIBFIN_NEXT_FILE`. */
   nextFile?: string;
   /** Bytes the host must have available before the first agent run. */
@@ -136,14 +143,30 @@ function readReason(options: JobOptions): FixReason {
   return reason;
 }
 
-/** An absolute path outside the workspace, so no agent can read or write it. */
-function readNextFile(value: string, workspace: string): string {
-  const path = absolutePath(value, "NIBFIN_NEXT_FILE");
+/** An absolute path that is not in the workspace's checkout. */
+function outsidePath(
+  value: string | undefined,
+  field: string,
+  workspace: string,
+): string {
+  const path = absolutePath(value, field);
   const inside = relative(resolve(workspace), resolve(path));
   if (!inside.startsWith("..") && !isAbsolute(inside)) {
-    throw invalid("NIBFIN_NEXT_FILE", "must be outside NIBFIN_WORKSPACE");
+    throw invalid(field, "must be outside NIBFIN_WORKSPACE");
   }
   return path;
+}
+
+/** Both Proposal variables or neither; the file is there and not in the checkout. */
+function readProposal(env: NodeJS.ProcessEnv, workspace: string) {
+  const name = "NIBFIN_PROPOSAL_FILE";
+  const file = outsidePath(env.NIBFIN_PROPOSAL_FILE, name, workspace);
+  const version = positiveInteger(
+    env.NIBFIN_PROPOSAL_VERSION, "NIBFIN_PROPOSAL_VERSION");
+  if (statSync(file, { throwIfNoEntry: false })?.isFile() !== true) {
+    throw invalid(name, "names no file");
+  }
+  return { file, version };
 }
 
 /** The optional fields; each is checked only when it is set. */
@@ -160,7 +183,12 @@ function optionalFields(
     fields.reason = readReason(options);
   }
   if (env.NIBFIN_NEXT_FILE !== undefined) {
-    fields.nextFile = readNextFile(env.NIBFIN_NEXT_FILE, workspace);
+    const name = "NIBFIN_NEXT_FILE";
+    fields.nextFile = outsidePath(env.NIBFIN_NEXT_FILE, name, workspace);
+  }
+  if (env.NIBFIN_PROPOSAL_FILE !== undefined ||
+    env.NIBFIN_PROPOSAL_VERSION !== undefined) {
+    fields.proposal = readProposal(env, workspace);
   }
   if (env.NIBFIN_MEMORY_REQUIRED !== undefined) {
     const bytes = parseMemory(env.NIBFIN_MEMORY_REQUIRED);
