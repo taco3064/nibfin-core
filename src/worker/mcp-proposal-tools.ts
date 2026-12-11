@@ -3,7 +3,7 @@
 // GitHub token. A tool that changes something previews it until it is called with
 // `yes: true`, and then reads the result back (R5.21). The Worker checks structure
 // only, so the writing rules reach the model through the descriptions here (R14.8).
-import type { UserInstallation } from "./github.ts";
+import type { UserInstallation } from "./github-user.ts";
 import { WorkerError } from "./http.ts";
 import { askInstallation } from "./installation-object.ts";
 import {
