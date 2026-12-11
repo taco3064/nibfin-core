@@ -1,8 +1,10 @@
 // The GitHub reads and writes of `init` in one repository, all with the user's own
 // token, so GitHub enforces the user's rights on each (Proposal R14.1). Each failure
 // has the code `gh nibfin init` gives it.
+import { isPlanGated } from "../github/plan-gated.ts";
 import { call, CallFailed, type GitHubDeps, record } from "./github.ts";
 import { WorkerError } from "./http.ts";
+import type { Rule } from "./init-ruleset.ts";
 
 type Code = "REPO_UNREADABLE" | "GITHUB_API_FAILED" | "REPO_WRITE_FAILED";
 
@@ -202,5 +204,63 @@ export class RepoCalls {
     const what = `Opening the PR from ${pull.head}`;
     const done = async () => (await this.openPull(pull.head)) !== undefined;
     await this.send("REPO_WRITE_FAILED", what, "POST", "/pulls", { body: pull, done });
+  }
+
+  /** Changes the repository's settings named in `fields`. */
+  async updateSettings(fields: Record<string, unknown>): Promise<void> {
+    const what = "Updating the repository settings";
+    await this.send("GITHUB_API_FAILED", what, "PATCH", "", { body: fields });
+  }
+
+  /**
+   * The active rules on `branch`, of every ruleset; undefined when the repository's
+   * plan has no rulesets (R3.55).
+   */
+  async branchRules(branch: string): Promise<Rule[] | undefined> {
+    const what = `Reading the rules of the branch ${branch}`;
+    const rules: Rule[] = [];
+    let full = true;
+    for (let page = 1; full; page += 1) {
+      const path =
+        `${this.base}/rules/branches/${refPath(branch)}?per_page=100&page=${page}`;
+      const request = { method: "GET", path, auth: this.token };
+      let answer: Awaited<ReturnType<typeof call>>;
+      try {
+        answer = await call(this.deps, request, true);
+      } catch (error) {
+        if (error instanceof CallFailed && isPlanGated(error.status, error.message)) {
+          return undefined;
+        }
+        throw failed("GITHUB_API_FAILED", what, error);
+      }
+      if (answer.status === 404) {
+        return [];
+      }
+      const found = list(answer.data, "GITHUB_API_FAILED", what);
+      rules.push(...found);
+      full = found.length === 100;
+    }
+    return rules;
+  }
+
+  async ruleset(id: number): Promise<Record<string, unknown>> {
+    const what = `Reading the ruleset ${id}`;
+    const path = `/rulesets/${id}`;
+    return record(await this.send("GITHUB_API_FAILED", what, "GET", path));
+  }
+
+  /** `done` says whether the branch's rules already provide what is created. */
+  async createRuleset(
+    body: { name: string },
+    done: () => Promise<boolean>,
+  ): Promise<void> {
+    const what = `Creating the ruleset ${body.name}`;
+    await this.send("GITHUB_API_FAILED", what, "POST", "/rulesets", { body, done });
+  }
+
+  /** Replaces the ruleset, so sending it again changes nothing. */
+  async putRuleset(id: number, body: Record<string, unknown>): Promise<void> {
+    const what = `Completing the ruleset ${id}`;
+    await this.send("GITHUB_API_FAILED", what, "PUT", `/rulesets/${id}`, { body });
   }
 }

@@ -14,6 +14,7 @@ import { configFileName, legacyConfigFileName } from "../config/file-name.ts";
 import { appJwt } from "./app-jwt.ts";
 import type { Config } from "./config.ts";
 import { WorkerError } from "./http.ts";
+import { type RepositorySettings, settingsOf } from "./init-settings.ts";
 import { OutOfRoom } from "./subrequests.ts";
 
 /** What the calls need from the platform; tests pass fakes. */
@@ -45,8 +46,9 @@ interface Answer {
 export class CallFailed extends Error {
   readonly status: number;
 
-  constructor(status: number) {
-    super(`GitHub answered ${status}`);
+  /** `message` is what GitHub's last answer said, if it said anything. */
+  constructor(status: number, message?: string) {
+    super(message ?? `GitHub answered ${status}`);
     this.status = status;
   }
 }
@@ -122,7 +124,9 @@ export async function call(
   if (await request.done?.()) {
     return { status: 200, data: undefined };
   }
-  throw new CallFailed(answer.status);
+  const { message } = record(answer.data);
+  const said = typeof message === "string" ? message : undefined;
+  throw new CallFailed(answer.status, said);
 }
 
 /** The tokens of a user authorization of the App; lifetimes are in seconds. */
@@ -263,22 +267,26 @@ export async function membershipOf(
   return { state, role };
 }
 
+export interface RepositoryAccess extends RepositorySettings {
+  fullName: string;
+  writable: boolean;
+  admin: boolean;
+  defaultBranch: string;
+}
+
 /**
  * The token user's access to the repository `repo` (`owner/name`): the name GitHub
  * answers, which differs from `repo` after a redirect for a renamed or moved one,
- * whether the user may write to it or is its admin, and its default branch. Undefined
- * for a 404: there is no such repository, or the user cannot see it. Any other failure,
- * a 403 included, since GitHub also answers that for rate limits, says nothing about
- * the user's access.
+ * whether the user may write to it or is its admin, its default branch and the settings
+ * `init` changes, as far as GitHub reports them. Undefined for a 404: there is no such
+ * repository, or the user cannot see it. Any other failure, a 403 included, since
+ * GitHub also answers that for rate limits, says nothing about the user's access.
  */
 export async function repoAccess(
   deps: GitHubDeps,
   token: string,
   repo: string,
-): Promise<
-  | { fullName: string; writable: boolean; admin: boolean; defaultBranch: string }
-  | undefined
-> {
+): Promise<RepositoryAccess | undefined> {
   const [owner, name] = repo.split("/");
   const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
   let answer: Answer;
@@ -290,8 +298,8 @@ export async function repoAccess(
   if (answer.status === 404) {
     return undefined;
   }
-  const { full_name: fullName, permissions, default_branch: branch } =
-    record(answer.data);
+  const data = record(answer.data);
+  const { full_name: fullName, permissions, default_branch: branch } = data;
   if (
     typeof fullName !== "string" ||
     typeof permissions !== "object" ||
@@ -306,6 +314,7 @@ export async function repoAccess(
     writable: [push, maintain, admin].includes(true),
     admin: admin === true,
     defaultBranch: textOf(branch),
+    ...settingsOf(data),
   };
 }
 

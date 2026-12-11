@@ -129,9 +129,9 @@ describe("the MCP tool init", () => {
     const done = await w.call({ repo: "acme/app", hash });
     const data = done.result.structuredContent!;
     assert.equal(data.apply!.state, "applied");
-    assert.equal(data.readback!.state, "confirmed");
+    // The new registration's offline limit read leaves the read-back too little room.
+    assert.equal(data.readback!.state, "partial");
     assert.match(done.said, /- register: done/);
-    assert.match(done.said, /- register: confirmed/);
     assert.match(done.said, /None of your stations/);
     assert.equal(done.result.isError, undefined);
     // The read-back's request carries the apply's count and itself.
@@ -139,6 +139,7 @@ describe("the MCP tool init", () => {
 
     const again = await w.call({ repo: "acme/app", hash });
     assert.match(again.said, /Apply: applied\nRead-back: confirmed/);
+    assert.match(again.said, /- register: confirmed/);
     const shown = await w.call({ repo: "acme/app" });
     assert.match(shown.said, /register acme\/app: no change needed/);
   });
