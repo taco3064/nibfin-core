@@ -1,5 +1,5 @@
-// `GET /installed`, which tells `gh nibfin` what an installation looks like to the
-// calling user: whether the App is installed on an account, which of the asked
+// `GET /installed` and the MCP tool `setup`, which tell what an installation looks like
+// to the calling user: whether the App is installed on an account, which of the asked
 // repositories it covers, and which permissions or events the installation has yet to
 // accept (R5.40, R5.80). Everything is read with the user's token or is the App's own
 // registration, so it tells nothing about what the user cannot reach. No object is
@@ -74,23 +74,27 @@ function pendingOf(
   return { permissions, events };
 }
 
-export async function installed(
+/**
+ * What the token's user sees of the App on `account`, with which of the repositories
+ * `repos` its installation covers.
+ */
+export async function installedState(
   deps: GitHubDeps,
   config: Config,
-  request: Request,
-): Promise<Response> {
-  const token = userToken(request);
-  const { account, repos } = asked(new URL(request.url).searchParams);
+  token: string,
+  account: string,
+  repos: string[],
+): Promise<object> {
   const wanted = account.toLowerCase();
   const found = (await userInstallations(deps, token))
     .find((item) => item.account.login.toLowerCase() === wanted);
   if (found === undefined) {
-    return json(200, { account, installed: false });
+    return { account, installed: false };
   }
   const pending = pendingOf(await appRegistration(deps, config), found);
   const covered = await coveredRepos(deps, token, found.id, repos);
   const waiting = Object.keys(pending.permissions).length + pending.events.length > 0;
-  return json(200, {
+  return {
     account: found.account.login,
     installed: true,
     installation: {
@@ -101,5 +105,15 @@ export async function installed(
     ...covered,
     pending,
     ...(waiting ? { accept_url: found.htmlUrl } : {}),
-  });
+  };
+}
+
+export async function installed(
+  deps: GitHubDeps,
+  config: Config,
+  request: Request,
+): Promise<Response> {
+  const token = userToken(request);
+  const { account, repos } = asked(new URL(request.url).searchParams);
+  return json(200, await installedState(deps, config, token, account, repos));
 }

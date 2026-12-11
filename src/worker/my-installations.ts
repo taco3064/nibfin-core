@@ -1,8 +1,13 @@
 // `GET /installations`, the one request about a user and no single installation: which
-// installations of this App hold the user's registrations or hosts. Only the objects of
-// installations the user reaches are asked, each only about that user (R2.13), and
-// nothing is stored.
-import { type GitHubDeps, userInstallations, userOf } from "./github.ts";
+// installations of this App hold the user's registrations or hosts. The MCP tool
+// `stations` asks the same. Only the objects of installations the user reaches are
+// asked, each only about that user (R2.13), and nothing is stored.
+import {
+  type GitHubDeps,
+  type UserInstallation,
+  userInstallations,
+  userOf,
+} from "./github.ts";
 import { json, quotaCode, WorkerError } from "./http.ts";
 import { userToken } from "./identify.ts";
 
@@ -15,21 +20,29 @@ export const userHeader = "x-nibfin-user";
  */
 export const maxAskedInstallations = 30;
 
-export async function myInstallations(
-  deps: GitHubDeps,
-  request: Request,
+/** What one installation holds of a user. */
+interface Registrations {
+  id: number;
+  account: UserInstallation["account"];
+  repos: string[];
+  hosts: string[];
+}
+
+/**
+ * What each of the installations `asked`, which the user reaches, holds of user
+ * `userId`, leaving out those that hold nothing. An object's answer that its quota is
+ * used up is returned as it is.
+ */
+export async function registrationsIn(
+  origin: string,
+  userId: number,
+  asked: readonly UserInstallation[],
   ask: (id: number, request: Request) => Promise<Response>,
-): Promise<Response> {
-  const token = userToken(request);
-  const user = await userOf(deps, token);
-  const reached = await userInstallations(deps, token);
-  const asked = [...reached]
-    .sort((a, b) => a.id - b.id)
-    .slice(0, maxAskedInstallations);
-  const installations = [];
+): Promise<Registrations[] | Response> {
+  const installations: Registrations[] = [];
   for (const { id, account } of asked) {
-    const url = new URL(`/installations/${id}/mine`, request.url);
-    const headers = { [userHeader]: String(user.id) };
+    const url = new URL(`/installations/${id}/mine`, origin);
+    const headers = { [userHeader]: String(userId) };
     const answer = await ask(id, new Request(url, { headers }));
     if (!answer.ok) {
       // A used up quota is told as the object told it, with when it recovers.
@@ -48,6 +61,24 @@ export async function myInstallations(
     if (repos.length > 0 || hosts.length > 0) {
       installations.push({ id, account, repos, hosts });
     }
+  }
+  return installations;
+}
+
+export async function myInstallations(
+  deps: GitHubDeps,
+  request: Request,
+  ask: (id: number, request: Request) => Promise<Response>,
+): Promise<Response> {
+  const token = userToken(request);
+  const user = await userOf(deps, token);
+  const reached = await userInstallations(deps, token);
+  const asked = [...reached]
+    .sort((a, b) => a.id - b.id)
+    .slice(0, maxAskedInstallations);
+  const installations = await registrationsIn(request.url, user.id, asked, ask);
+  if (installations instanceof Response) {
+    return installations;
   }
   const complete = reached.length <= maxAskedInstallations;
   return json(200, { installations, complete });

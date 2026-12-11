@@ -523,12 +523,19 @@ export async function appOwner(
   return { id, type };
 }
 
-/** The permissions and events the App's registration asks for now. */
+/**
+ * The permissions and events the App's registration asks for now, and the App's slug,
+ * empty when GitHub names none.
+ */
 export async function appRegistration(
   deps: GitHubDeps,
   config: Config,
-): Promise<{ permissions: Record<string, string>; events: string[] }> {
-  const { permissions, events } = await readApp(deps, config);
+): Promise<{
+  slug: string;
+  permissions: Record<string, string>;
+  events: string[];
+}> {
+  const { slug, permissions, events } = await readApp(deps, config);
   if (
     typeof permissions !== "object" ||
     permissions === null ||
@@ -537,7 +544,11 @@ export async function appRegistration(
     const message = "GitHub returned no App permissions";
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
   }
-  return { permissions: textValues(permissions), events: texts(events) };
+  return {
+    slug: textOf(slug),
+    permissions: textValues(permissions),
+    events: texts(events),
+  };
 }
 
 /** The user or organization an installation is on. */

@@ -7,6 +7,7 @@
 import { liveInstallationOf, readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure, json, log, WorkerError } from "./http.ts";
+import { queueOf } from "./installation-object.ts";
 import { installed } from "./installed.ts";
 import { askGrants, GrantRefused } from "./mcp-ask.ts";
 import { isMcpPath, mcpRoutes } from "./mcp.ts";
@@ -24,11 +25,6 @@ export { NibfinQueue } from "./object.ts";
  */
 function bundleBuild(): string | null {
   return typeof NIBFIN_BUILD === "string" ? NIBFIN_BUILD : null;
-}
-
-/** The queue object of installation `id`. */
-function queueOf(env: WorkerEnv, id: number) {
-  return env.QUEUE.get(env.QUEUE.idFromName(`installation:${id}`));
 }
 
 /** The App installation a delivery is about (`installation.id`), if it names one. */
@@ -147,7 +143,7 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
       usageObject(env.QUEUE).fetch(read));
   }
   if (isMcpPath(pathname)) {
-    return mcpRoutes(realDeps, env, request);
+    return mcpRoutes(realDeps, env, config, request);
   }
   const target = installationPath(pathname);
   // A delivery reaches an object only through `/webhook`, which checks its signature,
