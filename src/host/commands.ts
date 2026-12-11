@@ -95,18 +95,29 @@ export class HostCommands {
     this.#workers.set(connection, worker);
   }
 
-  /** Creates the directory and delivers results as the runner writes them. */
-  async watch(): Promise<FSWatcher> {
-    await mkdir(this.#dir, { recursive: true });
-    const watcher = watch(this.#dir, (_event, filename) => {
-      if (!filename || filename.endsWith(resultSuffix)) {
-        void this.deliver();
-      }
-    });
-    watcher.on("error", (error) => {
+  /**
+   * Creates the directory and delivers results as the runner writes them. Where it
+   * cannot be watched, such as at the inotify watch limit, this only logs and returns
+   * undefined: the host still runs its jobs, and results are posted at the start and
+   * when a link connects.
+   */
+  async watch(): Promise<FSWatcher | undefined> {
+    const failed = (error: unknown) => {
       this.#log(`Could not watch the commands directory: ${describeFailure(error)}`);
-    });
-    return watcher;
+    };
+    try {
+      await mkdir(this.#dir, { recursive: true });
+      const watcher = watch(this.#dir, (_event, filename) => {
+        if (!filename || filename.endsWith(resultSuffix)) {
+          void this.deliver();
+        }
+      });
+      watcher.on("error", failed);
+      return watcher;
+    } catch (error) {
+      failed(error);
+      return undefined;
+    }
   }
 
   /**

@@ -1,6 +1,7 @@
 // The command files between nibfin-host and the host's runner (README.md, "Commands
 // from MCP"), and `nibfin host run` with a runner and without.
 import assert from "node:assert/strict";
+import nodeFs from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -202,7 +203,7 @@ describe("posting results", () => {
 
   it("posts a result as the runner writes it, and logs a failing watch", async () => {
     const h = await harness(done());
-    const watcher = await h.commands.watch();
+    const watcher = (await h.commands.watch())!;
     try {
       await write(h.dir, `${jobId}.json`, requestFile(null));
       await write(h.dir, `${jobId}.result.json`, JSON.stringify(result));
@@ -213,15 +214,35 @@ describe("posting results", () => {
       watcher.close();
     }
   });
+
+  it("logs a watch that cannot start", async () => {
+    const h = await harness();
+    const failing = mock.method(nodeFs, "watch", () => {
+      throw new Error("ENOSPC");
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.equal(await h.commands.watch(), undefined);
+    } finally {
+      failing.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.match(h.lines.at(-1)!, /^Could not watch the commands directory: .*ENOSPC/);
+  });
 });
 
 describe("nibfin host run with commands", () => {
   async function start(
-    runnerFile: boolean,
+    runnerFile: boolean | "no directory",
     ...replies: Reply[]
   ) {
     const dir = await makeTempDir("host-commands-run-");
-    await mkdir(commandsDir(dir));
+    // A file in the directory's place can be neither created nor watched.
+    if (runnerFile === "no directory") {
+      await writeFile(commandsDir(dir), "");
+    } else {
+      await mkdir(commandsDir(dir));
+    }
     await mkdir(join(dir, "host-keys"));
     const connections = [
       {
@@ -234,7 +255,7 @@ describe("nibfin host run with commands", () => {
     for (const name of ["host-key", "host-keys/org", "host-keys/acme"]) {
       await writeFile(join(dir, name), `secret-key\n`);
     }
-    if (runnerFile) {
+    if (runnerFile === true) {
       await write(dir, "runner.json", '{"version":"1.0.0"}');
     }
     const links: Array<{ events: ConnectionEvents; sent: string[] }> = [];
@@ -294,6 +315,13 @@ describe("nibfin host run with commands", () => {
       `https://org.example/installations/6/hosts/commands/${jobId}/done`);
     await h.end();
     assert.doesNotMatch(h.out.join(""), /secret-key/);
+  });
+
+  it("starts and connects when the commands directory cannot be watched", async () => {
+    const h = await start("no directory");
+    assert.equal("runner" in (JSON.parse(h.links[0].sent[0]) as object), false);
+    await h.end();
+    assert.match(h.out.join(""), /Could not watch the commands directory/);
   });
 
   it("declares none and ignores commands without a runner", async () => {
