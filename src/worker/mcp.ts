@@ -3,12 +3,14 @@
 // Worker issued; a tool (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`,
 // `mcp-view-tools.ts`, `mcp-host-tools.ts`, `mcp-request.ts`, `mcp-answer.ts`,
 // `mcp-pause.ts`) then acts with that user's own GitHub token, so it can do no more
-// than the user may (Proposal R14.1).
-import { type Config, readMcpConfig, type WorkerEnv } from "./config.ts";
+// than the user may (Proposal R14.1). The in-chat view (`mcp-app.ts`) is a `ui://`
+// resource the Worker forwards from gh-nibfin's published file (R9.37).
+import { type Config, mcpAppUrlOf, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
 import { answerTool } from "./mcp-answer.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
+import { mcpAppMime, mcpAppUri, readMcpApp } from "./mcp-app.ts";
 import { hostTools } from "./mcp-host-tools.ts";
 import { argumentsOf } from "./mcp-issue-tool.ts";
 import { pauseTool, resumeTool } from "./mcp-pause.ts";
@@ -47,7 +49,12 @@ interface Message {
   jsonrpc?: unknown;
   id?: string | number | null;
   method?: unknown;
-  params?: { protocolVersion?: unknown; name?: unknown; arguments?: unknown };
+  params?: {
+    protocolVersion?: unknown;
+    name?: unknown;
+    arguments?: unknown;
+    uri?: unknown;
+  };
 }
 
 /** Whether the entry hands `pathname` to `mcpRoutes`. */
@@ -205,14 +212,55 @@ async function answer(
       const asked = params?.protocolVersion;
       return result(id, {
         protocolVersion: versions.find((known) => known === asked) ?? versions[0],
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, resources: {} },
         serverInfo: { name: "nibfin", version: "1.0.0" },
       });
     }
     case "ping":
       return result(id, {});
-    case "tools/list":
-      return result(id, { tools: tools.map(({ definition }) => definition) });
+    case "tools/list": {
+      // The three view tools link to the in-chat view only while it can be served.
+      const view = await readMcpApp(context.deps, context.env, count);
+      const views = new Set(viewTools.map((tool) => tool.definition.name));
+      const link = { _meta: { ui: { resourceUri: mcpAppUri } } };
+      return result(id, {
+        tools: tools.map(({ definition }) =>
+          view.html !== undefined && views.has(definition.name)
+            ? { ...definition, ...link }
+            : definition),
+      });
+    }
+    case "resources/list":
+      return result(id, {
+        resources: mcpAppUrlOf(context.env) === undefined
+          ? []
+          : [{
+              uri: mcpAppUri,
+              name: "nibfin_dashboard",
+              description: "The Nibfin Dashboard view for the view tools",
+              mimeType: mcpAppMime,
+            }],
+      });
+    case "resources/templates/list":
+      return result(id, { resourceTemplates: [] });
+    case "resources/read": {
+      if (params?.uri !== mcpAppUri) {
+        return rpcError(id, -32002, "Resource not found");
+      }
+      const read = await readMcpApp(context.deps, context.env, count);
+      if (read.refused !== undefined) {
+        return rpcError(id, -32002, "Resource not found", 200, read.refused);
+      }
+      return result(id, {
+        contents: [{
+          uri: mcpAppUri,
+          mimeType: mcpAppMime,
+          text: read.html,
+          // No outside domain: the view reaches only its host.
+          _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } },
+        }],
+      });
+    }
     case "tools/call":
       break;
     default:

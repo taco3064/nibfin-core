@@ -67,6 +67,12 @@ Owner's installation, whose slots `/live` summarizes (see "Live summary"). It is
 secret too, so that a deploy keeps it. A value that is no installation id (a positive
 integer of at most 16 digits) counts as unset and logs `LIVE_INSTALLATION_INVALID`.
 
+Another optional, not secret setting is `NIBFIN_MCP_APP_URL`: the `https:` URL of the
+in-chat view gh-nibfin publishes, for example
+`https://taco3064.github.io/gh-nibfin/mcp-app/dashboard.html` (see "In-chat view"). It is
+set as a secret too, so that a deploy keeps it. A value that is no absolute `https:` URL
+counts as unset and logs `MCP_APP_URL_INVALID`, never the value.
+
 **Once it is set, `/live` shows to anyone the repository names and Issue titles of the
 Owner's busy slots in that installation, private repositories included.** It never shows
 those of the installation's other users. An organization's installation gives no summary.
@@ -109,6 +115,7 @@ npx wrangler secret put NIBFIN_APP_CLIENT_SECRET --config src/worker/wrangler.js
 openssl rand -base64 32 | npx wrangler secret put NIBFIN_MCP_GRANT_KEY --config src/worker/wrangler.jsonc --env <target>
 # Optional:
 npx wrangler secret put NIBFIN_LIVE_INSTALLATION --config src/worker/wrangler.jsonc --env <target> < installation-id-file
+npx wrangler secret put NIBFIN_MCP_APP_URL --config src/worker/wrangler.jsonc --env <target> < mcp-app-url-file
 ```
 
 ## Compatibility
@@ -924,6 +931,25 @@ Worker's is `403`.
 
 Every URL is made from the origin the request came to, so each deployment answers with
 its own.
+
+**In-chat view.** The Worker holds no front end (R9.37): gh-nibfin publishes the Dashboard as
+one HTML file, and the Worker forwards it as the resource `ui://nibfin/dashboard`
+(`text/html;profile=mcp-app`). `initialize` declares `resources` (no `subscribe`, no
+`listChanged`); `resources/list` lists the resource when `NIBFIN_MCP_APP_URL` is set,
+`resources/templates/list` is empty, and `resources/read` of that `uri` fetches the file with
+an anonymous `GET` (one subrequest) through Cloudflare's cache, which keeps a success for
+5 minutes and never a failure; nothing is stored and no timer runs. The read declares
+`_meta.ui.csp` with no connect or resource domains. The file declares its contract version in
+`<meta name="nibfin-mcp-app-contract" content="N">`, and it is served only when `N` equals
+`mcpAppContract` in `mcp-app.ts`, which must equal `contractVersion` in gh-nibfin's
+`dashboard/src/mcp-app/contract.ts`. Raise it whenever a name, argument or result field of
+a tool the view calls changes in a way an older view or Worker would misread. Otherwise
+`resources/read` answers `-32002` with `data.code`: `MCP_APP_NOT_CONFIGURED`,
+`MCP_APP_UNAVAILABLE` (a failed fetch or a status other than 200),
+`MCP_APP_CONTRACT_MISSING` or `MCP_APP_CONTRACT_MISMATCH` (the message names both versions).
+`tools/list` links `view_person`, `view_repo` and `view_hosts` to it with
+`_meta.ui.resourceUri` only while the file can be served; otherwise no tool carries a link.
+The tools answer text and JSON either way (R14.16).
 
 **Tools.** Each acts with the signed-in user's own GitHub token, so a write is made
 under their account and GitHub enforces their permission (R14.1). The account and

@@ -503,7 +503,7 @@ describe("/mcp messages", () => {
     }
     const code = async (message: object) =>
       ((await body(await rpc(h, access, message))).error as { code: number }).code;
-    assert.equal(await code(call("resources/list")), -32601);
+    assert.equal(await code(call("prompts/list")), -32601);
     assert.equal(await code(call("tools/call", { name: "other" })), -32602);
     for (const [name, args] of [["request", []], ["pause", "x"], ["answer", {}]]) {
       const answer = await body(

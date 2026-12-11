@@ -1,6 +1,7 @@
 // The Worker's settings: the three values of the shared Nibfin App and, optionally, the
 // installation `/live` summarizes, set as Worker secrets by whoever deploys the shared
-// Worker (README.md). Two more secrets serve only the MCP sign-in.
+// Worker (README.md), and optionally the address of the in-chat view. Two more
+// secrets serve only the MCP sign-in.
 import type { DurableObjectNamespace } from "cloudflare:workers";
 import { log, WorkerError } from "./http.ts";
 
@@ -16,6 +17,8 @@ export interface WorkerEnv {
   NIBFIN_MCP_GRANT_KEY?: string;
   /** Not secret; set like one so that a deploy keeps it. */
   NIBFIN_LIVE_INSTALLATION?: string;
+  /** Not secret; set like one so that a deploy keeps it. The published in-chat view. */
+  NIBFIN_MCP_APP_URL?: string;
 }
 
 export interface Config {
@@ -46,6 +49,26 @@ export function liveInstallationOf(env: WorkerEnv): number | undefined {
   if (found !== "") {
     log("LIVE_INSTALLATION_INVALID");
   }
+  return undefined;
+}
+
+/**
+ * The address of the in-chat view gh-nibfin publishes (R9.37), an absolute `https:` URL;
+ * undefined for none. A value that is no such URL counts as none, and is never logged.
+ */
+export function mcpAppUrlOf(env: WorkerEnv): string | undefined {
+  const found = env.NIBFIN_MCP_APP_URL?.trim() ?? "";
+  if (found === "") {
+    return undefined;
+  }
+  try {
+    if (new URL(found).protocol === "https:") {
+      return found;
+    }
+  } catch {
+    // Not a URL: counted as unset below.
+  }
+  log("MCP_APP_URL_INVALID");
   return undefined;
 }
 
