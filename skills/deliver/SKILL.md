@@ -77,17 +77,20 @@ names:
   or full test suite (such as `npm run check` or `npm test`), and treat a whole-project
   type check as part of the full check; PR CI runs them, and its failure comes back to you
   as a `ci-failure` fix.
-- After-merge verification mode: no CI gates the merge, so you run the repository's
-  existing fast checks yourself: lint, the type check, and the unit tests related to your
-  change, with the callers and uses the Shape lists. When the repository's test command
-  sets a coverage threshold, run those tests with the same threshold, counting coverage
-  only for the source files you changed (for Node's test runner, `--test-coverage-include`
-  for each changed source file plus the same `--test-coverage-*` limits); falling short
-  fails the check. Return done only when they all pass;
-  no PR is opened before that. A check that fails the same way on the base commit is not
-  caused by your change: report it with both runs, and it does not hold back done. The
-  full test suite, deployment and e2e run after the merge in the verification line: do not
-  run them, and do not claim them.
+- After-merge verification mode: no CI gates the merge, so you run the checks yourself.
+  Run the `checks` the prompt's Delivery mode section lists, in that order at the
+  repository root, and no other lint or type check: never look for or choose such
+  commands yourself. When it says the repository declares none, run no lint or type
+  check at all. Also run the unit tests related to
+  your change, with the callers and uses the Shape lists. When the repository's test
+  command sets a coverage threshold, run those tests with the same threshold, counting
+  coverage only for the source files you changed (for Node's test runner,
+  `--test-coverage-include` for each changed source file plus the same
+  `--test-coverage-*` limits); falling short fails the check. Return done only when they
+  all pass; no PR is opened before that. A check that fails the same way on the base
+  commit is not caused by your change: report it with both runs, and it does not hold
+  back done. The full test suite, deployment and e2e run after the merge in the
+  verification line: do not run them, and do not claim them.
 
 Before relying on a check, trace it from its entry point to the code it actually
 exercises. When a test depends on filesystem ownership, permissions, a mount or another
@@ -119,10 +122,11 @@ change a file only to fix its comments.
 
 - Never modify your own execution policy or Secrets, nor the protected paths:
   `.github/workflows/`, `.nibfin.json`, `.nibfin/`, `.rulesync/`, the CODEOWNERS files
-  GitHub reads, and every role skill file the base branch's `.nibfin/settings.json` names (wherever
-  it lies). The Deliver stage stops a branch that changes one of these protected paths
-  before the push. If the Shape needs a change to one of these protected paths, stop and
-  report the path and why; those changes use a separately authorized maintenance route.
+  GitHub reads, and every role skill file the base branch's `.nibfin/settings.json` names
+  (wherever it lies). The Deliver stage stops a branch that changes one of these
+  protected paths before the push. If the Shape needs a change to one of these protected
+  paths, stop and report the path and why; those changes use a separately authorized
+  maintenance route.
   The product's built-in role skills (shipped in the image) are not protected paths.
 - Credentials never appear in command arguments, logs, commits, Issue or PR text, or agent
   content. Do not request, read out or expose management credentials.
