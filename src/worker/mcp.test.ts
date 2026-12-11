@@ -157,7 +157,8 @@ describe("MCP sign-in", () => {
     assert.deepEqual(
       (list.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name),
       ["whoami", "setup", "stations", "station_code", "station_revoke", "init",
-        "exclusion", "projects", "project_create", "project_rename", "project_attach",
+        "exclusion", "publish_plan", "publish_apply",
+        "projects", "project_create", "project_rename", "project_attach",
         "project_detach", "proposal_read", "proposal_search", "proposal_edit",
         "proposal_versions", "proposal_diff", "proposal_export", "import_proposal",
         "scope_guide", "repo_tree", "repo_read", "code_search", "issue_search"]);

@@ -1,0 +1,229 @@
+// A GitHub that keeps the Issues, labels and dependencies `publish_plan` and
+// `publish_apply` read and write, and the installation object that lists the caller's
+// registrations. It holds no tests of its own.
+import { appConfig } from "./fake-worker.test.ts";
+import type { GitHubDeps } from "./github.ts";
+import type { ToolContext } from "./mcp-tools.ts";
+
+export const token = "ghu_USER_TOKEN";
+export const ann = 100;
+
+export interface FakeIssue {
+  repo: string;
+  id: number;
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  state_reason: string | null;
+  labels: string[];
+  assignees: string[];
+  user: number;
+  blockedBy: number[];
+  pull?: boolean;
+}
+
+/** A failing answer of a call: how often, and after taking effect or not. */
+interface Failure {
+  status: number;
+  times?: number;
+  applied?: boolean;
+}
+
+export class FakePublishGitHub {
+  issues: FakeIssue[] = [];
+  repos = new Set(["acme/app", "acme/web"]);
+  readOnly = new Set<string>();
+  uninstalled = new Set<string>();
+  registered = ["Acme/App", "acme/web"];
+  unassignable = new Set<string>();
+  /** Issues search does not find yet, by number. */
+  unindexed = new Set<number>();
+  search: { incomplete?: boolean; total?: number; status?: number } = {};
+  /** Whether the listing answers something else than a list. */
+  badListing = false;
+  /** Drops what GitHub would for a creator without push access. */
+  dropAssignees = false;
+  /** Leaves the blocker's blocking list without the Issue. */
+  oneWay = false;
+  fail: Record<string, Failure> = {};
+  calls: string[] = [];
+  objectCalls = 0;
+  private next = 0;
+
+  writes(): string[] {
+    return this.calls.filter((call) => call.startsWith("POST "));
+  }
+
+  add(repo: string, fields: Partial<FakeIssue> = {}): FakeIssue {
+    const number = ++this.next;
+    const issue = {
+      repo, number, id: 1000 + number, title: `issue ${number}`, body: "",
+      state: "open", state_reason: null, labels: [], assignees: [], user: ann,
+      blockedBy: [], ...fields,
+    };
+    this.issues.push(issue);
+    return issue;
+  }
+
+  json(issue: FakeIssue) {
+    const { repo, number, id, title, body, state, state_reason, pull } = issue;
+    return {
+      id, number, title, body, state, state_reason,
+      html_url: `https://github.com/${repo}/issues/${number}`,
+      labels: issue.labels.map((name) => ({ name })),
+      assignees: issue.assignees.map((login) => ({ login })),
+      user: { id: issue.user },
+      ...(pull ? { pull_request: {} } : {}),
+    };
+  }
+
+  readonly fetch = (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input as string);
+    const method = init?.method ?? "GET";
+    const key = `${method} ${decodeURIComponent(url.pathname)}`;
+    this.calls.push(key);
+    const body = init?.body === undefined
+      ? {}
+      : JSON.parse(init.body as string) as Record<string, unknown>;
+    const failing = this.fail[key];
+    if (failing !== undefined && (failing.times ?? Infinity) > 0) {
+      failing.times = failing.times === undefined ? undefined : failing.times - 1;
+      if (failing.applied === true) {
+        this.answer(method, url, body);
+      }
+      return Promise.resolve(Response.json({}, { status: failing.status }));
+    }
+    const [status, data, headers] = this.answer(method, url, body);
+    return Promise.resolve(status === 204
+      ? new Response(null, { status })
+      : Response.json(data, { status, headers }));
+  };
+
+  private answer(
+    method: string,
+    url: URL,
+    body: Record<string, unknown>,
+  ): [number, unknown, Record<string, string>?] {
+    const path = decodeURIComponent(url.pathname);
+    if (path === "/user") {
+      return [200, { id: ann, login: "ann" }];
+    }
+    if (path === "/search/issues") {
+      return this.found(url.searchParams.get("q")!);
+    }
+    const [, , owner, name, ...rest] = path.split("/");
+    const repo = `${owner}/${name}`;
+    if (!this.repos.has(repo)) {
+      return [404, {}];
+    }
+    if (rest.length === 0) {
+      const permissions = { push: !this.readOnly.has(repo) };
+      return [200, { full_name: repo, default_branch: "main", permissions }];
+    }
+    if (rest[0] === "installation") {
+      return this.uninstalled.has(repo)
+        ? [404, {}]
+        : [200, { id: 42, app_slug: "nibfin" }];
+    }
+    if (rest[0] === "assignees") {
+      return [this.unassignable.has(`${repo} ${rest[1]}`) ? 404 : 204, {}];
+    }
+    return this.issueRoute(method, repo, url, rest.slice(1), body);
+  }
+
+  private issueRoute(
+    method: string,
+    repo: string,
+    url: URL,
+    [number, ...rest]: string[],
+    body: Record<string, unknown>,
+  ): [number, unknown, Record<string, string>?] {
+    const here = this.issues.filter((issue) => issue.repo === repo);
+    if (number === undefined && method === "GET") {
+      if (this.badListing) {
+        return [200, {}];
+      }
+      const page = Number(url.searchParams.get("page"));
+      const mine = here.filter((issue) => issue.user === ann).reverse();
+      const more = mine.length > page * 100;
+      const headers = more ? { link: `<x>; rel="next"` } : undefined;
+      const shown = mine.slice((page - 1) * 100, page * 100);
+      return [200, shown.map((issue) => this.json(issue)), headers];
+    }
+    if (number === undefined) {
+      const { title, body: text, assignees } = body as unknown as FakeIssue;
+      const made = this.add(repo, {
+        title, body: text, assignees: this.dropAssignees ? [] : assignees,
+      });
+      return [201, this.json(made)];
+    }
+    const issue = here.find((found) => found.number === Number(number));
+    if (issue === undefined) {
+      return [404, {}];
+    }
+    const route = `${method} ${rest.join("/")}`;
+    if (route === "GET ") {
+      return [200, this.json(issue)];
+    }
+    if (route === "POST labels") {
+      issue.labels.push(...body.labels as string[]);
+      return [200, []];
+    }
+    if (route === "GET dependencies/blocked_by") {
+      return [200, this.issues.filter((other) => issue.blockedBy.includes(other.id))
+        .map((other) => this.json(other))];
+    }
+    if (route === "GET dependencies/blocking") {
+      const blocked = this.issues
+        .filter((other) => other.blockedBy.includes(issue.id));
+      return [200, (this.oneWay ? [] : blocked).map((other) => this.json(other))];
+    }
+    if (route === "POST dependencies/blocked_by") {
+      if (issue.blockedBy.includes(body.issue_id as number)) {
+        return [422, {}];
+      }
+      issue.blockedBy.push(body.issue_id as number);
+      return [201, {}];
+    }
+    return [500, {}];
+  }
+
+  private found(query: string): [number, unknown] {
+    if (this.search.status !== undefined) {
+      return [this.search.status, {}];
+    }
+    const [, repo, field, phrase] =
+      /^repo:(\S+) is:issue in:(body|title) "(.*)"$/.exec(query)!;
+    const items = this.issues.filter((issue) => issue.repo === repo &&
+      !issue.pull && !this.unindexed.has(issue.number) &&
+      issue[field as "body" | "title"].includes(phrase));
+    return [200, {
+      total_count: this.search.total ?? items.length,
+      incomplete_results: this.search.incomplete ?? false,
+      items: items.map((issue) => this.json(issue)),
+    }];
+  }
+}
+
+export function toolContext(github: FakePublishGitHub, used = 0): ToolContext {
+  const deps: GitHubDeps = {
+    fetch: github.fetch,
+    wait: () => Promise.resolve(),
+    now: () => 1_000_000,
+  };
+  const env = {
+    QUEUE: {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: () => {
+          github.objectCalls += 1;
+          const repos = github.registered.map((repo) => ({ repo }));
+          return Promise.resolve(Response.json({ repos }));
+        },
+      }),
+    },
+  } as unknown as ToolContext["env"];
+  const origin = "https://w.example";
+  return { deps, env, app: appConfig, origin, count: { used } };
+}

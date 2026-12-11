@@ -895,6 +895,8 @@ behind `gh nibfin`, so the same permission checks apply.
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
 | `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"); with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back |
+| `publish_plan` | `manifest` | "Publishing a plan": `ready` with the `writes`, the steps `left` and the `hash`; `refused` with every reason; or `partial` without a hash. Writes nothing |
+| `publish_apply` | `manifest`, `hash` | `published` with every key and URL; `partial`, `refused` or `unconfirmed` with the URLs created and the steps `left` |
 | `projects` | `org?` | the readable projects: `id`, `name`, `repos`, `latest` version |
 | `project_create` | `name`, `repo`, `org?`, `yes?` | preview; with `yes`, the project read back |
 | `project_rename` | `project`, `name`, `org?`, `yes?` | preview; with `yes`, the project read back |
@@ -911,6 +913,51 @@ behind `gh nibfin`, so the same permission checks apply.
 | `repo_read` | `repo`, `path`, `ref?`, `start_line?`, `end_line?` | `path`, `ref`, `sha`, `start_line`, `end_line`, `total_lines`, `content`, `next_start_line?`, `line_cut?` |
 | `code_search` | `repo`, `query`, `page?` | `total_count`, `incomplete_results`, `items` (`path`, `sha`, `fragments`), `page`, `next_page?` |
 | `issue_search` | `repo`, `state?`, `labels?`, `query?`, `cursor?` | `issues` with labels, Assignees and `blocked_by`, `total_count`, `next_cursor` |
+
+**Publishing a plan.** `publish_plan` and `publish_apply` publish a plan made in chat
+with the Scope skill's Publish rules (R14.18). `manifest` is one object:
+
+- `plan`: 1 to 64 letters, digits, `.`, `_` or `-`; every body gets the line
+  `Plan: <id>`.
+- `conclusion`: the `PLAN_READY` conclusion the user saw. It is echoed back, never
+  stored or verified.
+- `issues`: `{key, repository, title, body, assignees}`. A body has the five sections
+  of the Scope skill's "Issue body" as headings, and may name an Issue created before it
+  as `{{key}}`, which becomes `owner/repo#n`.
+- `edges`: `{blocked: <key>, blocked_by: <key> | "owner/repo#n"}`.
+
+One manifest holds at most 10 Issues, 3 repositories, 6 pairs of a repository and an
+Assignee and 4 existing blockers, so its checks fit in one request; a larger plan is
+split. The whole message is at most 64 KiB.
+
+`publish_apply` takes only the previewed manifest (`PLAN_CHANGED`) and writes in
+order: every Issue with its Assignees, every native Blocked by (read back in both
+directions), and only then `scope` (R3.5). It keeps no state. A call that runs out of
+subrequests answers `partial`, and the next one with the same manifest and hash goes
+on from what GitHub holds. A write whose outcome stays unknown is `unconfirmed` and is
+not sent again in that call.
+
+What is already published is found in each repository by the plan line, from two reads:
+the caller's own Issues, newest first, up to 2 pages of 100 (search may lag behind new
+ones), and one search for the line, whoever created the Issue. A lookup that cannot be
+completed, including a search with more than 100 matches, is never read as "nothing
+published". An Issue the caller's newer ones pushed past those pages, or another user's,
+that search does not yet know can be missed; a later call then reports two Issues for
+one key and writes no more.
+
+| Code | Reason |
+| --- | --- |
+| `MANIFEST_INVALID` | the manifest's structure or caps |
+| `REPO_WRITE_REQUIRED` | no write access to a target repository |
+| `REPO_NOT_REGISTERED` | a target repository the caller has not registered (R5.50) |
+| `NOT_ASSIGNABLE` | an Assignee the repository cannot assign |
+| `SECTION_MISSING` | a body without a required section |
+| `CYCLE` | the planned edges have a cycle |
+| `BLOCKER_NOT_IN_DELIVERY` | an existing blocker, or an open Issue blocking it, that is not open with `scope` and an Assignee, or has `pending` or `pause` |
+| `DUPLICATE_ISSUE` | an Issue with the same title without the plan line, not closed as not planned or duplicate |
+| `PLAN_CONFLICT` | an Issue of the plan by another user, two for one key, one the manifest does not name, or one changed before it got `scope` |
+| `PLAN_ISSUE_CLOSED` | a published Issue was closed while writes are left |
+| `PLAN_LOOKUP_INCOMPLETE` | the Issues could not all be read |
 
 The Proposal tools answer pages as under "Projects and Proposals"; `sections` takes
 section numbers, or `{position}` for a section without one; `sections` or `ids` are
