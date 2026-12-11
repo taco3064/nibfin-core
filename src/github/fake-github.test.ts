@@ -46,9 +46,18 @@ export interface FakeGitHub {
   /** The seconds each retry waited (instantly). */
   waits: number[];
   calls: FakeRequest[];
-  /** Calls other than GET and GraphQL queries (Nibfin sends no mutations). */
+  /**
+   * Calls other than GET and GraphQL queries (Nibfin sends no mutations), without the
+   * writes of the token-usage comment, which every agent run adds to a stage's own
+   * (`calls` has them).
+   */
   writes: () => FakeRequest[];
   routes: Map<string, Route>;
+}
+
+function isUsageWrite({ body }: FakeRequest): boolean {
+  const text = (body as { body?: unknown } | undefined)?.body;
+  return typeof text === "string" && text.startsWith("<!-- nibfin:usage -->");
 }
 
 const pullListPath = /^\/repos\/[^/]+\/[^/]+\/pulls$/;
@@ -79,7 +88,9 @@ function listedPull(
   if (pull === undefined) {
     return undefined;
   }
-  return { data: { mergeable: true, mergeable_state: "clean", ...(pull as object) } };
+  const size = { title: "Change", additions: 5, deletions: 2, changed_files: 1 };
+  const detail = { mergeable: true, mergeable_state: "clean", ...size };
+  return { data: { ...detail, ...(pull as object) } };
 }
 
 const repositoryPath = /^\/repos\/[^/]+\/[^/]+$/;
@@ -210,7 +221,10 @@ export function fakeGitHub(routes: Record<string, Route> = {}): FakeGitHub {
     waits,
     calls,
     writes: () =>
-      calls.filter((call) => call.method !== "GET" && call.path !== "/graphql"),
+      calls.filter(
+        (call) =>
+          call.method !== "GET" && call.path !== "/graphql" && !isUsageWrite(call),
+      ),
     routes: table,
   };
 }

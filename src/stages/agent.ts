@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import {
@@ -6,6 +7,7 @@ import {
   loginCommand,
   providerSpecs,
   runAgent,
+  type RunUsage,
 } from "../agent/index.ts";
 import type { JsonRecord } from "../agent/json.ts";
 import {
@@ -27,7 +29,8 @@ import { StageError } from "./errors.ts";
 import { checkHostMemory, readMeminfo } from "./host-memory.ts";
 import { composePrompt, type PromptSection, type StageRole } from "./prompt.ts";
 import { ResultCheckError, resultSchema } from "./result.ts";
-import { runScripted } from "./scripted.ts";
+import { runScripted, scriptedUsage } from "./scripted.ts";
+import { recordRunUsage, sessionPattern } from "./usage.ts";
 import {
   readWorkspaceState,
   requireClean,
@@ -157,6 +160,7 @@ interface RunOutput {
   finalMessage: string;
   structured: unknown;
   session: string | undefined;
+  usage: RunUsage;
 }
 
 /** One agent run of a role: a first run, or the resume of its session. */
@@ -165,15 +169,28 @@ interface RunTurn {
   schema: JsonRecord;
   resume: string | undefined;
   beforeStart: (() => Promise<void>) | undefined;
+  /** The usage of the run this one resumes. */
+  previousUsage?: RunUsage;
+}
+
+/** Reports a missing login of the run's CLI on the Issue. */
+async function reportLogin(job: StageJob, error: unknown): Promise<void> {
+  const { provider } = job.context;
+  const missing =
+    error instanceof AgentError && error.code === "AGENT_LOGIN_REQUIRED";
+  if (missing && provider !== "scripted") {
+    freshReads(job.client);
+    const issue = issueOf(job.context);
+    const body = loginBody(provider);
+    await upsertMarkedComment(job.client, issue, loginCommentKey, body);
+  }
 }
 
 /**
- * The CLI run of a role; a missing login is reported on the Issue before it rethrows.
- * The model is the Nibfin station's own, else the one `.nibfin/settings.json` names
- * for this
- * provider and the role's kind of work; with neither, `runAgent` applies the
- * provider's default. A resumed session gets the same model, because both sources are
- * fixed for the Job.
+ * The CLI run of a role. The model is the Nibfin station's own, else the one
+ * `.nibfin/settings.json` names for this provider and the role's kind of work; with
+ * neither, `runAgent` applies the provider's default. A resumed session gets the same
+ * model, because both sources are fixed for the Job.
  */
 async function runCli(
   job: StageJob,
@@ -182,30 +199,22 @@ async function runCli(
   turn: RunTurn,
 ): Promise<RunOutput> {
   const { context } = job;
-  const { beforeStart, resume } = turn;
+  const { beforeStart, previousUsage, resume } = turn;
   const model = context.model ?? job.config.models[provider]?.[role.work];
-  try {
-    const { finalMessage, structured, session } = await job.deps.runAgent({
-      provider,
-      workspace: context.workspace,
-      prompt: turn.prompt,
-      schema: turn.schema,
-      home: context.agentHome,
-      ...(model === undefined ? {} : { model }),
-      pathEntries: job.pathEntries,
-      environment: job.environment,
-      ...(beforeStart === undefined ? {} : { beforeStart }),
-      ...(resume === undefined ? {} : { resume }),
-    });
-    return { finalMessage, structured, session };
-  } catch (error) {
-    if (error instanceof AgentError && error.code === "AGENT_LOGIN_REQUIRED") {
-      freshReads(job.client);
-      const body = loginBody(provider);
-      await upsertMarkedComment(job.client, issueOf(context), loginCommentKey, body);
-    }
-    throw error;
-  }
+  const { finalMessage, structured, session, usage } = await job.deps.runAgent({
+    provider,
+    workspace: context.workspace,
+    prompt: turn.prompt,
+    schema: turn.schema,
+    home: context.agentHome,
+    ...(model === undefined ? {} : { model }),
+    pathEntries: job.pathEntries,
+    environment: job.environment,
+    ...(beforeStart === undefined ? {} : { beforeStart }),
+    ...(resume === undefined ? {} : { resume }),
+    ...(previousUsage === undefined ? {} : { previousUsage }),
+  });
+  return { finalMessage, structured, session, usage };
 }
 
 /** A role's check of its result value; it throws `ResultCheckError` when invalid. */
@@ -298,6 +307,21 @@ export async function runStageAgent<T>(
     before = await readWorkspaceState(context.workspace);
     requireClean(before, role.title);
   };
+  // Names this call's runs where the CLI's session id cannot: a job run again must
+  // be counted again, and every scripted run reports the same session.
+  const invocation = randomUUID();
+  const record = async (turn: RunTurn, usage: RunUsage, session?: string) => {
+    const { provider } = context;
+    const named =
+      provider !== "scripted" && session !== undefined && sessionPattern.test(session);
+    await recordRunUsage(job, {
+      role: role.name,
+      session: named ? session : invocation,
+      turn: turn.resume === undefined ? 1 : 2,
+      provider,
+      usage,
+    });
+  };
   const run = async (turn: RunTurn): Promise<RunOutput> => {
     // GitHub may change while the agent runs; reads before and after it go to GitHub.
     freshReads(job.client);
@@ -311,9 +335,19 @@ export async function runStageAgent<T>(
         output = await runCli(job, context.provider, role, turn);
       }
     } catch (error) {
+      // Only a run that started reports what it used.
+      if (error instanceof AgentError) {
+        const usage = context.provider === "scripted" ? scriptedUsage : error.usage;
+        if (usage !== undefined) {
+          await record(turn, usage);
+        }
+      }
+      await reportLogin(job, error);
       freshReads(job.client);
       throw error;
     }
+    freshReads(job.client);
+    await record(turn, output.usage, output.session);
     freshReads(job.client);
     await settleLoginComment(job);
     if (role.readOnly) {
@@ -351,6 +385,7 @@ export async function runStageAgent<T>(
     schema,
     resume: first.session,
     beforeStart: undefined,
+    previousUsage: first.usage,
   });
   const secondCheck = judge(check, second);
   if (secondCheck.ok) {

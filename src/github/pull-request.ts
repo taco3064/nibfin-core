@@ -16,9 +16,14 @@ export interface PullRequestDetail extends PullRequestSummary {
   mergeable: boolean | null;
   /** Such as `clean`, `blocked`, `behind`, `dirty`, `unstable` or `unknown`. */
   mergeableState: string;
+  title: string;
+  /** Lines added and removed, and files changed, as only this read reports them. */
+  additions: number;
+  deletions: number;
+  changedFiles: number;
 }
 
-/** One pull request by number, with `mergeable` and `mergeable_state`. */
+/** One pull request by number, with `mergeable`, its title and its size. */
 export async function readPullRequest(
   client: GitHubClient,
   repo: Repo,
@@ -36,6 +41,10 @@ export async function readPullRequest(
     ...summarizePullRequest(data),
     mergeable: data.mergeable,
     mergeableState: data.mergeable_state,
+    title: data.title,
+    additions: data.additions,
+    deletions: data.deletions,
+    changedFiles: data.changed_files,
   };
 }
 

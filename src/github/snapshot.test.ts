@@ -298,6 +298,10 @@ describe("readIssueSnapshot", () => {
           ...snapshotPull(number),
           mergeable: null,
           mergeableState: "unknown",
+          title: "Change",
+          additions: 1,
+          deletions: 0,
+          changedFiles: 1,
         }),
     });
     assert.equal(snapshot.pullRequests[0]?.mergeable, null);

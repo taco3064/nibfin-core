@@ -1,6 +1,14 @@
 import { isRecord, type JsonRecord, stringField } from "./json.ts";
 import type { ByteSink } from "./process.ts";
 import { type AgentEvent, claudeUsageLimit } from "./stream.ts";
+import {
+  addCounts,
+  claudeUsageCollector,
+  codexUsageCollector,
+  type RunUsage,
+  type TokenCounts,
+  tokenColumns,
+} from "./usage.ts";
 
 /**
  * The Job log gets Core's own summary of the agent CLI's event stream instead of the
@@ -125,13 +133,28 @@ function claudeRateLimit(event: AgentEvent): string[] {
   return [parts.join(", ")];
 }
 
+/** The four counts summed over models, `—` for one the CLI did not report. */
+function tokensText({ models }: RunUsage): string {
+  const total = models.reduce<TokenCounts>(addCounts, {});
+  const [uncached, read, written, output] = tokenColumns.map(
+    (column) => total[column] ?? "—",
+  );
+  return (
+    `tokens: ${uncached} uncached input, ${read} cache read, ` +
+    `${written} cache write, ${output} output`
+  );
+}
+
 function claudeEnd(event: AgentEvent): string[] {
   const subtype = stringField(event, "subtype") ?? "(no subtype)";
   const turns = numberField(event, "num_turns") ?? "?";
   const duration = numberField(event, "duration_ms") ?? "?";
   const isError = event.is_error === true;
+  const collector = claudeUsageCollector(undefined);
+  collector.add(event);
   const lines = [
-    `session ended: ${subtype}, is_error ${isError}, ${turns} turns, ${duration} ms`,
+    `session ended: ${subtype}, is_error ${isError}, ${turns} turns, ${duration} ms, ` +
+      tokensText(collector.usage()),
   ];
   const errors = Array.isArray(event.errors) ? event.errors : [];
   for (const error of errors) {
@@ -244,8 +267,11 @@ export function codexLogLines(event: AgentEvent): string[] {
       const error = isRecord(event.error) ? stringField(event.error, "message") : "";
       return [`turn failed: ${error ?? ""}`];
     }
-    case "turn.completed":
-      return ["turn completed"];
+    case "turn.completed": {
+      const collector = codexUsageCollector(undefined);
+      collector.add(event);
+      return [`turn completed, ${tokensText(collector.usage())}`];
+    }
     default:
       return [];
   }

@@ -17,6 +17,7 @@ import {
   answerCommentQuery,
   fakeDeps,
   fakeIssue,
+  fakeUsage,
   type FakeIssue,
   fakeIssues,
   jobContext,
@@ -307,7 +308,10 @@ describe("runScopeStage Investigation", () => {
     const route = "POST /repos/acme/app/issues/1/comments";
     const post = t.issues.github.routes.get(route) as (r: FakeRequest) => unknown;
     t.issues.github.routes.set(route, (request) => {
-      t.main.labels.push("pause");
+      const { body } = request.body as { body: string };
+      if (body.includes("nibfin:scope-request")) {
+        t.main.labels.push("pause");
+      }
       return post(request) as never;
     });
     assert.equal(await t.run(), 0);
@@ -371,7 +375,8 @@ describe("runScopeStage Investigation", () => {
         t.main.labels.push(label);
         const value = { outcome: "not-feasible", reason: "x" };
         const finalMessage = agentResult(value);
-        return { exitCode: 0, finalMessage, structured: value, session: "s" };
+        const output = { finalMessage, structured: value, session: "s" };
+        return { exitCode: 0, ...output, usage: fakeUsage };
       };
       const deps = { ...t.deps, runAgent: t.fake.deps.runAgent };
       assert.equal(

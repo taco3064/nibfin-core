@@ -5,6 +5,7 @@ import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
 import type { RunAgentOptions } from "../agent/run.ts";
+import type { RunUsage } from "../agent/index.ts";
 import type { NibfinConfig } from "../config/index.ts";
 import {
   type FakeGitHub,
@@ -279,6 +280,20 @@ export function agentResult(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
+/** What every fake run used. */
+export const fakeUsage: RunUsage = {
+  models: [
+    {
+      model: "claude-test",
+      uncachedInput: 10,
+      cacheRead: 20,
+      cacheWrite: 3,
+      output: 4,
+    },
+  ],
+  partial: false,
+};
+
 /** The session id every fake run reports. */
 export const fakeSession = "fake-session";
 
@@ -353,7 +368,8 @@ export function fakeDeps(steps: AgentStep[], config?: NibfinConfig): FakeDeps {
         typeof reply === "string"
           ? { finalMessage: reply, structured: structuredOf(reply) }
           : reply;
-      return { exitCode: 0, finalMessage, structured, session: fakeSession };
+      const session = fakeSession;
+      return { exitCode: 0, finalMessage, structured, session, usage: fakeUsage };
     },
     readNibfinConfig: (workspace) => {
       fake.configReads.push(workspace);

@@ -69,6 +69,13 @@ const schemaFile = (workspace: string) =>
   join(workspace, ".git", "nibfin-result-schema.json");
 
 const structured = { outcome: "done" };
+/** A run whose CLI reported no counts, by the model Core asked for. */
+const noCounts = (model: string, partial: boolean) => ({
+  models: [{ model }],
+  partial,
+});
+const noTokens =
+  "tokens: — uncached input, — cache read, — cache write, — output";
 
 const claudeSuccess = jsonLines(
   { type: "system", subtype: "init", session_id: "s-1" },
@@ -103,6 +110,7 @@ describe("runAgent with Claude Code", () => {
       finalMessage: "All done.",
       structured,
       session: "s-1",
+      usage: noCounts("opus", false),
     });
     assert.deepEqual(await t.fake.calls(), [
       {
@@ -117,7 +125,7 @@ describe("runAgent with Claude Code", () => {
       [
         "[agent] plain text line",
         "[agent] session started: s-1",
-        "[agent] session ended: success, is_error false, ? turns, ? ms",
+        `[agent] session ended: success, is_error false, ? turns, ? ms, ${noTokens}`,
         "[agent] result: All done.",
         '[agent] structured output: {"outcome":"done"}',
         "",
@@ -267,6 +275,7 @@ describe("runAgent with Claude Code", () => {
       finalMessage: "",
       structured: undefined,
       session: undefined,
+      usage: noCounts("opus", true),
     });
   });
 
@@ -295,6 +304,7 @@ describe("runAgent with Claude Code", () => {
       finalMessage: "",
       structured: undefined,
       session: "s-9",
+      usage: noCounts("opus", false),
     });
     // No failure is mapped, so the login-status command does not run.
     assert.equal((await t.fake.calls()).length, 1);
@@ -354,6 +364,7 @@ describe("runAgent with Codex", () => {
       finalMessage: lastMessage,
       structured,
       session: "t-1",
+      usage: noCounts("default", false),
     });
     assert.deepEqual(await t.fake.calls(), [
       {
@@ -366,7 +377,7 @@ describe("runAgent with Codex", () => {
     ]);
     assert.equal(
       t.stdout.text(),
-      "[agent] session started: t-1\n[agent] turn completed\n",
+      "[agent] session started: t-1\n[agent] turn completed, " + noTokens + "\n",
     );
     await assert.rejects(stat(lastMessageFile(t.workspace)), { code: "ENOENT" });
     await assert.rejects(stat(schemaFile(t.workspace)), { code: "ENOENT" });
@@ -487,6 +498,7 @@ describe("runAgent with Codex", () => {
       finalMessage: "",
       structured: undefined,
       session: undefined,
+      usage: noCounts("default", true),
     });
   });
 });
@@ -638,6 +650,7 @@ describe("runAgent Job log", () => {
       finalMessage: "Done.",
       structured,
       session: "s-2",
+      usage: noCounts("opus", false),
     });
     const log = t.stdout.text();
     assert.ok(!log.includes("SECRET-MARKER"), log);
@@ -649,7 +662,7 @@ describe("runAgent Job log", () => {
         "[agent] ::error::injected",
         "[agent] tool Read",
         "[agent] tool Read: ok",
-        "[agent] session ended: success, is_error false, ? turns, ? ms",
+        `[agent] session ended: success, is_error false, ? turns, ? ms, ${noTokens}`,
         "[agent] result: Done.",
         '[agent] structured output: {"outcome":"done"}',
         "",

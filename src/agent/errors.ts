@@ -1,3 +1,5 @@
+import type { RunUsage } from "./usage.ts";
+
 export type AgentErrorCode =
   | "AGENT_RUN_FAILED"
   | "AGENT_LOGIN_REQUIRED"
@@ -18,6 +20,8 @@ export interface AgentErrorDetails {
   /** Output captured from a tool whose output is not streamed to the Job. */
   output?: string;
   cause?: unknown;
+  /** What the failed run used; only a run whose CLI started has it. */
+  usage?: RunUsage;
 }
 
 /** A failure that names its cause and keeps the tool's original exit code. */
@@ -27,6 +31,7 @@ export class AgentError extends Error {
   readonly loginCommand: string | undefined;
   readonly usageLimitReset: string | undefined;
   readonly output: string | undefined;
+  readonly usage: RunUsage | undefined;
 
   constructor(code: AgentErrorCode, message: string, details: AgentErrorDetails) {
     super(message, { cause: details.cause });
@@ -36,5 +41,6 @@ export class AgentError extends Error {
     this.loginCommand = details.loginCommand;
     this.usageLimitReset = details.usageLimitReset;
     this.output = details.output;
+    this.usage = details.usage;
   }
 }

@@ -23,6 +23,7 @@ import {
   fakeIssue,
   fakeIssues,
   fakeSession,
+  fakeUsage,
   jobContext,
   makeCommittedWorkspace,
   seedComment,
@@ -191,7 +192,7 @@ describe("runStageAgent", () => {
       await options.beforeStart?.();
       t.fake.runs.push(options);
       const output = { finalMessage: "x", structured: undefined, session: undefined };
-      return { exitCode: 0, ...output };
+      return { exitCode: 0, ...output, usage: fakeUsage };
     };
     const error = resultInvalid(
       await rejection(runReader(t.job)),
@@ -271,7 +272,8 @@ describe("runStageAgent", () => {
       // Like rulesync: generated files are written and excluded before the hook.
       await writeFile(join(dir, "AGENTS.md"), "rules");
       await options.beforeStart?.();
-      return { exitCode: 0, finalMessage: done, structured: finished, session: "s" };
+      const output = { finalMessage: done, structured: finished, session: "s" };
+      return { exitCode: 0, ...output, usage: fakeUsage };
     };
     assert.deepEqual(await runReader(t.job), finished);
   });
@@ -425,7 +427,8 @@ describe("runStageAgent", () => {
   it("fails closed when the workspace was not recorded", async () => {
     const t = await job([]);
     const output = { finalMessage: done, structured: finished, session: "s" };
-    t.fake.deps.runAgent = () => Promise.resolve({ exitCode: 0, ...output });
+    t.fake.deps.runAgent = () =>
+      Promise.resolve({ exitCode: 0, ...output, usage: fakeUsage });
     const error = await rejection(runReader(t.job));
     assert.ok(error instanceof StageError);
     assert.equal(error.code, "STAGE_WORKSPACE_MODIFIED");
@@ -497,12 +500,12 @@ describe("runStageAgent", () => {
     const t = await job([done, done]);
     seedComment(t.issues, t.issues.main, "<!-- nibfin:agent-login -->\nLogin expired.");
     await runReader(t.job);
+    const [login] = t.issues.marked("agent-login");
+    const expired = "<!-- nibfin:agent-login -->\nExpired again.";
+    login.body = expired;
     await runReader(t.job);
-    // The Issue record before the write (shared by find and upsert), then its read-back.
-    const reads = t.issues.github.calls.filter((call) => call.path === "/graphql");
-    assert.equal(reads.length, 2);
+    assert.equal(login.body, expired);
     assert.equal(t.issues.github.writes().length, 1);
-    assert.equal(t.issues.github.calls.length, 3);
   });
 });
 

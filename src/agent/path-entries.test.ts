@@ -154,6 +154,7 @@ describe("runAgent pathEntries", () => {
       finalMessage: "done",
       structured: undefined,
       session: undefined,
+      usage: { models: [{ model: "opus" }], partial: false },
     });
     assert.equal((await t.fake.calls()).length, 1);
   });

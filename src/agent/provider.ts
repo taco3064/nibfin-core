@@ -14,6 +14,11 @@ import {
   type StructuredReport,
   type UsageLimitReport,
 } from "./stream.ts";
+import {
+  claudeUsageCollector,
+  codexUsageCollector,
+  type UsageCollector,
+} from "./usage.ts";
 
 /** A provider whose agent runs through its own CLI. */
 export type CliProvider = "codex" | "claude";
@@ -70,6 +75,8 @@ export interface ProviderSpec {
   sessionFromEvent(event: AgentEvent): string | undefined;
   /** The structured output an event reports; the latest report counts. */
   structuredFromEvent(event: AgentEvent): StructuredReport | undefined;
+  /** Collects one run's token counts; `model` is the one Core asks the CLI for. */
+  usageCollector(model: string | undefined): UsageCollector;
   /**
    * What the Job log shows for an event: Core's summary lines, never tool inputs or
    * results. A line may hold line breaks; the caller splits and prefixes it.
@@ -144,6 +151,7 @@ const claude: ProviderSpec = {
   resultFromEvent: claudeResult,
   sessionFromEvent: claudeSession,
   structuredFromEvent: claudeStructured,
+  usageCollector: claudeUsageCollector,
   logLines: claudeLogLines,
   readFinalMessage: (streamResult) => Promise.resolve(streamResult),
   readStructured: (streamValue) => streamValue,
@@ -182,6 +190,7 @@ const codex: ProviderSpec = {
   resultFromEvent: () => undefined,
   sessionFromEvent: codexSession,
   structuredFromEvent: () => undefined,
+  usageCollector: codexUsageCollector,
   logLines: codexLogLines,
   readFinalMessage: (_streamResult, lastMessageFile) => readOptionalFile(lastMessageFile),
   // With `--output-schema` the last message is the JSON result itself.

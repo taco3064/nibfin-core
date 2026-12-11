@@ -32,6 +32,7 @@ import {
   type RequestPlan,
 } from "./scope-roles.ts";
 import { readOrReason } from "./scope-sources.ts";
+import { readUsageSummary } from "./usage.ts";
 
 /**
  * The marked comment the Scope stage keeps on the request (Proposal R3.42). Its key
@@ -723,12 +724,14 @@ export function listIssues(published: readonly PublishedIssue[]): string {
 function publishedBody(
   published: readonly PublishedIssue[],
   moved: readonly DependencyIssue[],
+  usage: string,
 ): string {
   const lines = moved.map((issue) => `- ${issue.url}`).join("\n");
   return [
     "Nibfin's Scope stage published this request, so it is closed as completed.",
     `Issues:\n${listIssues(published)}`,
     ...(moved.length === 0 ? [] : [`Moved Blocked by:\n${lines}`]),
+    usage,
   ].join("\n\n");
 }
 
@@ -829,7 +832,11 @@ async function write(
     client,
     scope.issue,
     scopeRequestCommentKey,
-    publishedBody(published, moved),
+    publishedBody(
+      published,
+      moved,
+      await readUsageSummary(client, scope.issue, scope.log),
+    ),
   );
   scope.log(`Published ${published.length} Issues (${comment.url})`);
   mark();

@@ -104,6 +104,10 @@ function pullDetail(world: ReviewWorld, pull: FakePull) {
     html_url: `https://github.com/acme/app/pull/${pull.number}`,
     mergeable: world.mergeable,
     mergeable_state: world.mergeableState,
+    title: `Change ${pull.number}`,
+    additions: 5,
+    deletions: 2,
+    changed_files: 1,
   };
 }
 

@@ -12,3 +12,9 @@ export {
   runAgent,
   usageLimitError,
 } from "./run.ts";
+export {
+  addCounts,
+  type RunUsage,
+  type TokenCounts,
+  tokenColumns,
+} from "./usage.ts";

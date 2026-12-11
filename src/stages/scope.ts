@@ -65,6 +65,7 @@ import {
   type ScopeSources,
   scopeSections,
 } from "./scope-sources.ts";
+import { readUsageSummary } from "./usage.ts";
 
 export type { RequestPlan } from "./scope-roles.ts";
 export {
@@ -466,7 +467,8 @@ async function act(acting: Acting, decision: Decision): Promise<ScopeEnd> {
     return publish(acting, decision.plan);
   }
   if (decision.kind === "covered") {
-    const body = coveredBody(decision.judgment);
+    const usage = await readUsageSummary(client, issue, deps.log);
+    const body = `${coveredBody(decision.judgment)}\n\n${usage}`;
     const comment = await upsertMarkedComment(
       client,
       issue,
