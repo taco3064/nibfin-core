@@ -33,18 +33,36 @@ export interface ToolContext {
 }
 
 interface Property {
-  type: "string" | "boolean";
+  type: "string" | "boolean" | "integer" | "array";
   description: string;
   minLength?: number;
   pattern?: string;
+  /** The smallest integer allowed. */
+  minimum?: number;
+  /** The most items of an array. */
+  maxItems?: number;
+  /** What the items of an array are, told to clients; the tool checks them itself. */
+  items?: object;
 }
 
-interface Arguments {
+/** The arguments of every tool; each takes the ones its schema names. */
+export interface Arguments {
   org?: string;
   host?: string;
   yes?: boolean;
+  name?: string;
   repo?: string;
   hash?: string;
+  project?: string;
+  version?: number;
+  sections?: unknown[];
+  ids?: unknown[];
+  cursor?: string;
+  query?: string;
+  base?: number;
+  edits?: unknown[];
+  from?: number;
+  to?: number;
 }
 
 export interface Tool {
@@ -73,34 +91,34 @@ export interface Tool {
  */
 const maxStationAsks = 14;
 
-const org: Property = {
+export const org: Property = {
   type: "string",
   minLength: 1,
   description: "The account the App is installed on; the signed-in user without it",
 };
 
-const yes: Property = {
+export const yes: Property = {
   type: "boolean",
   description: "true only after the user has seen the preview and confirmed",
 };
 
-const confirmRule = "Call it without `yes` first, show the preview to the user, and " +
-  "call it again with `yes: true` only after the user confirms.";
+export const confirmRule = "Call it without `yes` first, show the preview to the " +
+  "user, and call it again with `yes: true` only after the user confirms.";
 
-const inputs = (
+export const inputs = (
   properties: Record<string, Property> = {},
   required?: string[],
 ): Tool["definition"]["inputSchema"] =>
   ({ type: "object", properties, required, additionalProperties: false });
 
-function toolResult(data: object): object {
+export function toolResult(data: object): object {
   return {
     content: [{ type: "text", text: JSON.stringify(data) }],
     structuredContent: data,
   };
 }
 
-const named = ({ id, account }: UserInstallation) => ({ id, account });
+export const named = ({ id, account }: UserInstallation) => ({ id, account });
 
 /** The installation on `account` among those the user reaches, matched without case. */
 function installationOn(
@@ -117,7 +135,7 @@ function installationOn(
   return found;
 }
 
-async function chosenInstallation(
+export async function chosenInstallation(
   { deps }: ToolContext,
   token: string,
   asked: string | undefined,
@@ -324,6 +342,20 @@ export const tools: readonly Tool[] = [
   },
 ];
 
+/** Whether `value` is what `property` allows. */
+function allows(property: Property, value: unknown): boolean {
+  const { type, minLength = 0, pattern, minimum, maxItems } = property;
+  if (type === "integer") {
+    return Number.isInteger(value) && (value as number) >= (minimum ?? -Infinity);
+  }
+  if (type === "array") {
+    return Array.isArray(value) && value.length <= (maxItems ?? Infinity);
+  }
+  return typeof value === type && (typeof value !== "string" ||
+    (value.length >= minLength &&
+      (pattern === undefined || new RegExp(pattern).test(value))));
+}
+
 /** The first argument that `schema` does not allow, or undefined when all are fine. */
 export function badArgument(
   { properties, required = [] }: Tool["definition"]["inputSchema"],
@@ -336,13 +368,6 @@ export function badArgument(
   if (missing !== undefined) {
     return missing;
   }
-  return Object.entries(args).find(([name, value]) => {
-    if (!Object.hasOwn(properties, name)) {
-      return true;
-    }
-    const { type, minLength = 0, pattern } = properties[name];
-    return typeof value !== type || (typeof value === "string" &&
-      (value.length < minLength ||
-        (pattern !== undefined && !new RegExp(pattern).test(value))));
-  })?.[0];
+  return Object.entries(args).find(([name, value]) =>
+    !Object.hasOwn(properties, name) || !allows(properties[name], value))?.[0];
 }

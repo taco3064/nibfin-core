@@ -1,0 +1,365 @@
+// The MCP tools for projects and Proposals, run through the MCP endpoint against an
+// installation object that is the Worker's own service over fakes.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import "./fake-cloudflare.test.ts";
+import { call, harness, type Harness, rpc, signedIn } from "./fake-mcp.test.ts";
+import { fakeWorker } from "./fake-worker.test.ts";
+import { app, lib, repoList, web } from "./proposal/fake-project.test.ts";
+
+const { route } = await import("./routes.ts");
+const { failure } = await import("./http.ts");
+
+let logMock: ReturnType<typeof mock.method>;
+beforeEach(() => {
+  logMock = mock.method(console, "log", () => {});
+});
+afterEach(() => logMock.mock.restore());
+
+interface ToolResult {
+  content: Array<{ text: string }>;
+  structuredContent: Record<string, unknown>;
+  isError?: boolean;
+}
+
+type Tamper = (request: Request, answer: Response) => Promise<Response> | Response;
+
+async function started() {
+  const fake = fakeWorker({
+    routes: {
+      "GET /user": { status: 200, body: { id: 100, login: "ann" } },
+      "GET /user/installations": {
+        status: 200,
+        body: { installations: [{ id: 42 }] },
+      },
+      "GET /user/installations/42/repositories":
+        repoList([[app, "admin"], [lib, "admin"], [web, "read"]]),
+    },
+  });
+  const object: { tamper?: Tamper } = {};
+  const answer = async (request: Request) => {
+    const kept = request.clone();
+    let response: Response;
+    try {
+      response = await route(fake.service, request);
+    } catch (error) {
+      response = failure(error);
+    }
+    return object.tamper === undefined ? response : object.tamper(kept, response);
+  };
+  const h = harness({}, { 42: answer });
+  const { access } = await signedIn(h);
+  return { h, access, object, fake };
+}
+
+async function tool(h: Harness, access: string, name: string, args: object = {}) {
+  const answer = await rpc(h, access,
+    call("tools/call", { name, arguments: args }));
+  return await answer.json() as {
+    result: ToolResult;
+    error?: { code: number; message: string; data?: Record<string, string> };
+  };
+}
+
+async function run(h: Harness, access: string, name: string, args?: object) {
+  const { result } = await tool(h, access, name, args);
+  assert.ok(!result.isError, result.content[0].text);
+  return result.structuredContent;
+}
+
+async function refused(h: Harness, access: string, name: string, args?: object) {
+  const { result } = await tool(h, access, name, args);
+  assert.equal(result.isError, true);
+  const found: Record<string, unknown> = { ...result.structuredContent };
+  return { ...found, text: result.content[0].text } as
+    Record<string, unknown> & { text: string };
+}
+
+/** A project of `app` whose Proposal has one section with two rules. */
+async function seeded() {
+  const fake = await started();
+  const { h, access } = fake;
+  const made = await run(h, access, "project_create",
+    { name: "Plan", repo: app.name, yes: true });
+  const project = (made.project as { id: string }).id;
+  await run(h, access, "proposal_edit", {
+    project,
+    base: 0,
+    yes: true,
+    edits: [
+      { kind: "addSection", number: 1, title: "Goals" },
+      { kind: "addRule", section: 0, text: "Alpha." },
+      { kind: "addRule", section: 0, text: "Beta." },
+    ],
+  });
+  return { ...fake, project };
+}
+
+const stored = (fake: Awaited<ReturnType<typeof started>>) =>
+  new Map(fake.fake.state.storage.data);
+
+describe("project tools", () => {
+  it("preview without writing, then write and read back", async () => {
+    const fake = await started();
+    const { h, access } = fake;
+    const create = { name: "Plan", repo: app.name };
+    const preview = await run(h, access, "project_create", create);
+    assert.deepEqual(preview.project, { name: "Plan", repos: [app.name] });
+    assert.deepEqual([...stored(fake).keys()].filter((k) => k.startsWith("proj")), []);
+    const made = await run(h, access, "project_create", { ...create, yes: true });
+    const { id: project } = made.project as { id: string };
+    assert.deepEqual(made.project,
+      { id: project, name: "Plan", repos: [app.name], latest: 0 });
+    assert.deepEqual((await run(h, access, "projects")).projects, [made.project]);
+
+    let before = stored(fake);
+    const renamed = await run(h, access, "project_rename", { project, name: "New" });
+    assert.equal((renamed.project as { name: string }).name, "New");
+    const added = await run(h, access, "project_attach", { project, repo: lib.name });
+    assert.deepEqual(added.repos, [app.name, lib.name]);
+    assert.deepEqual(stored(fake), before);
+    await run(h, access, "project_rename", { project, name: "New", yes: true });
+    const attached = await run(h, access, "project_attach",
+      { project, repo: lib.name, yes: true });
+    assert.deepEqual(attached.repos, [app.name, lib.name]);
+    // Attaching it again changes nothing.
+    await run(h, access, "project_attach", { project, repo: lib.name, yes: true });
+
+    before = stored(fake);
+    const leaving = await run(h, access, "project_detach", { project, repo: lib.name });
+    assert.deepEqual(leaving.repos, [app.name]);
+    assert.match(leaving.preview as string, /acme\/lib is detached/);
+    assert.deepEqual(stored(fake), before);
+    const detach = { project, repo: lib.name, yes: true };
+    assert.deepEqual((await run(h, access, "project_detach", detach)).repos,
+      [app.name]);
+    await run(h, access, "project_detach", detach);
+  });
+
+  it("names the rule a refusal enforces, in a preview as in a write", async () => {
+    const { h, access, project } = await seeded();
+    const taken = { name: "x", repo: app.name };
+    for (const args of [taken, { ...taken, yes: true }]) {
+      const found = await refused(h, access, "project_create", args);
+      assert.equal(found.code, "REPO_IN_PROJECT");
+      assert.equal(found.rule, "R14.5");
+    }
+    const last = await refused(h, access, "project_detach",
+      { project, repo: app.name });
+    assert.equal(last.rule, "R14.5");
+    const admin = await refused(h, access, "project_attach",
+      { project, repo: web.name });
+    assert.equal(admin.rule, "R14.6");
+    const unknown = await refused(h, access, "proposal_read", { project: "none" });
+    assert.equal(unknown.code, "PROJECT_UNKNOWN");
+    assert.equal(unknown.rule, undefined);
+  });
+
+  it("reports a change that does not read back", async () => {
+    const { h, access, object, project } = await seeded();
+    let projects: object[] = [];
+    object.tamper = (request, answer) =>
+      request.method === "GET" ? Response.json({ projects }) : answer;
+    const args = { project, name: "Other", yes: true };
+    const gone = await refused(h, access, "project_rename", args);
+    assert.equal(gone.code, "PROJECT_NOT_CONFIRMED");
+    projects = [{ id: project, name: "Plan", repos: [], latest: 1 }];
+    const same = await refused(h, access, "project_rename", args);
+    assert.match(same.text, /^PROJECT_NOT_CONFIRMED: .*without the change/);
+  });
+});
+
+describe("Proposal tools", () => {
+  it("preview a batch, write it and show the versions and difference", async () => {
+    const fake = await seeded();
+    const { h, access, project } = fake;
+    const edits = [
+      { kind: "editRule", id: "R1.1", text: "Gamma." },
+      { kind: "deleteRule", id: "R1.2" },
+      { kind: "addRule", section: 0, text: "Delta." },
+      { kind: "addRecord", section: 0, block: { kind: "text", text: "Why." } },
+    ];
+    const before = stored(fake);
+    const preview = await run(h, access, "proposal_edit",
+      { project, base: 1, edits });
+    assert.deepEqual(
+      [preview.base, preview.added, preview.changed, preview.deleted, preview.sections],
+      [1, ["R1.3"], ["R1.1"], ["R1.2"], [1]]);
+    assert.equal((preview.rules as unknown[]).length, 3);
+    assert.deepEqual(stored(fake), before);
+
+    const written = await run(h, access, "proposal_edit",
+      { project, base: 1, edits, yes: true });
+    assert.deepEqual([written.state, written.version], ["written", 2]);
+    assert.deepEqual(written.rules, preview.rules);
+
+    const listed = await run(h, access, "proposal_versions", { project, from: 2 });
+    assert.equal((listed.versions as Array<{ n: number }>)[0].n, 2);
+    const diff = await run(h, access, "proposal_diff", { project, from: 1, to: 2 });
+    assert.deepEqual(diff.added, ["R1.3"]);
+    assert.equal(diff.texts_complete, true);
+    assert.deepEqual((diff.texts as object[])[1],
+      { id: "R1.1", before: "Alpha.", after: "Gamma." });
+
+    const read = await run(h, access, "proposal_read", { project });
+    assert.equal(read.version, 2);
+    assert.equal((read.sections as Array<{ position: number }>)[0].position, 0);
+    const chosen = await run(h, access, "proposal_read",
+      { project, sections: [1, { position: 5 }] });
+    assert.deepEqual(chosen.missing, [{ position: 5 }]);
+    const byId = await run(h, access, "proposal_read",
+      { project, ids: ["R1.2", "R9.9"], version: 1 });
+    assert.deepEqual(byId.rules,
+      [{ id: "R1.2", section: 1, text: "Beta.", deleted: false }]);
+    assert.deepEqual(byId.missing, ["R9.9"]);
+    const found = await run(h, access, "proposal_search", { project, query: "BETA" });
+    assert.deepEqual(found.matches,
+      [{ id: "R1.2", section: 1, text: "Beta.", deleted: true }]);
+    const exported = await run(h, access, "proposal_export", { project });
+    assert.equal(exported.markdown, "## 1. Goals\n\n- R1.1 Gamma.\n" +
+      "- R1.2 (deleted) Beta.\n- R1.3 Delta.\n\n<details>\n" +
+      "<summary>Records</summary>\n\nWhy.\n\n</details>\n");
+  });
+
+  it("lists every reason of a refused batch and writes nothing", async () => {
+    const fake = await seeded();
+    const { h, access, project } = fake;
+    const before = stored(fake);
+    const edits = [{ kind: "oops", section: 0 }, { kind: "editRule", id: "R1.9" }];
+    for (const yes of [false, true]) {
+      const found = await refused(h, access, "proposal_edit",
+        { project, base: 1, edits, yes });
+      assert.equal(found.rule, "R14.7, R14.8");
+      assert.equal((found.reasons as string[]).length, 2);
+      assert.match(found.text,
+        /^PROPOSAL_INVALID: .*\nedit 1: an edit is one of .*\nedit 2: the text/);
+    }
+    const stale = await refused(h, access, "proposal_edit",
+      { project, base: 0, edits: [{ kind: "deleteRule", id: "R1.1" }], yes: true });
+    assert.equal(stale.rule, "R14.9");
+    assert.deepEqual(stored(fake), before);
+  });
+
+  it("reports a version that does not read back", async () => {
+    const { h, access, object, project } = await seeded();
+    object.tamper = (request, answer) =>
+      new URL(request.url).pathname.endsWith("/versions")
+        ? Response.json({ versions: [] })
+        : answer;
+    const found = await refused(h, access, "proposal_edit",
+      { project, base: 1, edits: [{ kind: "deleteRule", id: "R1.1" }], yes: true });
+    assert.equal(found.code, "PROPOSAL_NOT_CONFIRMED");
+  });
+
+  it("keeps the pages of one read on one version", async () => {
+    const { h, access, project } = await seeded();
+    const text = "z".repeat(15_000);
+    const edits = Array.from({ length: 4 },
+      () => ({ kind: "addRule", section: 0, text }));
+    await run(h, access, "proposal_edit", { project, base: 1, edits, yes: true });
+    const first = await run(h, access, "proposal_export", { project });
+    const whole = await run(h, access, "proposal_read", { project });
+    assert.ok(whole.next !== undefined);
+    await run(h, access, "proposal_edit",
+      { project, base: 2, edits: [edits[0]], yes: true });
+    let markdown = first.markdown as string;
+    for (let next = first.next; next !== undefined;) {
+      const slice = await run(h, access, "proposal_export", { project, cursor: next });
+      assert.equal(slice.version, 2);
+      markdown += slice.markdown as string;
+      next = slice.next;
+    }
+    assert.equal(markdown.match(/^- R1\./gm)!.length, 6);
+    const rest = await run(h, access, "proposal_read",
+      { project, cursor: whole.next });
+    assert.equal(rest.version, 2);
+    const wrong = await refused(h, access, "proposal_read",
+      { project, cursor: whole.next, version: 1 });
+    assert.equal(wrong.code, "CURSOR_INVALID");
+  });
+
+  it("follows the cursor of a read by ids and of a search", async () => {
+    const { h, access, project } = await seeded();
+    const edits = Array.from({ length: 101 }, (_, i) =>
+      ({ kind: "addRule", section: 0, text: `Many ${i}` }));
+    await run(h, access, "proposal_edit",
+      { project, base: 1, edits: edits.slice(0, 100), yes: true });
+    await run(h, access, "proposal_edit",
+      { project, base: 2, edits: edits.slice(100), yes: true });
+    const search = { project, query: "many" };
+    const first = await run(h, access, "proposal_search", search);
+    assert.equal((first.matches as unknown[]).length, 100);
+    const rest = await run(h, access, "proposal_search",
+      { ...search, cursor: first.next });
+    assert.equal((rest.matches as unknown[]).length, 1);
+    const read = await run(h, access, "proposal_read",
+      { project, ids: ["R1.1", "R1.2"], cursor: "3.1.0" });
+    assert.equal((read.rules as unknown[]).length, 1);
+  });
+
+  it("reports a used up quota with its reset time", async () => {
+    const { h, access, object, project } = await seeded();
+    object.tamper = () => failure(
+      new Error("Exceeded allowed rows read in Durable Objects free tier."));
+    const { error } = await tool(h, access, "proposal_read", { project });
+    assert.equal(error!.data!.code, "CLOUDFLARE_QUOTA_EXCEEDED");
+    assert.ok(error!.data!.reset_at);
+  });
+
+  it("holds the arguments to the schema and the message to its cap", async () => {
+    const { h, access } = await started();
+    for (const [name, args] of [
+      ["proposal_edit", { project: "p", base: -1, edits: [] }],
+      ["proposal_edit", { project: "p", base: 1.5, edits: [] }],
+      ["proposal_edit", { project: "p", base: 1, edits: {} }],
+      ["proposal_edit", { project: "p", base: 1, edits: Array(101).fill({}) }],
+      ["proposal_read", { project: ".." }],
+    ] as const) {
+      const { error } = await tool(h, access, name, args);
+      assert.equal(error!.code, -32602, JSON.stringify(args));
+    }
+    const large = await tool(h, access, "projects", { org: "x".repeat(70_000) });
+    assert.match(large.error!.message, /64 KiB/);
+  });
+});
+
+describe("project routes", () => {
+  it("check what they are asked", async () => {
+    const { fake, project } = await seeded();
+    const ask = async (method: string, path: string, body?: string) => {
+      const request = new Request(`https://w.example/installations/42${path}`,
+        { method, body, headers: { authorization: "Bearer ghu_x" } });
+      const answer = await route(fake.service, request).catch(failure);
+      return ((await answer.json()) as { code?: string }).code;
+    };
+    const base = `/projects/${project}`;
+    for (const [method, path] of [
+      ["PUT", "/projects"],
+      ["GET", "/projects/x"],
+      ["GET", `${base}/read`],
+      ["POST", `${base}/constructor`],
+      ["POST", `${base}/repos`],
+    ]) {
+      assert.equal(await ask(method, path), "NOT_FOUND", path);
+    }
+    const large = " ".repeat(64 * 1024 + 1);
+    assert.equal(await ask("POST", `${base}/read`, large), "BODY_TOO_LARGE");
+    assert.equal(await ask("POST", `${base}/read`, "["), "BODY_INVALID");
+    assert.equal(await ask("POST", `${base}/read`, "[]"), "BODY_INVALID");
+    assert.equal(await ask("POST", `${base}/read`), undefined);
+    for (const [action, body] of [
+      ["read", { ids: [], sections: [] }],
+      ["read", { ids: [1] }],
+      ["read", { sections: ["1"] }],
+      ["read", { sections: 1 }],
+      ["search", {}],
+      ["search", { query: "" }],
+      ["diff", { from: -1, to: 1 }],
+      ["diff", { from: "0", to: 1 }],
+      ["edits", { base: 1.5, edits: [] }],
+    ] as const) {
+      assert.equal(await ask("POST", `${base}/${action}`, JSON.stringify(body)),
+        "ARGUMENT_INVALID", JSON.stringify(body));
+    }
+  });
+});

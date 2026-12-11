@@ -11,9 +11,9 @@ export function queueOf(env: WorkerEnv, id: number) {
 }
 
 /**
- * The answer of installation `id` to `method` on `path`, asked with `token`. A refusal
- * is thrown with the object's own status, code and message, and a used up quota as the
- * object told it.
+ * The answer of installation `id` to `method` on `path`, asked with `token` and with
+ * `body` as JSON if one is given. A refusal is thrown with the object's own status,
+ * code, message and further fields, and a used up quota as the object told it.
  */
 export async function askInstallation(
   env: WorkerEnv,
@@ -22,17 +22,21 @@ export async function askInstallation(
   token: string,
   path: string,
   method = "GET",
+  body?: object,
 ): Promise<unknown> {
   const url = `${origin}/installations/${id}${path}`;
   const headers = { authorization: `Bearer ${token}` };
-  const answer = await queueOf(env, id).fetch(new Request(url, { method, headers }));
+  const sent = body === undefined ? undefined : JSON.stringify(body);
+  const request = new Request(url, { method, headers, body: sent });
+  const answer = await queueOf(env, id).fetch(request);
   if (!answer.ok) {
-    const { code, message } = await answer.clone().json() as
-      { code: string; message: string };
+    const { code, message, ...details } = await answer.clone().json() as
+      { code: string; message: string } & Record<string, unknown>;
     if (code === quotaCode) {
       throw new ObjectQuota(answer);
     }
-    throw new WorkerError(answer.status, code, message);
+    const further = Object.keys(details).length > 0 ? details : undefined;
+    throw new WorkerError(answer.status, code, message, further);
   }
   return answer.json();
 }

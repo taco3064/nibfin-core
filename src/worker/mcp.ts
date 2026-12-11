@@ -7,13 +7,15 @@ import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
 import { parseToken } from "./mcp-token.ts";
-import { badArgument, tools } from "./mcp-tools.ts";
+import { proposalTools } from "./mcp-proposal-tools.ts";
+import { badArgument, tools as stationTools } from "./mcp-tools.ts";
 import { type Context, oauthRoutes, resourceMetadataPath, resourceOf } from "./oauth.ts";
 import type { Subrequests } from "./subrequests.ts";
 
 /** The protocol revisions answered, the latest first. */
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const maxMessage = 64 * 1024;
+const tools = [...stationTools, ...proposalTools];
 
 interface Message {
   jsonrpc?: unknown;
@@ -99,7 +101,9 @@ async function serve(context: Context): Promise<Response> {
   if (parsed?.kind !== "nbf_access") {
     return unauthorized(url, token !== undefined);
   }
-  const message = parse(await request.text());
+  const text = await request.text();
+  const message = parse(text);
+  const oversized = text.length > maxMessage;
   // The subrequests of this request, which `init` keeps within Cloudflare's limit.
   const count = { used: 0 };
   /** The user's GitHub token, from their object, which checks the access token. */
@@ -117,7 +121,8 @@ async function serve(context: Context): Promise<Response> {
     askGrants(context.env, parsed.userId, "revoke", { token });
   try {
     const github = await githubToken();
-    return await answer(context, message, count, github, githubToken, signOut);
+    const received = { message, oversized };
+    return await answer(context, received, count, github, githubToken, signOut);
   } catch (error) {
     if (error instanceof GrantRefused && error.status === 401) {
       return unauthorized(url, true);
@@ -136,7 +141,7 @@ async function serve(context: Context): Promise<Response> {
 
 async function answer(
   context: Context,
-  message: Message | undefined,
+  { message, oversized }: { message: Message | undefined; oversized: boolean },
   count: Subrequests,
   github: string,
   refresh: (refused: string) => Promise<string>,
@@ -147,7 +152,10 @@ async function answer(
     return rpcError(message?.id, -32600, "Unsupported protocol version", 400);
   }
   if (message === undefined) {
-    return rpcError(null, -32700, "The body is not one JSON-RPC message", 400);
+    const reason = oversized
+      ? "The body is larger than the 64 KiB limit of one JSON-RPC message"
+      : "The body is not one JSON-RPC message";
+    return rpcError(null, -32700, reason, 400);
   }
   const { id, method, params } = message;
   // A notification and a client's response need no answer.
@@ -202,13 +210,19 @@ async function answer(
       return unauthorized(context.url, true);
     }
     if (error instanceof WorkerError) {
-      const { code, message: said, details } = error;
-      const content = [{ type: "text", text: `${code}: ${said}` }];
-      const found = details === undefined
-        ? {}
-        : { structuredContent: { code, message: said, ...details } };
-      return result(id, { content, ...found, isError: true });
+      return result(id, toolRefusal(error));
     }
     throw error;
   }
+}
+
+/** A refusal as a tool result: its code and message, and one line for each reason. */
+function toolRefusal({ code, message, details }: WorkerError): object {
+  const reasons = Array.isArray(details?.reasons) ? details.reasons as string[] : [];
+  const text = [`${code}: ${message}`, ...reasons].join("\n");
+  return {
+    content: [{ type: "text", text }],
+    structuredContent: { code, message, ...details },
+    isError: true,
+  };
 }
