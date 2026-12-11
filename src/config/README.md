@@ -33,6 +33,7 @@ telling to move it to `.nibfin/settings.json`.
 {
   "offlineRequeueMinutes": 90,
   "waitForCi": false,
+  "checks": ["npm ci", "npm run lint", "npm run typecheck"],
   "verify": {
     "test": { "run": "npm test" },
     "deploy": { "workflow": "deploy.yml" },
@@ -48,7 +49,7 @@ telling to move it to `.nibfin/settings.json`.
 ```
 
 - Top level: only `tools`, `skills` and `models`, all optional objects, and the
-  optional `offlineRequeueMinutes`, `waitForCi` and `verify`.
+  optional `offlineRequeueMinutes`, `waitForCi`, `verify` and `checks`.
 - `waitForCi` (Proposal R7.16, R3.58): a boolean, `false` by default. `true` selects the
   traditional delivery mode, where the merge waits for the pull request's CI and
   delivery waits for CD; `false` selects verify-after-merge.
@@ -61,8 +62,15 @@ telling to move it to `.nibfin/settings.json`.
   dispatches a `workflow` stage on GitHub, and runs a `test` or `e2e` command in a host's
   verification place (`src/verify/README.md`, "`run` stages"); `deploy` stays
   workflow-only. Whether the workflow exists is not checked here.
-- A Nibfin image from before `waitForCi` and `verify` rejects them as unknown keys, so
-  upgrade the hosts before a repository uses them.
+- `checks` (Proposal R7.23, R3.59): a non-empty array of non-empty strings, the
+  repository's lint, type-check and other fast-check commands, in any language. Under
+  verify-after-merge the Writer and Acceptor are told to run them, and the Review stage
+  runs them on the rebased head before a merge (`src/stages/README.md`, "Pre-merge
+  recheck"). The recheck's checkout has no installed dependencies, so list the install
+  command first when the checks need them. When absent, no recheck runs. The traditional
+  mode does not use it.
+- A Nibfin image from before `waitForCi`, `verify` or `checks` rejects them as unknown
+  keys, so upgrade the hosts before a repository uses them.
 - `offlineRequeueMinutes` (Proposal R7.14): a whole number of minutes, 1 or more, 60 by
   default. It is how long a host may stay offline before the Nibfin Worker takes back a
   job of this repository. The Worker reads it from the default branch (see "Offline limit"
@@ -92,7 +100,8 @@ telling to move it to `.nibfin/settings.json`.
 
 ## Delivery
 
-`delivery.ts` is the one definition of `waitForCi` and `verify`, and answers "which
+`delivery.ts` is the one definition of `waitForCi`, `verify` and `checks`.
+`readSettingsAt` reads the whole validated file at a commit, and the module answers "which
 mode, and which stages" as a `Delivery`: `{ mode: "traditional" }`, or
 `{ mode: "verify-after-merge", stages? }`, where no `stages` means no verification line.
 

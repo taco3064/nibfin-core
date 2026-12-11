@@ -1,7 +1,7 @@
-// The one definition of `waitForCi` and `verify` in `.nibfin/settings.json`: how a
-// repository's work is delivered and what is verified after a merge (Proposal R3.58,
-// R7.15, R7.16). The values of `verify` are data only; nothing here runs a command or a
-// workflow.
+// The one definition of `waitForCi`, `verify` and `checks` in `.nibfin/settings.json`:
+// how a repository's work is delivered, what is verified after a merge and which
+// commands are its fast checks (Proposal R3.58, R7.15, R7.16, R7.23). The values of
+// `verify` and `checks` are data only; nothing here runs a command or a workflow.
 import type { GitHubClient } from "../github/client.ts";
 import { absentProbe, readOptional } from "../github/errors.ts";
 import type { Repo } from "../github/repo.ts";
@@ -100,16 +100,31 @@ function readVerify(value: unknown, problems: Problems): VerifyStages | undefine
   return stages as VerifyStages;
 }
 
+/** The commands of `checks`; `undefined` when it adds a problem. */
+function readChecks(value: unknown, problems: Problems): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) {
+    problems.push("$.checks: expected a non-empty array of commands");
+    return undefined;
+  }
+  const before = problems.length;
+  value.forEach((command: unknown, index) => {
+    if (typeof command !== "string" || command === "") {
+      problems.push(`$.checks[${index}]: expected a non-empty string`);
+    }
+  });
+  return problems.length === before ? (value as string[]) : undefined;
+}
+
 /**
- * Checks `waitForCi` and `verify` of the file's top-level object. A key is returned
- * only when it is present; what is wrong with it is added to `problems`. `verify` is
- * checked even when `waitForCi` leaves it without effect.
+ * Checks `waitForCi`, `verify` and `checks` of the file's top-level object. A key is
+ * returned only when it is present; what is wrong with it is added to `problems`.
+ * `verify` is checked even when `waitForCi` leaves it without effect.
  */
 export function readDeliverySettings(
   root: Record<string, unknown>,
   problems: Problems,
-): Pick<NibfinConfig, "waitForCi" | "verify"> {
-  const settings: Pick<NibfinConfig, "waitForCi" | "verify"> = {};
+): Pick<NibfinConfig, "waitForCi" | "verify" | "checks"> {
+  const settings: Pick<NibfinConfig, "waitForCi" | "verify" | "checks"> = {};
   if (Object.hasOwn(root, "waitForCi")) {
     const { waitForCi } = root;
     if (typeof waitForCi === "boolean") {
@@ -123,6 +138,12 @@ export function readDeliverySettings(
     const verify = readVerify(root.verify, problems);
     if (verify !== undefined) {
       settings.verify = verify;
+    }
+  }
+  if (Object.hasOwn(root, "checks")) {
+    const checks = readChecks(root.checks, problems);
+    if (checks !== undefined) {
+      settings.checks = checks;
     }
   }
   return settings;
@@ -141,21 +162,31 @@ export function deliveryOf(config: NibfinConfig): Delivery {
     : { mode: "verify-after-merge", stages: config.verify };
 }
 
-/**
- * The delivery of `.nibfin/settings.json` at `sha`, read through the GitHub API and
- * validated as a Job validates it. `sha` is a commit or a branch name (the contents API's
- * `ref` takes either; a branch gives its current file). The caller passes one it knows is
- * on the default branch; this does not check that. No file gives the defaults, unless the
- * old root `.nibfin.json` is there, which is `CONFIG_INVALID`. A failed read is
- * `GITHUB_READ_FAILED`, never the defaults; a file a Job would reject is
- * `CONFIG_INVALID`.
- */
+/** The delivery `.nibfin/settings.json` gives at `sha`, read by `readSettingsAt`. */
 export async function readDeliveryAt(
   client: GitHubClient,
   repo: Repo,
   sha: string,
   options: { builtInDir?: string } = {},
 ): Promise<Delivery> {
+  return deliveryOf(await readSettingsAt(client, repo, sha, options));
+}
+
+/**
+ * `.nibfin/settings.json` at `sha`, read through the GitHub API and validated as a Job
+ * validates it. `sha` is a commit or a branch name (the contents API's
+ * `ref` takes either; a branch gives its current file). The caller passes one it knows is
+ * on the default branch; this does not check that. No file gives the defaults, unless the
+ * old root `.nibfin.json` is there, which is `CONFIG_INVALID`. A failed read is
+ * `GITHUB_READ_FAILED`, never the defaults; a file a Job would reject is
+ * `CONFIG_INVALID`.
+ */
+export async function readSettingsAt(
+  client: GitHubClient,
+  repo: Repo,
+  sha: string,
+  options: { builtInDir?: string } = {},
+): Promise<NibfinConfig> {
   const where = `${repo.owner}/${repo.repo} at ${sha}`;
   const readFileAt = (path: string) =>
     readOptional(`read ${path} of ${where}`, () =>
@@ -170,7 +201,7 @@ export async function readDeliveryAt(
     if (await readFileAt(legacyConfigFileName) !== undefined) {
       throw new ConfigError("CONFIG_INVALID", movedConfigMessage);
     }
-    return deliveryOf({ tools: {}, skills: {}, models: {} });
+    return { tools: {}, skills: {}, models: {} };
   }
   const file = response.data;
   // A directory answers with a list; a submodule, or a symlink that does not lead to a
@@ -186,7 +217,7 @@ export async function readDeliveryAt(
   }
   const text = Buffer.from(file.content, "base64").toString("utf8");
   const skillNames = await readBuiltInSkillNames(options.builtInDir);
-  return deliveryOf(parseNibfinConfig(text, skillNames));
+  return parseNibfinConfig(text, skillNames);
 }
 
 /**

@@ -52,12 +52,41 @@ const deliveryModeTexts: Record<DeliveryMode, string> = {
     "pull request merges; full tests, deployment and e2e run after the merge.",
 };
 
-function deliveryModeSection(delivery: DeliveryMode): PromptSection {
-  return { title: "Delivery mode", body: deliveryModeTexts[delivery] };
+/** The declared commands in order, each in a code block of its own. */
+export function commandList(commands: readonly string[]): string {
+  return commands.map((command) => fenced(command, "sh")).join("\n\n");
+}
+
+/** What the Writer and Acceptor are told about the repository's `checks`. */
+function checksText(checks: readonly string[] | undefined): string {
+  if (checks === undefined) {
+    return "The repository declares no `checks` in `.nibfin/settings.json`.";
+  }
+  return (
+    "The repository declares these `checks` in `.nibfin/settings.json`; run them in " +
+    "this order at the repository root:\n\n" +
+    `${commandList(checks)}\n\n` +
+    "Before the merge, the stage runs the same list on the rebased head in a fresh " +
+    "checkout, which has the repository's dependencies only if one of these commands " +
+    "installs them."
+  );
+}
+
+/** The delivery mode, with the declared `checks` under after-merge verification. */
+function deliveryModeSection(
+  delivery: DeliveryMode,
+  checks: readonly string[] | undefined,
+): PromptSection {
+  const text = deliveryModeTexts[delivery];
+  const body =
+    delivery === "traditional" ? text : `${text}\n\n${checksText(checks)}`;
+  return { title: "Delivery mode", body };
 }
 
 export interface WriterInput {
   delivery: DeliveryMode;
+  /** The `checks` of the base checkout's settings; `undefined` when none. */
+  checks?: readonly string[];
   sources: DeliverSources;
   issue: number;
   base: string;
@@ -102,7 +131,7 @@ export function writerSections(input: WriterInput): PromptSection[] {
   const sections: PromptSection[] = [
     { title: "Task", body: task },
     ...sourceSections(input.sources),
-    deliveryModeSection(input.delivery),
+    deliveryModeSection(input.delivery, input.checks),
     { title: "Branch", body: branchText(input) },
   ];
   if (input.fix !== undefined) {
@@ -116,6 +145,7 @@ export function writerSections(input: WriterInput): PromptSection[] {
 
 export interface AcceptorInput {
   delivery: DeliveryMode;
+  checks?: readonly string[];
   sources: DeliverSources;
   base: string;
   diff: string;
@@ -129,7 +159,7 @@ export function acceptorSections(input: AcceptorInput): PromptSection[] {
       body: "Check the branch independently against the current Issue and its Shape.",
     },
     ...sourceSections(input.sources),
-    deliveryModeSection(input.delivery),
+    deliveryModeSection(input.delivery, input.checks),
     {
       title: `Branch diff against origin/${input.base}`,
       body: fenced(input.diff, "diff"),

@@ -48,6 +48,8 @@ export interface NibfinConfig {
   waitForCi?: boolean;
   /** The verification stages, set only when the file has the key. */
   verify?: VerifyStages;
+  /** The repository's lint and type-check commands, set only when it has the key. */
+  checks?: string[];
 }
 
 const release = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -166,6 +168,7 @@ const topKeys = [
   "models",
   "waitForCi",
   "verify",
+  "checks",
   offlineRequeueKey,
 ];
 
