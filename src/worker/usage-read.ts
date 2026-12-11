@@ -4,7 +4,9 @@
 // its date range, not an installation request. The user token is used for this request
 // only and is never stored, logged or forwarded.
 import type { Config } from "./config.ts";
-import { appOwner, type GitHubDeps, userOf } from "./github.ts";
+import { appOwner } from "./github-app.ts";
+import { userOf } from "./github-user.ts";
+import type { GitHubDeps } from "./github.ts";
 import { json, quotaCode, WorkerError } from "./http.ts";
 import { userToken } from "./identify.ts";
 import { addDays, dayOf, dayStart } from "./usage-days.ts";

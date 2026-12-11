@@ -3,7 +3,8 @@
 // any host, slot, job or user id or name.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { Config } from "./config.ts";
-import { type Account, type GitHubDeps, installationAccount } from "./github.ts";
+import { type Account, installationAccount } from "./github-app.ts";
+import type { GitHubDeps } from "./github.ts";
 import { listHosts } from "./hosts.ts";
 import { log, WorkerError } from "./http.ts";
 import {

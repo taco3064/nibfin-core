@@ -1,6 +1,7 @@
 // The App's bot account, which the Nibfin Worker answers with each installation token.
 import type { DurableObjectStorage } from "cloudflare:workers";
-import { type Bot, botOf, type GitHubDeps } from "./github.ts";
+import { type Bot, botOf } from "./github-app.ts";
+import type { GitHubDeps } from "./github.ts";
 import { botKey } from "./keys.ts";
 
 /**

@@ -2,12 +2,8 @@
 // installations of this App hold the user's registrations or hosts. The MCP tool
 // `stations` asks the same. Only the objects of installations the user reaches are
 // asked, each only about that user (R2.13), and nothing is stored.
-import {
-  type GitHubDeps,
-  type UserInstallation,
-  userInstallations,
-  userOf,
-} from "./github.ts";
+import { type UserInstallation, userInstallations, userOf } from "./github-user.ts";
+import type { GitHubDeps } from "./github.ts";
 import { json, quotaCode, WorkerError } from "./http.ts";
 import { userToken } from "./identify.ts";
 

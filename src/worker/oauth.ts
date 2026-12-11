@@ -4,7 +4,8 @@
 // sign-out. Nothing is stored before the user has signed in with GitHub: what an
 // authorization needs on the way travels sealed in the form and in `state`.
 import type { Config, McpConfig, WorkerEnv } from "./config.ts";
-import { type GitHubDeps, userOf, userTokens } from "./github.ts";
+import { userOf, userTokens } from "./github-user.ts";
+import type { GitHubDeps } from "./github.ts";
 import { failure, json, WorkerError } from "./http.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
 import { challengeOf, open, randomText, seal, sha256Hex } from "./mcp-crypto.ts";

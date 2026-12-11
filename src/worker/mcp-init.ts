@@ -2,7 +2,8 @@
 // installation, plan first, and applies only a plan the user confirmed, named by its
 // hash (Proposal R5.21). It changes nothing on the user's hosts; it only says when
 // none of theirs serves the installation.
-import { appSlug, repoAccess, repoInstallation } from "./github.ts";
+import { appSlug, repoInstallation } from "./github-app.ts";
+import { repoAccess } from "./github-user.ts";
 import { quotaCode, WorkerError } from "./http.ts";
 import { type InitStep, notInstalled, type Step } from "./init.ts";
 import { queueOf } from "./installation-object.ts";
