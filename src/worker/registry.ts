@@ -4,7 +4,7 @@
 // kept under two keys, by repository and by user, which are written and deleted
 // together. A repository name is matched without case, as GitHub does.
 import type { DurableObjectStorage } from "cloudflare:workers";
-import { WorkerError } from "./http.ts";
+import { log, WorkerError } from "./http.ts";
 import {
   diagUserKey,
   limitKey,
@@ -35,6 +35,26 @@ export function repoName(owner: string, name: string): string {
   return `${owner}/${name}`;
 }
 
+/**
+ * Refuses to register `repo` for a user whose `access` to it, undefined when GitHub
+ * shows none, is not write access under that very name.
+ */
+export function requireWritable(
+  repo: string,
+  access: { fullName: string; writable: boolean } | undefined,
+): void {
+  // A renamed repository is registered under its current name only, as no webhook
+  // carries the old one.
+  if (access !== undefined && access.fullName.toLowerCase() !== repo.toLowerCase()) {
+    const message = `${repo} is now ${access.fullName}`;
+    throw new WorkerError(409, "REPO_RENAMED", message);
+  }
+  if (access?.writable !== true) {
+    const message = `Write access to ${repo} is required`;
+    throw new WorkerError(403, "REPO_WRITE_REQUIRED", message);
+  }
+}
+
 export async function register(
   storage: DurableObjectStorage,
   repo: string,
@@ -49,6 +69,7 @@ export async function register(
     storage.put(userRepoKey(user.id, repo), registration),
     ...registrationWrites(storage, repo, user.id, read),
   ]);
+  log("REPO_REGISTERED", { repo });
 }
 
 /** A name `repo` is registered with, read from one registration. */

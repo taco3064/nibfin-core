@@ -45,6 +45,7 @@ import {
 } from "./hosts.ts";
 import { bearer, json, log, readBody, WorkerError } from "./http.ts";
 import { identify, isAdminHost, reachingUser, userToken } from "./identify.ts";
+import { initAnswer, type InitStep } from "./init.ts";
 import { jobResult, wakeOfBody } from "./job-body.ts";
 import { jobToken, ownJob, tokenJob } from "./job-token.ts";
 import {
@@ -78,6 +79,7 @@ import {
   registrationKeys,
   repoName,
   reposOf,
+  requireWritable,
   unregister,
 } from "./registry.ts";
 import type { InstallationState } from "./removal.ts";
@@ -706,7 +708,6 @@ export class Service {
     const user = await reachingUser(this.deps, token, installation);
     await this.checkRepo(installation, token, repo);
     await register(this.storage, repo, user, this.deps.now());
-    log("REPO_REGISTERED", { repo });
     this.readLimitsLater({ repo }, false);
     return json(200, { state: "registered", repo });
   }
@@ -717,17 +718,7 @@ export class Service {
     token: string,
     repo: string,
   ): Promise<void> {
-    const access = await repoAccess(this.deps, token, repo);
-    // A renamed repository is registered under its current name only, as no webhook
-    // carries the old one.
-    if (access !== undefined && access.fullName.toLowerCase() !== repo.toLowerCase()) {
-      const message = `${repo} is now ${access.fullName}`;
-      throw new WorkerError(409, "REPO_RENAMED", message);
-    }
-    if (access?.writable !== true) {
-      const message = `Write access to ${repo} is required`;
-      throw new WorkerError(403, "REPO_WRITE_REQUIRED", message);
-    }
+    requireWritable(repo, await repoAccess(this.deps, token, repo));
     try {
       await installationOf(this.deps, this.config, installation, repo);
     } catch (error) {
@@ -737,6 +728,20 @@ export class Service {
       }
       throw error;
     }
+  }
+
+  /** `POST /repos/{owner}/{repo}/init/{plan,apply,readback}` (see `init.ts`). */
+  async init(
+    installation: number,
+    request: Request,
+    owner: string,
+    name: string,
+    step: InitStep,
+  ): Promise<Response> {
+    const { storage, config, deps } = this;
+    const readLimits = (repo: string) => this.readLimitsLater({ repo }, false);
+    const context = { storage, config, deps, readLimits, installation, request };
+    return initAnswer(context, repoName(owner, name), step);
   }
 
   /**

@@ -11,8 +11,10 @@ import {
   type OfflineRequeueSetting,
 } from "../config/offline-requeue.ts";
 import { configFileName, legacyConfigFileName } from "../config/file-name.ts";
+import { appJwt } from "./app-jwt.ts";
 import type { Config } from "./config.ts";
 import { WorkerError } from "./http.ts";
+import { OutOfRoom } from "./subrequests.ts";
 
 /** What the calls need from the platform; tests pass fakes. */
 export interface GitHubDeps {
@@ -40,7 +42,7 @@ interface Answer {
 }
 
 /** A GitHub call that failed after its retries; `status` 0 when no answer came. */
-class CallFailed extends Error {
+export class CallFailed extends Error {
   readonly status: number;
 
   constructor(status: number) {
@@ -56,6 +58,12 @@ interface Call {
   body?: unknown;
   /** Ends each attempt that takes longer; without it only GitHub ends one. */
   timeoutMs?: number;
+  /**
+   * For a write that creates something: whether it took effect, read before it is sent
+   * again and after the last failure, so that a lost answer creates nothing twice
+   * (R4.38).
+   */
+  done?: () => Promise<boolean>;
 }
 
 async function attempt(
@@ -76,7 +84,11 @@ async function attempt(
       body: body === undefined ? undefined : JSON.stringify(body),
       ...(timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(timeoutMs) }),
     });
-  } catch {
+  } catch (error) {
+    // Not an answer of GitHub's to retry: the caller has no subrequest left.
+    if (error instanceof OutOfRoom) {
+      throw error;
+    }
     return { status: 0, data: undefined };
   }
   const data: unknown = await response.json().catch(() => undefined);
@@ -86,9 +98,9 @@ async function attempt(
 /**
  * One GitHub call, retried up to `maxRetries` times after `k²` seconds on any error;
  * a 404 the caller expects (`absent`) is an answer, not an error (R4.39). The last
- * failure throws `CallFailed` with its status.
+ * failure throws `CallFailed` with its status. A write found `done` answers without data.
  */
-async function call(
+export async function call(
   deps: GitHubDeps,
   request: Call,
   absent = false,
@@ -97,12 +109,18 @@ async function call(
   for (let k = 0; k <= maxRetries; k += 1) {
     if (k > 0) {
       await deps.wait(k * k);
+      if (await request.done?.()) {
+        return { status: 200, data: undefined };
+      }
     }
     answer = await attempt(deps, request);
     const ok = answer.status >= 200 && answer.status < 300;
     if (ok || (absent && answer.status === 404)) {
       return answer;
     }
+  }
+  if (await request.done?.()) {
+    return { status: 200, data: undefined };
   }
   throw new CallFailed(answer.status);
 }
@@ -177,6 +195,9 @@ type Caller = "user" | "app" | "installation";
  * Worker has just minted, `502 GITHUB_UNAVAILABLE`.
  */
 function unavailable(what: string, error: unknown, caller: Caller = "user"): WorkerError {
+  if (error instanceof OutOfRoom) {
+    throw error;
+  }
   const status = error instanceof CallFailed ? error.status : 0;
   if (status === 401 && caller === "app") {
     return new WorkerError(500, "APP_AUTH_REJECTED", "GitHub did not accept the App");
@@ -187,7 +208,7 @@ function unavailable(what: string, error: unknown, caller: Caller = "user"): Wor
   return new WorkerError(502, "GITHUB_UNAVAILABLE", `${what} failed (${status})`);
 }
 
-function record(data: unknown): Record<string, unknown> {
+export function record(data: unknown): Record<string, unknown> {
   return typeof data === "object" && data !== null
     ? (data as Record<string, unknown>)
     : {};
@@ -244,16 +265,20 @@ export async function membershipOf(
 
 /**
  * The token user's access to the repository `repo` (`owner/name`): the name GitHub
- * answers, which differs from `repo` after a redirect for a renamed or moved one, and
- * whether the user may write to it. Undefined for a 404: there is no such repository,
- * or the user cannot see it. Any other failure, a 403 included, since GitHub also
- * answers that for rate limits, says nothing about the user's access.
+ * answers, which differs from `repo` after a redirect for a renamed or moved one,
+ * whether the user may write to it or is its admin, and its default branch. Undefined
+ * for a 404: there is no such repository, or the user cannot see it. Any other failure,
+ * a 403 included, since GitHub also answers that for rate limits, says nothing about
+ * the user's access.
  */
 export async function repoAccess(
   deps: GitHubDeps,
   token: string,
   repo: string,
-): Promise<{ fullName: string; writable: boolean } | undefined> {
+): Promise<
+  | { fullName: string; writable: boolean; admin: boolean; defaultBranch: string }
+  | undefined
+> {
   const [owner, name] = repo.split("/");
   const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
   let answer: Answer;
@@ -265,7 +290,8 @@ export async function repoAccess(
   if (answer.status === 404) {
     return undefined;
   }
-  const { full_name: fullName, permissions } = record(answer.data);
+  const { full_name: fullName, permissions, default_branch: branch } =
+    record(answer.data);
   if (
     typeof fullName !== "string" ||
     typeof permissions !== "object" ||
@@ -275,7 +301,12 @@ export async function repoAccess(
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
   }
   const { push, maintain, admin } = record(permissions);
-  return { fullName, writable: [push, maintain, admin].includes(true) };
+  return {
+    fullName,
+    writable: [push, maintain, admin].includes(true),
+    admin: admin === true,
+    defaultBranch: textOf(branch),
+  };
 }
 
 /**
@@ -559,16 +590,32 @@ export interface Account {
   type: string;
 }
 
+/** The App's slug, which names its public page (`GET /app`). */
+export async function appSlug(deps: GitHubDeps, config: Config): Promise<string> {
+  const { slug } = await readApp(deps, config);
+  if (typeof slug !== "string") {
+    throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App slug");
+  }
+  return slug;
+}
+
 /**
  * The account of installation `id` and since when it is suspended (null when it is
- * not), read with the App JWT (`GET /app/installations/{id}`). An installation the
- * App does not have is `404 INSTALLATION_UNKNOWN`.
+ * not), with what it has accepted of the App and its settings page, read with the App
+ * JWT (`GET /app/installations/{id}`). An installation the App does not have is
+ * `404 INSTALLATION_UNKNOWN`.
  */
 export async function installationAccount(
   deps: GitHubDeps,
   config: Config,
   id: number,
-): Promise<Account & { suspended_at: string | null }> {
+): Promise<
+  Account & {
+    suspended_at: string | null;
+    permissions: Record<string, string>;
+    htmlUrl: string;
+  }
+> {
   const jwt = await appJwt(config, deps.now());
   const path = `/app/installations/${id}`;
   let answer: Answer;
@@ -581,7 +628,8 @@ export async function installationAccount(
     const message = "The App has no such installation";
     throw new WorkerError(404, "INSTALLATION_UNKNOWN", message);
   }
-  const { account, suspended_at: suspended } = record(answer.data);
+  const { account, suspended_at: suspended, permissions, html_url: url } =
+    record(answer.data);
   const { id: accountId, login, type } = record(account);
   if (
     typeof accountId !== "number" ||
@@ -592,95 +640,14 @@ export async function installationAccount(
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
   }
   const since = typeof suspended === "string" ? suspended : null;
-  return { id: accountId, login, type, suspended_at: since };
-}
-
-function base64url(bytes: Uint8Array): string {
-  let text = "";
-  for (const byte of bytes) {
-    text += String.fromCharCode(byte);
-  }
-  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function derLength(length: number): number[] {
-  if (length < 0x80) {
-    return [length];
-  }
-  const bytes: number[] = [];
-  for (let rest = length; rest > 0; rest = Math.floor(rest / 256)) {
-    bytes.unshift(rest % 256);
-  }
-  return [0x80 | bytes.length, ...bytes];
-}
-
-function der(tag: number, content: Uint8Array): Uint8Array {
-  return new Uint8Array([tag, ...derLength(content.length), ...content]);
-}
-
-/** AlgorithmIdentifier of rsaEncryption (1.2.840.113549.1.1.1) with NULL parameters. */
-const rsaAlgorithm = [
-  0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05,
-  0x00,
-];
-
-/**
- * The PKCS#8 bytes of the App key. GitHub hands out PKCS#1 (`RSA PRIVATE KEY`), which
- * Web Crypto cannot import, so it is wrapped into a PKCS#8 PrivateKeyInfo; a PKCS#8
- * key is used as it is. Escaped `\n` line breaks are accepted.
- */
-export function pkcs8Of(pem: string): Uint8Array<ArrayBuffer> {
-  const text = pem.replace(/\\n/g, "\n");
-  const match =
-    /-----BEGIN (RSA )?PRIVATE KEY-----([A-Za-z0-9+/=\s]+)-----END \1?PRIVATE KEY-----/
-      .exec(text);
-  if (match === null) {
-    throw new WorkerError(500, "APP_KEY_INVALID", "The App private key is not a PEM key");
-  }
-  const binary = atob(match[2].replace(/\s/g, ""));
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  if (match[1] === undefined) {
-    return bytes;
-  }
-  const version = [0x02, 0x01, 0x00];
-  const body = [...version, ...rsaAlgorithm, ...der(0x04, bytes)];
-  return new Uint8Array(der(0x30, new Uint8Array(body)));
-}
-
-/**
- * A JWT of the App (RS256): issued 60 s in the past, expiring 9 minutes ahead (at
- * most 10 are allowed), with the client ID as issuer.
- */
-export async function appJwt(config: Config, now: number): Promise<string> {
-  let key: CryptoKey;
-  try {
-    key = await crypto.subtle.importKey(
-      "pkcs8",
-      pkcs8Of(config.privateKey),
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-  } catch (error) {
-    if (error instanceof WorkerError) {
-      throw error;
-    }
-    throw new WorkerError(500, "APP_KEY_INVALID", "The App private key cannot be used");
-  }
-  const seconds = Math.floor(now / 1000);
-  const encode = (value: unknown) =>
-    base64url(new TextEncoder().encode(JSON.stringify(value)));
-  const unsigned = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({
-    iat: seconds - 60,
-    exp: seconds + 540,
-    iss: config.clientId,
-  })}`;
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    key,
-    new TextEncoder().encode(unsigned),
-  );
-  return `${unsigned}.${base64url(new Uint8Array(signature))}`;
+  return {
+    id: accountId,
+    login,
+    type,
+    suspended_at: since,
+    permissions: textValues(permissions),
+    htmlUrl: textOf(url),
+  };
 }
 
 /** A short-lived installation token, when it expires and the slug of its App. */
@@ -789,6 +756,32 @@ async function installedRepos(
 }
 
 /**
+ * The App's installation on `repo` as GitHub answers it, with the JWT that read it and
+ * the repository's name; `status` is 404 when the App is not installed on it.
+ */
+export async function repoInstallation(
+  deps: GitHubDeps,
+  config: Config,
+  repo: string,
+) {
+  const [owner, name] = repo.split("/");
+  const jwt = await appJwt(config, deps.now());
+  const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+  let answer: Answer;
+  try {
+    answer = await call(
+      deps,
+      { method: "GET", path: `${path}/installation`, auth: jwt },
+      true,
+    );
+  } catch (error) {
+    throw unavailable("Reading the installation", error, "app");
+  }
+  const { id, app_slug: slug } = record(answer.data);
+  return { status: answer.status, name, jwt, id, slug };
+}
+
+/**
  * The App's installation on `repo`, with the JWT that read it and the repository's
  * name. A repository the App is not installed on, or is installed on through another
  * installation than `expected`, is `409 APP_NOT_INSTALLED`.
@@ -799,22 +792,9 @@ export async function installationOf(
   expected: number,
   repo: string,
 ) {
-  const [owner, name] = repo.split("/");
-  const jwt = await appJwt(config, deps.now());
-  const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-  let installation: Answer;
-  try {
-    installation = await call(
-      deps,
-      { method: "GET", path: `${path}/installation`, auth: jwt },
-      true,
-    );
-  } catch (error) {
-    throw unavailable("Reading the installation", error, "app");
-  }
-  const { id, app_slug: slug } = record(installation.data);
+  const { status, name, jwt, id, slug } = await repoInstallation(deps, config, repo);
   if (
-    installation.status === 404 ||
+    status === 404 ||
     typeof id !== "number" ||
     id !== expected
   ) {
