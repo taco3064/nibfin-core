@@ -45,7 +45,8 @@ const isRecord = (body: string) =>
 
 /**
  * Pages of comments read. With them a confirmed call makes 11 GitHub calls, 44 with
- * every retry, within the 50 subrequests of a Workers Free request.
+ * every retry, and at most 4 reads more before a comment is sent again, within the 50
+ * subrequests of a Workers Free request.
  */
 const maxCommentPages = 5;
 
@@ -114,7 +115,8 @@ async function run(deps: GitHubDeps, token: string, args: Arguments): Promise<ob
       },
     });
   }
-  const comment = posted ?? await createComment(deps, token, repo, number, text);
+  const comment = posted ??
+    await createComment(deps, token, repo, number, login, text, comments);
   await removeLabel(deps, token, repo, number, label);
   const read = await issueIn(deps, token, repo, number);
   if (read === undefined || read.labels.includes(label)) {

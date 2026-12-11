@@ -172,6 +172,26 @@ describe("the request tool", () => {
     }, confirmed, "USER_TOKEN_INVALID");
   });
 
+  it("takes an Issue a failed attempt created instead of sending it again", async () => {
+    const { data, deps } = await run(requestTool, {
+      ...base,
+      "GET /repos/o/r/issues": [ok([]), ok([issue()])],
+      "POST /repos/o/r/issues": { status: 502 },
+      "GET /repos/o/r/issues/7": ok(issue()),
+    }, confirmed);
+    assert.equal(data.issue, 7);
+    assert.equal(data.existing, false);
+    assert.deepEqual(writes(deps), ["POST /repos/o/r/issues"]);
+  });
+
+  it("names a refused token the check before a re-sent create meets", async () => {
+    await refused(requestTool, {
+      ...base,
+      "GET /repos/o/r/issues": [ok([]), { status: 401 }],
+      "POST /repos/o/r/issues": { status: 502 },
+    }, confirmed, "USER_TOKEN_INVALID");
+  });
+
   it("needs a repository the user has triage on", async () => {
     for (const [reply, code] of [
       [{ status: 404 }, "REPO_NOT_FOUND"],
@@ -236,6 +256,23 @@ describe("the answer tool", () => {
       comment_url: `${url}#c`,
       pending: false,
     });
+    assert.deepEqual(writes(deps), [
+      "POST /repos/o/r/issues/7/comments",
+      "DELETE /repos/o/r/issues/7/labels/pending",
+    ]);
+  });
+
+  it("takes a comment a failed attempt wrote instead of sending it again", async () => {
+    const earlier = comment("Use A", undefined, "ann");
+    const last = comment(note);
+    const written = { ...earlier, html_url: `${url}#new` };
+    const { data, deps } = await run(answerTool, {
+      ...routes([earlier, last], [done]),
+      "GET /repos/o/r/issues/7/comments":
+        [ok([earlier, last]), ok([earlier, last, written])],
+      "POST /repos/o/r/issues/7/comments": { status: 502 },
+    }, confirmed);
+    assert.equal(data.comment_url, `${url}#new`);
     assert.deepEqual(writes(deps), [
       "POST /repos/o/r/issues/7/comments",
       "DELETE /repos/o/r/issues/7/labels/pending",
