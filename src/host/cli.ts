@@ -268,7 +268,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
     link.start();
   }
   await new Promise<void>((resolve) => deps.onSignal(resolve));
-  watcher.close();
+  watcher?.close();
   for (const { link } of served) {
     link.stop();
   }

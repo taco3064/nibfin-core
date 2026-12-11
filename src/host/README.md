@@ -265,6 +265,8 @@ connection's host key, when it starts, when a link connects and when a file appe
 other failure it keeps them for the next of those events. A result without a request
 was already delivered and is deleted. One that is not as above is posted as
 `{"state": "failed", "code": "COMMAND_RESULT_INVALID"}`.
+Where `commands/` cannot be watched (for example at the inotify watch limit), nibfin-host
+logs it and runs as usual; a result then waits for the next start or link connection.
 
 ## Running a job
 
