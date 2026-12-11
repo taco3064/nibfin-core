@@ -217,7 +217,8 @@ export function fakeFetch(
     if (reply === "network") {
       return Promise.reject(new TypeError("fetch failed"));
     }
-    const body = reply.body === undefined ? "" : JSON.stringify(reply.body);
+    const empty = reply.status === 204 ? null : "";
+    const body = reply.body === undefined ? empty : JSON.stringify(reply.body);
     return Promise.resolve(new Response(body, { status: reply.status }));
   };
   return { fetch: fetch, calls };

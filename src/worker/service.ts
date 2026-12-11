@@ -130,10 +130,17 @@ export class Service {
     return identify(this.config, this.deps, request, installation, options);
   }
 
-  /** What the projects' functions need, with the request's user token. */
+  /**
+   * What the projects' functions need, with the request's user token. A new Proposal
+   * version is announced after the answer. The one subrequest already counted is the
+   * forward that brought the request to this object.
+   */
   proposalContext(installation: number, request: Request): ProposalContext {
-    const { storage, deps } = this;
-    return { storage, deps, installation, token: bearer(request) };
+    const { storage, deps, config } = this;
+    const later = (work: Promise<unknown>) => this.ctx.waitUntil(work);
+    const token = bearer(request);
+    const requests = { used: 1 };
+    return { storage, deps, installation, token, config, later, requests };
   }
 
   /** The host of the request's host key. */

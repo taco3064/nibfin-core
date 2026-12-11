@@ -6,8 +6,9 @@ which Issue to wake, queues the work and hands it to the connected hosts of that
 installation over WebSocket (R4.54–R4.58). It also mints installation tokens for the
 hosts that cover a job's repository and the repositories its user registered in the same
 installation (R4.33). It reads one setting from a repository's `.nibfin/settings.json`: how long a
-host may be offline before its job is taken back (R7.14, "Offline limit"). It writes
-nothing to GitHub, and it keeps no delivery state: Core still decides each stage from
+host may be offline before its job is taken back (R7.14, "Offline limit"). Its only write
+to GitHub is the announcement of a new Proposal version (see "Projects and Proposals"),
+and it keeps no delivery state: Core still decides each stage from
 GitHub (R1.18, R4.35).
 
 Each installation has its own Durable Object (`NibfinQueue`, named
@@ -155,6 +156,9 @@ The one exception is a user revoking the App (see "Webhooks").
   personal account's repository all share the installation (R5.57). `PUT /repos` and
   `GET /installations` skip the installation read. The token is used for that request
   only and never stored, logged or forwarded.
+- **installation token for an announcement**: minted for a project's repositories only,
+  with `contents: write` and nothing else, used to list them and send their events, and
+  never stored, logged or returned (see "Projects and Proposals").
 - **admin's user token**: `POST /hosts/codes`. The same checks, and the user must be the
   installation's **admin** (R5.99): the account of a personal installation, or an active
   admin of the organization (`GET /user/memberships/orgs/{org}`, which needs the App's
@@ -531,6 +535,52 @@ other call reads only one project's record and, of it, the versions it asks abou
 page of the version list. A job's Proposal reads the job, one project record to see
 whether there is any project, the repository's index entry, its project and that
 project's latest version.
+
+### Announcements (R14.11)
+
+After each new version, from a batch or an import, the Worker sends every repository of
+the project a `repository_dispatch` event of type `nibfin-proposal-updated`, addressed
+to the repository's current name. A refused write sends nothing. The answer to the write
+does not wait for the events, and a failure never undoes the version.
+
+`client_payload` holds exactly these keys:
+
+| Key | Value |
+| --- | --- |
+| `project` | `{"id": "<project id>", "name": "<project name>"}` |
+| `version` | The new version's number |
+| `previous` | `version - 1`; 0 for a project's first version |
+| `added`, `changed`, `deleted` | The rule ids the version added, changed and deleted |
+| `text` | Whether content without ids changed |
+| `truncated` | Whether id lists were cut |
+
+The payload stays within 48 KB. Longer id lists are cut from their ends, `deleted`
+first, then `changed`, then `added`, and `truncated` is `true`; the diff of the two
+versions has the full lists. The payload holds no Proposal text, but a workflow that
+prints it shows the project's name and ids to whoever reads its run log, which in a
+public repository is anyone.
+
+Each GitHub call is retried as R4.37 says, so an event may arrive more than once, and
+two events may arrive out of order: receivers go by `version`, and `previous` shows a
+missed one. A failure is logged as `PROPOSAL_ANNOUNCE_FAILED` with the installation,
+project, version, repository id (`all` when no token could be minted or listed) and
+reason: GitHub's status, `budget`, `not_listed` for a repository the token does not
+cover, or an error code. A finished run logs `PROPOSAL_ANNOUNCED` with the number of
+events sent. Nothing resends a lost event.
+
+A version may go unannounced to some or all repositories when a repository leaves the
+installation before its removal is processed (GitHub may refuse the token), when the
+Worker is evicted before the events are sent, or when the invocation's request budget is
+spent. If the removal has taken the repository out of the project by the time the mint
+fails, one more token is minted for the others.
+
+**Request budget.** The caller of a write passes `requests`, a counter of the
+subrequests its invocation has made so far. The access checks and the announcement count
+on it. The announcement starts no attempt while it is above 46, which keeps it within the
+Workers Free limit of 50. That cap does not cover the access checks, which take up to 28
+requests with every retry, so a caller must call a write only while the counter is at
+most 22, and keep requests it does not count out of that total. For the routes above the
+counter starts at 1, the request that reached the installation's object.
 
 ### Proposal export format
 
