@@ -7,10 +7,12 @@ import {
   assignablePairs,
   blockedByCycle,
   createdMismatch,
+  manualSections,
   missingSections,
   notAssignable,
   planIdOf,
   planLine,
+  requiredSections,
 } from "../github/publish-steps.ts";
 import type { Config, WorkerEnv } from "./config.ts";
 import { repoInstallation } from "./github-app.ts";
@@ -241,9 +243,27 @@ export const finalBody = (
 export const scoped = (issue: GitHubIssue | undefined) =>
   issue?.labels.includes(nibfinLabels.scope) === true;
 
-/** Whether the edge is still to be added; one of a scoped Issue has read back. */
-const edgeLeft = (state: Assessment, edge: Edge) =>
-  !state.present.has(edge) && !scoped(state.found.get(edge.blocked));
+/**
+ * Whether the edge is still to be added. The edge of a scoped automatic Issue has read
+ * back; a manual Issue never has `scope`, so only the edge itself counts for it.
+ */
+export const edgeLeft = (manifest: Manifest, state: Assessment, edge: Edge) =>
+  !state.present.has(edge) &&
+  (manifest.issues.find((entry) => entry.key === edge.blocked)?.manual === true ||
+    !scoped(state.found.get(edge.blocked)));
+
+/**
+ * Whether nothing is left to write for the entry: an automatic Issue has `scope`; a
+ * manual one exists and has every planned edge.
+ */
+export const entryDone = (
+  manifest: Manifest,
+  state: Assessment,
+  entry: PlannedIssue,
+) => entry.manual === true
+  ? state.found.has(entry.key) && manifest.edges.every((edge) =>
+    edge.blocked !== entry.key || state.present.has(edge))
+  : scoped(state.found.get(entry.key));
 
 /** The writes not yet seen in GitHub, in the order they are made. */
 export function stepsLeft(
@@ -256,9 +276,10 @@ export function stepsLeft(
   return [
     ...entries.filter(({ key }) => !state.found.has(key))
       .map(({ key, repository }) => `create ${key} in ${repository}`),
-    ...manifest.edges.filter((edge) => edgeLeft(state, edge))
+    ...manifest.edges.filter((edge) => edgeLeft(manifest, state, edge))
       .map((edge) => `add Blocked by ${edge.blocked_by} to ${edge.blocked}`),
-    ...entries.filter(({ key }) => !scoped(state.found.get(key)))
+    ...entries.filter((entry) => entry.manual !== true &&
+      !scoped(state.found.get(entry.key)))
       .map(({ key }) => `add scope to ${key}`),
   ];
 }
@@ -409,7 +430,8 @@ function checkPublished(
   const references = referencesOf(manifest, state.found);
   for (const entry of manifest.issues) {
     const issue = state.found.get(entry.key);
-    if (issue === undefined) {
+    // A person acts on a manual Issue: closing or editing it is not a conflict.
+    if (issue === undefined || entry.manual === true) {
       continue;
     }
     if (issue.state !== "open") {
@@ -446,21 +468,44 @@ export async function assess(
     judge(reader, manifest, repository, issues, state);
   }
   state.checked.push("plan id");
-  const unfinished = manifest.issues.filter(({ key }) =>
-    !scoped(state.found.get(key)));
   const missing = manifest.issues.filter(({ key }) => !state.found.has(key));
   const cycle = blockedByCycle(dependents(manifest));
   if (cycle !== undefined) {
     const message = `blockedBy has a cycle: ${cycle.join(" -> ")}`;
     state.reasons.push({ code: "CYCLE", message });
   }
-  for (const { key, body } of missing) {
-    for (const section of missingSections(body)) {
+  for (const { key, body, manual } of missing) {
+    const sections = manual === true ? manualSections : requiredSections;
+    for (const section of missingSections(body, sections)) {
       const message = `${key}: the body lacks the section "${section}"`;
       state.reasons.push({ code: "SECTION_MISSING", message });
     }
   }
-  const targets = new Set(unfinished.map((entry) => entry.repository.toLowerCase()));
+  // Which edges exist decides whether a manual Issue is done, so they are read first.
+  const reading = manifest.issues.filter((entry) =>
+    entry.manual === true || !scoped(state.found.get(entry.key)));
+  for (const entry of reading) {
+    const issue = state.found.get(entry.key);
+    const edges = manifest.edges.filter((edge) => edge.blocked === entry.key);
+    if (issue === undefined || edges.length === 0) {
+      continue;
+    }
+    const urls = new Set((await dependencies(
+      reader, entry.repository, issue.number, "blocked_by"))
+      .map((found) => found.url.toLowerCase()));
+    for (const edge of edges) {
+      const reference = parseReference(edge.blocked_by);
+      const url = reference === undefined
+        ? state.found.get(edge.blocked_by)?.url
+        : `https://github.com/${reference.repository}/issues/${reference.number}`;
+      if (url !== undefined && urls.has(url.toLowerCase())) {
+        state.present.add(edge);
+      }
+    }
+  }
+  const targets = new Set(manifest.issues
+    .filter((entry) => !entryDone(manifest, state, entry))
+    .map((entry) => entry.repository.toLowerCase()));
   const unwritable = await checkRepositories(reader,
     repositories.filter((name) => targets.has(name.toLowerCase())), state);
   state.checked.push("repositories");
@@ -483,27 +528,8 @@ export async function assess(
     }
   }
   state.checked.push("assignees");
-  for (const entry of unfinished) {
-    const issue = state.found.get(entry.key);
-    const edges = manifest.edges.filter((edge) => edge.blocked === entry.key);
-    if (issue === undefined || edges.length === 0) {
-      continue;
-    }
-    const urls = new Set((await dependencies(
-      reader, entry.repository, issue.number, "blocked_by"))
-      .map((found) => found.url.toLowerCase()));
-    for (const edge of edges) {
-      const reference = parseReference(edge.blocked_by);
-      const url = reference === undefined
-        ? state.found.get(edge.blocked_by)?.url
-        : `https://github.com/${reference.repository}/issues/${reference.number}`;
-      if (url !== undefined && urls.has(url.toLowerCase())) {
-        state.present.add(edge);
-      }
-    }
-  }
   const references = new Set(manifest.edges
-    .filter((edge) => edgeLeft(state, edge))
+    .filter((edge) => edgeLeft(manifest, state, edge))
     .map((edge) => edge.blocked_by)
     .filter((target) => parseReference(target) !== undefined));
   for (const reference of references) {

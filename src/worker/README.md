@@ -973,9 +973,12 @@ with the Scope skill's Publish rules (R14.18). `manifest` is one object:
   `Plan: <id>`.
 - `conclusion`: the `PLAN_READY` conclusion the user saw. It is echoed back, never
   stored or verified.
-- `issues`: `{key, repository, title, body, assignees}`. A body has the five sections
-  of the Scope skill's "Issue body" as headings, and may name an Issue created before it
-  as `{{key}}`, which becomes `owner/repo#n`.
+- `issues`: `{key, repository, title, body, assignees, manual?}`. A body has the five
+  sections of the Scope skill's "Issue body" as headings, and may name an Issue created
+  before it as `{{key}}`, which becomes `owner/repo#n`. `manual: true` marks work only a
+  person can do (R3.75 to R3.77): its body has the headings `What to do`,
+  `Why a person` and `When done` instead, and any other value than a boolean is
+  `MANIFEST_INVALID`. The preview shows it as "manual, no `scope`".
 - `edges`: `{blocked: <key>, blocked_by: <key> | "owner/repo#n"}`.
 
 One manifest holds at most 10 Issues, 3 repositories, 6 pairs of a repository and an
@@ -988,6 +991,16 @@ directions), and only then `scope` (R3.5). It keeps no state. A call that runs o
 subrequests answers `partial`, and the next one with the same manifest and hash goes
 on from what GitHub holds. A write whose outcome stays unknown is `unconfirmed` and is
 not sent again in that call.
+
+A manual Issue is created with its Assignees and linked in the same order and with the
+same read-backs, but it never gets `scope`; only the other Issues do, after every Issue
+and edge has read back. A manual Issue may be on either side of an edge, and only a
+manual Issue of the same plan can block the plan's other Issues without `scope`: an
+existing Issue without `scope` is still `BLOCKER_NOT_IN_DELIVERY`, and a person adds
+such an edge by hand (R3.76). A manual Issue is done on a rerun once it exists and its
+planned edges are present; people act on it quickly, so a rerun does not refuse one
+that was closed or whose body or Assignees changed, and only adds its missing edges.
+A person then adds `delivered` and closes it to release what waits on it.
 
 What is already published is found in each repository by the plan line, from two reads:
 the caller's own Issues, newest first, up to 2 pages of 100 (search may lag behind new
@@ -1003,12 +1016,12 @@ one key and writes no more.
 | `REPO_WRITE_REQUIRED` | no write access to a target repository |
 | `REPO_NOT_REGISTERED` | a target repository the caller has not registered (R5.50) |
 | `NOT_ASSIGNABLE` | an Assignee the repository cannot assign |
-| `SECTION_MISSING` | a body without a required section |
+| `SECTION_MISSING` | a body without a required section (the manual ones for a manual Issue) |
 | `CYCLE` | the planned edges have a cycle |
 | `BLOCKER_NOT_IN_DELIVERY` | an existing blocker, or an open Issue blocking it, that is not open with `scope` and an Assignee, or has `pending` or `pause` |
 | `DUPLICATE_ISSUE` | an Issue with the same title without the plan line, not closed as not planned or duplicate |
-| `PLAN_CONFLICT` | an Issue of the plan by another user, two for one key, one the manifest does not name, or one changed before it got `scope` |
-| `PLAN_ISSUE_CLOSED` | a published Issue was closed while writes are left |
+| `PLAN_CONFLICT` | an Issue of the plan by another user, two for one key, one the manifest does not name, or an automatic one changed before it got `scope`; never a manual Issue |
+| `PLAN_ISSUE_CLOSED` | a published automatic Issue was closed while writes are left; never a manual Issue |
 | `PLAN_LOOKUP_INCOMPLETE` | the Issues could not all be read |
 
 The Proposal tools answer pages as under "Projects and Proposals"; `sections` takes

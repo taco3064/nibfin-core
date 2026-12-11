@@ -9,7 +9,7 @@ import {
   token,
   toolContext,
 } from "./fake-publish.test.ts";
-import { requiredSections } from "../github/publish-steps.ts";
+import { manualSections, requiredSections } from "../github/publish-steps.ts";
 import type { Edge, PlannedIssue } from "./publish-manifest.ts";
 
 const { publishApply, publishPlan } = await import("./mcp-publish.ts");
@@ -517,6 +517,182 @@ describe("publish_apply", () => {
     assert.equal(github.writes().length, 30);
     assert.ok(github.issues.every((issue) => issue.labels.includes("scope")));
     assert.ok(calls > 1);
+  });
+});
+
+const manualBody = manualSections.map((name) => `## ${name}\n\ntext`).join("\n\n");
+
+/** One manual Issue that two automatic Issues wait on. */
+const withManual = manifestOf(
+  [
+    planned("a"),
+    planned("m", "acme/app", { body: manualBody, manual: true }),
+    planned("b"),
+  ],
+  [edge("a", "m"), edge("b", "m")],
+);
+
+const manualState = (github: FakePublishGitHub) =>
+  github.issues.map(({ title, labels }) => ({ title, labels }));
+
+const manualDone = [
+  { title: "Do m", labels: [] },
+  { title: "Do a", labels: ["scope"] },
+  { title: "Do b", labels: ["scope"] },
+];
+
+/** The manual Issue as an earlier run left it. */
+const earlierManual = (github: FakePublishGitHub, fields: Partial<FakeIssue> = {}) =>
+  earlier(github, "m", { body: `${manualBody}\n\nPlan: p-1`, ...fields });
+
+describe("manual Issues", () => {
+  it("are previewed as manual and never listed for scope", async () => {
+    const github = new FakePublishGitHub();
+    const answer = await plan(github, withManual);
+    assert.equal(answer.state, "ready");
+    assert.deepEqual(answer.writes!.map((write) => [write.key, write.label]), [
+      ["m", "manual, no `scope`"], ["a", "scope"], ["b", "scope"],
+    ]);
+    assert.deepEqual(answer.left, [
+      "create m in acme/app",
+      "create a in acme/app",
+      "create b in acme/app",
+      "add Blocked by m to a",
+      "add Blocked by m to b",
+      "add scope to a",
+      "add scope to b",
+    ]);
+    assert.deepEqual(github.writes(), []);
+  });
+
+  it("need the manual headings and not the development ones", async () => {
+    const github = new FakePublishGitHub();
+    const wrong = manifestOf([
+      planned("m", "acme/app", { manual: true }),
+      planned("a", "acme/app", { body: manualBody }),
+    ]);
+    const answer = await plan(github, wrong);
+    assert.deepEqual(codes(answer), ["SECTION_MISSING"]);
+    assert.equal(answer.reasons!.length, 3 + 5);
+  });
+
+  it("take only true or false as the flag, and keep older hashes", async () => {
+    const github = new FakePublishGitHub();
+    const bad = await plan(github, manifestOf([planned("m", "acme/app",
+      { manual: "yes" as unknown as true })]));
+    assert.deepEqual(bad.reasons, [{
+      code: "MANIFEST_INVALID", message: "issue m: manual must be true or false",
+    }]);
+    const plain = await plan(github, manifestOf([planned("m")]));
+    const off = await plan(github, manifestOf([
+      { ...planned("m"), manual: false as unknown as true }]));
+    assert.equal(off.hash, plain.hash);
+  });
+
+  it("are created and linked without scope, and a rerun writes nothing", async () => {
+    const github = new FakePublishGitHub();
+    const answer = await published(github, withManual);
+    assert.equal(answer.state, "published");
+    assert.deepEqual(manualState(github), manualDone);
+    assert.deepEqual(github.issues.map((issue) => issue.blockedBy),
+      [[], [1001], [1001]]);
+    assert.deepEqual(github.writes().map((call) => call.split("/").at(-1)),
+      ["issues", "issues", "issues", "blocked_by", "blocked_by", "labels", "labels"]);
+    github.calls = [];
+    const again = await apply(github, withManual, answer.hash);
+    assert.equal(again.state, "published");
+    assert.deepEqual(github.writes(), []);
+  });
+
+  it("may wait on an automatic Issue", async () => {
+    const github = new FakePublishGitHub();
+    const manifest = manifestOf([
+      planned("a"),
+      planned("m", "acme/app", { body: manualBody, manual: true }),
+    ], [edge("m", "a")]);
+    assert.equal((await published(github, manifest)).state, "published");
+    assert.deepEqual(manualState(github), [
+      { title: "Do a", labels: ["scope"] }, { title: "Do m", labels: [] },
+    ]);
+    assert.deepEqual(github.issues[1].blockedBy, [1001]);
+  });
+
+  it("are found again after an interruption at any write", async () => {
+    for (const key of [
+      "POST /repos/acme/app/issues",
+      "POST /repos/acme/app/issues/2/dependencies/blocked_by",
+      "POST /repos/acme/app/issues/3/labels",
+    ]) {
+      const github = new FakePublishGitHub();
+      github.fail[key] = { status: 502, applied: true, times: 1 };
+      assert.equal((await published(github, withManual)).state, "published", key);
+      assert.deepEqual(manualState(github), manualDone, key);
+      assert.equal(github.issues.length, 3, key);
+    }
+  });
+
+  it("let a rerun add the missing edges and scope after a stop", async () => {
+    const github = new FakePublishGitHub();
+    const { hash } = await plan(github, withManual);
+    const m = earlierManual(github);
+    earlier(github, "a", { blockedBy: [m.id] });
+    earlier(github, "b");
+    const answer = await apply(github, withManual, hash!);
+    assert.equal(answer.state, "published");
+    assert.deepEqual(github.writes(), [
+      "POST /repos/acme/app/issues/3/dependencies/blocked_by",
+      "POST /repos/acme/app/issues/2/labels",
+      "POST /repos/acme/app/issues/3/labels",
+    ]);
+    assert.deepEqual(manualState(github), manualDone);
+  });
+
+  it("do not stop a rerun when a person closed or edited them", async () => {
+    for (const change of [
+      { state: "closed" },
+      { state: "closed", labels: ["delivered"] },
+      { body: "A person's own text.\n\nPlan: p-1", assignees: ["bo"] },
+    ]) {
+      const github = new FakePublishGitHub();
+      const { hash } = await plan(github, withManual);
+      const m = earlierManual(github, change);
+      earlier(github, "a", { blockedBy: [m.id] });
+      earlier(github, "b");
+      const answer = await apply(github, withManual, hash!);
+      assert.equal(answer.state, "published", JSON.stringify(change));
+      assert.deepEqual(github.writes(), [
+        "POST /repos/acme/app/issues/3/dependencies/blocked_by",
+        "POST /repos/acme/app/issues/2/labels",
+        "POST /repos/acme/app/issues/3/labels",
+      ], JSON.stringify(change));
+      assert.equal(github.issues[0].blockedBy.length, 0);
+      assert.equal(github.issues.length, 3);
+      assert.ok(!github.issues[0].labels.includes("scope"));
+    }
+  });
+
+  it("add an edge to a manual Issue that has lost it", async () => {
+    const github = new FakePublishGitHub();
+    const manifest = manifestOf([
+      planned("a"),
+      planned("m", "acme/app", { body: manualBody, manual: true }),
+    ], [edge("m", "a")]);
+    const { hash } = await plan(github, manifest);
+    earlier(github, "a", { labels: ["scope"] });
+    earlierManual(github, { labels: ["scope"] });
+    const answer = await apply(github, manifest, hash!);
+    assert.equal(answer.state, "published");
+    assert.deepEqual(github.issues[1].blockedBy, [1001]);
+    assert.deepEqual(github.writes(),
+      ["POST /repos/acme/app/issues/2/dependencies/blocked_by"]);
+  });
+
+  it("do not make an existing Issue without scope a blocker", async () => {
+    const github = new FakePublishGitHub();
+    const loose = github.add("acme/app", { title: "loose", assignees: ["bo"] });
+    const manifest = manifestOf([planned("a")], [edge("a", `acme/app#${loose.number}`)]);
+    const answer = await plan(github, manifest);
+    assert.deepEqual(codes(answer), ["BLOCKER_NOT_IN_DELIVERY"]);
   });
 });
 

@@ -133,15 +133,25 @@ export const requiredSections = [
   "Estimate and disclosure",
 ] as const;
 
-/** The required sections no Markdown `#` heading of `body` names, ignoring case. */
-export function missingSections(body: string): string[] {
+/** The sections the body of a manual Issue, which a person does, has. */
+export const manualSections = [
+  "What to do",
+  "Why a person",
+  "When done",
+] as const;
+
+/** The `sections` no Markdown `#` heading of `body` names, ignoring case. */
+export function missingSections(
+  body: string,
+  sections: readonly string[] = requiredSections,
+): string[] {
   const headings = new Set(body.split("\n").flatMap((line) => {
     const found = /^ {0,3}#{1,6}[ \t]+(.*)$/.exec(line.trimEnd());
     return found === null
       ? []
       : [found[1].replace(/[ \t]+#+$/, "").toLowerCase()];
   }));
-  return requiredSections.filter((name) => !headings.has(name.toLowerCase()));
+  return sections.filter((name) => !headings.has(name.toLowerCase()));
 }
 
 /** The line a published Issue is found again by (Proposal R14.18). */

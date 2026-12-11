@@ -9,6 +9,7 @@ import {
   createdMismatch,
   dependencyOrder,
   edgeMismatch,
+  manualSections,
   planIdOf,
   requiredSections,
   scopeMissing,
@@ -22,6 +23,7 @@ import {
   assess,
   type Assessment,
   dependencies,
+  edgeLeft,
   emptyAssessment,
   finalBody,
   type GitHubIssue,
@@ -49,10 +51,11 @@ const manifestProperty = {
   type: "object" as const,
   description: "{plan: an id of this plan; conclusion: the PLAN_READY conclusion " +
     "the user saw; issues: [{key, repository: \"owner/repo\", title, body, " +
-    "assignees: [login]}]; edges: [{blocked: key, blocked_by: key or " +
-    "\"owner/repo#n\"}]}. Each body has the headings " +
-    `${requiredSections.join(", ")}; {{key}} in a body names an Issue created ` +
-    "before it.",
+    "assignees: [login], manual: true for work only a person can do}]; edges: " +
+    "[{blocked: key, blocked_by: key or \"owner/repo#n\"}]}. Each body has the " +
+    `headings ${requiredSections.join(", ")}, except the body of a manual Issue, ` +
+    `which has ${manualSections.join(", ")}; {{key}} in a body names an Issue ` +
+    "created before it.",
 };
 
 export const publishPlanTool: Tool["definition"] = {
@@ -61,7 +64,8 @@ export const publishPlanTool: Tool["definition"] = {
     "`publish_apply` would write; it changes nothing. Only call it for a plan that " +
     "is PLAN_READY: every requirement covered, each Issue feasible, ownership and " +
     "dependencies sound, no open decision. `conclusion` must be that conclusion as " +
-    "shown to the user. Show the writes to the user and ask whether to publish them.",
+    "shown to the user. Show the writes to the user, each manual Issue as manual " +
+    "without `scope`, and ask whether to publish them.",
   inputSchema: {
     type: "object",
     properties: { manifest: manifestProperty },
@@ -76,7 +80,8 @@ export const publishApplyTool: Tool["definition"] = {
   description: "Publishes the Issues of a manifest. Call it only after the user has " +
     "seen the preview of `publish_plan` and confirmed it, with the same manifest and " +
     "the preview's hash. While it answers `partial`, call it again with the same " +
-    "manifest and hash.",
+    "manifest and hash. A manual Issue is created and linked like the others but " +
+    "never gets `scope`.",
   inputSchema: {
     type: "object",
     properties: {
@@ -135,7 +140,7 @@ function writeSet(manifest: Manifest, order: readonly string[], state: Assessmen
       title,
       body: finalBody(manifest, entry, references),
       assignees,
-      label: nibfinLabels.scope,
+      label: entry.manual === true ? "manual, no `scope`" : nibfinLabels.scope,
       blocked_by: manifest.edges.filter((edge) => edge.blocked === key)
         .map((edge) => references.get(edge.blocked_by) ?? edge.blocked_by),
       ...(url === undefined ? {} : { url }),
@@ -393,7 +398,8 @@ async function write(
 ): Promise<void> {
   const entries = order.map((key) =>
     manifest.issues.find((entry) => entry.key === key)!);
-  const published = entries.some(({ key }) => scoped(state.found.get(key)));
+  const automatic = entries.filter(({ manual }) => manual !== true);
+  const published = automatic.some(({ key }) => scoped(state.found.get(key)));
   const earlier = [...state.present];
   for (const entry of entries) {
     if (!state.found.has(entry.key)) {
@@ -401,14 +407,14 @@ async function write(
     }
   }
   for (const edge of manifest.edges) {
-    if (!state.present.has(edge) && !scoped(state.found.get(edge.blocked))) {
+    if (edgeLeft(manifest, state, edge)) {
       await addEdge(reader, manifest, edge, state);
     }
   }
   if (!published) {
     await verifyEdges(reader, manifest, earlier, state);
   }
-  for (const entry of entries) {
+  for (const entry of automatic) {
     if (!scoped(state.found.get(entry.key))) {
       await addScope(reader, manifest, entry, state);
     }
