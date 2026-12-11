@@ -1,7 +1,8 @@
 // The MCP server at `/mcp` (Streamable HTTP, one JSON message per POST, no session) and
 // the root paths of its sign-in (`oauth.ts`). Every message needs an access token the
-// Worker issued; a tool (`mcp-tools.ts`) then acts with that user's own GitHub token, so
-// it can do no more than the user may (Proposal R14.1).
+// Worker issued; a tool (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`,
+// `mcp-view-tools.ts`) then acts with that user's own GitHub token, so it can do no more
+// than the user may (Proposal R14.1).
 import { type Config, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
@@ -10,6 +11,7 @@ import { parseToken } from "./mcp-token.ts";
 import { proposalTools } from "./mcp-proposal-tools.ts";
 import { repoTools } from "./mcp-repo-tools.ts";
 import { badArgument, tools as stationTools } from "./mcp-tools.ts";
+import { viewTools } from "./mcp-view-tools.ts";
 import { type Context, oauthRoutes, resourceMetadataPath, resourceOf } from "./oauth.ts";
 import { limits } from "./proposal/model.ts";
 import type { Subrequests } from "./subrequests.ts";
@@ -23,7 +25,7 @@ const maxMessage = 64 * 1024;
  * for a byte of it; the rest is for the message around it.
  */
 const maxImportMessage = 3 * limits.exportBytes + maxMessage;
-const tools = [...stationTools, ...proposalTools, ...repoTools];
+const tools = [...stationTools, ...proposalTools, ...repoTools, ...viewTools];
 
 interface Message {
   jsonrpc?: unknown;
