@@ -10,8 +10,8 @@ import {
   rpc,
   signedIn,
 } from "../fake-mcp.test.ts";
-import { fakeWorker, installationId } from "../fake-worker.test.ts";
-import { type Access, app, repoList } from "./fake-project.test.ts";
+import { appConfig, fakeWorker, installationId } from "../fake-worker.test.ts";
+import { type Access, announceRoutes, app, repoList } from "./fake-project.test.ts";
 import { limits } from "./model.ts";
 
 const { route } = await import("../routes.ts");
@@ -57,11 +57,15 @@ async function started(access: Access = "write") {
     deps: fake.deps,
     installation: installationId,
     token: "ghu_ann",
+    config: appConfig,
+    later: () => {},
+    requests: { used: 0 },
   };
   const { id } = await createProject(context, "Plan", app.name);
   // The project is made by an admin; the import then has only `access`.
   const granted = fakeWorker({
     routes: {
+      ...announceRoutes([app]),
       "GET /user": { status: 200, body: { id: 100, login: "ann" } },
       "GET /user/installations": {
         status: 200,

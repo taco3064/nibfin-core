@@ -195,22 +195,25 @@ export const maxTokenRepos = 500;
 /** What narrows a minted token, and how long each attempt to mint it may take. */
 interface MintOptions {
   repositories?: string[];
+  repositoryIds?: number[];
   permissions?: Record<string, "read" | "write">;
   timeoutMs?: number;
 }
 
 /**
  * Mints a token of installation `id` with the App JWT. `repositories` limits it to
- * those names and `permissions` to those permissions; without them it covers the whole
- * installation with all of the App's permissions.
+ * those names, `repositoryIds` to the repositories with those GitHub ids and
+ * `permissions` to those permissions; without them it covers the whole installation
+ * with all of the App's permissions.
  */
 export async function mint(
   deps: GitHubDeps,
   jwt: string,
   id: number,
-  { repositories, permissions, timeoutMs }: MintOptions = {},
+  { repositories, repositoryIds, permissions, timeoutMs }: MintOptions = {},
 ): Promise<{ token: string; expires_at: string }> {
-  const narrowed = repositories !== undefined || permissions !== undefined;
+  const narrowed = [repositories, repositoryIds, permissions]
+    .some((limit) => limit !== undefined);
   let minted: Answer;
   try {
     minted = await call(deps, {
@@ -218,7 +221,9 @@ export async function mint(
       path: `/app/installations/${id}/access_tokens`,
       auth: jwt,
       timeoutMs,
-      ...(narrowed ? { body: { repositories, permissions } } : {}),
+      ...(narrowed
+        ? { body: { repositories, repository_ids: repositoryIds, permissions } }
+        : {}),
     });
   } catch (error) {
     throw unavailable("Minting the token", error, "app");
@@ -230,16 +235,23 @@ export async function mint(
   return { token, expires_at: expiresAt };
 }
 
+/** An entry of an installation's repository list; `id` is as GitHub answered it. */
+interface ListedRepo {
+  id: unknown;
+  name: string;
+  fullName: string;
+}
+
 /**
  * The repositories an installation covers (`GET /installation/repositories`, read
  * with a token of that installation), at most `maxListPages` pages of them, with the
  * total GitHub reports and how many entries the pages read held.
  */
-async function installedRepos(
+export async function installedRepos(
   deps: GitHubDeps,
   token: string,
-): Promise<{ total: number; seen: number; repos: { name: string; fullName: string }[] }> {
-  const repos: { name: string; fullName: string }[] = [];
+): Promise<{ total: number; seen: number; repos: ListedRepo[] }> {
+  const repos: ListedRepo[] = [];
   let total = 0;
   let seen = 0;
   for (let page = 1; page <= maxListPages; page += 1) {
@@ -261,9 +273,9 @@ async function installedRepos(
     total = count;
     seen += repositories.length;
     for (const item of repositories) {
-      const { name, full_name: fullName } = record(item);
+      const { id, name, full_name: fullName } = record(item);
       if (typeof name === "string" && typeof fullName === "string") {
-        repos.push({ name, fullName });
+        repos.push({ id, name, fullName });
       }
     }
     if (repositories.length === 0 || page * perPage >= total) {
