@@ -11,11 +11,18 @@ import { proposalTools } from "./mcp-proposal-tools.ts";
 import { repoTools } from "./mcp-repo-tools.ts";
 import { badArgument, tools as stationTools } from "./mcp-tools.ts";
 import { type Context, oauthRoutes, resourceMetadataPath, resourceOf } from "./oauth.ts";
+import { limits } from "./proposal/model.ts";
 import type { Subrequests } from "./subrequests.ts";
 
 /** The protocol revisions answered, the latest first. */
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const maxMessage = 64 * 1024;
+/**
+ * The longest message of `import_proposal`, which must carry a Proposal of the largest
+ * size. A client that escapes every non-ASCII character writes at most three characters
+ * for a byte of it; the rest is for the message around it.
+ */
+const maxImportMessage = 3 * limits.exportBytes + maxMessage;
 const tools = [...stationTools, ...proposalTools, ...repoTools];
 
 interface Message {
@@ -76,10 +83,18 @@ const rpcError = (
 const result = (id: Message["id"], value: object) =>
   json(200, { jsonrpc: "2.0", id, result: value });
 
+/** Whether a message of `length` characters is short enough for what it asks. */
+function fits({ method, params }: Message, length: number): boolean {
+  return length <= maxMessage ||
+    (method === "tools/call" && params?.name === "import_proposal");
+}
+
 function parse(body: string): Message | undefined {
   try {
-    const value: unknown = body.length > maxMessage ? undefined : JSON.parse(body);
-    return typeof value === "object" && value !== null && !Array.isArray(value)
+    const value: unknown =
+      body.length > maxImportMessage ? undefined : JSON.parse(body);
+    return typeof value === "object" && value !== null && !Array.isArray(value) &&
+        fits(value, body.length)
       ? value
       : undefined;
   } catch {
@@ -154,7 +169,8 @@ async function answer(
   }
   if (message === undefined) {
     const reason = oversized
-      ? "The body is larger than the 64 KiB limit of one JSON-RPC message"
+      ? "The body is larger than the 64 KiB limit of one JSON-RPC message " +
+        "(import_proposal takes a larger one)"
       : "The body is not one JSON-RPC message";
     return rpcError(null, -32700, reason, 400);
   }

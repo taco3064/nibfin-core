@@ -198,6 +198,7 @@ other path below comes after
 | `POST /repos/{owner}/{repo}/init/plan` | user token | `{state: "planned", repo, installation, admin, steps, notes, stations, hash}`, see "Init" |
 | `POST /repos/{owner}/{repo}/init/apply` `{hash}` | user token | `{state: "applied" \| "partial", steps: [{id, done}], used}` |
 | `POST /repos/{owner}/{repo}/init/readback` | user token | `{state: "confirmed", …, visibility, steps: [{id, confirmed, state, problem}]}`, for an admin also the settings and ruleset fields, see "Init" |
+| `POST /projects/{project id}/import` | user token with write on a project repository | markdown body: `{version, matches}`; with `?check=1`, `{latest, added, sections, rules, deleted}` and nothing written (see "Projects and Proposals") |
 
 `build` on `/live` is the nibfin-core commit the bundle was built from (R5.93), inserted at
 build time; a bundle built without one (tests, `wrangler dev`) answers `build: null`.
@@ -366,11 +367,11 @@ The Worker keeps projects and their Proposals (R14.5–R14.9, R14.12) in the
 installation's object. `proposal/index.ts` holds the functions on them: create and rename
 a project, attach and detach repositories, list projects, read the current Proposal or a
 version, search it, list versions, compare two, apply a batch of edits, export and
-import. The routes below call all of them but import; the MCP tools (see "MCP") call
-the routes.
+import. The routes below call all of them; the MCP tools (see "MCP") call the routes.
 
 Each route is under `/installations/{installation_id}` and takes a user access token of
-the App. A body is a JSON object of at most 64 KiB, else `413 BODY_TOO_LARGE`.
+the App. A body is a JSON object of at most 64 KiB, else `413 BODY_TOO_LARGE`; the import's body
+is the markdown instead.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
@@ -384,6 +385,7 @@ the App. A body is a JSON object of at most 64 KiB, else `413 BODY_TOO_LARGE`.
 | `POST /projects/{id}/versions` | `from?` | a page of `versions` |
 | `POST /projects/{id}/diff` | `from`, `to` | the ids and sections that differ, and `texts` |
 | `POST /projects/{id}/export` | `version?`, `cursor?` | a slice of `markdown` |
+| `POST /projects/{id}/import` | the markdown itself | `{version, matches}`; with `?check=1`, `{latest, added, sections, rules, deleted}` and nothing written |
 
 With `preview: true` a change runs every check of the write, answers what it would write
 or refuses as the write would, and writes nothing.
@@ -412,6 +414,11 @@ repository's GitHub id, by which projects hold it, is read with a token narrowed
 repository and `metadata: read`, which is neither answered, stored nor logged (at most
 3 GitHub calls, none when the installation has no project). A failed read is an error,
 never "no Proposal". The request writes nothing.
+
+**Import (R14.12).** The route and the tool import only into a project without a version;
+a project that has one is `409 PROJECT_NOT_EMPTY`, which names the latest version. The
+body is the export format below, read up to the 1 MiB limit. The import becomes version 1,
+and `matches` says whether the stored Proposal exports to exactly the imported bytes.
 
 A project belongs to one installation and has 1–20 of its repositories; a repository is
 in at most one project, and is held by its GitHub id, so a rename keeps the link. A
@@ -500,8 +507,9 @@ Why it is so.
   start with digits and `. `.
 - A rule is `- R<section>.<n> <text>` on one line, and a deleted one
   `- R<section>.<n> (deleted) <text>`. The text of a live rule may not start with
-  `(deleted)`. Rules in a row have no blank line between them; all other blocks are parted
-  by one.
+  `(deleted)`, nor with `（已刪除）`: a source that marks deleted rules so is converted to
+  `(deleted)` first. Rules in a row have no blank line between them; all other blocks are
+  parted by one.
 - A code block's fence is at least three backticks and one longer than any run of
   backticks inside; its info follows the opening fence. An empty block has no line between
   the fences.
@@ -745,9 +753,9 @@ rows read, but not how many rows each is, so how this maps to its bill is not ve
 
 The Worker is a remote MCP server at `/mcp` (Streamable HTTP, protocol 2025-11-25,
 2025-06-18 or 2025-03-26) and the OAuth authorization server of its clients (R14.1,
-R14.2). Its tools are listed under "Tools" below. Each POST holds one JSON-RPC message and
-is answered as JSON; there is no session, and `GET` and `DELETE` are `405`. An `Origin`
-other than the Worker's is `403`.
+R14.2). Its tools are listed under "Tools" below. Each POST holds one JSON-RPC message, of at
+most 3 MiB and 64 KiB of characters, and is answered as JSON; there is no session, and
+`GET` and `DELETE` are `405`. An `Origin` other than the Worker's is `403`.
 
 | Method and path | Answer |
 | --- | --- |
@@ -785,6 +793,7 @@ its own.
 | `proposal_versions` | `project`, `from?`, `org?` | a page of versions |
 | `proposal_diff` | `project`, `from`, `to`, `org?` | the ids and sections that differ, with texts |
 | `proposal_export` | `project`, `version?`, `cursor?`, `org?` | a slice of the markdown export |
+| `import_proposal` | `project` (its id), `markdown` in the "Proposal export format", `org?`, `yes?` | preview with the counts and the ids to be added; with `yes`, `{state: "imported", version, matches}`. The client reads its source and converts other formats |
 | `scope_guide` | none | `scope_skill`, `shape_investigation`, `writing_rules`, `chat_steps` and `build`, under "Planning in a chat" |
 | `repo_tree` | `repo`, `ref?`, `path?`, `page?` | `entries` (`path`, `type`, `size?`), `page`, `next_page?`, `truncated?` |
 | `repo_read` | `repo`, `path`, `ref?`, `start_line?`, `end_line?` | `path`, `ref`, `sha`, `start_line`, `end_line`, `total_lines`, `content`, `next_start_line?`, `line_cut?` |
@@ -796,7 +805,8 @@ section numbers, or `{position}` for a section without one; `sections` or `ids` 
 sent again with the `cursor`. `proposal_edit` and
 `project_create` carry the writing rules (R14.8) in their descriptions. A confirmed
 change that does not read back is `PROJECT_NOT_CONFIRMED` or `PROPOSAL_NOT_CONFIRMED`.
-One message, and so one batch, is at most 64 KiB.
+One message, and so one batch, is at most 64 KiB; only a message of `import_proposal`
+may be larger, enough for an export of the largest size.
 
 - **`org`** is the login of the account the App is installed on, matched without case;
   without it, the signed-in user's. `init` takes no `org`: it finds the installation

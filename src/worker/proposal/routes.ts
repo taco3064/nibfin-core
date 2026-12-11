@@ -4,6 +4,7 @@
 // a Proposal answers one page (`pages.ts`). A change with `preview: true` writes
 // nothing.
 import { WorkerError } from "../http.ts";
+import { importRoute } from "./import-route.ts";
 import {
   applyEdits,
   attachRepo,
@@ -37,6 +38,8 @@ import {
 const maxBody = 64 * 1024;
 
 type Body = Record<string, unknown>;
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 async function bodyOf(request: Request): Promise<Body> {
   const text = await request.text();
@@ -196,6 +199,10 @@ export async function projectRoute(
     const body = await bodyOf(request);
     const change = method === "PUT" ? attachRepo : detachRepo;
     return change(context, id, string(body, "repo"), body.preview === true);
+  }
+  // Its body is the markdown itself, with its own size limit.
+  if (method === "POST" && action === "import" && uuid.test(id)) {
+    return importRoute(context, request, id);
   }
   if (method !== "POST" || !Object.hasOwn(posts, action)) {
     return undefined;

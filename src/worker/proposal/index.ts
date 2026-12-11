@@ -334,16 +334,20 @@ async function checked<T>(
     const latest = await readVersion(storage, project, project.latest);
     const { next, reasons, lines } = change(latest);
     const structure = checkStructure(next, lines);
-    reasons.push(...structure);
     const previous = project.latest === 0 ? undefined : latest;
-    reasons.push(...checkTransition(previous, next, lines));
+    // Joined as lists: a large file can have more reasons than one call takes arguments.
+    const refusals = [
+      ...reasons,
+      ...structure,
+      ...checkTransition(previous, next, lines),
+    ];
     // Only a well-formed Proposal can be rendered and measured.
     if (structure.length === 0 &&
         byteLength(exportMarkdown(next)) > limits.exportBytes) {
-      reasons.push(`the export is larger than the ${limits.exportBytes} byte limit`);
+      refusals.push(`the export is larger than the ${limits.exportBytes} byte limit`);
     }
-    if (reasons.length > 0) {
-      throw invalid(reasons);
+    if (refusals.length > 0) {
+      throw invalid(refusals);
     }
     const by: Editor = { id: user.id, login: user.login };
     return done({ project, next, difference: diffProposals(latest, next), by });
@@ -392,23 +396,65 @@ export async function previewEdits(
   });
 }
 
-/**
- * Replaces the Proposal with what an export holds, as one version (R14.12). No route
- * calls it yet.
- *
- * @public
- */
+/** The change an imported file makes, refused before parsing when it is too large. */
+function imported(text: string): Change {
+  if (byteLength(text) > limits.exportBytes) {
+    throw invalid([`the file is larger than the ${limits.exportBytes} byte limit`]);
+  }
+  return () => {
+    const { proposal, lines, errors } = parseMarkdown(text);
+    return { next: proposal, reasons: errors, lines };
+  };
+}
+
+/** Replaces the Proposal with what an export holds, as one version (R14.12). */
 export async function importMarkdown(
   context: ProposalContext,
   id: string,
   base: number,
   text: string,
 ): Promise<Version> {
-  if (byteLength(text) > limits.exportBytes) {
-    throw invalid([`the file is larger than the ${limits.exportBytes} byte limit`]);
-  }
-  return write(context, id, base, () => {
-    const { proposal, lines, errors } = parseMarkdown(text);
-    return { next: proposal, reasons: errors, lines };
+  return write(context, id, base, imported(text));
+}
+
+/** What an import would write, counted. */
+export interface ImportCheck {
+  latest: number;
+  added: string[];
+  sections: number;
+  rules: number;
+  deleted: number;
+}
+
+/** Runs every check of `importMarkdown` and writes nothing. */
+export async function checkImport(
+  context: ProposalContext,
+  id: string,
+  base: number,
+  text: string,
+): Promise<ImportCheck> {
+  return checked(context, id, base, imported(text), ({ project, next, difference }) => {
+    const rules = next.sections.flatMap(({ blocks }) =>
+      blocks.filter((block) => block.kind === "rule"));
+    return {
+      latest: project.latest,
+      added: difference.added,
+      sections: next.sections.length,
+      rules: rules.length,
+      deleted: rules.filter(({ deleted }) => deleted).length,
+    };
   });
+}
+
+/**
+ * The export of the stored version `n`, for reading back a write whose access was just
+ * checked: it asks GitHub nothing, so a failing GitHub cannot hide a stored version.
+ */
+export async function storedMarkdown(
+  { storage }: ProposalContext,
+  id: string,
+  n: number,
+): Promise<string> {
+  const project = await current(storage, id);
+  return exportMarkdown(await readVersion(storage, project, n));
 }

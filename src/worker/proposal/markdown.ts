@@ -93,7 +93,8 @@ export function parseMarkdown(
     } else if (place === "body") {
       section.blocks.push(block);
     } else if (block.kind === "rule") {
-      fail(index, "the records may not hold a rule");
+      fail(index, "the records may not hold a rule; a record line may not start " +
+        "with `- R<n>.<n> `, so reword it");
     } else {
       section.records.push(block);
     }
@@ -101,7 +102,7 @@ export function parseMarkdown(
   };
   const endRecords = (index: number) => {
     if (place === "records") {
-      fail(index, "the records are not closed with </details>");
+      fail(index, "the records are not closed with </details>; add it after them");
     }
   };
 
@@ -155,7 +156,7 @@ export function parseMarkdown(
         fail(index, "an empty code block has no line between its fences");
       } else if (fence !== fenceFor(code.text)) {
         fail(index, "the fence is one backtick longer than the longest run inside, " +
-          "and at least three");
+          `and at least three; use ${fenceFor(code.text).length} backticks`);
       }
       add(index, code);
       index = end;
@@ -167,7 +168,8 @@ export function parseMarkdown(
       if (rows[index + 1] === "<summary>Records</summary>") {
         index += 1;
       } else {
-        fail(index, "<summary>Records</summary> must follow <details>");
+        fail(index, "<summary>Records</summary> must follow <details>; " +
+          "add it as the next line");
       }
     } else if (row === "</details>") {
       if (place !== "records") {
