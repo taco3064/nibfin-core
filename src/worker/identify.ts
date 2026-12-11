@@ -79,8 +79,9 @@ async function isAdmin(
 }
 
 /**
- * The user of the request's token, who must reach `installation`, and a check of
- * whether that user is its admin; with `admin` anyone else is `403 NOT_ADMIN`.
+ * The user of the request's token, who must reach `installation`, a check of
+ * whether that user is its admin and the installation's account; with
+ * `admin` anyone else is `403 NOT_ADMIN`.
  */
 export async function identify(
   config: Config,
@@ -98,7 +99,7 @@ export async function identify(
     const message = `${user.login} is not an admin of ${account.login}`;
     throw new WorkerError(403, "NOT_ADMIN", message);
   }
-  return { user, isAdmin: admits };
+  return { user, isAdmin: admits, account };
 }
 
 /**

@@ -118,9 +118,16 @@ describe("Worker entry", () => {
 
   it("forwards a request to the object of the installation it names", async () => {
     const { env, forwarded, names } = fakeEnv();
-    const request = new Request("https://w.example/installations/7/status");
+    const url = "https://w.example/installations/7/status";
+    const headers = { authorization: "Bearer x", "nibfin-subrequests-used": "0" };
+    const request = new Request(url, { method: "POST", headers, body: "{}" });
     await worker.fetch(request, env);
-    assert.equal(forwarded[0], request);
+    const [sent] = forwarded;
+    assert.deepEqual([sent.method, sent.url], ["POST", url]);
+    assert.equal(await sent.text(), "{}");
+    assert.equal(sent.headers.get("authorization"), "Bearer x");
+    // The entry's own count replaces the caller's.
+    assert.equal(sent.headers.get("nibfin-subrequests-used"), "1");
     assert.deepEqual(names, ["installation:7"]);
   });
 

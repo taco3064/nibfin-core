@@ -3,7 +3,8 @@
 // reads another's rows (Proposal R2.13). The entry checks webhook signatures (R4.54)
 // with the secret only it holds, answers `/live`, a user's `/installations` and
 // `/installed` and the Owner's `/usage` itself, serves `/mcp` with its sign-in paths
-// (`mcp.ts`) and hands every other request to the object of the installation it names.
+// (`mcp.ts`) and hands every other request to the object of the installation it names,
+// with the count of its subrequests so far, which `init` keeps within the limit.
 import { liveInstallationOf, readConfig, type WorkerEnv } from "./config.ts";
 import { realDeps } from "./github.ts";
 import { failure, json, log, WorkerError } from "./http.ts";
@@ -14,6 +15,7 @@ import { isMcpPath, mcpRoutes } from "./mcp.ts";
 import { myInstallations } from "./my-installations.ts";
 import { installationPath, notFound } from "./routes.ts";
 import { verifySignature } from "./signature.ts";
+import { usedHeader } from "./subrequests.ts";
 import { usageRead } from "./usage-read.ts";
 import { usageObject } from "./usage-store.ts";
 
@@ -153,7 +155,11 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   if (target === undefined || internal.includes(target.path)) {
     throw notFound();
   }
-  return queueOf(env, target.installation).fetch(request);
+  // The forward is this invocation's first subrequest. Setting the count here replaces
+  // whatever the caller sent.
+  const forwarded = new Request(request);
+  forwarded.headers.set(usedHeader, "1");
+  return queueOf(env, target.installation).fetch(forwarded);
 }
 
 export default {

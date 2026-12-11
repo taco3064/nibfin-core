@@ -3,7 +3,8 @@
 // Worker, which alone forwards it) and `/mine` and `/live` (which only the Worker
 // sends) need no credential; `POST /hosts` takes a user access token of the Nibfin App
 // or a one-time registration code, and `/repos`, `GET /hosts` and
-// `DELETE /hosts/{user_id}/{name}` such a token. `POST /hosts/codes` takes an
+// `DELETE /hosts/{user_id}/{name}` such a token, as do the `init` routes under
+// `/repos`. `POST /hosts/codes` takes an
 // installation admin's token and `GET /status` such a token or a host key, everything
 // else a host key; the key of a host registered with a code reaches only
 // `/hosts/connect`, `/hosts/self` and the `token` and `done` of a job, and gets a token
@@ -11,6 +12,7 @@
 import type { HostRecord } from "./hosts.ts";
 import { WorkerError } from "./http.ts";
 import { hasUserToken } from "./identify.ts";
+import type { InitStep } from "./init.ts";
 import { userHeader } from "./my-installations.ts";
 import type { Service } from "./service.ts";
 
@@ -26,6 +28,13 @@ export function installationPath(
   return match === null
     ? undefined
     : { installation: Number(match[1]), path: match[2] };
+}
+
+const initPath = /^\/repos\/([^/]+)\/([^/]+)\/init\/(plan|apply|readback)$/;
+
+/** Whether `path`, after an installation's prefix, is one of `init`'s. */
+export function isInitPath(path: string): boolean {
+  return initPath.test(path);
 }
 
 /** What the request does with the installation's jobs; undefined for an unknown one. */
@@ -120,6 +129,11 @@ export async function route(service: Service, request: Request): Promise<Respons
     return method === "PUT"
       ? service.register(installation, request, owner, name)
       : service.unregister(installation, request, owner, name);
+  }
+  const init = initPath.exec(path);
+  if (method === "POST" && init !== null) {
+    const [owner, name] = [init[1], init[2]].map(decodeURIComponent);
+    return service.init(installation, request, owner, name, init[3] as InitStep);
   }
   // Any other bearer of `/status` is taken for a host key.
   if (method === "GET" && path === "/status" && hasUserToken(request)) {

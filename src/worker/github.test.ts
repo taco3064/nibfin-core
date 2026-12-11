@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { describe, it, mock } from "node:test";
+import { appJwt, pkcs8Of } from "./app-jwt.ts";
 import { appConfig, fakeDeps, type Reply } from "./fake-worker.test.ts";
 import {
-  appJwt,
+  appSlug,
   botOf,
   installationAccount,
   installationToken,
@@ -12,7 +13,6 @@ import {
   maxRetries,
   maxTokenRepos,
   membershipOf,
-  pkcs8Of,
   reachesInstallation,
   realDeps,
   stageToken,
@@ -192,14 +192,25 @@ describe("installations of a user", () => {
   });
 });
 
+describe("the App's slug", () => {
+  it("fails for an App answer without one", async () => {
+    const deps = fakeDeps({ "GET /app": { status: 200, body: {} } });
+    await assert.rejects(appSlug(deps, config), { code: "GITHUB_UNAVAILABLE" });
+  });
+});
+
 describe("an installation's account", () => {
   const path = "GET /app/installations/42";
 
   it("is read with the App JWT", async () => {
     const account = { id: 7, login: "acme", type: "Organization" };
-    const deps = fakeDeps({ [path]: { status: 200, body: { account } } });
+    const permissions = { workflows: "write" };
+    const url = "https://github.com/organizations/acme/settings/installations/42";
+    const full = { account, permissions, html_url: url };
+    const deps = fakeDeps({ [path]: { status: 200, body: full } });
     const read = await installationAccount(deps, config, 42);
-    assert.deepEqual(read, { ...account, suspended_at: null });
+    const none = { suspended_at: null, permissions, htmlUrl: url };
+    assert.deepEqual(read, { ...account, ...none });
     assert.match(deps.calls[0].auth ?? "", /^Bearer ey/);
     const since = "2026-12-10T00:00:00Z";
     const body = { account, suspended_at: since };

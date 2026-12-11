@@ -3,6 +3,7 @@
 // its queue never interleave and it holds no other installation's data. One more
 // object of the class, named `usage`, holds the daily usage counts (`usage-store.ts`),
 // and one named `mcp-user:<GitHub user id>` each user's MCP grants (`mcp-grants.ts`).
+// An installation's object also runs `init` of its repositories (`init.ts`).
 import {
   DurableObject,
   type DurableObjectState,
@@ -15,7 +16,7 @@ import { failure } from "./http.ts";
 import { OwnerAccount } from "./live.ts";
 import { Grants } from "./mcp-grants.ts";
 import { type InstallationState, installationState } from "./removal.ts";
-import { installationPath, route } from "./routes.ts";
+import { installationPath, isInitPath, route } from "./routes.ts";
 import { Service } from "./service.ts";
 import { autoResponsePair, cloudflareSockets } from "./socket.ts";
 import { usageObject, usageRoute } from "./usage-store.ts";
@@ -49,13 +50,15 @@ export class NibfinQueue extends DurableObject<WorkerEnv> {
 
   /**
    * Every request of an installation also counts, in the background, the usage of its
-   * days that ended.
+   * days that ended, except an `init` request: it counts its subrequests against
+   * Cloudflare's limit, and that run makes one more for each unsettled day, however
+   * many. The installation's next other request counts them.
    */
   async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
     const answer = await this.answer(pathname, request);
     const target = installationPath(pathname);
-    if (target !== undefined) {
+    if (target !== undefined && !isInitPath(target.path)) {
       const { storage } = this.state;
       this.state.waitUntil(
         this.usage.later(storage, target.installation, realDeps.now()));
