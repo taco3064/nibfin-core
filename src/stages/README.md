@@ -42,9 +42,9 @@ naming the field, never its value.
 | `NIBFIN_NEXT_FILE`       | Optional: where the stage writes its next action (absolute, |
 |                          | outside the workspace); read by the same `nibfin run` after |
 |                          | the stage                                                   |
-| `NIBFIN_MEMORY_REQUIRED` | Optional: memory the host must have available before the    |
-|                          | first agent run (`3g`, Podman units), the container's       |
-|                          | `--memory`; unset means no check                            |
+| `NIBFIN_MEMORY_REQUIRED` | Optional: memory the station must have available before the |
+|                          | first agent run (`2g`, Podman units), the station's         |
+|                          | estimate for one job; unset means no check                  |
 
 The provider never comes from Issue text or the repository. The token is used only
 for the GitHub client and Core's own Git remote calls, and is never printed or passed
@@ -327,7 +327,7 @@ A stop the decision order hands to the agent (#778, R4.40) is planned before any
 record is written: `runRepair` calls the route's `planDispatch` for `stage: repair`
 with the Issue's Assignees (the first Assignee, R4.20, as for every stage):
 
-- `none` (no Assignee) → advice that no Nibfin host has a slot for the repair agent;
+- `none` (no Assignee) → advice that no Nibfin station can run the repair agent;
 - `ready` → W1, then the dispatch. A failed dispatch goes to R4.50.
 
 The repair job (`nibfin run --stage repair`, `runRepairStage`) is one of the Issue's

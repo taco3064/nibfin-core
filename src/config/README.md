@@ -59,7 +59,7 @@ telling to move it to `.nibfin/settings.json`.
   It has no effect with `waitForCi: true`, but is still checked. It is the one place
   where the file may name commands and workflows (Proposal R7.1). The verification line
   dispatches a `workflow` stage on GitHub, and runs a `test` or `e2e` command in a host's
-  verification slot (`src/verify/README.md`, "`run` stages"); `deploy` stays
+  verification place (`src/verify/README.md`, "`run` stages"); `deploy` stays
   workflow-only. Whether the workflow exists is not checked here.
 - A Nibfin image from before `waitForCi` and `verify` rejects them as unknown keys, so
   upgrade the hosts before a repository uses them.
@@ -85,7 +85,7 @@ telling to move it to `.nibfin/settings.json`.
   is a model name that matches `modelPattern` in `src/agent/provider.ts`, the pattern
   nibfin-host uses for its own model setting: 1 to 100 letters, digits and `._:/[]-`,
   starting with a letter or digit. It goes to the CLI unchanged; Core keeps no list of
-  models. Both providers' entries are validated, and only those of the provider whose slot runs the Job
+  models. Both providers' entries are validated, and only those of the provider that runs the Job
   are used (see Harness in `src/stages/README.md`). `models` never selects a provider.
 - Any other key at any level is invalid, including the removed `allowedDomains` and
   `writerBackend`.

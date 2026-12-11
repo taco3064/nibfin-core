@@ -23,7 +23,7 @@ end to end against the Proposal. All state lives in Git and GitHub.
 | Repository | Role |
 | --- | --- |
 | [nibfin-core](https://github.com/taco3064/nibfin-core) | Delivery engine: the Scope, Shape, Deliver and Accept roles, the stages and the Job image |
-| [gh-nibfin](https://github.com/taco3064/gh-nibfin) | `gh nibfin`, the GitHub CLI extension: Nibfin hosts and their slots, repository setup, status and the Dashboard |
+| [gh-nibfin](https://github.com/taco3064/gh-nibfin) | `gh nibfin`, the GitHub CLI extension: Nibfin stations and their concurrent jobs, repository setup, status and the Dashboard |
 | [nibfin-e2e](https://github.com/taco3064/nibfin-e2e) | End-to-end acceptance of Core and gh nibfin against the Proposal |
 
 ## This repository
