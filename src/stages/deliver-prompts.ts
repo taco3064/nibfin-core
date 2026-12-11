@@ -4,6 +4,7 @@ import {
   type IssueRef,
   readIssueText,
 } from "../github/index.ts";
+import type { AcceptedHead } from "./git.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
 import { readCurrentShape } from "./shape-wrong.ts";
 
@@ -149,7 +150,27 @@ export interface AcceptorInput {
   sources: DeliverSources;
   base: string;
   diff: string;
+  /** The head an earlier Acceptor passed before the branch was rebased. */
+  accepted?: RebasedFrom;
   fix: string | undefined;
+}
+
+/**
+ * A head an Acceptor passed before a rebase, with the base commits it was rebased
+ * over when no fix reason lists them (the base moved during the run).
+ */
+export interface RebasedFrom extends AcceptedHead {
+  baseCommits?: string;
+}
+
+function acceptedText(accepted: RebasedFrom, base: string): string {
+  const ranges = `${accepted.base}..${accepted.head} refs/remotes/origin/${base}..HEAD`;
+  const text =
+    `An earlier Acceptor passed head ${accepted.head}, based on ${accepted.base}. ` +
+    `The branch has been rebased onto origin/${base} since. Compare the two with:\n\n` +
+    fenced(`git range-diff ${ranges}`, "sh");
+  const commits = accepted.baseCommits;
+  return commits === undefined ? text : `${text}\n\n${commits}`;
 }
 
 export function acceptorSections(input: AcceptorInput): PromptSection[] {
@@ -165,6 +186,10 @@ export function acceptorSections(input: AcceptorInput): PromptSection[] {
       body: fenced(input.diff, "diff"),
     },
   ];
+  if (input.accepted !== undefined) {
+    const body = acceptedText(input.accepted, input.base);
+    sections.push({ title: "Accepted before the rebase", body });
+  }
   if (input.fix !== undefined) {
     sections.push({ title: "Fix reason", body: input.fix });
   }

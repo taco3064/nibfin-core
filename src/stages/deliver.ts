@@ -23,7 +23,7 @@ import {
   type StageDeps,
   type StageJob,
 } from "./agent.ts";
-import { baseMovedDefect } from "./base-moved.ts";
+import { baseMovedDefect, describeNewBaseCommits } from "./base-moved.ts";
 import { closingMessages } from "./closing-keywords.ts";
 import type { JobContext } from "./context.ts";
 import { type Eligibility, readEligibility } from "./deliver-eligibility.ts";
@@ -31,6 +31,7 @@ import {
   acceptorSections,
   type DeliverSources,
   readDeliverSources,
+  type RebasedFrom,
   writerSections,
 } from "./deliver-prompts.ts";
 import {
@@ -50,6 +51,7 @@ import {
 import { StageError } from "./errors.ts";
 import { describeFix } from "./fix-context.ts";
 import {
+  acceptedHead,
   checkedOutBranch,
   commitsAhead,
   diffAgainstBase,
@@ -63,6 +65,7 @@ import {
   refreshBase,
   refFormat,
   runGitProcess,
+  unchangedSince,
 } from "./git.ts";
 import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
 import { type Progress, trackProgress } from "./progress.ts";
@@ -141,6 +144,13 @@ class DeliverRun {
   readonly progress: Progress;
   /** The remote head when the run started; a push changes it. */
   readonly startHead: string | undefined;
+  /**
+   * The head an Acceptor passed before the branch was rebased: set when the base
+   * moved after a pass (with the new base commits), or at the start of a conflict fix
+   * (the open PR's head, which Core pushed only after a pass; the fix context lists
+   * the base commits).
+   */
+  accepted: RebasedFrom | undefined;
   /** The last re-read that found the Issue no longer eligible. */
   lastCheck: Eligibility | undefined;
 
@@ -152,9 +162,11 @@ class DeliverRun {
     eligible: Eligible;
     fix: string | undefined;
     remoteHead: string | undefined;
+    accepted: RebasedFrom | undefined;
     protectedSet: ProtectedSet;
     progress: Progress;
   }) {
+    this.accepted = options.accepted;
     this.progress = options.progress;
     this.startHead = options.remoteHead;
     this.job = options.job;
@@ -390,6 +402,7 @@ class DeliverRun {
       sources: await this.sources(),
       base: this.base,
       diff: await diffAgainstBase(this.git, this.base),
+      accepted: this.accepted,
       fix: this.fix,
     });
     const defaults = defaultAcceptorResult;
@@ -414,13 +427,35 @@ class DeliverRun {
     this.deps.log(`origin/${this.base} moved to ${refreshed.head}; not publishing`);
     const { client } = this.job;
     const scope = { git: this.git, client, repo: this.context.repo, base: this.base };
-    return baseMovedDefect(scope, refreshed.head);
+    const baseCommits = await describeNewBaseCommits(scope);
+    this.accepted = { ...(await acceptedHead(this.git, this.base)), baseCommits };
+    return baseMovedDefect(this.base, refreshed.head, baseCommits);
   }
 
   /**
-   * Writer and Accept rounds until a fresh Acceptor passes on a head that contains
-   * the current base; no round limit. Returns the next action when the Writer found
-   * the Shape wrong instead.
+   * After a rebase of a passed head: whether every commit is unchanged since, so the
+   * earlier pass stands and no Acceptor runs (the rebase met no conflict and the
+   * Writer changed nothing else).
+   */
+  async rebasedUnchanged(round: number): Promise<boolean> {
+    if (this.accepted === undefined) {
+      return false;
+    }
+    if (!(await unchangedSince(this.git, this.base, this.accepted))) {
+      return false;
+    }
+    this.deps.log(
+      `Round ${round}: every commit is unchanged since the pass on ` +
+        `${this.accepted.head}; no ${acceptorRole.title}`,
+    );
+    return true;
+  }
+
+  /**
+   * Writer and Accept rounds until a fresh Acceptor passes (or a rebase leaves a
+   * passed head's commits unchanged) on a head that contains the current base; no
+   * round limit. Returns the next action when the Writer found the Shape wrong
+   * instead.
    */
   async rounds(): Promise<NextAction | undefined> {
     let defects: readonly string[] | undefined;
@@ -432,8 +467,9 @@ class DeliverRun {
       defects = await this.closingDefects();
       if (defects === undefined) {
         await this.requireUnprotected();
-        const verdict = await this.accept(round);
-        if (verdict.outcome === "pass") {
+        const unchanged = await this.rebasedUnchanged(round);
+        const verdict = unchanged ? undefined : await this.accept(round);
+        if (verdict === undefined || verdict.outcome === "pass") {
           const moved = await this.baseMoved();
           if (moved === undefined) {
             return undefined;
@@ -546,6 +582,8 @@ async function startRun(
   };
   const fix =
     eligible.fix === undefined ? undefined : await describeFix(fixOptions, eligible.fix);
+  const conflict = eligible.fix?.reason === "conflict";
+  const accepted = conflict ? await acceptedHead(git, base) : undefined;
   return new DeliverRun({
     job,
     deps,
@@ -554,6 +592,7 @@ async function startRun(
     eligible,
     fix,
     remoteHead: prepared.remoteHead,
+    accepted,
     protectedSet,
     progress,
   });

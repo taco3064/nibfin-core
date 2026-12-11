@@ -100,7 +100,7 @@ describe("describeNewBaseCommits", () => {
       [`GET /repos/acme/app/commits/${shas[0]}/pulls`]: failure(500),
     });
     const scope = { git: subject, client: github.client, repo, base: "main" };
-    const error = await rejection(baseMovedDefect(scope, shas[0]));
+    const error = await rejection(describeNewBaseCommits(scope));
     assert.ok(error instanceof GitHubError);
     assert.equal(error.code, "GITHUB_READ_FAILED");
   });
@@ -113,7 +113,7 @@ describe("baseMovedDefect", () => {
       [`GET /repos/acme/app/commits/${shas[0]}/pulls`]: paged([]),
     });
     const scope = { git: subject, client: github.client, repo, base: "main" };
-    const text = await baseMovedDefect(scope, shas[0]);
+    const text = baseMovedDefect("main", shas[0], await describeNewBaseCommits(scope));
     assert.ok(
       text.startsWith(
         `The base branch \`main\` moved to ${shas[0]} while this delivery ran. ` +

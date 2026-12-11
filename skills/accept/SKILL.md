@@ -50,6 +50,16 @@ Work other Issues merged into the base must survive. When the diff deletes or re
 behavior, interfaces or tests that are on the base and that the Shape does not ask to
 change, for example after a rebase that resolved a conflict, that is a defect.
 
+When the prompt names a head an earlier Acceptor passed before the branch was rebased,
+that Acceptor already reviewed the rest: review only what the rebase changed. Run the
+`git range-diff` it gives. Review the commits it shows as changed, added or dropped, and
+the conflict resolutions. For each resolution, read the base commits it met and the pull
+requests and Issues the prompt lists for them, and confirm the resolved code still does
+what those Issues require; a resolution that breaks one is a defect. Do not review a
+commit it shows as unchanged again. Run the checks that the changed commits or the new
+base commits affect, even where they cover an unchanged commit; skip the others. When
+the command fails, review the whole diff and say so in your report.
+
 ## Verification
 
 Derive what to check from the Issue goal, the Shape's expected behavior and its
@@ -82,10 +92,10 @@ merge. Check relevant failure paths,
 compatibility and trust boundaries, including the credential rules the Shape names. Always
 check the protected paths, whether or not the Shape names them: `.github/workflows/`,
 `.nibfin.json`, `.nibfin/`, `.rulesync/`, the CODEOWNERS files GitHub reads, and every
-role skill file the base branch's `.nibfin/settings.json` names (wherever it lies), plus the
-agents' own execution policy and Secrets; the product's built-in role skills (shipped in
-the image) are not protected paths. A change the diff makes and the Writer can revert is a
-defect; one the approved Shape prescribes is blocked, with the cause.
+role skill file the base branch's `.nibfin/settings.json` names (wherever it lies), plus
+the agents' own execution policy and Secrets; the product's built-in role skills (shipped
+in the image) are not protected paths. A change the diff makes and the Writer can revert
+is a defect; one the approved Shape prescribes is blocked, with the cause.
 
 - Code inspection can suffice when it establishes the required behavior and no stronger
   evidence is required.

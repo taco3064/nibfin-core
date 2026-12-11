@@ -12,6 +12,7 @@ import {
   recordingGit,
 } from "./fake-git.test.ts";
 import {
+  acceptedHead,
   checkedOutBranch,
   commitsAhead,
   diffAgainstBase,
@@ -25,6 +26,7 @@ import {
   refDirectory,
   refFormat,
   refreshBase,
+  unchangedSince,
 } from "./git.ts";
 
 const basic = Buffer.from(`x-access-token:${fakeToken}`).toString("base64");
@@ -171,6 +173,27 @@ describe("prepareBranch", () => {
     assert.equal(await commitsAhead(subject, "main"), 1);
     assert.deepEqual(await messagesAhead(subject, "main"), ["work"]);
     assert.match(await diffAgainstBase(subject, "main"), /\+\+\+ b\/w\.txt/);
+  });
+
+  it("compares a passed head with the rebased branch", async () => {
+    const fixture = await makeGitFixture("git-");
+    git(fixture.other, "checkout", "--quiet", "-b", "nibfin/issue-1");
+    const pushed = commitFile(fixture.other, "w.txt", "w\n", "work");
+    git(fixture.other, "push", "--quiet", "origin", "nibfin/issue-1");
+    const subject = fixtureGit(fixture);
+    await prepareBranch(subject, options);
+    const main = git(fixture.workspace, "rev-parse", "refs/remotes/origin/main");
+    const accepted = await acceptedHead(subject, "main");
+    assert.deepEqual(accepted, { head: pushed, base: main });
+    assert.equal(await unchangedSince(subject, "main", accepted), true);
+    commitFile(fixture.workspace, "w.txt", "w\nmore\n", "more work");
+    assert.equal(await unchangedSince(subject, "main", accepted), false);
+    // A head the workspace does not have, or nothing to compare, counts as changed.
+    const missing = { head: "0".repeat(40), base: main };
+    assert.equal(await unchangedSince(subject, "main", missing), false);
+    git(fixture.workspace, "reset", "--quiet", "--hard", main);
+    const empty = { head: main, base: main };
+    assert.equal(await unchangedSince(subject, "main", empty), false);
   });
 
   it("unshallows a shallow checkout so a merge base exists", async () => {

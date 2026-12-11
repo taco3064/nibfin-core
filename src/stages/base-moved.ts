@@ -78,12 +78,15 @@ export async function describeNewBaseCommits(scope: BaseScope): Promise<string> 
   return lines.join("\n");
 }
 
-/** The defect for the Writer when `origin/<base>` moved to `head` during the run. */
-export async function baseMovedDefect(scope: BaseScope, head: string): Promise<string> {
+/**
+ * The defect for the Writer when `origin/<base>` moved to `head` during the run;
+ * `commits` is `describeNewBaseCommits` read before the rebase.
+ */
+export function baseMovedDefect(base: string, head: string, commits: string): string {
   return [
-    `The base branch \`${scope.base}\` moved to ${head} while this delivery ran. ` +
-      rebaseInstructions(scope.base),
+    `The base branch \`${base}\` moved to ${head} while this delivery ran. ` +
+      rebaseInstructions(base),
     "",
-    await describeNewBaseCommits(scope),
+    commits,
   ].join("\n");
 }
