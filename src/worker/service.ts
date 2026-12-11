@@ -63,6 +63,7 @@ import {
   type Round,
   runRound,
 } from "./offline-limit.ts";
+import type { ProposalContext } from "./proposal/index.ts";
 import { locked, repoRemovals } from "./proposal/store.ts";
 import {
   isLight,
@@ -127,6 +128,12 @@ export class Service {
     options?: { admin: boolean },
   ) {
     return identify(this.config, this.deps, request, installation, options);
+  }
+
+  /** What the projects' functions need, with the request's user token. */
+  proposalContext(installation: number, request: Request): ProposalContext {
+    const { storage, deps } = this;
+    return { storage, deps, installation, token: bearer(request) };
   }
 
   /** The host of the request's host key. */

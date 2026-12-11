@@ -246,3 +246,37 @@ describe("the difference", () => {
     assert.deepEqual(diffProposals(from, from).sections, []);
   });
 });
+
+describe("edits from outside", () => {
+  const start: Proposal = {
+    sections: [{ number: 1, title: "A", blocks: [], records: [] }],
+  };
+  const reasonsOf = (edit: unknown) => applyBatch(start, [edit as Edit]).reasons;
+
+  it("refuses an unknown kind, a missing field and a mistyped one", () => {
+    for (const [edit, pattern] of [
+      [null, /edit 1: an edit is one of/],
+      [{ kind: "toString", section: 0 }, /not toString/],
+      [{ section: 0 }, /not undefined/],
+      [{ kind: "addSection", title: "B" }, /number of addSection/],
+      [{ kind: "editSection", section: 0, title: null }, /title of editSection/],
+      [{ kind: "editSection", section: 0, records: {} }, /records of editSection/],
+      [{ kind: "removeSection", section: "0" }, /section of removeSection/],
+      [{ kind: "addRule", section: 0, text: "x", at: 0.5 }, /at of addRule/],
+      [{ kind: "addRecord", section: 0, block: null }, /block of addRecord/],
+    ] as const) {
+      assert.match(reasonsOf(edit).join("\n"), pattern);
+    }
+  });
+
+  it("adds a record at its place", () => {
+    const record = (text: string, at?: number): Edit =>
+      ({ kind: "addRecord", section: 0, block: { kind: "text", text }, at });
+    const { next, reasons } =
+      applyBatch(start, [record("b"), record("a", 0), record("c")]);
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(next.sections[0].records.map((block) => block.text),
+      ["a", "b", "c"]);
+    assert.match(applyBatch(start, [record("x", 5)]).reasons[0], /no position 5/);
+  });
+});

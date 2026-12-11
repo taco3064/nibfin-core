@@ -6,9 +6,7 @@
     // The `nibfin` bin; the image builds and links the same file.
     "src/cli/main.ts!",
     // The Nibfin Worker, bundled by wrangler from src/worker/wrangler.jsonc.
-    "src/worker/index.ts!",
-    // The Worker's projects and Proposals. No route calls them yet; the MCP tools will.
-    "src/worker/proposal/index.ts!"
+    "src/worker/index.ts!"
   ],
   // Only the TypeScript sources; generated files such as dist/ are never checked.
   "project": ["src/**/*.ts!"],

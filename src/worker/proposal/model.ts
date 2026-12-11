@@ -322,7 +322,54 @@ export type Edit =
   | { kind: "removeSection"; section: number }
   | { kind: "addRule"; section: number; text: string; at?: number }
   | { kind: "editRule"; id: string; text: string }
-  | { kind: "deleteRule"; id: string };
+  | { kind: "deleteRule"; id: string }
+  | { kind: "addRecord"; section: number; block: RecordBlock; at?: number };
+
+type FieldType = "integer" | "string" | "number or null" | "list" | "object";
+
+const hasType: Record<FieldType, (value: unknown) => boolean> = {
+  integer: (value) => Number.isInteger(value),
+  string: (value) => typeof value === "string",
+  "number or null": (value) => value === null || Number.isInteger(value),
+  list: (value) => Array.isArray(value),
+  object: (value) => typeof value === "object" && value !== null,
+};
+
+/** The fields each kind of edit needs, and those it may leave out. */
+const editFields: Record<Edit["kind"], {
+  needs: Record<string, FieldType>;
+  may?: Record<string, FieldType>;
+}> = {
+  addSection: {
+    needs: { number: "number or null", title: "string" },
+    may: { at: "integer" },
+  },
+  // `applyEdit` itself reports `blocks` that are no list.
+  editSection: {
+    needs: { section: "integer" },
+    may: { number: "number or null", title: "string", records: "list" },
+  },
+  removeSection: { needs: { section: "integer" } },
+  addRule: { needs: { section: "integer", text: "string" }, may: { at: "integer" } },
+  editRule: { needs: { id: "string", text: "string" } },
+  deleteRule: { needs: { id: "string" } },
+  addRecord: { needs: { section: "integer", block: "object" }, may: { at: "integer" } },
+};
+
+/** Why `edit`, which comes from outside as JSON, is not one of the kinds of edit. */
+export function editReasons(edit: unknown): string[] {
+  const value = Object(edit) as Record<string, unknown>;
+  const kind = value.kind as Edit["kind"];
+  if (typeof kind !== "string" || !Object.hasOwn(editFields, kind)) {
+    const kinds = Object.keys(editFields).join(", ");
+    return [`an edit is one of ${kinds}, not ${String(kind)}`];
+  }
+  const { needs, may = {} } = editFields[kind];
+  const present = Object.entries(may).filter(([name]) => value[name] !== undefined);
+  return [...Object.entries(needs), ...present]
+    .filter(([name, type]) => !hasType[type](value[name]))
+    .map(([name, type]) => `the ${name} of ${kind} must be of type ${type}`);
+}
 
 const positionIn = (list: readonly unknown[], position: number) =>
   Number.isInteger(position) && position >= 0 && position <= list.length;
@@ -362,6 +409,14 @@ function applyEdit(proposal: Proposal, edit: Edit): string | undefined {
       return `the section ${section.title} holds rules and cannot be removed`;
     }
     sections.splice(edit.section, 1);
+    return undefined;
+  }
+  if (edit.kind === "addRecord") {
+    const { block, at: position = section.records.length } = edit;
+    if (!positionIn(section.records, position)) {
+      return `there is no position ${position} for a record`;
+    }
+    section.records.splice(position, 0, block);
     return undefined;
   }
   if (edit.kind === "addRule") {
@@ -413,7 +468,13 @@ export function applyBatch(
   edits: readonly Edit[],
 ): { next: Proposal; reasons: string[] } {
   const next = structuredClone(proposal);
-  const reasons = edits.flatMap((edit) => applyEdit(next, structuredClone(edit)) ?? []);
+  const reasons = edits.flatMap((edit, index) => {
+    const malformed = editReasons(edit);
+    if (malformed.length > 0) {
+      return malformed.map((reason) => `edit ${index + 1}: ${reason}`);
+    }
+    return applyEdit(next, structuredClone(edit)) ?? [];
+  });
   return { next, reasons };
 }
 
