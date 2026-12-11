@@ -2,11 +2,16 @@
 // token, so GitHub enforces the user's rights on each (Proposal R14.1). Each failure
 // has the code `gh nibfin init` gives it.
 import { isPlanGated } from "../github/plan-gated.ts";
+import { type Contents, contentsOf } from "./contents.ts";
 import { call, CallFailed, type GitHubDeps, record } from "./github.ts";
 import { WorkerError } from "./http.ts";
 import type { Rule } from "./init-ruleset.ts";
 
-type Code = "REPO_UNREADABLE" | "GITHUB_API_FAILED" | "REPO_WRITE_FAILED";
+type Code =
+  | "REPO_UNREADABLE"
+  | "GITHUB_API_FAILED"
+  | "REPO_WRITE_FAILED"
+  | "WORKFLOWS_UNREADABLE";
 
 /** What a refused write under `.github/workflows` may lack. */
 const permissionHint =
@@ -22,6 +27,20 @@ export interface Label {
 export interface PullRequest {
   number: number;
   url: string;
+}
+
+/** The required status checks of classic branch protection, as GitHub returns them. */
+export interface ProtectionChecks {
+  strict?: unknown;
+  contexts?: unknown;
+  checks?: unknown;
+}
+
+export interface Workflow {
+  id: number;
+  name: string;
+  path: string;
+  state: string;
 }
 
 function failed(code: Code, what: string, error: unknown): unknown {
@@ -88,6 +107,110 @@ export class RepoCalls {
     } catch (error) {
       throw failed(code, what, error);
     }
+  }
+
+  /**
+   * A read whose answer may be that the repository's plan lacks the feature (R3.55):
+   * undefined then.
+   */
+  private async planRead(what: string, path: string) {
+    const request = { method: "GET", path: `${this.base}${path}`, auth: this.token };
+    try {
+      return await call(this.deps, request, true);
+    } catch (error) {
+      if (error instanceof CallFailed && isPlanGated(error.status, error.message)) {
+        return undefined;
+      }
+      throw failed("GITHUB_API_FAILED", what, error);
+    }
+  }
+
+  /** Undefined when `branch` has no protection that requires status checks. */
+  async protectionChecks(branch: string): Promise<ProtectionChecks | undefined> {
+    const what = `Reading the required status checks of the branch ${branch}`;
+    const path = `/branches/${refPath(branch)}/protection/required_status_checks`;
+    const answer = await this.planRead(what, path);
+    return answer === undefined || answer.status === 404
+      ? undefined
+      : record(answer.data);
+  }
+
+  /** Sets the fields, so sending it again changes nothing. */
+  async patchProtectionChecks(
+    branch: string,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    const what = `Updating the required status checks of the branch ${branch}`;
+    const path = `/branches/${refPath(branch)}/protection/required_status_checks`;
+    await this.send("GITHUB_API_FAILED", what, "PATCH", path, { body });
+  }
+
+  /** The file at `path` and `ref`; undefined when there is none. */
+  async file(
+    path: string,
+    ref: string,
+    code: "REPO_UNREADABLE" | "WORKFLOWS_UNREADABLE",
+  ): Promise<Contents | undefined> {
+    const what = `Reading ${path} at ${ref}`;
+    const url = `/contents/${refPath(path)}?ref=${encodeURIComponent(ref)}`;
+    const data = await this.send(code, what, "GET", url, { absent: true });
+    if (data === undefined) {
+      return undefined;
+    }
+    try {
+      return contentsOf(data) ?? { problem: "not-file" };
+    } catch {
+      // Content that is not base64.
+      return { problem: "not-file" };
+    }
+  }
+
+  /** Every item under `key` of the paged answer at `path`. */
+  private async paged(what: string, path: string, key: string) {
+    const out: Record<string, unknown>[] = [];
+    let more = true;
+    for (let page = 1; more; page += 1) {
+      const url = `${path}per_page=100&page=${page}`;
+      const data = record(await this.send("WORKFLOWS_UNREADABLE", what, "GET", url));
+      const found = list(data[key], "WORKFLOWS_UNREADABLE", what);
+      out.push(...found);
+      more = found.length === 100 && out.length < Number(data.total_count);
+    }
+    return out;
+  }
+
+  async workflows(): Promise<Workflow[]> {
+    const what = "Listing the workflows";
+    const found = await this.paged(what, "/actions/workflows?", "workflows");
+    return found.map(({ id, name, path, state }) => ({
+      id: Number(id), name: String(name), path: String(path), state: String(state),
+    }));
+  }
+
+  /** The id of the workflow's latest run on a pull request. */
+  async latestPullRequestRun(workflow: number): Promise<number | undefined> {
+    const what = `Reading the pull request runs of the workflow ${workflow}`;
+    const path = `/actions/workflows/${workflow}/runs?event=pull_request&per_page=1`;
+    const data = await this.send("WORKFLOWS_UNREADABLE", what, "GET", path);
+    const [run] = list(record(data).workflow_runs, "WORKFLOWS_UNREADABLE", what);
+    return run === undefined ? undefined : Number(run.id);
+  }
+
+  /** The jobs of the run's latest execution. */
+  async runJobs(run: number): Promise<Array<{ id: number; name: string }>> {
+    const what = `Reading the jobs of the run ${run}`;
+    const path = `/actions/runs/${run}/jobs?filter=latest&`;
+    return (await this.paged(what, path, "jobs")).map(({ id, name }) =>
+      ({ id: Number(id), name: typeof name === "string" ? name : "" }));
+  }
+
+  /** The id of the app that reports a job's check run, 0 when GitHub does not say. */
+  async checkRunApp(job: number): Promise<number> {
+    const what = `Reading the check run ${job}`;
+    const path = `/check-runs/${job}`;
+    const data = await this.send("WORKFLOWS_UNREADABLE", what, "GET", path);
+    const { id } = record(record(data).app);
+    return typeof id === "number" ? id : 0;
   }
 
   /** The names of every label of the repository. */
@@ -221,17 +344,10 @@ export class RepoCalls {
     const rules: Rule[] = [];
     let full = true;
     for (let page = 1; full; page += 1) {
-      const path =
-        `${this.base}/rules/branches/${refPath(branch)}?per_page=100&page=${page}`;
-      const request = { method: "GET", path, auth: this.token };
-      let answer: Awaited<ReturnType<typeof call>>;
-      try {
-        answer = await call(this.deps, request, true);
-      } catch (error) {
-        if (error instanceof CallFailed && isPlanGated(error.status, error.message)) {
-          return undefined;
-        }
-        throw failed("GITHUB_API_FAILED", what, error);
+      const path = `/rules/branches/${refPath(branch)}?per_page=100&page=${page}`;
+      const answer = await this.planRead(what, path);
+      if (answer === undefined) {
+        return undefined;
       }
       if (answer.status === 404) {
         return [];

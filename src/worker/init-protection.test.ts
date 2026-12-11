@@ -26,6 +26,10 @@ beforeEach(() => {
 });
 afterEach(() => logMock.mock.restore());
 
+const afterMergeDetail = (then: string) =>
+  'the repository uses after-merge delivery (no "waitForCi": true in ' +
+  `.nibfin/settings.json on main), so init adds no required status check; ${then}`;
+
 const settingIds = [
   "setting:pull_request_creation_policy",
   "setting:delete_branch_on_merge",
@@ -68,7 +72,8 @@ describe("init of a repository's settings and ruleset", () => {
       [["all", "collaborators_only"], ["true", "false"],
         ["merge, squash, rebase", "rebase"]]);
     const checks = plan.body.steps!.find((step) => step.id === "ruleset:status-checks")!;
-    assert.deepEqual([checks.current, checks.detail], ["not set", "init adds none"]);
+    assert.deepEqual([checks.current, checks.detail], ["not set",
+      afterMergeDetail("merges do not wait for PR CI")]);
     assert.equal(checks.target, "ruleset Nibfin protected default branch");
 
     assert.equal(apply.body.state, "applied");
@@ -168,7 +173,8 @@ describe("init of a repository's settings and ruleset", () => {
       ["ruleset main rules", "added to the existing ruleset"]);
     const required = plan.body.steps!.find((found) => found.id === ruleIds[3])!;
     assert.deepEqual([required.current, required.detail],
-      ["CI", "init adds none; those already required are kept as they are"]);
+      ["present",
+        afterMergeDetail("those already required are kept as they are")]);
     assert.equal(apply.body.state, "applied");
     assert.deepEqual(protectionWrites(w), ["PUT /repos/acme/app/rulesets/4"]);
 
@@ -181,7 +187,17 @@ describe("init of a repository's settings and ruleset", () => {
       required_review_thread_resolution: true,
       allowed_merge_methods: ["rebase"],
     });
-    assert.deepEqual(after.rules![1], checks);
+    // Only up to date changes in the status check rule, in the same one write.
+    assert.deepEqual(after.rules![1], {
+      ...checks,
+      parameters: {
+        ...checks.parameters,
+        strict_required_status_checks_policy: false,
+      },
+    });
+    assert.deepEqual(
+      apply.body.steps!.filter(({ id }) => id.startsWith("up-to-date")),
+      [{ id: "up-to-date:ruleset:4", done: true }]);
     assert.deepEqual(after.bypass_actors, [{ actor_id: 5 }]);
     assert.equal(after._links, undefined);
     assert.deepEqual(w.github.rulesets.get(9), later);

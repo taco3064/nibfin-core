@@ -52,7 +52,7 @@ describe("init of a repository", () => {
     assert.equal(plan.body.stations, 0);
     const labels = labelNames.map((name) => `label:${name}`);
     assert.deepEqual(ids(plan.body.steps),
-      ["register", ...labels, ...settingIds, ...ruleIds, "old-workflows"]);
+      ["register", ...labels, ...settingIds, "up-to-date", ...ruleIds, "old-workflows"]);
     assert.deepEqual(plan.body.notes, [manualNote]);
     assert.equal(apply.body.state, "applied");
     assert.equal(apply.body.used, apply.count);
