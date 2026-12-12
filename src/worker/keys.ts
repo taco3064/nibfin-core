@@ -90,6 +90,11 @@ export const sectionPrefix = "psec:";
 /** One section's content, by the hash of it. */
 export const sectionKey = (project: string, hash: string) =>
   `${sectionPrefix}${project}:${hash}`;
+/** What is known of the import a project holds in parts, before its first version. */
+export const stagingKey = (project: string) => `pstage:${project}`;
+export const partPrefix = "ppart:";
+/** The text of part `n` of that import. */
+export const partKey = (project: string, n: number) => `${partPrefix}${project}:${n}`;
 
 // The keys of the usage object, which holds no installation's other data.
 

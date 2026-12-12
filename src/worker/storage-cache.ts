@@ -2,12 +2,13 @@
 // through, so that a request reads each key or kind of keys at most once from storage
 // however often its code asks (Proposal R2.15). One instance serves the object and
 // every write passes through here, so the copy is never older than a write. The job
-// records are history, and a Proposal's sections and manifests can be large and pile
-// up with its versions: none of these is ever kept.
+// records are history, a Proposal's sections and manifests can be large and pile up
+// with its versions, and the parts of a staged import are file text: none of these is
+// ever kept.
 import type { DurableObjectStorage } from "cloudflare:workers";
-import { manifestPrefix, recordPrefix, sectionPrefix } from "./keys.ts";
+import { manifestPrefix, partPrefix, recordPrefix, sectionPrefix } from "./keys.ts";
 
-const unkept = [recordPrefix, manifestPrefix, sectionPrefix];
+const unkept = [recordPrefix, manifestPrefix, sectionPrefix, partPrefix];
 
 interface ListOptions {
   prefix?: string;

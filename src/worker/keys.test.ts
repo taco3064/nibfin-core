@@ -49,6 +49,9 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.manifestKey("p", 7), "pman:p:7");
   assert.equal(keys.sectionPrefix, "psec:");
   assert.equal(keys.sectionKey("p", "ab"), "psec:p:ab");
+  assert.equal(keys.stagingKey("p"), "pstage:p");
+  assert.equal(keys.partPrefix, "ppart:");
+  assert.equal(keys.partKey("p", 7), "ppart:p:7");
   assert.equal(keys.countedKey, "meta:counted");
   assert.equal(keys.countKey("2026-12-10", 42), "count:2026-12-10:42");
   assert.deepEqual(keys.countRange("2026-12-01", "2026-12-10"),
@@ -79,6 +82,8 @@ test("no prefix or fixed key starts another", () => {
     [upToColon(keys.versionPrefix("p")), ["versionPrefix", "versionKey"]],
     [keys.manifestPrefix, ["manifestPrefix", "manifestKey"]],
     [keys.sectionPrefix, ["sectionPrefix", "sectionKey"]],
+    [upToColon(keys.stagingKey("p")), ["stagingKey"]],
+    [keys.partPrefix, ["partPrefix", "partKey"]],
     [keys.expiredKey, ["expiredKey"]],
     [upToColon(keys.countKey("d", 1)), ["countKey", "countRange"]],
     [upToColon(keys.totalKey("d")), ["totalKey", "totalRange"]],

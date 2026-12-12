@@ -19,6 +19,7 @@ import {
   yes,
 } from "./mcp-tools.ts";
 import type { ImportCheck, Project, Version } from "./proposal/index.ts";
+import { limits } from "./proposal/model.ts";
 import type { RulePlace } from "./proposal/pages.ts";
 
 /** The Proposal rule each refusal enforces. */
@@ -34,6 +35,11 @@ const rules: Record<string, string> = {
   PROJECTS_LIMIT: "R14.5",
   PROJECT_LAST_REPO: "R14.5",
   PROJECT_NOT_EMPTY: "R14.12",
+  IMPORT_PART_INVALID: "R14.12",
+  IMPORT_NOT_STAGED: "R14.12",
+  IMPORT_PART_OUT_OF_ORDER: "R14.12",
+  IMPORT_STAGED_BY_ANOTHER: "R14.12",
+  IMPORT_STAGING_CHANGED: "R14.12",
 };
 
 /** Asks the chosen installation about its projects. */
@@ -208,14 +214,66 @@ async function proposalEdit(context: ToolContext, token: string, args: Arguments
   return toolResult({ installation, state: "written", ...back });
 }
 
+/**
+ * The argument of `import_proposal` that fits none of its three forms: the whole file,
+ * one part of it, or the confirmed import of the staged parts.
+ */
+function checkImportArguments(
+  { markdown, part, of, sha256, yes }: Arguments,
+): string | undefined {
+  if (sha256 !== undefined) {
+    if (markdown !== undefined) {
+      return "sha256";
+    }
+    if (part !== undefined || of !== undefined) {
+      return part === undefined ? "of" : "part";
+    }
+    return yes === true ? undefined : "yes";
+  }
+  if (markdown === undefined) {
+    return "markdown";
+  }
+  if (part === undefined) {
+    return of === undefined ? undefined : "part";
+  }
+  if (of === undefined) {
+    return "of";
+  }
+  if (part > of) {
+    return "part";
+  }
+  return yes === true ? "yes" : undefined;
+}
+
+const importPreview = "This import becomes version 1 of the empty project. Its rule " +
+  "ids are never renumbered afterwards.";
+
 async function importProposal(
   context: ToolContext,
   token: string,
   args: Arguments,
 ) {
   const { installation, ask } = await chosen(context, token, args.org);
-  // The schema requires both, and its pattern has made the project id safe in a path.
+  // The schema requires `project`, and its pattern has made it safe in a path, as the
+  // one of `sha256` has; `checkImportArguments` has held the other arguments together.
   const path = `/${args.project}/import`;
+  if (args.sha256 !== undefined) {
+    const answer = await ask(`${path}?staged=${args.sha256}`, "POST") as object;
+    return toolResult({ installation, state: "imported", ...answer });
+  }
+  if (args.part !== undefined) {
+    const answer = await ask(
+      `${path}/parts/${args.part}?of=${args.of}`, "PUT", args.markdown) as object;
+    return toolResult({
+      installation,
+      project: args.project,
+      ...answer,
+      preview: args.part < args.of!
+        ? "The part is staged and the project is unchanged."
+        : `The parts are staged and the project is unchanged. ${importPreview} To ` +
+          "import, call with `yes: true` and this `sha256`, without `markdown`.",
+    });
+  }
   if (args.yes !== true) {
     const { sections, rules, deleted, added } =
       await ask(`${path}?check=1`, "POST", args.markdown) as ImportCheck;
@@ -226,8 +284,7 @@ async function importProposal(
       rules,
       deleted,
       added,
-      preview: "This import becomes version 1 of the empty project. Its rule ids are " +
-        "never renumbered afterwards.",
+      preview: importPreview,
     });
   }
   const answer = await ask(path, "POST", args.markdown) as object;
@@ -290,6 +347,7 @@ const editShapes = "Each edit is one of: " +
 function ruled(tool: Tool): Tool {
   return {
     definition: tool.definition,
+    check: tool.check,
     run: async (context, token, args) => {
       try {
         return await tool.run(context, token, args);
@@ -486,7 +544,14 @@ export const proposalTools: readonly Tool[] = [
       description: "Imports an existing Proposal, given in Nibfin's markdown export " +
         "format, into an empty project, keeping its rule ids, gaps, deleted marks, " +
         "text without ids and records. Read the source yourself and convert any other " +
-        `format to the export format first. ${confirmRule}`,
+        "format to the export format first. There are three forms of a call. (1) The " +
+        "whole file as `markdown`, previewed without `yes` and imported with it. (2) " +
+        "For a file over 32 KiB, one part of it as `markdown` with `part` and `of`, " +
+        "in order from part 1 and never with `yes`: each part is at most 32 KiB and " +
+        "ends at a line end, a part is only staged and the project is unchanged, and " +
+        "the last part answers the preview and the `sha256` of the whole file. (3) " +
+        "After that preview, `yes: true` with that `sha256` and no `markdown` " +
+        `imports the staged file. ${confirmRule}`,
       inputSchema: inputs({
         org,
         project: {
@@ -500,12 +565,32 @@ export const proposalTools: readonly Tool[] = [
           description: "The whole file: `## <n>. <title>` or `## <title>` headings, " +
             "rules as `- R<n>.<m> <text>` or `- R<n>.<m> (deleted) <text>`, " +
             "paragraphs and code blocks parted by one blank line, and records between " +
-            "`<details>`, `<summary>Records</summary>` and `</details>`",
+            "`<details>`, `<summary>Records</summary>` and `</details>`. With " +
+            "`part`, only that part of the file",
+        },
+        part: {
+          type: "integer",
+          minimum: 1,
+          maximum: limits.parts,
+          description: "The number of this part, from 1",
+        },
+        of: {
+          type: "integer",
+          minimum: 1,
+          maximum: limits.parts,
+          description: "How many parts the file has",
+        },
+        sha256: {
+          type: "string",
+          pattern: "^[0-9a-f]{64}$",
+          description: "The `sha256` the last part answered, to import the staged " +
+            "file",
         },
         yes,
-      }, ["project", "markdown"]),
+      }, ["project"]),
       annotations: changing,
     },
+    check: checkImportArguments,
     run: importProposal,
   },
 ].map((tool) => ruled(tool as Tool));

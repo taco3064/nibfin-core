@@ -54,6 +54,10 @@ export const limits = {
   projects: 100,
   repos: 20,
   versionsPerPage: 100,
+  /** UTF-8 bytes of one part of an import that is sent in parts. */
+  partBytes: 32 * 1024,
+  /** The most parts of one import. */
+  parts: 64,
 } as const;
 
 /** The line of an imported file that a section or block starts on. */

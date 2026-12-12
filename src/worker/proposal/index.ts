@@ -87,7 +87,7 @@ export interface ProposalContext {
   requests: Subrequests;
 }
 
-function invalid(reasons: string[]): WorkerError {
+export function invalid(reasons: string[]): WorkerError {
   const message = "The Proposal was not written";
   return new WorkerError(422, "PROPOSAL_INVALID", message, { reasons });
 }
@@ -109,7 +109,7 @@ async function existing(storage: DurableObjectStorage, id: string): Promise<Proj
 }
 
 /** The project read again under the lock; only the installation's removal drops one. */
-async function current(storage: DurableObjectStorage, id: string): Promise<Project> {
+export async function current(storage: DurableObjectStorage, id: string): Promise<Project> {
   const project = await readProject(storage, id);
   if (project === undefined) {
     const message = "The App has no such installation";
@@ -127,7 +127,7 @@ function repoTaken(repo: string): WorkerError {
  * The caller and what they reach of the project and of the repository `repo`, if one
  * is asked about.
  */
-async function against(context: ProposalContext, id: string, repo?: string) {
+export async function against(context: ProposalContext, id: string, repo?: string) {
   const { storage, deps, installation, token } = context;
   const { user, reach } = await caller(deps, installation, token);
   const project = await existing(storage, id);
@@ -313,11 +313,24 @@ export async function searchRules(
   return { version: found.version, matches: matchesOf(found, query) };
 }
 
-type Change = (latest: Proposal) => {
+interface Changed {
   next: Proposal;
   reasons: string[];
   lines?: Lines;
-};
+}
+
+type Change = (latest: Proposal) => Changed | Promise<Changed>;
+
+/** The caller, the project and what they reach of it, as GitHub was asked. */
+type Asked = Awaited<ReturnType<typeof against>>;
+
+/** Refuses a change made from another version than the latest one. */
+export function atBase(project: Project, base: number): void {
+  if (base !== project.latest) {
+    const message = `The latest version is ${project.latest}, not ${base}`;
+    throw new WorkerError(409, "PROPOSAL_VERSION_CONFLICT", message);
+  }
+}
 
 /** A change that passed every check, and what writing it needs. */
 interface Checked {
@@ -328,9 +341,44 @@ interface Checked {
 }
 
 /**
- * Hands `done` what `change` makes of the latest version, if `base` is still the latest
- * one and the result passes every check. A write and its preview differ only in `done`,
- * which runs under the lock.
+ * What `change` makes of the latest version, if `base` is still the latest one and the
+ * result passes every check. The caller holds the lock.
+ */
+export async function judged(
+  storage: DurableObjectStorage,
+  id: string,
+  { user, found }: Asked,
+  base: number,
+  change: Change,
+): Promise<Checked> {
+  const project = await current(storage, id);
+  mayWrite(found, project);
+  atBase(project, base);
+  const latest = await readVersion(storage, project, project.latest);
+  const { next, reasons, lines } = await change(latest);
+  const structure = checkStructure(next, lines);
+  const previous = project.latest === 0 ? undefined : latest;
+  // Joined as lists: a large file can have more reasons than one call takes arguments.
+  const refusals = [
+    ...reasons,
+    ...structure,
+    ...checkTransition(previous, next, lines),
+  ];
+  // Only a well-formed Proposal can be rendered and measured.
+  if (structure.length === 0 &&
+      byteLength(exportMarkdown(next)) > limits.exportBytes) {
+    refusals.push(`the export is larger than the ${limits.exportBytes} byte limit`);
+  }
+  if (refusals.length > 0) {
+    throw invalid(refusals);
+  }
+  const by: Editor = { id: user.id, login: user.login };
+  return { project, next, difference: diffProposals(latest, next), by };
+}
+
+/**
+ * Hands `done` the change that passed every check. A write and its preview differ only
+ * in `done`, which runs under the lock.
  */
 async function checked<T>(
   context: ProposalContext,
@@ -340,42 +388,16 @@ async function checked<T>(
   done: (result: Checked) => T | Promise<T>,
 ): Promise<T> {
   const { storage } = context;
-  const { user, found } = await against(context, id);
-  return locked(storage, async () => {
-    const project = await current(storage, id);
-    mayWrite(found, project);
-    if (base !== project.latest) {
-      const message = `The latest version is ${project.latest}, not ${base}`;
-      throw new WorkerError(409, "PROPOSAL_VERSION_CONFLICT", message);
-    }
-    const latest = await readVersion(storage, project, project.latest);
-    const { next, reasons, lines } = change(latest);
-    const structure = checkStructure(next, lines);
-    const previous = project.latest === 0 ? undefined : latest;
-    // Joined as lists: a large file can have more reasons than one call takes arguments.
-    const refusals = [
-      ...reasons,
-      ...structure,
-      ...checkTransition(previous, next, lines),
-    ];
-    // Only a well-formed Proposal can be rendered and measured.
-    if (structure.length === 0 &&
-        byteLength(exportMarkdown(next)) > limits.exportBytes) {
-      refusals.push(`the export is larger than the ${limits.exportBytes} byte limit`);
-    }
-    if (refusals.length > 0) {
-      throw invalid(refusals);
-    }
-    const by: Editor = { id: user.id, login: user.login };
-    return done({ project, next, difference: diffProposals(latest, next), by });
-  });
+  const asked = await against(context, id);
+  return locked(storage, async () =>
+    done(await judged(storage, id, asked, base, change)));
 }
 
 /**
  * Writes the checked change as one new version, which is announced after the answer;
  * otherwise nothing is written.
  */
-async function write(
+export async function write(
   context: ProposalContext,
   id: string,
   base: number,
@@ -424,10 +446,13 @@ export async function previewEdits(
   });
 }
 
+/** The reason that refuses a file over the size limit. */
+export const tooLarge = `the file is larger than the ${limits.exportBytes} byte limit`;
+
 /** The change an imported file makes, refused before parsing when it is too large. */
-function imported(text: string): Change {
+export function imported(text: string): Change {
   if (byteLength(text) > limits.exportBytes) {
-    throw invalid([`the file is larger than the ${limits.exportBytes} byte limit`]);
+    throw invalid([tooLarge]);
   }
   return () => {
     const { proposal, lines, errors } = parseMarkdown(text);
@@ -461,17 +486,20 @@ export async function checkImport(
   base: number,
   text: string,
 ): Promise<ImportCheck> {
-  return checked(context, id, base, imported(text), ({ project, next, difference }) => {
-    const rules = next.sections.flatMap(({ blocks }) =>
-      blocks.filter((block) => block.kind === "rule"));
-    return {
-      latest: project.latest,
-      added: difference.added,
-      sections: next.sections.length,
-      rules: rules.length,
-      deleted: rules.filter(({ deleted }) => deleted).length,
-    };
-  });
+  return checked(context, id, base, imported(text), importCounts);
+}
+
+/** The counts of a checked import. */
+export function importCounts({ project, next, difference }: Checked): ImportCheck {
+  const rules = next.sections.flatMap(({ blocks }) =>
+    blocks.filter((block) => block.kind === "rule"));
+  return {
+    latest: project.latest,
+    added: difference.added,
+    sections: next.sections.length,
+    rules: rules.length,
+    deleted: rules.filter(({ deleted }) => deleted).length,
+  };
 }
 
 /**
