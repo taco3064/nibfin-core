@@ -378,7 +378,7 @@ export interface Body {
   plan?: Body;
   visibility?: string;
   pullRequestCreation?: string;
-  deleteBranchOnMerge?: boolean;
+  deleteBranchOnMerge?: boolean | string;
   mergeMethods?: string[];
   ruleset?: Record<string, unknown>;
   manual?: { url: string; instruction: string };

@@ -352,6 +352,57 @@ describe("init of a repository's settings and ruleset", () => {
     assert.equal(read.body.pullRequestCreation, "not reported by GitHub");
   });
 
+  it("sets both fields when drifted and sends neither when they hold", async () => {
+    const w = installationObject();
+    w.github.settings = {
+      pull_request_creation_policy: "all",
+      delete_branch_on_merge: true,
+      allow_rebase_merge: true,
+      allow_squash_merge: false,
+      allow_merge_commit: false,
+    };
+    const { plan, apply } = await w.run();
+    assert.deepEqual(changing(plan.body.steps), [settingIds[0], settingIds[1]]);
+    assert.equal(apply.body.state, "applied");
+    assert.equal(w.github.settings.pull_request_creation_policy, "collaborators_only");
+    assert.equal(w.github.settings.delete_branch_on_merge, false);
+    const read = await w.init("readback");
+    assert.equal(read.body.pullRequestCreation, "collaborators_only");
+    assert.equal(read.body.deleteBranchOnMerge, false);
+    w.github.calls = [];
+    const again = await w.run();
+    const left = changing(again.plan.body.steps);
+    assert.deepEqual(left.filter((id) => settingIds.includes(id)), []);
+    assert.ok(!w.github.writes().includes(settingsPath));
+  });
+
+  it("writes a delete_branch_on_merge GitHub does not report", async () => {
+    const w = installationObject();
+    w.github.settings = {
+      pull_request_creation_policy: "collaborators_only",
+      allow_rebase_merge: true,
+      allow_squash_merge: false,
+      allow_merge_commit: false,
+    };
+    const { plan, apply } = await w.run();
+    assert.deepEqual(changing(plan.body.steps), [settingIds[1]]);
+    assert.equal(apply.body.state, "applied");
+    delete w.github.settings.delete_branch_on_merge;
+    const read = await w.init("readback");
+    assert.match(read.body.message!, /GitHub does not report delete_branch_on_merge/);
+    assert.equal(read.body.deleteBranchOnMerge, "not reported by GitHub");
+  });
+
+  it("reads back both fields GitHub accepted but did not apply", async () => {
+    const w = unprotected();
+    await w.run();
+    w.github.settings.pull_request_creation_policy = "all";
+    w.github.settings.delete_branch_on_merge = true;
+    const read = await w.init("readback");
+    assert.match(read.body.message!, /pull_request_creation_policy is all/);
+    assert.match(read.body.message!, /delete_branch_on_merge is true/);
+  });
+
   it("plans and says nothing of settings for a user who is not an admin", async () => {
     const w = unprotected();
     w.github.admin = false;

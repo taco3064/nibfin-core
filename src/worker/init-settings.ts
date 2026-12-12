@@ -22,7 +22,8 @@ export const settingsUrl = (repo: string) => `https://github.com/${repo}/setting
 /** What a repository answers of these settings. */
 export interface RepositorySettings {
   prPolicy?: string;
-  deleteOnMerge: boolean;
+  /** Whether head branches are deleted after a merge; undefined when not reported. */
+  deleteOnMerge?: boolean;
   /** The allowed merge methods; one GitHub does not report is undefined. */
   merges: { merge?: boolean; squash?: boolean; rebase?: boolean };
   visibility: string;
@@ -35,7 +36,7 @@ export function settingsOf(data: Record<string, unknown>): RepositorySettings {
   const { pull_request_creation_policy: policy, visibility } = data;
   return {
     prPolicy: typeof policy === "string" ? policy : undefined,
-    deleteOnMerge: data.delete_branch_on_merge === true,
+    deleteOnMerge: flag(data.delete_branch_on_merge),
     merges: {
       merge: flag(data.allow_merge_commit),
       squash: flag(data.allow_squash_merge),
@@ -68,7 +69,7 @@ export function settingChanges(settings: RepositorySettings): Record<string, unk
     ...(prPolicy === collaborators
       ? {}
       : { pull_request_creation_policy: collaborators }),
-    ...(deleteOnMerge ? { delete_branch_on_merge: false } : {}),
+    ...(deleteOnMerge === false ? {} : { delete_branch_on_merge: false }),
     ...(rebaseOnly
       ? {}
       : {
@@ -101,8 +102,10 @@ export function settingSteps(settings: RepositorySettings): Step[] {
       id: settingIds.deleteOnMerge,
       action: "set delete head branches",
       target: "false",
-      detail: keepDelete ? "already false" : "from true",
-      current: String(deleteOnMerge),
+      detail: keepDelete
+        ? "already false"
+        : deleteOnMerge === undefined ? unreported : "from true",
+      current: deleteOnMerge === undefined ? unreported : String(deleteOnMerge),
       next: "false",
       noChange: keepDelete,
     },
@@ -125,7 +128,10 @@ export function settingProblem({ id, current }: Step): string {
       ? "GitHub does not report pull_request_creation_policy"
       : `pull_request_creation_policy is ${current}`;
   }
-  return id === settingIds.deleteOnMerge
-    ? "delete_branch_on_merge is true"
-    : `merge methods are ${current}, want rebase only`;
+  if (id === settingIds.deleteOnMerge) {
+    return current === unreported
+      ? "GitHub does not report delete_branch_on_merge"
+      : "delete_branch_on_merge is true";
+  }
+  return `merge methods are ${current}, want rebase only`;
 }
