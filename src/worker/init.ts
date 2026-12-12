@@ -685,7 +685,7 @@ function protectionResult({ plan, access }: Reading, ruleset: RulesetReading) {
   const found = { name, url, rules: have.types, requiredChecks: have.contexts };
   return {
     pullRequestCreation: access.prPolicy ?? "not reported by GitHub",
-    deleteBranchOnMerge: access.deleteOnMerge,
+    deleteBranchOnMerge: access.deleteOnMerge ?? "not reported by GitHub",
     mergeMethods: allowedMerges(access),
     ruleset: noPlan ? { available: false } : { available: true, ...found },
     manual: { url: settingsUrl(plan.repo), instruction: issuesManual },
