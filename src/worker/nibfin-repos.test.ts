@@ -55,7 +55,7 @@ async function installation(
 ): Promise<Answer> {
   const fake = fakeWorker();
   for (const [repo, user] of registrations) {
-    await register(fake.state.storage as never, repo, user, 1);
+    await register(fake.state.storage, repo, user, 1);
   }
   return async (request) => {
     try {
@@ -68,7 +68,11 @@ async function installation(
 
 const emptySearch = ok({
   data: {
-    search: { issueCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+    search: {
+      issueCount: 0,
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [],
+    },
   },
 });
 const emptyRepo = ok({
@@ -76,7 +80,11 @@ const emptyRepo = ok({
     repository: {
       nameWithOwner: "ann/app",
       viewerPermission: "ADMIN",
-      issues: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+      issues: {
+        totalCount: 0,
+        pageInfo: { hasNextPage: false, endCursor: null },
+        nodes: [],
+      },
     },
   },
 });
@@ -268,7 +276,8 @@ describe("`GET /mine`", () => {
       ["acme/b", other], ["Acme/A", me], ["acme/a", other]);
     const ask = async (headers: Record<string, string>) => {
       const url = `${origin}/installations/2/mine`;
-      return (await object(new Request(url, { headers }))).json();
+      return (await object(new Request(url, { headers })))
+        .json() as Promise<unknown>;
     };
     const mine = { [userHeader]: String(me.id) };
     assert.deepEqual(await ask(mine), { repos: ["Acme/A"], hosts: [] });
