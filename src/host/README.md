@@ -505,9 +505,9 @@ when its command ends. A command that failed after such a kill reports
 `JOB_MEMORY_EXHAUSTED` on its Issue, with the original error, and exits 137; one that
 succeeded only logs it. nibfin-host reports an exit 137, also that of a container whose
 first process was killed, as the same cause: `pending` on the Issue, or for a
-verification stage the commit status, whose `request` says the same (R6.35, R3.66). The
-An `ISSUE_CLOSED` cause stands even with exit 137. The
-remedy is fewer concurrent jobs (`--jobs`) or a larger budget (`--memory`) with
+verification stage the commit status, whose `request` says the same (R6.35, R3.66). An
+`ISSUE_CLOSED` cause stands even with exit 137. The remedy for running out of memory is
+fewer concurrent jobs (`--jobs`) or a larger budget (`--memory`) with
 `gh nibfin station add`. A kill inside an image build or its check fails the build
 (`STAGE_IMAGE_BUILD_FAILED`).
 
