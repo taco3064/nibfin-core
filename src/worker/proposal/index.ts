@@ -109,7 +109,10 @@ async function existing(storage: DurableObjectStorage, id: string): Promise<Proj
 }
 
 /** The project read again under the lock; only the installation's removal drops one. */
-export async function current(storage: DurableObjectStorage, id: string): Promise<Project> {
+export async function current(
+  storage: DurableObjectStorage,
+  id: string,
+): Promise<Project> {
   const project = await readProject(storage, id);
   if (project === undefined) {
     const message = "The App has no such installation";
