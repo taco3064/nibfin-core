@@ -304,10 +304,14 @@ export class ProjectImages {
         ]);
       }
       // The build's processes cannot share a cgroup that has children, so each build
-      // gets a child of the slice of its own.
+      // gets a cgroup of its own: a transient systemd scope `nibfin-build-<name>.scope`
+      // in the slice. Podman hands the value to the OCI runtime unchanged, and under the
+      // systemd cgroup manager the runtime only accepts the `slice:prefix:name` form,
+      // not a cgroup path.
       const parent = settings.cgroup === undefined
         ? []
-        : ["--cgroup-parent", `${settings.cgroup.path}/build-${job.id}`];
+        : ["--cgroup-parent", `${settings.cgroup.slice}:nibfin-build:` +
+          containerName(job.id, settings, connection).replace("nibfin-job-", "")];
       await step("podman build", [
         "build", "--from", input.ref, "--pull=never", "-f", file,
         "--tag", target.candidate,
