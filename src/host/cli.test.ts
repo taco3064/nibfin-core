@@ -245,6 +245,86 @@ describe("nibfin host run told to stop a job", () => {
   });
 });
 
+describe("nibfin host run restarted over a running job container", () => {
+  const label = (name: string) => `io.github.taco3064.nibfin.${name}`;
+  const container = { Labels: {
+    [label("job")]: jobId,
+    [label("repo")]: "octo/app",
+    [label("issue")]: "7",
+    [label("stage")]: "deliver",
+    [label("provider")]: "claude",
+  } };
+
+  for (const [name, providers] of [
+    ["no providers left", { providers: {} }],
+    ["no provider of the job's own", { providers: { codex: { slots: 1 } } }],
+  ] as const) {
+    it(`lists the job as running in the first status.json with ${name}`, async () => {
+      const dir = await hostDirWith({
+        "settings.json": JSON.stringify({ ...settingsJson, ...providers }),
+        "host-key": "key-1\n",
+      });
+      let ended: ((code: string) => void) | undefined;
+      const exit = new Promise<string>((resolve) => {
+        ended = resolve;
+      });
+      // What status.json holds when the link is first dialled: the sweep is over then.
+      const first: string[] = [];
+      // Whether a status.json existed while the start-up listing ran: an earlier one
+      // would show no running job.
+      let early: boolean | undefined;
+      const podman: HostCliDeps["podman"] = async (request) => {
+        if (request.args[0] === "ps") {
+          early = await readFile(join(dir, "status.json"), "utf8").then(
+            () => true,
+            () => false,
+          );
+          request.stdout.write(JSON.stringify([container]));
+        } else if (request.args[1] === "inspect") {
+          request.stdout.write("true 0");
+        } else if (request.args[0] === "wait") {
+          request.stdout.write(await exit);
+        }
+        return { exitCode: 0, signal: null };
+      };
+      let stop: (() => void) | undefined;
+      const fetch = fakeFetch(Response.json({ state: "done" }));
+      const running = runHost(["run"], io().io, deps(dir, {
+        fetch: fetch.fetch,
+        podman,
+        after: manualTimers().after,
+        wait: () => Promise.resolve(),
+        openSocket: () => Promise.resolve({ close: () => Promise.resolve() }),
+        dial: () => {
+          void readFile(join(dir, "status.json"), "utf8")
+            .then((text) => first.push(text));
+          return { send: () => {}, ping: () => {}, terminate: () => {} };
+        },
+        onSignal: (resolve) => {
+          stop = resolve;
+        },
+        exit: () => undefined,
+      }));
+      for (let i = 0; i < 200 && first.length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.equal(early, false);
+      const status = JSON.parse(first[0]) as {
+        jobs: Array<{ id: string; state: string }>;
+      };
+      assert.deepEqual(status.jobs.map(({ id, state }) => [id, state]),
+        [[jobId, "running"]]);
+      ended!("0");
+      for (let i = 0; i < 200 && fetch.requests.length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      stop!();
+      assert.equal(await running, 0);
+      assert.equal(fetch.requests.length, 1);
+    });
+  }
+});
+
 describe("nibfin host run with nothing to sweep", () => {
   it("starts the link after the sweep", async () => {
     const dir = await hostDirWith({
