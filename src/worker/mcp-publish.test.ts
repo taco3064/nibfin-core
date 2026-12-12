@@ -687,12 +687,52 @@ describe("manual Issues", () => {
       ["POST /repos/acme/app/issues/2/dependencies/blocked_by"]);
   });
 
-  it("do not make an existing Issue without scope a blocker", async () => {
+  it("may wait on an existing manual Issue, marked in the preview", async () => {
     const github = new FakePublishGitHub();
-    const loose = github.add("acme/app", { title: "loose", assignees: ["bo"] });
-    const manifest = manifestOf([planned("a")], [edge("a", `acme/app#${loose.number}`)]);
+    const open = github.add("acme/app", { title: "by hand", assignees: ["bo"] });
+    const manifest = manifestOf([planned("a")], [edge("a", `acme/app#${open.number}`)]);
     const answer = await plan(github, manifest);
-    assert.deepEqual(codes(answer), ["BLOCKER_NOT_IN_DELIVERY"]);
+    assert.equal(answer.state, "ready");
+    assert.deepEqual(answer.writes![0].blocked_by,
+      [`acme/app#${open.number} (existing manual Issue)`]);
+    const done = await apply(github, manifest, answer.hash!);
+    assert.equal(done.state, "published");
+    const created = github.issues.find((issue) => issue.title === "Do a")!;
+    assert.deepEqual(created.blockedBy, [open.id]);
+    assert.deepEqual(created.labels, ["scope"]);
+    const writes = github.writes().map((call) => call.split("/").at(-1));
+    assert.ok(writes.indexOf("blocked_by") < writes.indexOf("labels"));
+  });
+
+  it("refuse an existing blocker that is not a manual Issue in delivery", async () => {
+    const cases: Array<Record<string, unknown>> = [
+      { labels: ["pending"] },
+      { labels: ["pause"] },
+      { labels: ["request"] },
+      { assignees: [] },
+      { state: "closed" },
+      { pull: true },
+    ];
+    for (const fields of cases) {
+      const github = new FakePublishGitHub();
+      const loose = github.add("acme/app", { assignees: ["bo"], ...fields });
+      const manifest =
+        manifestOf([planned("a")], [edge("a", `acme/app#${loose.number}`)]);
+      const answer = await plan(github, manifest);
+      assert.deepEqual(codes(answer), ["BLOCKER_NOT_IN_DELIVERY"],
+        JSON.stringify(fields));
+    }
+  });
+
+  it("accept an automatic blocker that an open manual Issue blocks", async () => {
+    const github = new FakePublishGitHub();
+    const manual = github.add("acme/app", { assignees: ["bo"] });
+    const auto = github.add("acme/app", { assignees: ["bo"], labels: ["scope"] });
+    auto.blockedBy = [manual.id];
+    const manifest = manifestOf([planned("a")], [edge("a", `acme/app#${auto.number}`)]);
+    assert.equal((await plan(github, manifest)).state, "ready");
+    manual.labels = ["pause"];
+    assert.deepEqual(codes(await plan(github, manifest)), ["BLOCKER_NOT_IN_DELIVERY"]);
   });
 });
 

@@ -1021,9 +1021,11 @@ not sent again in that call.
 A manual Issue is created with its Assignees and linked in the same order and with the
 same read-backs, but it never gets `scope`; only the other Issues do, after every Issue
 and edge has read back. A manual Issue may be on either side of an edge, and only a
-manual Issue of the same plan can block the plan's other Issues without `scope`: an
-existing Issue without `scope` is still `BLOCKER_NOT_IN_DELIVERY`, and a person adds
-such an edge by hand (R3.76). A manual Issue is done on a rerun once it exists and its
+manual Issue of the same plan, or an existing open manual Issue (no `scope`, no
+`request`, with an Assignee, neither `pending` nor `pause`; R3.77), can block the plan's
+other Issues without `scope`; the same rule applies to an open Issue blocking an
+existing blocker, and the preview marks an existing manual blocker. Any other existing
+Issue without `scope` is `BLOCKER_NOT_IN_DELIVERY`. A manual Issue is done on a rerun once it exists and its
 planned edges are present; people act on it quickly, so a rerun does not refuse one
 that was closed or whose body or Assignees changed, and only adds its missing edges.
 A person then adds `delivered` and closes it to release what waits on it.
@@ -1044,7 +1046,7 @@ one key and writes no more.
 | `NOT_ASSIGNABLE` | an Assignee the repository cannot assign |
 | `SECTION_MISSING` | a body without a required section (the manual ones for a manual Issue) |
 | `CYCLE` | the planned edges have a cycle |
-| `BLOCKER_NOT_IN_DELIVERY` | an existing blocker, or an open Issue blocking it, that is not open with `scope` and an Assignee, or has `pending` or `pause` |
+| `BLOCKER_NOT_IN_DELIVERY` | an existing blocker, or an open Issue blocking it, that is not an open Issue (not a pull request) with an Assignee and `scope` or, as a manual Issue, without `request`, or has `pending` or `pause` |
 | `DUPLICATE_ISSUE` | an Issue with the same title without the plan line, not closed as not planned or duplicate |
 | `PLAN_CONFLICT` | an Issue of the plan by another user, two for one key, one the manifest does not name, or an automatic one changed before it got `scope`; never a manual Issue |
 | `PLAN_ISSUE_CLOSED` | a published automatic Issue was closed while writes are left; never a manual Issue |

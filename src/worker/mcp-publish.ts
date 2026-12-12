@@ -28,6 +28,7 @@ import {
   finalBody,
   type GitHubIssue,
   issueOf,
+  existingManual,
   lookup,
   readGitHub,
   type Reader,
@@ -52,7 +53,9 @@ const manifestProperty = {
   description: "{plan: an id of this plan; conclusion: the PLAN_READY conclusion " +
     "the user saw; issues: [{key, repository: \"owner/repo\", title, body, " +
     "assignees: [login], manual: true for work only a person can do}]; edges: " +
-    "[{blocked: key, blocked_by: key or \"owner/repo#n\"}]}. Each body has the " +
+    "[{blocked: key, blocked_by: key or \"owner/repo#n\"}]}; an existing " +
+    "blocker is an automatic Issue in delivery or an open, assigned manual Issue " +
+    "without `request`, `pending` or `pause`. Each body has the " +
     `headings ${requiredSections.join(", ")}, except the body of a manual Issue, ` +
     `which has ${manualSections.join(", ")}; {{key}} in a body names an Issue ` +
     "created before it.",
@@ -65,7 +68,8 @@ export const publishPlanTool: Tool["definition"] = {
     "is PLAN_READY: every requirement covered, each Issue feasible, ownership and " +
     "dependencies sound, no open decision. `conclusion` must be that conclusion as " +
     "shown to the user. Show the writes to the user, each manual Issue as manual " +
-    "without `scope`, and ask whether to publish them.",
+    "without `scope`, each existing manual blocker as an existing manual Issue, " +
+    "and ask whether to publish them.",
   inputSchema: {
     type: "object",
     properties: { manifest: manifestProperty },
@@ -142,7 +146,16 @@ function writeSet(manifest: Manifest, order: readonly string[], state: Assessmen
       assignees,
       label: entry.manual === true ? "manual, no `scope`" : nibfinLabels.scope,
       blocked_by: manifest.edges.filter((edge) => edge.blocked === key)
-        .map((edge) => references.get(edge.blocked_by) ?? edge.blocked_by),
+        .map((edge) => {
+          const known = references.get(edge.blocked_by);
+          if (known !== undefined) {
+            return known;
+          }
+          const existing = state.blockers.get(edge.blocked_by);
+          return existing !== undefined && existingManual(existing)
+            ? `${edge.blocked_by} (existing manual Issue)`
+            : edge.blocked_by;
+        }),
       ...(url === undefined ? {} : { url }),
     };
   });
