@@ -567,6 +567,13 @@ slice too. It requires:
   absent as officially. Their listings are not compared, and appended `PATH`
   directories may be anything.
 
+One thing may be there that the official image lacks: an empty regular file at
+`/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf` or `/run/.containerenv`, owned as its
+official directory is, with no setuid, setgid or sticky bit and not writable by group
+or others. Older Podman versions (4.9.3 and 5.4.2 among them) mount these files during a
+`RUN` and leave such empty mount targets in its layer, with a mode the OCI runtime
+chooses. Every job container mounts its own files over them.
+
 **Failure (R7.22).** A build that fails, times out or differs is
 `STAGE_IMAGE_BUILD_FAILED`, with the last 50 lines of the output (at most 8,000
 characters). On an Issue the repair stage advises a person and retries nothing;
