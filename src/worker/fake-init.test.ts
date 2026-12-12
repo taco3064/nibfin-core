@@ -86,6 +86,15 @@ export class FakeGitHub {
     visibility: "public",
   };
 
+  /** Fields its repository `GET` reports with these values instead of the stored ones. */
+  staleRead: Record<string, unknown> = {};
+  /** Fields its repository `PATCH` accepts but does not store. */
+  ignoredWrites: string[] = [];
+  /** Fields its repository `PATCH` answer leaves out. */
+  omittedInAnswer: string[] = [];
+  /** The bodies of the repository `PATCH` requests. */
+  patches: Array<Record<string, unknown>> = [];
+
   rulesets = new Map<number, Ruleset>([[7, fullRuleset()]]);
   /** The default branch's classic protection of required status checks. */
   protection: Record<string, unknown> | undefined;
@@ -159,12 +168,22 @@ export class FakeGitHub {
     }
     if (path.toLowerCase() === base.toLowerCase()) {
       if (method === "PATCH") {
-        Object.assign(this.settings, body);
-        return [200, {}];
+        const sent = body;
+        this.patches.push(sent);
+        for (const [key, value] of Object.entries(sent)) {
+          if (!this.ignoredWrites.includes(key)) {
+            this.settings[key] = value;
+          }
+        }
+        const answer: Record<string, unknown> = { ...this.settings };
+        for (const key of this.omittedInAnswer) {
+          delete answer[key];
+        }
+        return [200, answer];
       }
       const permissions = { push: this.push, admin: this.admin };
       const repo = { full_name: this.repo, default_branch: "main", permissions };
-      return [200, { ...repo, ...this.settings }];
+      return [200, { ...repo, ...this.settings, ...this.staleRead }];
     }
     return this.inRepo(method, path.slice(base.length), url, body);
   }

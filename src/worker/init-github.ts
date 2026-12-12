@@ -329,10 +329,14 @@ export class RepoCalls {
     await this.send("REPO_WRITE_FAILED", what, "POST", "/pulls", { body: pull, done });
   }
 
-  /** Changes the repository's settings named in `fields`. */
-  async updateSettings(fields: Record<string, unknown>): Promise<void> {
+  /** Changes the repository's settings named in `fields`; answers GitHub's data. */
+  async updateSettings(
+    fields: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
     const what = "Updating the repository settings";
-    await this.send("GITHUB_API_FAILED", what, "PATCH", "", { body: fields });
+    return record(
+      await this.send("GITHUB_API_FAILED", what, "PATCH", "", { body: fields }),
+    );
   }
 
   /**

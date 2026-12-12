@@ -707,8 +707,10 @@ token, so GitHub enforces the user's own rights on every write (R14.1). No plan 
   it (R5.37). No other file is written.
 - **Settings.** `setting:pull_request_creation_policy` (`collaborators_only`, R4.14),
   `setting:delete_branch_on_merge` (`false`) and `setting:merge_method` (rebase only,
-  R5.67), written by one `PATCH` of the fields that differ. One GitHub does not report
-  counts as differing. Who may create Issues has no API, so an admin's first note links
+  R5.67), written by one `PATCH` of all the settings fields, sent when any setting
+  differs. One GitHub does not report counts as differing. `apply` answers
+  `409 NOT_APPLIED`, naming each setting, when GitHub's answer to that write reports a
+  setting off target, also one the plan's read had reported as holding. Who may create Issues has no API, so an admin's first note links
   the settings page where the user sets it (R4.15).
 - **Up to date** (R5.68). "Require branches to be up to date before merging" is turned
   off wherever the default branch requires status checks:
@@ -766,7 +768,7 @@ token, so GitHub enforces the user's own rights on every write (R14.1). No plan 
   (labels, settings, rulesets and branch protection), `WORKFLOWS_UNREADABLE` (listing,
   reading or parsing workflows, their runs and jobs, and a cursor that would be too
   long), `REPO_WRITE_FAILED` (tree,
-  commit, branch and PR writes), `SCOPE_MISSING`, `PLAN_CHANGED`, `NOT_APPLIED` and
+  commit, branch and PR writes), `SCOPE_MISSING`, `PLAN_CHANGED`, `NOT_APPLIED` (also from `apply`, when a settings write did not take) and
   `BODY_INVALID` (`apply` without a hash, or a body that is not a small JSON object), besides the credential codes above. A label,
   branch, ruleset or PR is read again before its creation is sent again (R4.38).
 
