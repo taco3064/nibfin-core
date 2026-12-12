@@ -360,12 +360,22 @@ async function checkRepositories(
   return unwritable;
 }
 
-/** Whether a blocker is open work that will be delivered (the Scope skill). */
+/**
+ * Whether a blocker is open work that will be delivered (the Scope skill, R3.77): an
+ * open Issue with an Assignee and neither `pending` nor `pause`, that is either
+ * automatic (has `scope`) or a manual Issue (no `scope`, and not an unprocessed
+ * `request`).
+ */
 const inDelivery = (issue: GitHubIssue) =>
-  !issue.pull && issue.state === "open" && scoped(issue) &&
+  !issue.pull && issue.state === "open" &&
+  (scoped(issue) || !issue.labels.includes(nibfinLabels.request)) &&
   issue.assignees.length > 0 &&
   !issue.labels.includes(nibfinLabels.pending) &&
   !issue.labels.includes(nibfinLabels.pause);
+
+/** Whether an existing blocker is a manual Issue in delivery: no `scope` (R3.77). */
+export const existingManual = (issue: GitHubIssue) =>
+  inDelivery(issue) && !scoped(issue);
 
 async function checkBlocker(
   reader: Reader,
