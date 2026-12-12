@@ -1,0 +1,106 @@
+name: Worker
+
+# Deploys the shared Nibfin Worker from one Nibfin image digest (Proposal R8.36, R8.39).
+# image.yml calls it for staging after every image of main, so the e2e gate always runs
+# against the staging Worker of the newest main. Production is deployed by hand, with the
+# digest a passed e2e gate verified: the evidence run of a release, or the gate of a switch.
+# Each target is a GitHub Environment of this repository holding that Cloudflare account's
+# token and the Worker's settings; after the deploy those settings are written to the
+# Worker as secrets, so a deploy never drops one and no value is printed (R1.17).
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      digest:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      target:
+        description: staging or production
+        type: choice
+        options: [staging, production]
+        required: true
+      digest:
+        description: The image digest to deploy (sha256:<64 hex>), verified by an e2e gate for production
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-${{ inputs.target }}
+  queue: max
+
+jobs:
+  deploy:
+    name: deploy (${{ inputs.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.target }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          TARGET: ${{ inputs.target }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          printf '%s' "$DIGEST" | grep -Eqx 'sha256:[0-9a-f]{64}' \
+            || { echo "::error::digest must be sha256:<64 hex>"; exit 2; }
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nibfin@$DIGEST"
+          docker pull -q "$image" > /dev/null
+          npm run --silent deploy:worker -- "$TARGET" "$image"
+          {
+            echo "### Worker ($TARGET)"
+            echo
+            echo "- Image: \`$image\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # The settings of src/worker/README.md "Settings". An unset one is left as it is on
+      # the Worker; values go through a file readable only by this job and are never printed.
+      - name: Write the Worker's settings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          TARGET: ${{ inputs.target }}
+          NIBFIN_APP_CLIENT_ID: ${{ vars.NIBFIN_APP_CLIENT_ID }}
+          NIBFIN_APP_PRIVATE_KEY: ${{ secrets.NIBFIN_APP_PRIVATE_KEY }}
+          NIBFIN_WEBHOOK_SECRET: ${{ secrets.NIBFIN_WEBHOOK_SECRET }}
+          NIBFIN_APP_CLIENT_SECRET: ${{ secrets.NIBFIN_APP_CLIENT_SECRET }}
+          NIBFIN_MCP_GRANT_KEY: ${{ secrets.NIBFIN_MCP_GRANT_KEY }}
+          NIBFIN_LIVE_INSTALLATION: ${{ vars.NIBFIN_LIVE_INSTALLATION }}
+          NIBFIN_MCP_APP_URL: ${{ vars.NIBFIN_MCP_APP_URL }}
+        run: |
+          umask 077
+          file="$RUNNER_TEMP/worker-settings.json"
+          trap 'rm -f "$file"' EXIT
+          node -e '
+            const names = ["NIBFIN_APP_CLIENT_ID", "NIBFIN_APP_PRIVATE_KEY", "NIBFIN_WEBHOOK_SECRET",
+              "NIBFIN_APP_CLIENT_SECRET", "NIBFIN_MCP_GRANT_KEY", "NIBFIN_LIVE_INSTALLATION", "NIBFIN_MCP_APP_URL"];
+            const out = {};
+            for (const name of names) if (process.env[name]) out[name] = process.env[name];
+            require("node:fs").writeFileSync(process.argv[1], JSON.stringify(out), { mode: 0o600 });
+            console.log("settings written: " + (Object.keys(out).join(", ") || "none"));
+          ' "$file"
+          XDG_CONFIG_HOME="$RUNNER_TEMP/wrangler" WRANGLER_SEND_METRICS=false \
+            node_modules/.bin/wrangler secret bulk "$file" \
+            --config src/worker/wrangler.jsonc --env "$TARGET" > /dev/null

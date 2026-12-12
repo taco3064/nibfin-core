@@ -232,12 +232,27 @@ jobs:
           docker buildx imagetools create --tag "$IMAGE:main" "$IMAGE@$DIGEST"
           echo "- Moved \`main\` to \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
 
+  # The staging Worker follows main, so the e2e gate tests the Worker of this image
+  # (Proposal R8.39). Production is deployed only with a digest a gate verified (worker.yml).
+  staging:
+    name: Deploy the staging Worker
+    needs: merge
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/worker.yml
+    with:
+      target: staging
+      digest: ${{ needs.merge.outputs.digest }}
+    secrets: inherit
+
   # The owner's host upgrades as soon as this deploy finished, instead of waiting
   # for someone to run gh nibfin upgrade. The key may only run the upgrade script
-  # on that host (authorized_keys command=); it gets the Cloudflare token on stdin
-  # and upgrades detached, so this job ends at once. Skipped without the secrets,
-  # and unless the repository variable NIBFIN_VPS_UPGRADE is "on": the host stays on
-  # its current version until the shared Worker is switched on (#966, #974).
+  # on that host (authorized_keys command=), which upgrades detached, so this job
+  # ends at once. The upgrade deploys no Worker (R5.38), so it gets no Cloudflare
+  # token. Skipped without the secrets, and unless the repository variable
+  # NIBFIN_VPS_UPGRADE is "on".
   vps:
     name: Upgrade the owner's host
     needs: merge
@@ -251,7 +266,6 @@ jobs:
           SSH_KEY: ${{ secrets.NIBFIN_VPS_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.NIBFIN_VPS_KNOWN_HOSTS }}
           VPS: ${{ secrets.NIBFIN_VPS_HOST }}
-          CF_TOKEN: ${{ secrets.NIBFIN_VPS_CLOUDFLARE_TOKEN }}
         run: |
           if [ -z "$SSH_KEY" ] || [ -z "$VPS" ]; then
             echo "No owner's host is configured; skipped"
@@ -262,7 +276,7 @@ jobs:
           mkdir -p "$dir"
           printf '%s\n' "$SSH_KEY" > "$dir/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
-          printf '%s' "$CF_TOKEN" | ssh -i "$dir/key" \
+          ssh -i "$dir/key" -n \
             -o UserKnownHostsFile="$dir/known_hosts" -o StrictHostKeyChecking=yes \
             -o BatchMode=yes -o ConnectTimeout=20 \
             "$VPS" "$GITHUB_REPOSITORY@$GITHUB_SHA"
