@@ -17,7 +17,7 @@ export {
   runDeliverStage,
 } from "./deliver.ts";
 export { currentReview, describeStage } from "./deliver-eligibility.ts";
-export { NoProgressError, StageError } from "./errors.ts";
+export { NoProgressError, PersonAskedError, StageError } from "./errors.ts";
 export {
   type NextAction,
   type NextActionRecord,

@@ -5,6 +5,7 @@ import {
   deriveStage,
   freshReads,
   GitHubError,
+  IssueClosedError,
   type IssueRef,
   type IssueSnapshot,
   nibfinLabels,
@@ -12,6 +13,7 @@ import {
   readInstallationRepositories,
   readIssueSnapshot,
   readRepositoryInventory,
+  reporting,
   setLabels,
   type Stage,
   upsertMarkedComment,
@@ -25,6 +27,7 @@ import {
   type StageJob,
 } from "./agent.ts";
 import type { JobContext } from "./context.ts";
+import { PersonAskedError } from "./errors.ts";
 import { runReference } from "./job-route.ts";
 import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
 import {
@@ -83,15 +86,6 @@ export const defaultScopeDeps: ScopeDeps = {
   publish: publishRequestPlan,
 };
 
-/** How a Scope run ends: its next action and exit code. */
-interface ScopeEnd {
-  next: NextAction;
-  /** 1 only after the stage itself asked a person to act on a failed write. */
-  exitCode: 0 | 1;
-}
-
-const ended: ScopeEnd = { next: noNextAction, exitCode: 0 };
-
 function describeStage(stage: Stage): string {
   return stage.stage === "ineligible" ? `ineligible (${stage.reason})` : stage.stage;
 }
@@ -104,6 +98,7 @@ async function readScopeSnapshot(
 ): Promise<IssueSnapshot | undefined> {
   const { context, client, deps } = job;
   const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
+  client.issueGuard?.stopIfClosed(snapshot.issue.state);
   const stage = deriveStage(snapshot);
   if (stage.stage === "scope") {
     return snapshot;
@@ -118,9 +113,10 @@ async function readScopeSnapshot(
  * Investigation judges feasibility, and only a feasible judgment runs the read-only
  * Plan. The stage then comments and closes as not planned (already covered), comments
  * and adds `pending` (a person must decide), or hands a verified `PLAN_READY` plan to
- * `deps.publish` in memory. Writes the next action and returns the exit code: 1 when
- * a publication write failed and the stage already added `pending` with its own
- * comment. Other agent, result and GitHub failures are thrown with their codes.
+ * `deps.publish` in memory. Writes the next action and returns the exit code. When a
+ * publication write failed and the stage already added `pending` with its own
+ * comment, it throws `PersonAskedError` with that failure. Other agent, result and
+ * GitHub failures are thrown with their codes.
  */
 export async function runScopeStage(
   context: JobContext,
@@ -128,25 +124,25 @@ export async function runScopeStage(
   deps: ScopeDeps = defaultScopeDeps,
 ): Promise<number> {
   const progress = trackProgress(client);
-  let end: ScopeEnd;
+  let next: NextAction;
   try {
-    end = await scopeStage(context, progress.client, deps);
+    next = await scopeStage(context, progress.client, deps);
   } catch (error) {
     await writeNextAction(context, noNextAction, progress.progressed);
     throw error;
   }
-  await writeNextAction(context, end.next, progress.progressed);
-  return end.exitCode;
+  await writeNextAction(context, next, progress.progressed);
+  return 0;
 }
 
 async function scopeStage(
   context: JobContext,
   client: ActingClient,
   deps: ScopeDeps,
-): Promise<ScopeEnd> {
+): Promise<NextAction> {
   const snapshot = await readScopeSnapshot({ context, client, deps });
   if (snapshot === undefined) {
-    return ended;
+    return noNextAction;
   }
   const skills = [investigationRole.skill, planRole.skill];
   const job = await prepareStageJob(context, client, deps, skills);
@@ -163,7 +159,7 @@ async function scopeRound(
   deps: ScopeDeps,
   round: number,
   snapshot: IssueSnapshot,
-): Promise<ScopeEnd> {
+): Promise<NextAction> {
   const { client } = job;
   const sources = await readScopeSources(client, snapshot, (text) =>
     job.context.tokens.redact(text),
@@ -180,7 +176,7 @@ async function scopeRound(
   }
   const current = await readScopeSnapshot(job);
   if (current === undefined) {
-    return ended;
+    return noNextAction;
   }
   const request = await readRequestSource(client, current);
   if (requestTextChanged(sources.request, request)) {
@@ -369,7 +365,7 @@ async function addPending(client: ActingClient, issue: IssueRef): Promise<void> 
  * run from its outcome: an edit starts the next round; a person outcome comments and
  * adds `pending`.
  */
-async function publish(acting: Acting, plan: RequestPlan): Promise<ScopeEnd> {
+async function publish(acting: Acting, plan: RequestPlan): Promise<NextAction> {
   const { job, deps, sources } = acting;
   const { client } = job;
   const issue = issueOf(job.context);
@@ -401,7 +397,7 @@ async function publish(acting: Acting, plan: RequestPlan): Promise<ScopeEnd> {
   switch (outcome.kind) {
     case "published":
     case "stopped":
-      return ended;
+      return noNextAction;
     case "changed":
       deps.log(`Round ${acting.round}: the request changed; investigating again`);
       return scopeRound(job, deps, acting.round + 1, latest as IssueSnapshot);
@@ -416,14 +412,14 @@ async function publish(acting: Acting, plan: RequestPlan): Promise<ScopeEnd> {
  * fresh stop line (`upsertCauseComment`). After a failed write the comment also
  * carries the generic `pending` comment's content (code, run URL, message, temporary
  * note) and its stop line the same facts, which the repair stage reads; the Job log
- * gets the original failure (R1.14), and the run exits 1, so the CLI adds no second
- * comment. When that comment or label cannot be
+ * gets the original failure (R1.14), and it is thrown as `PersonAskedError`, so the
+ * CLI adds no second comment. When that comment or label cannot be
  * written, the original failure is thrown for the CLI's generic `pending`.
  */
 async function askAfterPublish(
   acting: Acting,
   outcome: Extract<PublishOutcome, { kind: "person" }>,
-): Promise<ScopeEnd> {
+): Promise<NextAction> {
   const { job, deps, sources } = acting;
   const { client, context } = job;
   const issue = issueOf(context);
@@ -437,29 +433,34 @@ async function askAfterPublish(
     );
     await addPending(client, issue);
     deps.log(`${outcome.verdict}: a person must decide (${comment.url})`);
-    return ended;
+    return noNextAction;
   }
   const { error } = outcome;
   deps.log(`nibfin: ${describeFailure(error)}`);
   const url = runReference(context);
   try {
-    const comment = await upsertCauseComment(
-      client,
-      issue,
-      scopeRequestCommentKey,
-      (withMessage) => `${person}\n\n${pendingBody(error, url, withMessage)}`,
-      pendingCauseOf(error, url),
-    );
-    await addPending(client, issue);
-    deps.log(`${outcome.verdict}: a person must decide (${comment.url})`);
+    await reporting(error, async () => {
+      const comment = await upsertCauseComment(
+        client,
+        issue,
+        scopeRequestCommentKey,
+        (withMessage) => `${person}\n\n${pendingBody(error, url, withMessage)}`,
+        pendingCauseOf(error, url),
+      );
+      await addPending(client, issue);
+      deps.log(`${outcome.verdict}: a person must decide (${comment.url})`);
+    });
   } catch (failure) {
+    if (failure instanceof IssueClosedError) {
+      throw failure;
+    }
     deps.log(`nibfin: could not ask a person: ${describeFailure(failure)}`);
     throw error;
   }
-  return { next: noNextAction, exitCode: 1 };
+  throw new PersonAskedError(error);
 }
 
-async function act(acting: Acting, decision: Decision): Promise<ScopeEnd> {
+async function act(acting: Acting, decision: Decision): Promise<NextAction> {
   const { job, deps, sources } = acting;
   const { client } = job;
   const issue = issueOf(job.context);
@@ -477,11 +478,11 @@ async function act(acting: Acting, decision: Decision): Promise<ScopeEnd> {
     );
     deps.log(`Already covered (${comment.url})`);
     if ((await readScopeSnapshot(job)) === undefined) {
-      return ended;
+      return noNextAction;
     }
     await closeIssueAs(client, issue, "not_planned");
     deps.log("Closed the request as not planned");
-    return ended;
+    return noNextAction;
   }
   const body = personBody(decision, sources.origins);
   const comment = await upsertCauseComment(
@@ -492,5 +493,5 @@ async function act(acting: Acting, decision: Decision): Promise<ScopeEnd> {
   );
   await addPending(client, issue);
   deps.log(`${decision.verdict}: a person must decide (${comment.url})`);
-  return ended;
+  return noNextAction;
 }

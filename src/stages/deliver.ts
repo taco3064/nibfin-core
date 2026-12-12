@@ -11,6 +11,7 @@ import {
   freshReads,
   type IssueRef,
   readIssueSnapshot,
+  reporting,
   type Repo,
   type Stage,
   upsertMarkedComment,
@@ -236,10 +237,12 @@ class DeliverRun {
     const body = `The delivery is blocked (${title}).\n\n${reason}`;
     const { client } = this.job;
     const key = deliverBlockedCommentKey;
-    const comment = await upsertMarkedComment(client, this.issue, key, body);
+    const blocked = (where: string) =>
+      new StageError("STAGE_BLOCKED", `${title} returned blocked${where}:\n${reason}`);
+    const comment = await reporting(blocked(""), () =>
+      upsertMarkedComment(client, this.issue, key, body));
     await writeNextAction(this.context, noNextAction, this.progressed);
-    const message = `${title} returned blocked (${comment.url}):\n${reason}`;
-    throw new StageError("STAGE_BLOCKED", message);
+    throw blocked(` (${comment.url})`);
   }
 
   /** Watches the branch ref while the Writer runs, if the ref backend allows it. */
@@ -297,12 +300,15 @@ class DeliverRun {
     } catch (error) {
       watcher?.close();
       // An invalid result still saves the work first, so a push failure or an
-      // ineligible Issue is reported as the root cause.
-      if (error instanceof StageError && error.code === "STAGE_RESULT_INVALID") {
-        await settle();
-      } else if (saving) {
-        await this.pusher.request();
-      }
+      // ineligible Issue is reported as the root cause. A closed Issue met here keeps
+      // the Writer's error for the Job log.
+      await reporting(error, async () => {
+        if (error instanceof StageError && error.code === "STAGE_RESULT_INVALID") {
+          await settle();
+        } else if (saving) {
+          await this.pusher.request();
+        }
+      });
       throw error;
     }
     watcher?.close();

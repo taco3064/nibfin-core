@@ -4,6 +4,9 @@ import {
   type IssueRef,
   type Repo,
   upsertMarkedComment,
+  reporting,
+  type IssueSnapshot,
+  readIssueSnapshot,
 } from "../github/index.ts";
 import { defaultStageDeps, issueOf, type StageDeps } from "./agent.ts";
 import type { FinishContext, JobContext } from "./context.ts";
@@ -90,6 +93,17 @@ export async function sendBackToDeliver(
   return requestReviewFix;
 }
 
+/**
+ * The Issue as read now, for a step that goes on or ends quietly by it: one closed by
+ * someone else during the Job throws `IssueClosedError` instead.
+ */
+export async function readOpenSnapshot(scope: ReviewScope): Promise<IssueSnapshot> {
+  const { client, context } = scope;
+  const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
+  client.issueGuard?.stopIfClosed(snapshot.issue.state);
+  return snapshot;
+}
+
 /** Reports a blocked review or merge on the Issue and stops with `STAGE_BLOCKED`. */
 export async function blockReview(
   scope: ReviewScope,
@@ -99,10 +113,10 @@ export async function blockReview(
   const body = `The review is blocked (${title}).\n\n${reason}`;
   const issue = issueOf(scope.context);
   const key = reviewBlockedCommentKey;
-  const comment = await upsertMarkedComment(scope.client, issue, key, body);
+  const blocked = (where: string) =>
+    new StageError("STAGE_BLOCKED", `${title} returned blocked${where}:\n${reason}`);
+  const comment = await reporting(blocked(""), () =>
+    upsertMarkedComment(scope.client, issue, key, body));
   await writeNextAction(scope.context, noNextAction, scope.progress.progressed);
-  throw new StageError(
-    "STAGE_BLOCKED",
-    `${title} returned blocked (${comment.url}):\n${reason}`,
-  );
+  throw blocked(` (${comment.url})`);
 }

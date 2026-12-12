@@ -215,6 +215,7 @@ async function readOnce(
   context: JobContext,
 ): Promise<{ eligibility: Eligibility; computing: boolean }> {
   const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
+  client.issueGuard?.stopIfClosed(snapshot.issue.state);
   const stage = deriveRunningStage(snapshot);
   const decision = await decide(client, context, snapshot, stage);
   if (decision !== undefined) {

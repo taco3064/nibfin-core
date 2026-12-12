@@ -1,4 +1,8 @@
-import { type ActingClient, shareReadCache } from "../github/index.ts";
+import {
+  type ActingClient,
+  isWriteRoute,
+  shareReadCache,
+} from "../github/index.ts";
 
 /**
  * Whether a stage run made progress (#674): it wrote to GitHub through its client
@@ -26,19 +30,11 @@ export function untracked(client: ActingClient): ActingClient {
   return (client as Tracked).untracked ?? client;
 }
 
-/** True for a request that changes GitHub; Nibfin's GraphQL calls only read. */
-export function isWriteRoute(route: unknown): boolean {
-  const text =
-    typeof route === "string"
-      ? route
-      : `${(route as { method?: string }).method ?? "GET"} `;
-  return !text.startsWith("GET ") && !text.startsWith("POST /graphql");
-}
-
 /**
  * Wraps `client` so that its writes mark progress. The wrapper keeps the client's
- * `ownAuthors` and `cd`, so a stage under the Worker route still recognises the App
- * owner's comments and reads CD without Nibfin's push workflow.
+ * `ownAuthors`, `cd` and `issueGuard`, so a stage under the Worker route still
+ * recognises the App owner's comments, reads CD without Nibfin's push workflow and
+ * stops for an Issue closed during the Job.
  */
 export function trackProgress(client: ActingClient): Progress {
   let progressed = false;
@@ -60,6 +56,9 @@ export function trackProgress(client: ActingClient): Progress {
         request,
         ...(client.ownAuthors === undefined ? {} : { ownAuthors: client.ownAuthors }),
         ...(client.cd === undefined ? {} : { cd: client.cd }),
+        ...(client.issueGuard === undefined
+          ? {}
+          : { issueGuard: client.issueGuard }),
       },
       client,
     ),

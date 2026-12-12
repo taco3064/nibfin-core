@@ -12,6 +12,7 @@ import { modelPattern } from "../agent/provider.ts";
 import {
   type ActingClient,
   findMarkedComment,
+  IssueClosedError,
   type IssueRef,
   upsertMarkedComment,
 } from "../github/index.ts";
@@ -266,12 +267,17 @@ async function write(
 
 /**
  * Adds `run` to the Issue's usage comment. A failure is only logged: it neither fails
- * the stage nor adds `pending`. The write does not count as the stage's progress.
+ * the stage nor adds `pending`. An Issue closed during the Job is thrown instead. The
+ * write does not count as the stage's progress.
  */
 export async function recordRunUsage(job: StageJob, run: FinishedRun): Promise<void> {
   try {
     await write(job, untracked(job.client), run);
   } catch (error) {
+    // Not a failed write: the Issue was closed, which ends the Job (Proposal R4.64).
+    if (error instanceof IssueClosedError) {
+      throw error;
+    }
     job.deps.log(`Could not record the run's token usage: ${(error as Error).message}`);
   }
 }

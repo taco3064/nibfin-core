@@ -170,7 +170,9 @@ describe("nibfin run under the Worker route", () => {
         review: () => Promise.reject(new Error("not this stage")),
         repair: () => Promise.reject(new Error("not this stage")),
         finish: (context, given: ActingClient) => {
-          assert.equal(given, client);
+          // The client that guards the Job's Issue, built over the job's own.
+          assert.equal(given.actor, client.actor);
+          assert.notEqual(given.issueGuard, undefined);
           seen.context = context;
           return outcome(context);
         },

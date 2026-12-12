@@ -5,7 +5,13 @@ import { before, describe, it } from "node:test";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { paged, rejection } from "../github/fake-github.test.ts";
 import { issue as issueJson } from "../github/fixtures.test.ts";
-import { freshReads, GitHubError } from "../github/index.ts";
+import {
+  type ActingClient,
+  freshReads,
+  GitHubError,
+  guardIssue,
+  IssueClosedError,
+} from "../github/index.ts";
 import { parseChoice, readLiveDecision, saveChoice } from "./choice.ts";
 import type { JobContext } from "./context.ts";
 import { StageError } from "./errors.ts";
@@ -19,6 +25,7 @@ import {
 } from "./fake-choice.test.ts";
 import {
   agentResult,
+  closedAfterWrite,
   type AgentStep,
   fakeDeps,
   fakeIssue,
@@ -677,5 +684,48 @@ describe("runShapeStage with a chosen option and the scripted provider", () => {
     assert.equal(await t.run(), 0);
     assert.equal(t.main.body, `${body}\n\nUse option 2.`);
     assert.ok(t.choiceBody().includes("Chose option 2."));
+  });
+});
+
+describe("a chosen option on an Issue closed during the Job", () => {
+  const issue = { owner: "acme", repo: "app", number: 1 };
+
+  async function guarded(
+    steps: AgentStep[],
+    wrap: (t: Awaited<ReturnType<typeof choiceWorld>>) => ActingClient,
+  ) {
+    const t = await choiceWorld(steps);
+    const client = await guardIssue(wrap(t), issue);
+    const context = jobContext(workspace);
+    const error = await rejection(runShapeStage(context, client, t.fake.deps));
+    assert.ok(error instanceof IssueClosedError);
+    return t;
+  }
+
+  it("writes nothing when closed while the choice role runs", async () => {
+    let close = () => {};
+    const t = await guarded(
+      [
+        () => {
+          close();
+          return amend(changed);
+        },
+      ],
+      (world) => {
+        close = () => {
+          world.main.state = "closed";
+        };
+        return world.issues.github.client;
+      },
+    );
+    assert.equal(t.main.body, body);
+    assert.equal(t.choice()?.status, "chosen");
+  });
+
+  it("starts no Shape round when closed after the last write", async () => {
+    const t = await guarded([amend(changed)], (world) =>
+      closedAfterWrite(world.issues.github.client, world.main, /Status: applied/));
+    assert.equal(t.choice()?.status, "applied");
+    assert.equal(t.fake.runs.length, 1);
   });
 });

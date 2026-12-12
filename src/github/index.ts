@@ -15,7 +15,8 @@ export {
   type Actor,
   type GitHubClient,
 } from "./client.ts";
-export { freshReads, shareReadCache } from "./read-cache.ts";
+export { freshReads, isWriteRoute, shareReadCache } from "./read-cache.ts";
+export { guardIssue, IssueClosedError, reporting } from "./issue-guard.ts";
 export { logGiveUp, maxRetries, retryCause, waitToRetry } from "./retry.ts";
 export { type DependencyIssue, readBlocking } from "./dependencies.ts";
 export {

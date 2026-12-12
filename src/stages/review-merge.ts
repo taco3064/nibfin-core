@@ -4,6 +4,7 @@ import {
   deriveStage,
   freshReads,
   GitHubError,
+  IssueClosedError,
   logGiveUp,
   maxRetries,
   type MergeMethod,
@@ -13,7 +14,6 @@ import {
   type PullRequestState,
   readApprovalCount,
   readBranchHead,
-  readIssueSnapshot,
   readMergeRules,
   readMergeSettings,
   readPullRequest,
@@ -30,6 +30,7 @@ import { declaredChecks, failureText, recheckCombined } from "./review-checks.ts
 import {
   blockReview,
   handBackToShape,
+  readOpenSnapshot,
   type ReviewScope,
   sendBackToDeliver,
 } from "./review-scope.ts";
@@ -162,6 +163,10 @@ async function attemptMerge(
     scope.deps.log(`Merged ${pull.url} at ${head} (${method}) as ${commit}`);
     return { ...result, baseBefore };
   } catch (error) {
+    // Nothing was sent: the Issue was closed, so no further attempt either.
+    if (error instanceof IssueClosedError) {
+      throw error;
+    }
     return { outcome: "error", error };
   }
 }
@@ -206,7 +211,7 @@ async function recheckMerge(
   const { client, context, deps } = scope;
   // The merge cannot be undone: its re-check always reads GitHub's current state.
   freshReads(client);
-  const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
+  const snapshot = await readOpenSnapshot(scope);
   const stage = deriveStage(snapshot);
   const { delivery } = snapshot;
   const samePull =

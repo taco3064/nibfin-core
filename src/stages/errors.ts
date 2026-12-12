@@ -26,6 +26,20 @@ export class StageError extends Error {
 }
 
 /**
+ * A failure the stage already asked a person about, with its own comment and
+ * `pending`: the command reports `original` as the cause and asks no second time.
+ */
+export class PersonAskedError extends Error {
+  readonly original: unknown;
+
+  constructor(original: unknown) {
+    super("A person was already asked about this failure", { cause: original });
+    this.name = "PersonAskedError";
+    this.original = original;
+  }
+}
+
+/**
  * A stage that exited 0 without progress while the route still asks for the same
  * stage and reason (#674). `temporary` when waiting is likely to fix it (GitHub
  * still computing mergeability).

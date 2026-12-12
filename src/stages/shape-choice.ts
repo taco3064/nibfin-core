@@ -10,6 +10,7 @@ import {
   nibfinLabels,
   readIssueId,
   readIssueSnapshot,
+  reporting,
   setLabels,
   updateIssueBody,
 } from "../github/index.ts";
@@ -101,6 +102,7 @@ function blockedByChanged(before: IssueSnapshot, after: IssueSnapshot): boolean 
 async function continueAfter(job: StageJob, issue: IssueRef) {
   freshReads(job.client);
   const snapshot = await readIssueSnapshot(job.client, issue, issue.number);
+  job.client.issueGuard?.stopIfClosed(snapshot.issue.state);
   const stage = deriveRunningStage(snapshot);
   if (stage.stage === "shape") {
     return snapshot;
@@ -156,13 +158,19 @@ export async function applyChoice(
     const result = await runStageAgent(job, shapeChoiceRole, sections, defaults, check);
     if (result.outcome === "blocked") {
       const reason = redact(result.reason);
-      await saveChoice(client, issue, choice, "dropped", [
-        `Why: ${shapeChoiceRole.title} returned blocked: ${reason}`,
-      ]);
+      const blocked = new StageError(
+        "STAGE_BLOCKED",
+        `${shapeChoiceRole.title} returned blocked:\n${reason}`,
+      );
+      await reporting(blocked, () =>
+        saveChoice(client, issue, choice, "dropped", [
+          `Why: ${shapeChoiceRole.title} returned blocked: ${reason}`,
+        ]));
       return blockShape(client, issue, shapeChoiceRole.title, reason);
     }
     freshReads(client);
     const after = await readIssueSnapshot(client, issue, issue.number);
+    client.issueGuard?.stopIfClosed(after.issue.state);
     const stage = deriveRunningStage(after);
     if (stage.stage !== "shape" && !isDeliveryStage(stage)) {
       deps.log(`The Issue is ${describeStage(stage)}; the decision is not applied yet`);

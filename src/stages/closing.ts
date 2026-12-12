@@ -11,7 +11,6 @@ import {
   readCommentVersions,
   readCommitsAhead,
   readForcePushedHeads,
-  readIssueSnapshot,
   readPullRequest,
   readPullRequestCommits,
   readCiResults,
@@ -27,6 +26,7 @@ import {
   deliveredCommentKey,
   issueName,
   pullTarget,
+  readOpenSnapshot,
   type ReviewScope,
 } from "./review-scope.ts";
 import { readUsageSummary } from "./usage.ts";
@@ -302,7 +302,7 @@ export async function closeIssue(
   const issue = issueOf(context);
   const body = await closingComment(scope, snapshot);
   const comment = await upsertMarkedComment(client, issue, deliveredCommentKey, body);
-  const after = await readIssueSnapshot(client, context.repo, context.issue);
+  const after = await readOpenSnapshot(scope);
   const stage = deriveStage(after);
   const changed = cdRecord(after) !== cdRecord(snapshot);
   if (stage.stage !== "done" || changed) {
@@ -359,9 +359,9 @@ export async function settleMerged(
  * action.
  */
 export async function continueMerged(scope: ReviewScope): Promise<NextAction> {
-  const { client, context, deps } = scope;
+  const { client, deps } = scope;
   freshReads(client);
-  const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
+  const snapshot = await readOpenSnapshot(scope);
   const stage = deriveStage(snapshot);
   switch (stage.stage) {
     case "awaiting-cd":

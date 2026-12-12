@@ -74,13 +74,18 @@ describe("run --stage", () => {
     /** What the job socket answers; a test may replace it. */
     const socket = { answer: (): HostAnswer => queued };
     const host = fakeHost(() => socket.answer());
+    // The stage gets the client that guards the Job's Issue.
+    const guards = (given: ActingClient) => {
+      assert.equal(given.actor, client.actor);
+      assert.notEqual(given.issueGuard, undefined);
+    };
     const stage = (context: JobContext, given: ActingClient) => {
-      assert.equal(given, client);
+      guards(given);
       seen.context = context;
       return outcome(context);
     };
     const finish = (context: FinishContext, given: ActingClient) => {
-      assert.equal(given, client);
+      guards(given);
       seen.context = context;
       return Promise.resolve(0);
     };

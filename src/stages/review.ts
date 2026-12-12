@@ -6,7 +6,6 @@ import {
   deriveStage,
   type IssueSnapshot,
   type PullRequestState,
-  readIssueSnapshot,
   readPullRequest,
   readReviewComments,
 } from "../github/index.ts";
@@ -30,6 +29,7 @@ import {
   defaultReviewDeps,
   handBackToShape,
   issueName,
+  readOpenSnapshot,
   requestReviewFix,
   type ReviewDeps,
   type ReviewScope,
@@ -183,7 +183,7 @@ async function reviewPullRequest(
     return { stage: "review", reason: null };
   }
   const { verdict, shapeVersion } = await review(scope, context, snapshot, stage);
-  const now = deriveStage(await readIssueSnapshot(client, context.repo, context.issue));
+  const now = deriveStage(await readOpenSnapshot(scope));
   const same =
     now.stage === "review" &&
     now.pullRequest.number === pull.number &&
@@ -212,8 +212,8 @@ async function reviewPullRequest(
 }
 
 async function dispatch(scope: ReviewScope): Promise<NextAction> {
-  const { client, context, deps } = scope;
-  const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
+  const { deps } = scope;
+  const snapshot = await readOpenSnapshot(scope);
   const stage = deriveStage(snapshot);
   switch (stage.stage) {
     case "review":

@@ -1,4 +1,4 @@
-import type { ActingClient } from "../github/index.ts";
+import { type ActingClient, guardIssue } from "../github/index.ts";
 import { rerouteIssue } from "../route/index.ts";
 import {
   type ContextInput,
@@ -6,6 +6,7 @@ import {
   type FinishContext,
   type JobContext,
   readFinishContext,
+  PersonAskedError,
   readJobContext,
   type RepairClock,
   runDeliverStage,
@@ -31,6 +32,7 @@ import {
   printFailure,
   type ReadOomKills,
 } from "./failure.ts";
+import { reportCause } from "./report-cause.ts";
 import { runImageCheck } from "./image-check.ts";
 import { lineLog, routeAfterStage, runRoute } from "./route.ts";
 import { runVerify } from "./verify.ts";
@@ -155,9 +157,11 @@ function stageName(args: readonly string[], deps: RunDeps): StageName | undefine
 /**
  * Runs one stage, then continues the Issue from GitHub state (`routeAfterStage`;
  * the repair stage continues the Issue itself, #778). Any failure once the client
- * exists sets `pending` on the Issue and exits 1, so a non-zero exit always means a
- * person must act. A failure of the repair stage names it on the `pending` comment, so
- * it does not start again for that stop (Proposal R4.50).
+ * exists sets `pending` on the Issue and exits 1, so a non-zero exit means a person
+ * must act, unless the Issue was closed during the Job: then nothing more is written
+ * to it (`guardIssue`, Proposal R4.64). A failure of the repair stage names it on the
+ * `pending` comment, so it does not start again for that stop (Proposal R4.50). A
+ * failed run leaves its cause code for nibfin-host (`reportCause`).
  */
 async function runStage(
   args: readonly string[],
@@ -186,9 +190,12 @@ async function runStage(
     }
   } catch (error) {
     printFailure(io, error);
+    await reportCause(io, deps.env, error);
     return 1;
   }
+  const issue = { ...context.repo, number: context.issue };
   try {
+    client = await guardIssue(client, issue, { ownIssueOnly: stage === "scope" });
     const scope = workerScope(context.route, client, lineLog(io), deps.post);
     if (await askWorkerConsent(scope, { ...context.repo, number: context.issue })) {
       return 0;
@@ -199,17 +206,20 @@ async function runStage(
     }
     return code;
   } catch (error) {
-    printFailure(io, error);
-    const issue = { ...context.repo, number: context.issue };
-    const url = runReference(context);
-    await askPerson(
-      io,
-      client,
-      issue,
-      await memoryCause(error, deps.oomKills ?? readOomKills),
-      url,
-      stage === "repair" ? "repair" : undefined,
-    );
+    // The stage that asked a person itself has already logged the failure.
+    let cause = error instanceof PersonAskedError ? error.original : undefined;
+    if (!(error instanceof PersonAskedError)) {
+      printFailure(io, error);
+      cause = await askPerson(
+        io,
+        client,
+        issue,
+        await memoryCause(error, deps.oomKills ?? readOomKills),
+        runReference(context),
+        stage === "repair" ? "repair" : undefined,
+      );
+    }
+    await reportCause(io, deps.env, cause);
     return 1;
   }
 }

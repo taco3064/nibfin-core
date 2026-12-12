@@ -175,6 +175,7 @@ export async function runRepairStage(
   const issue = issueOf(context);
   const name = `${issue.owner}/${issue.repo}#${issue.number}`;
   const before = await readCurrent(client, issue);
+  client.issueGuard?.stopIfClosed(before.snapshot.issue.state);
   if (before.agent === undefined) {
     deps.log(`${name}: no repair agent record covers the current stop; nothing to do`);
     return 0;
@@ -514,6 +515,7 @@ async function applyResult(
   const name = `${issue.owner}/${issue.repo}#${issue.number}`;
   freshReads(client);
   const after = await readCurrent(client, issue);
+  client.issueGuard?.stopIfClosed(after.snapshot.issue.state);
   const need = sources.need;
   if (after.agent === undefined || after.agent.pending!.digest !== need.pending!.digest) {
     deps.log(`${name}: the stop changed while the repair agent worked; nothing applied`);

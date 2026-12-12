@@ -142,7 +142,9 @@ it needs `NIBFIN_JOB`, `NIBFIN_GITHUB_BOT` and `NIBFIN_HOST_SOCKET` (see
 repository and Issue or commit. Before routing it checks the job's writers (R3.56): a
 job that is not `unconditional` needs one writer that is an App bot (`<slug>[bot]`,
 acting through its installation) or has admin or write permission; otherwise it logs
-"not routed" and exits 0 with nothing written.
+"not routed" and exits 0 with nothing written. With `--issue`, an Issue someone closes
+during the run gets no further write (`ISSUE_CLOSED`, see "An Issue closed during a
+Job" in `src/stages/README.md`).
 
 - `--issue`: dispatches the Issue's route result (deduplicated), or logs why nothing
   runs. When the Issue is closed (any reason or label, since a closed Issue derives
@@ -227,7 +229,8 @@ message, the run as `job <id>`, the temporary note for `GITHUB_READ_FAILED`,
 `AGENT_RUN_FAILED` and `STAGE_RESULT_INVALID`, the usage-limit note with the reset time
 for `AGENT_USAGE_LIMIT`, and "remove the `pending` label to continue") and the
 `pending` label, confirmed by the read-back labels. When the `pending` write fails too
-(GitHub unreachable), the run's failure is the only record.
+(GitHub unreachable), the run's failure is the only record. An Issue closed during the
+run gets neither. A failed run writes its cause code to `NIBFIN_RESULT_FILE`.
 
 Tests use a fake GitHub API and a recording job socket
 (`src/stages/fake-worker.test.ts`).
