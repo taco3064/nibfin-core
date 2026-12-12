@@ -96,6 +96,15 @@ npm ci
 npm run deploy:worker -- <staging|production> <image>@sha256:<digest>
 ```
 
+In this repository the workflow `worker.yml` runs it: `image.yml` calls it for `staging`
+after every image of `main`, and the Owner runs it for `production` by hand with the digest
+an e2e gate verified (the evidence run of a release). Each target is a GitHub Environment
+of the same name, holding `CLOUDFLARE_API_TOKEN` and the secret settings below as secrets,
+and `CLOUDFLARE_ACCOUNT_ID`, `NIBFIN_APP_CLIENT_ID`, `NIBFIN_LIVE_INSTALLATION` and
+`NIBFIN_MCP_APP_URL` as variables. After each deploy the workflow writes every setting the
+Environment holds to the Worker with `wrangler secret bulk`; one it does not hold is left as
+it is on the Worker.
+
 The script (`.github/scripts/deploy-worker.sh`) needs Docker and reads
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` of the target's account from the
 environment. It deploys the image's bundle and config unchanged, and nothing unless the
