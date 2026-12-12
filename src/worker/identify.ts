@@ -60,7 +60,7 @@ export async function reachingUser(
  * An installation's admin is the account of a personal installation, or an active
  * admin of the organization (R5.99). `membership` reads the user's membership.
  */
-async function isAdmin(
+export async function isAdmin(
   account: Account,
   userId: number,
   membership: () => Promise<{ state: unknown; role: unknown } | undefined>,

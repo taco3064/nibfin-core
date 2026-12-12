@@ -9,6 +9,11 @@ import { userToken } from "./identify.ts";
 
 /** Carries the identified user to an object; only the entry builds such a request. */
 export const userHeader = "x-nibfin-user";
+/**
+ * Says that the user is the installation's admin, who is told of every registered
+ * repository; only the entry sets it, after checking the role.
+ */
+export const adminHeader = "x-nibfin-admin";
 
 /**
  * The most installations asked for one request: with the user's reads and their retries
@@ -27,18 +32,24 @@ interface Registrations {
 /**
  * What each of the installations `asked`, which the user reaches, holds of user
  * `userId`, leaving out those that hold nothing. An object's answer that its quota is
- * used up is returned as it is.
+ * used up is returned as it is. In the installations named in `adminOf`, of which the
+ * user is the admin, `repos` holds every user's registrations (R14.17); `hosts` stays
+ * the user's own.
  */
 export async function registrationsIn(
   origin: string,
   userId: number,
   asked: readonly UserInstallation[],
   ask: (id: number, request: Request) => Promise<Response>,
+  adminOf?: ReadonlySet<number>,
 ): Promise<Registrations[] | Response> {
   const installations: Registrations[] = [];
   for (const { id, account } of asked) {
     const url = new URL(`/installations/${id}/mine`, origin);
-    const headers = { [userHeader]: String(userId) };
+    const headers = new Headers({ [userHeader]: String(userId) });
+    if (adminOf?.has(id) === true) {
+      headers.set(adminHeader, "1");
+    }
     const answer = await ask(id, new Request(url, { headers }));
     if (!answer.ok) {
       // A used up quota is told as the object told it, with when it recovers.

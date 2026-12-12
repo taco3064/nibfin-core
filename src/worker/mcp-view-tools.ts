@@ -36,6 +36,7 @@ const perIssue = ({ issue, stage, latestRun, blockedByComplete }: Listed) => ({
 async function viewPerson(context: ToolContext, token: string): Promise<object> {
   const view = await personView(context, token);
   const { issues, liveJobs, truncated, issuesError } = view;
+  const { nibfinRepos, nibfinReposError } = view;
   const counts = issueCounts(issues);
   const runs = runCounts(issues, truncated);
   const stations = view.statuses.length === 0
@@ -46,7 +47,11 @@ async function viewPerson(context: ToolContext, token: string): Promise<object> 
     ...(stations === null
       ? []
       : [`Your stations: ${stations.busy} of ${stations.total} jobs busy.`]),
-    ...notRead([["Issues", issuesError], ...issueParts(issues)]),
+    ...notRead([
+      ["Issues", issuesError],
+      ...issueParts(issues),
+      ["Nibfin repositories", nibfinReposError],
+    ]),
   ].join("\n");
   return viewResult(text, {
     user: view.login,
@@ -54,6 +59,8 @@ async function viewPerson(context: ToolContext, token: string): Promise<object> 
     liveJobs,
     truncated,
     issuesError,
+    nibfinRepos,
+    nibfinReposError,
     summary: {
       ...counts,
       runs,
@@ -70,6 +77,7 @@ async function viewRepo(
 ): Promise<object> {
   const view = await repoView(context, token, repo);
   const { issues, liveJobs, truncated, issuesError, lastJob, queue, error } = view;
+  const { nibfinRepos, nibfinReposError } = view;
   const counts = issueCounts(issues);
   const runs = error === undefined
     ? lastJob === undefined
@@ -87,8 +95,12 @@ async function viewRepo(
       : `Worker: answered, ${queue.hostsOnline} of ${queue.hostsTotal} stations ` +
         `online, ${queue.queued} queued, ${queue.running} running.`,
     ...(runs === null ? [] : [`Newest Nibfin run: ${runs}.`]),
-    ...notRead(
-      [["Issues", issuesError], ["status", error], ...issueParts(issues)]),
+    ...notRead([
+      ["Issues", issuesError],
+      ["status", error],
+      ...issueParts(issues),
+      ["Nibfin repositories", nibfinReposError],
+    ]),
   ].join("\n");
   return viewResult(text, {
     repo: view.repo,
@@ -99,6 +111,8 @@ async function viewRepo(
     issuesError,
     lastJob,
     lastJobError: error,
+    nibfinRepos,
+    nibfinReposError,
     edges: issues.flatMap(({ issue }) => issue.blockedBy.map(
       ({ repo: blocking, number, state }) =>
         ({ dependent: issue.number, blocker: { repo: blocking, number, state } }))),
@@ -130,7 +144,8 @@ export const viewTools: readonly Tool[] = [
     definition: {
       name: "view_person",
       description: "Your view: your open Issues that have `scope` and are assigned " +
-        `to you, by repository. ${issueNote}`,
+        "to you, by repository, and the repositories you use Nibfin in, under " +
+        `\`nibfinRepos\`. ${issueNote}`,
       inputSchema: inputs(),
       annotations: readOnly,
     },
@@ -140,8 +155,9 @@ export const viewTools: readonly Tool[] = [
     definition: {
       name: "view_repo",
       description: "A repository's view: its open Issues, their `blocked by` edges " +
-        "(closed blockers included), whether Nibfin runs and whether the Worker " +
-        `answers. ${issueNote}`,
+        "(closed blockers included), whether Nibfin runs, whether the Worker " +
+        "answers and the repositories you use Nibfin in, under `nibfinRepos`. " +
+        issueNote,
       inputSchema: inputs(
         { repo: { type: "string", minLength: 1, description: "OWNER/REPO" } },
         ["repo"]),

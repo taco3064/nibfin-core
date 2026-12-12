@@ -232,7 +232,14 @@ const station = (name: string, login: string, total: number, busy: number) => ({
 const finished = (repo: string, issue: number, endedAt: number, result: string) =>
   ({ repo, issue, stage: "shape", host: "box", startedAt: 1000, endedAt, result });
 
-const object = (status: Status) => () => Promise.resolve(json(200, status));
+/** An installation's object: `repos` answers `/mine`, `other` any other request. */
+const objectOf = (other: () => Promise<Response>, repos: string[] = []) =>
+  (request: Request) => new URL(request.url).pathname.endsWith("/mine")
+    ? Promise.resolve(json(200, { repos, hosts: [] }))
+    : other();
+
+const object = (status: Status) =>
+  objectOf(() => Promise.resolve(json(200, status)));
 
 interface Result {
   content: Array<{ text: string }>;
@@ -248,7 +255,7 @@ async function started(
     "GET /user/installations": installationsOf([42, "ann"]),
     "GET /app": ok({ slug: "nibfin" }),
     ...routes,
-  }, objects);
+  }, { 42: object(emptyStatus), ...objects });
   const { access } = await signedIn(h);
   return { h, access };
 }
@@ -442,14 +449,16 @@ describe("view_person", () => {
       [asked.variables.number0, asked.variables.number1], [1, 3]);
   });
 
-  it("answers nothing without Issues, asking no installation", async () => {
-    const { h, access } = await started({ [graphql]: found([]) });
+  it("answers nothing without Issues, asking no status", async () => {
+    const { h, access } =
+      await started({ [graphql]: found([]) }, { 42: object(emptyStatus) });
     const { text, data } = await view(h, access, "view_person");
     assert.deepEqual(validPerson(data).repos, []);
     assert.equal((data.summary as Row).stations, null);
     assert.doesNotMatch(text, /stations|not read/);
+    assert.deepEqual(data.nibfinRepos, []);
     assert.equal(
-      h.deps.calls.filter((made) => made.url === "/user/installations").length, 0);
+      h.deps.calls.filter((made) => made.url === "/user/installations").length, 1);
   });
 
   it("cuts the list after two pages, or at a page that fails", async () => {
@@ -482,12 +491,12 @@ describe("view_person", () => {
     const nodes = owners.flatMap((owner, i) =>
       Array.from({ length: 4 - i }, (_, n) => node(`${owner}/r`, n + 1)));
     const asked: number[] = [];
-    const objects = Object.fromEntries(accounts.map(([id]) => [id, () => {
+    const objects = Object.fromEntries(accounts.map(([id]) => [id, objectOf(() => {
       asked.push(id);
       return id === 2
         ? Promise.resolve(failure(new Error("storage failed")))
         : Promise.resolve(json(200, emptyStatus));
-    }]));
+    })]));
     const { h, access } = await started({
       "GET /user/installations": installationsOf(...accounts),
       [graphql]: found(nodes),
@@ -501,10 +510,10 @@ describe("view_person", () => {
 
   it("takes installations with as many Issues in their order", async () => {
     const asked: number[] = [];
-    const answers = (id: number) => () => {
+    const answers = (id: number) => objectOf(() => {
       asked.push(id);
       return Promise.resolve(json(200, emptyStatus));
-    };
+    });
     const { h, access } = await started({
       "GET /user/installations": installationsOf([2, "a"], [1, "b"]),
       [graphql]: found(
@@ -528,9 +537,9 @@ describe("view_person", () => {
   it("reads again with a refreshed token", async () => {
     let asks = 0;
     const { h, access } = await started({ [graphql]: found([node("ann/app", 1)]) }, {
-      42: () => Promise.resolve(++asks === 1
+      42: objectOf(() => Promise.resolve(++asks === 1
         ? json(401, { code: "USER_TOKEN_INVALID", message: "no" })
-        : json(200, emptyStatus)),
+        : json(200, emptyStatus))),
     });
     const { data } = await view(h, access, "view_person");
     assert.deepEqual(validPerson(data).repos[0].issues[0].jobs, []);
@@ -847,14 +856,19 @@ describe("view_hosts", () => {
     const worker = await installation();
     const { h, access } = await started({
       "GET /user/installations": installationsOf([42, "acme"]),
+      "GET /user/memberships/orgs/acme": [
+        ok({ state: "active", role: "admin" }),
+        ok({ state: "active", role: "member" }),
+      ],
     }, { 42: worker.object });
     const admin = await view(h, access, "view_hosts", { org: "acme" });
     valid(admin.data, "status.WorkerReport");
     const report = admin.data as Row & Record<"hosts" | "jobs" | "records", Row[]>;
     assert.deepEqual(
       [report.url, report.installation, report.owner, report.repos],
-      ["https://w.example", 42, "acme", null]);
-    assert.equal(code(report.reposError), "REPOS_NOT_READ");
+      ["https://w.example", 42, "acme",
+        [{ repo: "acme/app", worker: "https://w.example" }]]);
+    assert.equal(report.reposError, undefined);
     assert.deepEqual(
       [report.hosts.length, report.jobs.length, report.records.length], [1, 1, 1]);
     assert.match(report.records[0].startedAt as string, /^1970-.*Z$/);
@@ -868,6 +882,8 @@ describe("view_hosts", () => {
     valid(member.data, "status.WorkerReport");
     const seen = member.data as Row & Record<"hosts" | "jobs" | "records", Row[]>;
     assert.deepEqual([seen.hosts, seen.jobs, seen.records], [[], [], []]);
+    // A member is told of their own registrations.
+    assert.deepEqual(member.data.repos, report.repos);
   });
 
   it("reports a status it cannot read", async () => {
@@ -878,7 +894,10 @@ describe("view_hosts", () => {
     valid(data, "status.WorkerReport");
     assert.equal(code(data.statusError), "WORKER_FAILED");
     assert.equal(data.queue, undefined);
-    assert.equal(text, "Stations of ann.\nnot read: status (WORKER_FAILED)");
+    assert.equal(data.repos, null);
+    assert.equal(code(data.reposError), "WORKER_FAILED");
+    assert.equal(text,
+      "Stations of ann.\nnot read: status (WORKER_FAILED), repositories (WORKER_FAILED)");
   });
 
   it("refuses an account without the App", async () => {
@@ -890,7 +909,7 @@ describe("view_hosts", () => {
 
 describe("the subrequest limit", () => {
   const context = (used: number, routes: Record<string, Reply | Reply[]>) => {
-    const h = harness();
+    const h = harness({}, { 42: object(emptyStatus) });
     const deps = fakeDeps({
       "GET /user": ok(ann),
       "GET /app": ok({ slug: "nibfin" }),
