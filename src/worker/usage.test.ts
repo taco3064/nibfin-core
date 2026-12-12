@@ -260,17 +260,20 @@ const first = {
   stages: { shape: 2, deliver: 1, verify: 2, review: 1 },
   succeeded: 4,
   failed: 2,
+  issueClosed: 0,
   repos: 2,
   hosts: 3,
 };
 const second = {
-  jobs: 1, stages: { finish: 1 }, succeeded: 1, failed: 0, repos: 1, hosts: 1,
+  jobs: 1, stages: { finish: 1 }, succeeded: 1, failed: 0, issueClosed: 0,
+  repos: 1, hosts: 1,
 };
 const both = {
   jobs: 7,
   stages: { shape: 2, deliver: 1, verify: 2, review: 1, finish: 1 },
   succeeded: 5,
   failed: 2,
+  issueClosed: 0,
   repos: 3,
   hosts: 4,
 };
@@ -300,7 +303,8 @@ describe("daily usage counts", () => {
     clock = start + 2 * day;
     await w.ping();
     assert.deepEqual(w.counted(d1), {
-      jobs: 1, stages: { route: 1 }, succeeded: 1, failed: 0, repos: 1, hosts: 1,
+      jobs: 1, stages: { route: 1 }, succeeded: 1, failed: 0, issueClosed: 0,
+      repos: 1, hosts: 1,
     });
   });
 
@@ -482,6 +486,61 @@ describe("records of a day not yet counted", () => {
     assert.equal((w.counted(d0) as { jobs: number }).jobs, 1);
     assert.equal((w.counted(d1) as { jobs: number }).jobs, 1);
     assert.equal(w.counted(d2), undefined);
+  });
+});
+
+describe("jobs stopped at a closed Issue", () => {
+  it("are counted apart from succeeded and failed", async () => {
+    const w = deployment();
+    await seedHost(w, ownerId, "laptop");
+    for (const n of [1, 2, 3]) {
+      seedJob(w, n, { host: `${ownerId}:laptop` });
+    }
+    await w.done("laptop", jobId(1));
+    await w.done("laptop", jobId(2), "ISSUE_CLOSED");
+    await w.done("laptop", jobId(3), "AGENT_FAILED");
+    clock = start + day;
+    await w.ping();
+    const count = {
+      jobs: 3, stages: { shape: 3 }, succeeded: 1, failed: 1, issueClosed: 1,
+      repos: 1, hosts: 1,
+    };
+    assert.deepEqual([w.counted(d0), w.total(d0)], [count, count]);
+  });
+
+  it("are 0 in counts and totals stored without the number", async () => {
+    const w = deployment();
+    const old = {
+      jobs: 1, stages: { shape: 1 }, succeeded: 1, failed: 0, repos: 1, hosts: 1,
+    };
+    const next = { ...old, succeeded: 0, issueClosed: 1 };
+    const { data } = w.usage();
+    data.set(countKey(d0, 42), old);
+    data.set(countKey(d0, 43), old);
+    data.set(totalKey(d0), {
+      jobs: 2, stages: { shape: 2 }, succeeded: 2, failed: 0, repos: 2, hosts: 2,
+    });
+    const usage = () => w.env.QUEUE.get("usage");
+    const read = async () => await (await usage().fetch(new Request(
+      `https://w.example/usage/days?from=${d0}&to=${d0}`))).json() as {
+      totals: { issueClosed: number }[];
+      counts: { issueClosed: number }[];
+    };
+    const before = await read();
+    assert.deepEqual(
+      [...before.totals, ...before.counts].map(({ issueClosed }) => issueClosed),
+      [0, 0, 0]);
+
+    // One count is sent again with the number, and one without it.
+    for (const [installation, count] of [[42, next], [43, old]]) {
+      const body = JSON.stringify({ installation, day: d0, count });
+      await usage().fetch(
+        new Request("https://w.example/usage/days", { method: "POST", body }));
+    }
+    assert.deepEqual(w.total(d0), {
+      jobs: 2, stages: { shape: 2 }, succeeded: 1, failed: 0, issueClosed: 1,
+      repos: 2, hosts: 2,
+    });
   });
 });
 
