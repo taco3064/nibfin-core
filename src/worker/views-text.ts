@@ -1,6 +1,8 @@
 // The counts and the short text of the MCP views (Proposal R9.1, R14.3). The text
 // holds counts and codes only, never an Issue's own words.
-import type { hostsView, Listed, OpError, Status } from "./views.ts";
+import { type JobOutcome, outcomeOf } from "./job-outcome.ts";
+import type { OpError } from "./view-errors.ts";
+import type { hostsView, Listed, Status } from "./views.ts";
 
 /** Whether the Issue waits for the user: `pause`, or `pending` not being repaired. */
 const needsYou = ({ issue }: Listed) =>
@@ -27,6 +29,7 @@ export function runCounts(issues: readonly Listed[], truncated: boolean) {
     running: ran("running"),
     succeeded: ran("succeeded"),
     failed: ran("failed"),
+    stopped: ran("stopped"),
     complete: !truncated && issues.every((item) => item.latestRun !== null),
   };
 }
@@ -76,7 +79,8 @@ export function issueLines(
       `${stages.shape}, deliver ${stages.deliver}, done ${stages.done}.`,
     `Needs you: ${needs}; repairing: ${repairing}.`,
     `Latest Nibfin runs: ${runs.running} running, ${runs.succeeded} succeeded, ` +
-      `${runs.failed} failed${runs.complete ? "" : " (not all read)"}.`,
+      `${runs.failed} failed, ${runs.stopped} stopped (Issue closed)` +
+      `${runs.complete ? "" : " (not all read)"}.`,
   ];
 }
 
@@ -91,12 +95,18 @@ export function hostsText(report: Awaited<ReturnType<typeof hostsView>>): string
     ].join("\n");
   }
   const { owner, queue, records } = report;
-  const succeeded = records.filter((record) => record.result === "success").length;
+  const ended = (outcome: JobOutcome) =>
+    records.filter((record) => outcomeOf(record.result) === outcome).length;
   return [
     `Stations of ${owner}: ${queue.hostsOnline} of ${queue.hostsTotal} online, ` +
       `${queue.shared.busy} of ${queue.shared.total} concurrent jobs busy.`,
     `Queue: ${queue.queued} queued, ${queue.running} running.`,
-    `Finished in 24 h: ${succeeded} succeeded, ${records.length - succeeded} failed.`,
-    ...notRead([["repositories", report.reposError]]),
+    `Finished in 24 h: ${ended("succeeded")} succeeded, ${ended("failed")} failed, ` +
+      `${ended("stopped")} stopped (Issue closed).`,
+    ...notRead([
+      ...records.map((record): [string, OpError | undefined] =>
+        ["Issue states", record.issueStateError]),
+      ["repositories", report.reposError],
+    ]),
   ].join("\n");
 }

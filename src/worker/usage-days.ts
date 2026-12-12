@@ -8,6 +8,11 @@ export interface UsageCount {
   stages: Record<string, number>;
   succeeded: number;
   failed: number;
+  /**
+   * The runs that stopped because their Issue was closed (`ISSUE_CLOSED`), which are
+   * in neither `succeeded` nor `failed`. A count stored without it has none.
+   */
+  issueClosed?: number;
   /** The distinct repositories of those runs. */
   repos: number;
   /** The distinct hosts of those runs. */

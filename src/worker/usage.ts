@@ -6,6 +6,7 @@
 // counted or dropped; the records of a later day are not pruned.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { isQuotaError, log, quotaCode } from "./http.ts";
+import { outcomeOf } from "./job-outcome.ts";
 import { countedKey, recordsBetween } from "./keys.ts";
 import type { JobRecord } from "./queue.ts";
 import { addDays, dayLength, dayOf, dayStart, type UsageCount } from "./usage-days.ts";
@@ -23,16 +24,24 @@ export function dayCount(records: Iterable<JobRecord>): UsageCount {
   const repos = new Set<string>();
   const hosts = new Set<string>();
   let jobs = 0;
-  let succeeded = 0;
+  const ended = { succeeded: 0, stopped: 0, failed: 0 };
   for (const { stage, result, repo, user, host } of records) {
     jobs += 1;
     stages[stage] = (stages[stage] ?? 0) + 1;
-    succeeded += result === "success" ? 1 : 0;
+    ended[outcomeOf(result)] += 1;
     repos.add(repo.toLowerCase());
     hosts.add(`${user}:${host}`);
   }
-  const failed = jobs - succeeded;
-  return { jobs, stages, succeeded, failed, repos: repos.size, hosts: hosts.size };
+  const { succeeded, failed, stopped: issueClosed } = ended;
+  return {
+    jobs,
+    stages,
+    succeeded,
+    failed,
+    issueClosed,
+    repos: repos.size,
+    hosts: hosts.size,
+  };
 }
 
 /**

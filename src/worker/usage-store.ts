@@ -45,6 +45,7 @@ function adjusted(
     stages: Object.fromEntries(stages),
     succeeded: sum((count) => count.succeeded),
     failed: sum((count) => count.failed),
+    issueClosed: sum((count) => count.issueClosed ?? 0),
     repos: sum((count) => count.repos),
     hosts: sum((count) => count.hosts),
   };
@@ -92,6 +93,10 @@ async function store(
   ]);
 }
 
+/** A stored count as answered; one stored without `issueClosed` has none. */
+const whole = (count: UsageCount) =>
+  ({ ...count, issueClosed: count.issueClosed ?? 0 });
+
 /** The totals and counts of the days `from` to `to`. */
 async function read(storage: DurableObjectStorage, from: string, to: string) {
   const totals = await storage.list<UsageCount>(totalRange(from, to));
@@ -99,11 +104,12 @@ async function read(storage: DurableObjectStorage, from: string, to: string) {
   return {
     from,
     to,
-    totals: [...totals].map(([key, total]) => ({ day: key.split(":")[1], ...total })),
+    totals: [...totals]
+      .map(([key, total]) => ({ day: key.split(":")[1], ...whole(total) })),
     counts: [...counts]
       .map(([key, count]) => {
         const [, day, installation] = key.split(":");
-        return { day, installation: Number(installation), ...count };
+        return { day, installation: Number(installation), ...whole(count) };
       })
       .sort((a, b) => a.day.localeCompare(b.day) || a.installation - b.installation),
   };

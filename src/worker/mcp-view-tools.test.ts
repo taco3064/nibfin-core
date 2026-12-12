@@ -95,6 +95,21 @@ function check(value: unknown, rule: Schema, at: string): void {
 const valid = (value: unknown, name: string) =>
   check(value, { $ref: `#/$defs/${name}` }, name);
 
+/**
+ * `view_hosts` data against the schema, without the Issue state fields its records add
+ * to it; `issue-states.test.ts` checks those.
+ */
+function validReport(data: Record<string, unknown>): void {
+  const records = (data.records as Record<string, unknown>[]).map((record) => {
+    const rest = { ...record };
+    delete rest.issueState;
+    delete rest.issueStateReason;
+    delete rest.issueStateError;
+    return rest;
+  });
+  valid({ ...data, records }, "status.WorkerReport");
+}
+
 const ok = (body: unknown): Reply => ({ status: 200, body });
 const graphql = "POST /graphql";
 const personal = { login: "ann", type: "User" };
@@ -415,7 +430,9 @@ describe("view_person", () => {
       stages: { shape: 2, deliver: 1, done: 1 },
       needs_you: 2,
       repairing: 1,
-      runs: { running: 1, succeeded: 1, failed: 1, complete: false },
+      runs: {
+        running: 1, succeeded: 1, failed: 1, stopped: 0, complete: false,
+      },
       stations: { total: 3, busy: 1 },
       issues: [
         {
@@ -438,7 +455,8 @@ describe("view_person", () => {
     assert.equal(text, [
       "4 open Issues: shape 2, deliver 1, done 1.",
       "Needs you: 2; repairing: 1.",
-      "Latest Nibfin runs: 1 running, 1 succeeded, 1 failed (not all read).",
+      "Latest Nibfin runs: 1 running, 1 succeeded, 1 failed, 0 stopped " +
+        "(Issue closed) (not all read).",
       "Your stations: 1 of 3 jobs busy.",
       "not read: jobs (NOT_INSTALLED)",
     ].join("\n"));
@@ -739,7 +757,8 @@ describe("view_repo", () => {
       "ann/app.",
       "2 open Issues: shape 0, deliver 0, done 0.",
       "Needs you: 0; repairing: 0.",
-      "Latest Nibfin runs: 1 running, 1 succeeded, 0 failed.",
+      "Latest Nibfin runs: 1 running, 1 succeeded, 0 failed, " +
+        "0 stopped (Issue closed).",
       "Worker: answered, 1 of 2 stations online, 1 queued, 1 running.",
       "Newest Nibfin run: failed.",
     ].join("\n"));
@@ -860,9 +879,10 @@ describe("view_hosts", () => {
         ok({ state: "active", role: "admin" }),
         ok({ state: "active", role: "member" }),
       ],
+      [graphql]: ok({ data: { repository: { i0: { state: "OPEN" } } } }),
     }, { 42: worker.object });
     const admin = await view(h, access, "view_hosts", { org: "acme" });
-    valid(admin.data, "status.WorkerReport");
+    validReport(admin.data);
     const report = admin.data as Row & Record<"hosts" | "jobs" | "records", Row[]>;
     assert.deepEqual(
       [report.url, report.installation, report.owner, report.repos],
@@ -875,11 +895,11 @@ describe("view_hosts", () => {
     assert.equal(admin.text, [
       "Stations of acme: 1 of 1 online, 1 of 1 concurrent jobs busy.",
       "Queue: 0 queued, 1 running.",
-      "Finished in 24 h: 0 succeeded, 1 failed.",
+      "Finished in 24 h: 0 succeeded, 1 failed, 0 stopped (Issue closed).",
     ].join("\n"));
     worker.as(bo);
     const member = await view(h, access, "view_hosts", { org: "acme" });
-    valid(member.data, "status.WorkerReport");
+    validReport(member.data);
     const seen = member.data as Row & Record<"hosts" | "jobs" | "records", Row[]>;
     assert.deepEqual([seen.hosts, seen.jobs, seen.records], [[], [], []]);
     // A member is told of their own registrations.
