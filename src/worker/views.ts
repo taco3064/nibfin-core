@@ -10,13 +10,15 @@ import { type Comment, exclusionState } from "./exclusion.ts";
 import { appSlug } from "./github-app.ts";
 import { type UserInstallation, userInstallations, userOf } from "./github-user.ts";
 import { call, type GitHubDeps, record, textOf, unavailable } from "./github.ts";
-import { WorkerError } from "./http.ts";
 import { askInstallation } from "./installation-object.ts";
 import { answered, nodesOf, notFoundOnly, readIssues, repoOf }
   from "./issue-search.ts";
+import { withIssueStates } from "./issue-states.ts";
+import { type JobOutcome, outcomeOf } from "./job-outcome.ts";
 import { chosenInstallation, type ToolContext } from "./mcp-tools.ts";
 import { type NibfinRepo, nibfinRepos, registeredIn } from "./nibfin-repos.ts";
 import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
+import { type OpError, outOfRoom, unread } from "./view-errors.ts";
 
 const pageSize = 50;
 /** Pages of the person's Issues read: 100 Issues. */
@@ -62,30 +64,6 @@ const personQuery = `query($first: Int!, $after: String, $search: String!) {
   }
 }
 ${fields}`;
-
-export interface OpError {
-  code: string;
-  message: string;
-}
-
-const outOfRoom: OpError = {
-  code: "SUBREQUESTS_LIMITED",
-  message: "This request has no subrequest left to read it",
-};
-
-/**
- * Why a part of a view was not read. A refused token, a used up quota and anything
- * unexpected are thrown on, as they end the whole call.
- */
-function unread(error: unknown): OpError {
-  if (error instanceof OutOfRoom) {
-    return outOfRoom;
-  }
-  if (error instanceof WorkerError && error.code !== "USER_TOKEN_INVALID") {
-    return { code: error.code, message: error.message };
-  }
-  throw error;
-}
 
 export type Stage = "scope" | "shape" | "deliver" | "done" | null;
 
@@ -141,7 +119,7 @@ export interface Listed {
   blockedByComplete: boolean;
   issue: ViewIssue;
   /** Null when the jobs were not read. */
-  latestRun: "running" | "succeeded" | "failed" | "none" | null;
+  latestRun: "running" | JobOutcome | "none" | null;
 }
 
 const runsError: OpError = {
@@ -457,7 +435,7 @@ async function statusOf(
 
 const iso = (time: number) => new Date(time).toISOString();
 
-const times = ({ startedAt, endedAt, ...rest }: Finished) =>
+const times = <T extends Finished>({ startedAt, endedAt, ...rest }: T) =>
   ({ ...rest, startedAt: iso(startedAt), endedAt: iso(endedAt) });
 
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -483,10 +461,9 @@ function addJobs(item: Listed, status: Status): LiveJob[] {
     endedAt: iso(job.endedAt),
   }));
   const last = records.at(0)?.result;
-  const ended = last === "success" ? "succeeded" : "failed";
   item.latestRun = live.some((job) => job.state === "running")
     ? "running"
-    : last === undefined ? "none" : ended;
+    : last === undefined ? "none" : outcomeOf(last);
   return live;
 }
 
@@ -616,7 +593,7 @@ export async function repoView(context: ToolContext, token: string, asked: strin
       : await statusOf(context, token, found.id);
   }
   const liveJobs: LiveJob[] = [];
-  let last: ReturnType<typeof times> | undefined;
+  let last: ReturnType<typeof times<Finished>> | undefined;
   let queue;
   if ("error" in answer) {
     for (const { issue } of ordered) {
@@ -694,6 +671,8 @@ export async function hostsView(
     return { ...head, statusError: answer.error, ...registrations };
   }
   const { status } = answer;
+  // Read last, so that it takes no room from the rest of the view.
+  const records = await withIssueStates(deps, token, newestFirst(status.records));
   return {
     ...head,
     queue: {
@@ -703,7 +682,7 @@ export async function hostsView(
     },
     hosts: status.hosts,
     jobs: status.jobs,
-    records: newestFirst(status.records).map(times),
+    records: records.map(times),
     diagnostics: status.diagnostics,
     ...registrations,
   };

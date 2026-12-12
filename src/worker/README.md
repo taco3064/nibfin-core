@@ -372,8 +372,10 @@ installation and UTC day, and one total for each day over all installations. Bot
 - `jobs`: the runs that ended with a record, that is, reported `done` or stopped, counted
   on the UTC day they ended;
 - `stages`: those runs by stage;
-- `succeeded` and `failed`: the runs whose result is `success`, and all others
-  (`JOB_STOPPED` included);
+- `succeeded`, `issueClosed` and `failed`: the runs whose result is `success`, those
+  stopped because their Issue was closed (`ISSUE_CLOSED`, not a failure), and all
+  others (`JOB_STOPPED` included), so `jobs` is their sum. A count or total stored
+  without `issueClosed` reads as 0 for it; its days are not counted again;
 - `repos` and `hosts`: the distinct repositories and hosts of those runs. A total adds up
   the numbers of the installations.
 
@@ -411,12 +413,12 @@ bounded by its date range, not an installation request (R2.15).
   "to": "2026-12-10",
   "totals": [
     { "day": "2026-12-10", "jobs": 3, "stages": { "shape": 1, "deliver": 2 },
-      "succeeded": 2, "failed": 1, "repos": 2, "hosts": 2 }
+      "succeeded": 1, "failed": 1, "issueClosed": 1, "repos": 2, "hosts": 2 }
   ],
   "counts": [
     { "day": "2026-12-10", "installation": 123, "jobs": 3,
-      "stages": { "shape": 1, "deliver": 2 }, "succeeded": 2, "failed": 1, "repos": 2,
-      "hosts": 2 }
+      "stages": { "shape": 1, "deliver": 2 }, "succeeded": 1, "failed": 1,
+      "issueClosed": 1, "repos": 2, "hosts": 2 }
   ]
 }
 ```
@@ -1220,23 +1222,34 @@ skipped or, for `NOT_CONFIRMED`, not read back as changed.
 read-only. Each answers a short text summary, then the data as JSON. GitHub is read with
 the user's token, and jobs and stations come from the installation's `GET /status` as
 that user may see it (R2.13, R5.43, R5.60). Data only a station has (the image version,
-memory) is not shown.
+memory) is not shown. A job result of `ISSUE_CLOSED` (the job's Issue was closed while
+it ran, R4.58) is not a failure: the views tell it apart as stopped.
 
 - **Person.** The open Issues with `scope` assigned to the user, as `repos`. Each Issue
   has its blockers, its finished Nibfin jobs under `jobs` and, with `pending`, its state
   under `repair` (`repairing`, `choose` or `act`), by the same rule as `exclusion`.
   `summary` holds the counts by stage (from labels alone), `needs_you`, `repairing`, the
-  latest conclusions and the user's own online stations. `nibfinRepos` is under
-  "Nibfin repositories" below.
+  latest conclusions and the user's own online stations. An Issue's `latestRun` is
+  `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`),
+  `none` or, when its jobs were not read, `null`; `summary.runs` counts them.
+  `nibfinRepos` is under "Nibfin repositories" below.
 - **Repo.** All open Issues with the same data, `edges` (closed blockers too, told by
   their `state`), the newest visible job record as `lastJob`, and `health`: `runs`
-  (`success`, `failed` or `none in 24 h`) and `worker` (whether it answered, with the
+  (`success`, `failed`, `stopped` for `ISSUE_CLOSED`, or `none in 24 h`) and `worker` (whether it answered, with the
   queue counts). It answers `nibfinRepos` too.
 - **Hosts.** The installation's stations, queue, running and waiting jobs with why they
   wait, the records of the last 24 hours and the diagnostics. `repos` holds the
   installation's registrations as `{repo, worker}`, `worker` being the Worker's origin,
   in the scope below, with no listing from GitHub; a failed read is `repos: null` with
-  `reposError`, whether or not the status was read.
+  `reposError`, whether or not the status was read. The summary counts the records
+  that succeeded, failed and stopped (`ISSUE_CLOSED`) apart.
+- **Issue states** (R14.21). Each record of an Issue job in `view_hosts` has that
+  Issue's current state: `issueState: "open"`; `issueState: "closed"` with
+  `issueStateReason` (`completed`, `not_planned`, `duplicate`, or `null` when GitHub
+  gives none); or, when it was not read, `issueStateError` and no `issueState`. Records
+  of commits and verifications have none of these. They are read with the user's token,
+  one GraphQL call for up to 100 Issues of a repository, at most 10 calls, those of the
+  newest records first.
 - **Nibfin repositories** (R5.46, R5.50, R9.16). `nibfinRepos` of the person and repo
   answers lists `{repo, url, visibility, permission}`, each repository once, by name
   without case. A member gets the repositories they registered, and an installation's
@@ -1255,20 +1268,22 @@ memory) is not shown.
   `status.WorkerJob`, `lastJob` a `status.WorkerRecord`, `health.worker.queue` a
   `status.WorkerQueue`, and the whole `view_hosts` data a `status.WorkerReport`.
   `nibfinRepos[*]` is a `status.NibfinRepo`, `repos[*]` of `view_hosts` a
-  `status.Registration`. The person and repo answers as a whole are the tools' own, as `PersonView` and `RepoView`
+  `status.Registration`. `issueState`, `issueStateReason` and `issueStateError` of
+  `view_hosts` records are additions that the schema does not have (R14.21). The person and repo answers as a whole are the tools' own, as `PersonView` and `RepoView`
   require local data. `testdata/status.schema.json` is a copy of gh-nibfin's at commit
   `04a6c7f`, which the tests check against.
 - **Fixed gaps.** `runs` is always `null` with `RUNS_NOT_READ`, as workflow runs are not
   read. Running and waiting jobs have no start time, so they are in `liveJobs`, not in
   `jobs`.
 - **Caps.** 100 Issues of the person and 200 of a repository (`truncated` marks more), 20
-  `pending` states and, for the person, 3 installations. The Nibfin repositories are
+  `pending` states, 10 Issue state calls and, for the person, 3 installations. The
+  Issue states of `view_hosts`, and the Nibfin repositories of the other views, are
   read last, so they take no room from the rest; each installation reached costs a call
   to its object, each organization a membership read and each installation with
   registrations a listing page or more.
 - **Partial results.** What could not be read carries an error (`issuesError`,
   `pendingCommentError`, `jobsError`, `lastJobError`, `statusError`, `reposError`,
-  `nibfinReposError`) and the rest is answered. `SUBREQUESTS_LIMITED` is a cap or the request's 50 subrequests;
+  `nibfinReposError`, `issueStateError`) and the rest is answered. `SUBREQUESTS_LIMITED` is a cap or the request's 50 subrequests;
   `ISSUE_HISTORY_TOO_LONG` is a history beyond what one read holds (100 comments, 50
   label removals), which `exclusion` reads. Only a failed first read of the user or of
   the Issues, a repository the user cannot see and, for `view_hosts`, an account without
