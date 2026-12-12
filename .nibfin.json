@@ -1,9 +1,0 @@
-{
-  "verify": { "test": { "workflow": "ci.yml" }, "deploy": { "workflow": "image.yml" } },
-  "skills": {
-    "shape": { "mode": "extend", "path": ".nibfin/proposal-rules-shape.md" }
-  },
-  "models": {
-    "claude": { "deliver": "sonnet" }
-  }
-}
