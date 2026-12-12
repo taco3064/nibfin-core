@@ -11,6 +11,7 @@ import {
   fixedPaths,
   guardedCommands,
   jobMounts,
+  mountedFiles,
   runtimeMounts,
 } from "./official-layout.ts";
 
@@ -144,14 +145,35 @@ class Comparison {
     this.differences.set(path, `${path}: ${what}`);
   }
 
-  /** Whether `path` itself has the same type, mode, owner and link target in both. */
+  /**
+   * Whether the project's entry at `path`, which the official image lacks, is only an
+   * empty mount target that building a `RUN` step left behind. Every job container
+   * mounts its own file over it. Its mode depends on the OCI runtime, so none is
+   * required exactly: only no special bit and no write by group or others.
+   */
+  async #isLeftMountTarget(path: string): Promise<boolean> {
+    if (!(mountedFiles as readonly string[]).includes(path)) {
+      return false;
+    }
+    const file = await lstat(join(this.#input.projectRoot, path));
+    const parent = await lstat(join(this.#input.officialRoot, posix.dirname(path)));
+    return file.isFile() && file.size === 0 && (file.mode & 0o7022) === 0 &&
+      file.uid === parent.uid && file.gid === parent.gid;
+  }
+
+  /**
+   * Whether `path` itself has the same type, mode, owner and link target in both, or
+   * differs only by a mount target the build left.
+   */
   async compareEntry(path: string): Promise<boolean> {
     const official = await describeEntry(this.#input.officialRoot, path);
     const project = await describeEntry(this.#input.projectRoot, path);
-    if (official !== project) {
+    const passes = official === project ||
+      (official === "absent" && await this.#isLeftMountTarget(path));
+    if (!passes) {
       this.differ(path, `official ${official}; project ${project}`);
     }
-    return official === project;
+    return passes;
   }
 
   /**

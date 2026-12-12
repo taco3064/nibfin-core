@@ -1,66 +1,21 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, cp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { chmod, mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, it } from "node:test";
-import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { capture } from "../cli/fake-io.test.ts";
 import { runImageCheck } from "../cli/image-check.ts";
 import { defaultRunDeps, usage } from "../cli/run.ts";
 import { checkImage } from "./image-check.ts";
-
-const path = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/bin"];
-const modules = "/usr/local/lib/node_modules";
-const native = `${modules}/@openai/codex/node_modules/native/codex`;
-
-async function write(root: string, file: string, text = file, mode = 0o755) {
-  const full = join(root, file);
-  await mkdir(dirname(full), { recursive: true });
-  await writeFile(full, text);
-  await chmod(full, mode);
-}
-
-async function link(root: string, file: string, target: string) {
-  await mkdir(dirname(join(root, file)), { recursive: true });
-  await symlink(target, join(root, file));
-}
-
-/** A small copy of the official image's layout. */
-async function official(root: string) {
-  const env = "#!/usr/bin/env node\n";
-  await write(root, "/usr/local/bin/node", "node");
-  await write(root, "/usr/local/bin/docker-entrypoint.sh", "#!/bin/sh\nexec \"$@\"\n");
-  await write(root, "/opt/nibfin/dist/cli/main.js", env);
-  await link(root, "/usr/local/bin/nibfin", "/opt/nibfin/dist/cli/main.js");
-  await write(root, `${modules}/@anthropic-ai/claude-code/bin/claude.exe`, "claude");
-  await link(root, "/usr/local/bin/claude",
-    "../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe");
-  await write(root, `${modules}/@openai/codex/bin/codex.js`, env);
-  await write(root, native, "native");
-  await link(root, "/usr/local/bin/codex",
-    "../lib/node_modules/@openai/codex/bin/codex.js");
-  await write(root, `${modules}/rulesync/dist/cli/index.js`, env);
-  await link(root, "/usr/local/bin/rulesync",
-    "../lib/node_modules/rulesync/dist/cli/index.js");
-  await write(root, "/usr/bin/env", "env");
-  await write(root, "/usr/bin/dash", "dash");
-  await link(root, "/usr/bin/sh", "dash");
-  await link(root, "/bin", "usr/bin");
-  for (const dir of ["/usr/local/sbin", "/workspace", "/etc", "/proc"]) {
-    await mkdir(join(root, dir), { recursive: true });
-  }
-}
-
-async function images(change: (root: string) => Promise<unknown> = async () => {}) {
-  const dir = await makeTempDir("image-check-");
-  const officialRoot = join(dir, "official");
-  const projectRoot = join(dir, "project");
-  await official(officialRoot);
-  await cp(officialRoot, projectRoot,
-    { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
-  await change(projectRoot);
-  return { officialRoot, projectRoot };
-}
+import {
+  checkArgs,
+  images,
+  link,
+  modules,
+  native,
+  path,
+  write,
+} from "./image-fixtures.test.ts";
 
 async function check(
   change?: (root: string) => Promise<unknown>,
@@ -146,6 +101,36 @@ describe("checkImage", () => {
     });
   }
 
+  const hosts = (mode: number, text = "") =>
+    (root: string) => write(root, "/etc/hosts", text, mode);
+
+  for (const mode of [0o700, 0o755]) {
+    it(`passes an empty mount target of mode ${mode.toString(8)}`, async () => {
+      assert.deepEqual(await check(hosts(mode)), []);
+    });
+  }
+
+  for (const [what, change] of [
+    ["with content", hosts(0o644, "127.0.0.1 localhost\n")],
+    ["that is a link", (r) => link(r, "/etc/hosts", "/usr/bin/env")],
+    ["that is a directory", (r) => mkdir(join(r, "/etc/hosts"))],
+    ["writable by its group", hosts(0o720)],
+    ["writable by others", hosts(0o702)],
+    ["with the setuid bit", hosts(0o4700)],
+    ["with the setgid bit", hosts(0o2700)],
+    ["with the sticky bit", hosts(0o1700)],
+  ] as Array<[string, (root: string) => Promise<unknown>]>) {
+    it(`fails on a mount target ${what}`, async () => {
+      const differences = await check(change);
+      assert.match(differences.join("\n"), /^\/etc\/hosts: official absent; project /);
+    });
+  }
+
+  it("fails on an empty file at another path that must be absent", async () => {
+    const differences = await check((r) => write(r, "/nibfin", "", 0o700));
+    assert.match(differences.join("\n"), /^\/nibfin: official absent; project file/);
+  });
+
   it("fails on a guarded name earlier on PATH", async () => {
     for (const name of ["claude", "node", "nibfin", "docker-entrypoint.sh"]) {
       const differences = await check((r) => write(r, `/usr/local/sbin/${name}`));
@@ -206,20 +191,15 @@ describe("nibfin image-check", () => {
     const code = await runImageCheck(args, { stdout: sink, stderr: sink });
     return { code, text: out.join("") };
   }
-  const args = (roots: Awaited<ReturnType<typeof images>>) => [
-    "--official", roots.officialRoot, "--root", roots.projectRoot,
-    "--official-path", path.join(":"), "--project-path", path.join(":"),
-    "--workdir", "/workspace",
-  ];
 
   it("exits 0 for the same image and prints the first differences", async () => {
-    assert.deepEqual(await run(args(await images())), { code: 0, text: "" });
+    assert.deepEqual(await run(checkArgs(await images())), { code: 0, text: "" });
     const changed = await images(async (root) => {
       for (let n = 0; n < 25; n += 1) {
         await write(root, `/opt/nibfin/extra${n}`);
       }
     });
-    const { code, text } = await run(args(changed));
+    const { code, text } = await run(checkArgs(changed));
     assert.equal(code, 1);
     assert.equal(text.trim().split("\n").length, 21);
     assert.match(text, /and 5 more differences\n$/);

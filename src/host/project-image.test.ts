@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { runImageCheck } from "../cli/image-check.ts";
 import { agentJob, blobOf, harness, now } from "./drive-host.test.ts";
 import { digestImage, jobId, otherJobId, type PodmanReply } from "./fixtures.test.ts";
+import { checkArgs, images, write } from "./image-fixtures.test.ts";
 import type { HostJob } from "./job.ts";
 import { JobLog } from "./job-log.ts";
 import { jobMounts } from "./official-layout.ts";
@@ -408,10 +410,17 @@ describe("Host: a project image", () => {
   it("builds the minimal Containerfile in the slice and runs the stage", async () => {
     const h = await setup({ settings: slice });
     h.world.containerfile = "FROM nibfin\nRUN true\n";
+    // The real check, on roots that differ as such a build leaves them with an older
+    // Podman: by an empty `/etc/hosts`.
+    const roots = await images((root) => write(root, "/etc/hosts", "", 0o700));
+    const sink = { write: () => {} };
+    h.store.checkExit =
+      await runImageCheck(checkArgs(roots), { stdout: sink, stderr: sink });
     await h.run();
     assert.deepEqual(h.done, [[jobId, "success"]]);
     assert.equal(h.builds().length, 1);
     assert.equal(h.store.images.size, 1);
+    assert.equal(h.calls("tag").length, 1);
     assert.ok(h.calls("run")
       .some((args) => args[1] === "--rm" && args.includes("image-check")));
     assert.ok(h.started()[0].includes("built1"));

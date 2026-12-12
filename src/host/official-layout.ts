@@ -50,6 +50,14 @@ export const jobMounts = {
   proposal: "/nibfin/proposal",
 } as const;
 
+/** The files the container tools mount over in every container they run. */
+export const mountedFiles = [
+  "/etc/hosts",
+  "/etc/hostname",
+  "/etc/resolv.conf",
+  "/run/.containerenv",
+] as const;
+
 /** The destinations Podman and the container runtime mount by default. */
 export const runtimeMounts = [
   "/proc",
@@ -58,10 +66,7 @@ export const runtimeMounts = [
   "/dev/shm",
   "/dev/pts",
   "/dev/mqueue",
-  "/etc/hosts",
-  "/etc/hostname",
-  "/etc/resolv.conf",
-  "/run/.containerenv",
+  ...mountedFiles,
 ] as const;
 
 /** The official image's non-root user `node` and its home. */
