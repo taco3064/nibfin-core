@@ -19,8 +19,8 @@ export interface ProviderSettings {
 
 /**
  * The user's systemd slice that holds the station's resource budget (R6.2): its unit
- * name, which `podman run` takes and a build turns into a `slice:prefix:name` scope,
- * and its full cgroup path.
+ * name, which `podman run` takes as its cgroup parent, and its full cgroup path, under
+ * which a build gets a leaf cgroup of its own (a build takes cgroupfs paths).
  */
 export interface Cgroup {
   slice: string;
