@@ -75,8 +75,8 @@ development Issue, and each one must pass all five checks:
 2. No verification or release masquerade: standalone E2E or security audit, incident
    diagnosis, live host proof, release publication, deployment approval or support
    certification stay with their existing owners and processes. They are not development
-   Issues. A manual Issue (see Manual Issues) is not one of them either: it is a step a
-   person must do before development, not verification or release.
+   Issues. A manual Issue (see Manual Issues) is not one of them either: it is a step of
+   the implementation that a person must do, not verification or release.
 3. Grounded route and prerequisites: inspect the existing implementation and official
    provider capabilities before writing "reuse existing" or "already supported". If the
    capability does not exist, scope it as new work with a feasible route, or return the
@@ -92,9 +92,9 @@ development Issue, and each one must pass all five checks:
    Manual Issues), not as part of a development Issue; split out ordinary code only when
    the rest stays independently useful.
 5. No accidental execution grant: a draft, tracking Issue, checklist, label or dependency
-   is not a deliverable. Publish only eligible implementation Issues and the manual Issues
-   they wait on, with approved metadata and a provider read-back. A manual Issue is not a
-   tracking Issue: it owns a step a person must do first.
+   is not a deliverable. Publish only eligible implementation Issues and manual Issues,
+   with approved metadata and a provider read-back. A manual Issue is not a tracking
+   Issue: it owns a step of the implementation that a person must do.
 
 If any proposed Issue fails a check, the Plan is not `PLAN_READY` for it. Keep the real
 verification or release obligation with its accountable owner so it does not disappear.
@@ -189,12 +189,12 @@ affected Issues and the next step.
   already orders them.
 - List the overlap instead of adding an edge that would close a cycle, block an Issue that
   already has `scope`, block an existing Issue this Plan does not reuse, or wait on an
-  existing Issue this Plan does not reuse that is not in delivery: one that lacks `scope`
-  or an Assignee, has `pending` or `pause`, or is itself blocked by an Issue not in
-  delivery. A closed Issue, reused or not, is never compared: its work is merged or
-  dropped. Overlaps with an open pull request that closes no planned Issue or Issue in
-  delivery, and overlaps between two existing Issues, are only listed. These rules are
-  about existing Issues (see Manual Issues for the ones this Plan creates).
+  existing Issue this Plan does not reuse that is not in delivery: one that lacks an
+  Assignee, has `pending` or `pause`, is itself blocked by an Issue not in delivery, or
+  lacks `scope` and is not a manual Issue (see Manual Issues). A closed Issue, reused or
+  not, is never compared: its work is merged or dropped. Overlaps with an open pull
+  request that closes no planned Issue or Issue in delivery, and overlaps between two
+  existing Issues, are only listed.
 - Add a conflict edge only when the code, the Investigation or the planned bootstrap
   layout names the shared surface; otherwise list it as a possible overlap. A module's
   entry and registration files are a shared surface too: when the code shows that several
@@ -219,16 +219,23 @@ into an automatic Issue. A manual Issue:
 - has no `scope`, so no stage takes it up, and is assigned to the person who will do it,
   by default the person who approves the manifest;
 - has a body of exactly three sections instead of the development Issue body:
-  `## What to do`, the steps the person takes and the result the automatic Issues need;
+  `## What to do`, the steps the person takes and the result other Issues need;
   `## Why a person`, why the delivery flow cannot do it, naming which of the kinds in
   check 4 it is; and `## When done`, saying to add `delivered` and close the Issue, in
   either order, and that closing it without `delivered` does not release the Issues
   waiting on it.
 
-Every automatic Issue that needs its result is `Blocked by` it with a native output edge.
-Only a manual Issue the same Plan creates may block its automatic Issues. An existing
-open Issue without `scope` still never does, since nothing shows whether it is a manual
-step or untracked work; a person adds `Blocked by` to an existing manual Issue.
+A manual Issue is part of the implementation and is ordered like any other Issue, with
+native output edges in both directions: an Issue that needs its result is `Blocked by` it,
+and it is `Blocked by` an Issue whose output the person needs first.
+
+An existing open Issue without `scope` is a manual Issue when its title and body show that
+it owns a step of the kinds in check 4 that a person does; an older one may lack the three
+sections. Without that evidence it is a tracking Issue or untracked work. When an existing
+manual Issue already owns a step, do not plan it again: a new Issue that needs its result
+is `Blocked by` it if it is in delivery (see Dependencies and risks). Otherwise the Plan
+is `PLAN_BLOCKED`, naming that Issue and what keeps it out of delivery. The manifest
+names each existing manual Issue it waits on.
 
 ### Issue body
 
@@ -379,8 +386,9 @@ For a request, Plan also:
 - does not plan the request's own blocking edges (the Issues the request blocks): after
   publication, Core moves them onto the open published Issues before it closes the
   request, so they are not edges that block another existing Issue.
-- plans no manual Issue, since no person watches this stage. When the request needs a step
-  only a person can do first, it is `PLAN_BLOCKED`, naming that step.
+- plans no new manual Issue, since no person watches this stage. A step only a person can
+  do that an existing manual Issue owns is handled as in Manual Issues; when none owns it,
+  the Plan is `PLAN_BLOCKED`, naming that step.
 - gives every Issue `scope`, the request's Assignees and the origin line, and every new
   Issue a title that exactly matches no other Issue in its repository. The origin line is
   `Origin: ` followed by the request's full URL, as plain text outside any code
