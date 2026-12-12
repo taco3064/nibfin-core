@@ -445,6 +445,12 @@ describe("init of a repository's settings and ruleset", () => {
     const apply = await w.init("apply", { hash: plan.body.hash });
     assert.deepEqual([apply.status, apply.body.code], [409, "NOT_APPLIED"]);
     assert.match(apply.body.message!, /merge methods are merge, squash, rebase/);
+    const done = Object.fromEntries(
+      (apply.body.steps as { id: string; done: boolean }[]).map((s) => [s.id, s.done]),
+    );
+    assert.equal(done[settingIds[0]], true);
+    assert.equal(done[settingIds[1]], true);
+    assert.equal(done[settingIds[2]], false);
   });
 
   it("does not fail apply for a field the write's answer leaves out", async () => {

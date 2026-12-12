@@ -558,8 +558,15 @@ async function applyProtection(
     // holding: a read that misreports them cannot see a write GitHub ignored.
     const unapplied = unappliedSettings(settingsOf(answer));
     problems.push(...unapplied);
-    if (unapplied.length === 0) {
-      mark(...Object.values(settingIds));
+    const failed = (field: string) => unapplied.some((p) => p.startsWith(field));
+    if (!failed("pull_request_creation_policy")) {
+      mark(settingIds.policy);
+    }
+    if (!failed("delete_branch_on_merge")) {
+      mark(settingIds.deleteOnMerge);
+    }
+    if (!failed("merge methods")) {
+      mark(settingIds.merges);
     }
   }
   const { target, missing, noPlan } = ruleset;
