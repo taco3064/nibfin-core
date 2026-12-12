@@ -104,7 +104,7 @@ Podman are valid on the host.
   concurrent jobs (R5.94). Any other value is `HOST_SETTINGS_INVALID`.
 - `cgroupSlice` and `cgroupPath` name the user's systemd slice that holds the resource
   budget (R6.2): its unit name and its full cgroup path, whose last segment is that
-  name. Both are present, or both absent where the platform has no such slice (R6.3).
+  name. The slice is what `podman run` takes; a build gets a leaf cgroup under the path. Both are present, or both absent where the platform has no such slice (R6.3).
 - `containerLimits` is optional, `true` when absent: whether job containers may get a
   process limit and verification ones a lower CPU weight (`false` on WSL).
 - `jobMemory` is optional, `2g` when absent: what one job is expected to need, which
@@ -523,12 +523,19 @@ Podman refuses.
 
 **Build.** `podman build --from <official repository@digest> --pull=never` with an empty
 context. It has no memory, CPU or process limit of its own. Where the settings name a
-slice it runs with `--cgroup-parent <cgroupSlice>:nibfin-build:<job name>` (the systemd
-`slice:prefix:name` form the runtime requires), a transient scope of its own in the slice,
-and a verification stage's build gets the lowest `--cpu-shares` unless
+slice it runs with `--cgroup-parent <cgroupPath>/nibfin-build-<job name>`, a leaf cgroup of
+its own below the slice. Builds go through Podman's API, which gives the OCI runtime no
+systemd-cgroup flag, so the value is a cgroupfs path: a `slice:prefix:name` value would
+land at the cgroup root, which a rootless user cannot write. A verification stage's build gets the lowest `--cpu-shares` unless
 `containerLimits` is false (R5.95). A hosting connection builds with
 `--no-cache --layers=false` (R5.100); the default and own connections keep the layer
 cache.
+
+**Failure (R7.22).** The comment starts `Building the image of .nibfin/Containerfile
+(blob <sha>) failed at step <step>: <cause>`, where the step is `preparation`,
+`holder`, `build`, `comparison`, `image-check` or `naming` (the one running at
+a timeout too). The last 50 lines (at most 8,000 characters) of that step's own output
+follow; the job log keeps all output.
 
 **Keeping the slice.** A build that finds no active slice would create its cgroup
 outside the budget. So from before the build until after the check, a container of the

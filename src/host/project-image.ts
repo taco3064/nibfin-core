@@ -146,6 +146,15 @@ function configProblems(
   return problems;
 }
 
+/** The steps of a project image build, in order. */
+type BuildStep =
+  | "preparation"
+  | "holder"
+  | "build"
+  | "comparison"
+  | "image-check"
+  | "naming";
+
 /** The end of the build output, for the failure's message. */
 class Tail implements ByteSink {
   #text = "";
@@ -252,10 +261,21 @@ export class ProjectImages {
     official: Inspected,
   ): Promise<string> {
     const { log, settings, connection } = input;
-    const tail = new Tail();
+    // Each step has a tail of its own, so that the failure shows the output of the step
+    // that failed and not of the steps before it.
+    const tails = new Map<BuildStep, Tail>();
+    let current: BuildStep = "preparation";
+    const tailOf = (which: BuildStep) => {
+      let found = tails.get(which);
+      if (found === undefined) {
+        found = new Tail();
+        tails.set(which, found);
+      }
+      return found;
+    };
     const output: ByteSink = {
       write: (chunk) => {
-        tail.write(chunk);
+        tailOf(current).write(chunk);
         return log.sink.write(chunk);
       },
     };
@@ -288,6 +308,7 @@ export class ProjectImages {
       }
     };
     try {
+      current = "preparation";
       await this.#podman.required(["image", "rm", "--ignore", target.candidate]);
       before = new Set(await this.#externalContainers());
       const context = join(input.jobDir, "build");
@@ -295,6 +316,7 @@ export class ProjectImages {
       const file = join(context, "Containerfile");
       await writeFile(file, input.containerfile.text);
       if (holder !== undefined) {
+        current = "holder";
         // A build of this job that a crash cut off may have left one behind.
         await this.#podman.remove(holder);
         await step("starting the container that keeps the resource slice active", [
@@ -303,14 +325,16 @@ export class ProjectImages {
           "node", "-e", `setTimeout(() => {}, ${buildLimitMs})`,
         ]);
       }
-      // The build's processes cannot share a cgroup that has children, so each build
-      // gets a cgroup of its own: a transient systemd scope `nibfin-build-<name>.scope`
-      // in the slice. Podman hands the value to the OCI runtime unchanged, and under the
-      // systemd cgroup manager the runtime only accepts the `slice:prefix:name` form,
-      // not a cgroup path.
+      // The build's processes cannot share a cgroup that has children, and the slice has
+      // one (the holder's scope), so each build gets a leaf cgroup of its own below the
+      // slice. Builds go through Podman's API, which gives the OCI runtime no
+      // systemd-cgroup flag, so the runtime takes the value as a cgroupfs path. A value
+      // without a leading `/` (such as `slice:prefix:name`) lands at the cgroup root,
+      // which a rootless user cannot write.
+      current = "build";
       const parent = settings.cgroup === undefined
         ? []
-        : ["--cgroup-parent", `${settings.cgroup.slice}:nibfin-build:` +
+        : ["--cgroup-parent", `${settings.cgroup.path}/nibfin-build-` +
           containerName(job.id, settings, connection).replace("nibfin-job-", "")];
       await step("podman build", [
         "build", "--from", input.ref, "--pull=never", "-f", file,
@@ -324,11 +348,14 @@ export class ProjectImages {
         context,
       ]);
       const candidate = await this.#inspect(target.candidate);
+      current = "comparison";
       const problems = configProblems(official, candidate, target);
       if (problems.length > 0) {
+        tailOf(current).write(problems.join("\n"));
         throw new Error(`the image differs from the official one: ` +
           problems.join("; "));
       }
+      current = "image-check";
       await this.#podman.remove(check);
       await step("the comparison with the official image: nibfin image-check", [
         "run", "--rm", "--name", check, "--network", "none", "--user", "0",
@@ -340,6 +367,7 @@ export class ProjectImages {
         "--project-path", pathOf(candidate),
         "--workdir", workdirOf(official),
       ]);
+      current = "naming";
       await this.#podman.required(["tag", target.candidate, target.name]);
       await this.#podman.required(["untag", target.candidate, target.candidate]);
       cancel();
@@ -352,10 +380,14 @@ export class ProjectImages {
       const containers = holder === undefined ? [check] : [check, holder];
       await this.#cleanUp(containers, target, before, log);
       const cause = (error as Error).message;
+      const failed = tailOf(current);
+      if (failed.end() === "") {
+        failed.write(cause);
+      }
       throw new StageError(
         "STAGE_IMAGE_BUILD_FAILED",
         `Building the image of ${containerfilePath} (blob ${input.containerfile.blob}) ` +
-          `failed: ${cause}\n${tail.end()}`,
+          `failed at step ${current}: ${cause}\n${failed.end()}`,
         error,
       );
     }

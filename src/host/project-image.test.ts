@@ -10,6 +10,7 @@ import { buildLimitMs } from "./project-image.ts";
 
 const label = (name: string) => `io.github.taco3064.nibfin.${name}`;
 const file = "FROM nibfin\nRUN apt-get install -y gcc\n";
+const slicePath = "/user.slice/nibfin.slice";
 const officialEnv = ["PATH=/usr/local/bin:/usr/bin", "NODE_VERSION=24"];
 
 const verifyJob: HostJob = {
@@ -78,14 +79,15 @@ function imageStore() {
       }
     }
     if (command === "build") {
-      // The OCI runtime under the systemd cgroup manager accepts only
-      // `slice:prefix:name` as a cgroup parent, with unit-name characters.
+      // A build goes through the API, so the runtime reads the cgroup parent as a
+      // cgroupfs path: a relative value lands at the root, which a rootless user cannot
+      // write, and the leaf must lie strictly inside the slice.
       const parent = args[args.indexOf("--cgroup-parent") + 1];
       if (args.includes("--cgroup-parent") &&
-        !/^[\w.-]+\.slice:[\w.-]+:[\w.-]+$/.test(parent)) {
+        !parent.startsWith(`${slicePath}/`)) {
         return {
           exitCode: 125,
-          stderr: "expected cgroupsPath to be of format \"slice:prefix:name\"\n",
+          stderr: `create cgroup ${parent}: Permission denied\n`,
         };
       }
       const labels = args.flatMap((arg, at) =>
@@ -349,7 +351,7 @@ describe("Host: a project image", () => {
 
   const slice = {
     slots: 1, providers: { claude: {} }, cgroupSlice: "nibfin.slice",
-    cgroupPath: "/user.slice/nibfin.slice",
+    cgroupPath: slicePath,
   };
   const holderName = `nibfin-slice-${jobId}`;
   const holds = (args: readonly string[]) => args[1] === "-d";
@@ -377,10 +379,30 @@ describe("Host: a project image", () => {
       "node", "-e", `setTimeout(() => {}, ${buildLimitMs})`,
     ]);
     assert.equal(valueOf(h.builds()[0], "--cgroup-parent"),
-      `nibfin.slice:nibfin-build:${jobId}`);
+      `${slicePath}/nibfin-build-${jobId}`);
     assert.equal(valueOf(check, "--cgroup-parent"), "nibfin.slice");
     assert.doesNotMatch([holder, check, h.builds()[0]].flat().join(" "),
       /--memory|--cpu|--pids/);
+  });
+
+  it("gives a named connection's build a leaf that carries its name", async () => {
+    const connections = [{
+      id: "org", kind: "own", worker: "https://org.example", installation: 6, user: 42,
+    }];
+    const h = await setup({ settings: { ...slice, connections }, connection: "org" });
+    await h.run();
+    const parent = valueOf(h.builds()[0], "--cgroup-parent");
+    assert.ok(parent.startsWith(`${slicePath}/nibfin-build-`));
+    assert.ok(parent.endsWith(`-${jobId}`));
+    assert.notEqual(parent, `${slicePath}/nibfin-build-${jobId}`);
+    assert.doesNotMatch(parent, /nibfin-job-/);
+  });
+
+  it("refuses a build parent outside the slice in the fake runtime", () => {
+    for (const parent of ["nibfin.slice:nibfin-build:x", "nibfin.slice", slicePath]) {
+      const answer = imageStore().answer(["build", "--cgroup-parent", parent]);
+      assert.equal(answer?.exitCode, 125, parent);
+    }
   });
 
   it("builds the minimal Containerfile in the slice and runs the stage", async () => {
@@ -533,12 +555,84 @@ describe("Host: a project image that cannot be built", () => {
     assert.deepEqual(h.done, [[jobId, failed]]);
     assert.equal(cause(h).code, failed);
     const [head, ...tail] = cause(h).message.split("\n");
-    assert.match(head, /Containerfile \(blob \w+\) failed: podman build exit code 1/);
+    assert.match(head,
+      /Containerfile \(blob \w+\) failed at step build: podman build exit code 1/);
     assert.equal(tail.length, 50);
     assert.equal(tail.at(-1), "Error: no gcc");
     assert.deepEqual(h.store.external, ["someone-elses"]);
     assert.equal(h.started().length, 0);
     assert.equal(h.store.images.size, 0);
+  });
+
+  describe("names the step that failed", () => {
+    const slice = {
+      slots: 1, providers: { claude: {} }, cgroupSlice: "nibfin.slice",
+      cgroupPath: slicePath,
+    };
+    const prefix = "Building the image of .nibfin/Containerfile (blob ";
+
+    /** Runs a job whose Podman answers `fail` with an error; returns its message. */
+    const failing = async (
+      step: string,
+      fail: (args: readonly string[]) => boolean,
+      prepare: (h: Awaited<ReturnType<typeof setup>>) => void = () => {},
+    ) => {
+      const h = await setup({ settings: slice });
+      const { answer } = h;
+      h.world.override = (args) => fail(args)
+        ? { exitCode: 125, stdout: `${step} output\n`, stderr: `${step} broke\n` }
+        : answer(args);
+      prepare(h);
+      await h.run();
+      assert.deepEqual(h.done, [[jobId, failed]]);
+      assert.equal(cause(h).code, failed);
+      const [head, ...tail] = cause(h).message.split("\n");
+      assert.ok(head.startsWith(prefix), head);
+      assert.match(head, new RegExp(`failed at step ${step}: `));
+      return { head, tail: tail.join("\n"), h };
+    };
+
+    it("the holder", async () => {
+      const { tail } = await failing("holder",
+        (args) => args[0] === "run" && args[1] === "-d");
+      assert.match(tail, /holder output/);
+    });
+
+    it("the build, with no output of the holder", async () => {
+      const { tail } = await failing("build", (args) => args[0] === "build");
+      assert.match(tail, /build output/);
+      assert.doesNotMatch(tail, /holder/);
+    });
+
+    it("the comparison", async () => {
+      const { tail } = await failing("comparison", () => false, (h) => {
+        h.store.change = (image) => {
+          image.Config.WorkingDir = "/elsewhere";
+        };
+      });
+      assert.match(tail, /differs|working directory/i);
+      assert.doesNotMatch(tail, /STEP 1/);
+    });
+
+    it("the image check", async () => {
+      const { tail } = await failing("image-check", () => false, (h) => {
+        h.store.checkExit = 1;
+      });
+      assert.match(tail, /the contents differ/);
+      assert.doesNotMatch(tail, /STEP 1/);
+    });
+
+    it("a preparation call", async () => {
+      const { head, tail } = await failing("preparation",
+        (args) => args[0] === "image" && args[1] === "rm");
+      assert.match(head + tail, /preparation broke/);
+    });
+
+    it("a naming call", async () => {
+      const { head, tail } = await failing("naming", (args) => args[0] === "tag");
+      assert.match(head + tail, /naming broke/);
+      assert.doesNotMatch(tail, /STEP 1/);
+    });
   });
 
   it("fails a verification stage, and logs what it cannot remove", async () => {
