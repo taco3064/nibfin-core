@@ -73,6 +73,10 @@ export interface Arguments {
   org?: string;
   host?: string;
   markdown?: string;
+  /** The number of a part of an import, and how many parts it has. */
+  part?: number;
+  of?: number;
+  sha256?: string;
   yes?: boolean;
   name?: string;
   repo?: string;

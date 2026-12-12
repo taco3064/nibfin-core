@@ -4,7 +4,7 @@
 // a Proposal answers one page (`pages.ts`). A change with `preview: true` writes
 // nothing.
 import { WorkerError } from "../http.ts";
-import { importRoute } from "./import-route.ts";
+import { importRoute, partRoute } from "./import-route.ts";
 import {
   applyEdits,
   attachRepo,
@@ -21,6 +21,7 @@ import {
   renameProject,
   searchRules,
 } from "./index.ts";
+import { limits } from "./model.ts";
 import {
   itemPage,
   markedPage,
@@ -169,6 +170,15 @@ const posts: Record<
   export: exported,
 };
 
+/** The number from 1 to `most` that `text` writes, for the field `name`. */
+function upTo(text: string | null, most: number, name: string): number {
+  const value = /^[1-9][0-9]*$/.test(text ?? "") ? Number(text) : Infinity;
+  if (value > most) {
+    throw invalid(name);
+  }
+  return value;
+}
+
 /**
  * The answer to a request on `path`, which starts with `/projects`; undefined for one
  * that is no endpoint.
@@ -189,6 +199,15 @@ export async function projectRoute(
     const body = await bodyOf(request);
     const name = string(body, "name");
     return createProject(context, name, string(body, "repo"), body.preview === true);
+  }
+  const staging = /^\/projects\/([^/]+)\/import\/parts\/([^/]+)$/.exec(path);
+  if (staging !== null) {
+    const [, id, n] = staging;
+    if (method !== "PUT" || !uuid.test(id)) {
+      return undefined;
+    }
+    const of = upTo(new URL(request.url).searchParams.get("of"), limits.parts, "of");
+    return partRoute(context, request, id, upTo(n, of, "part"), of);
   }
   const match = /^\/projects\/([^/]+)\/([a-z]+)$/.exec(path);
   if (match === null) {

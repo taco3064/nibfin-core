@@ -22,6 +22,7 @@ import {
   type Proposal,
   type Section,
 } from "./model.ts";
+import { readStaging, stagingDeletions } from "./staging.ts";
 
 /** A repository by its GitHub id, which a rename keeps, and the name it had. */
 export interface ProjectRepo {
@@ -113,7 +114,7 @@ export async function writeDetached(
  * Reads which projects hold the repositories that left the installation, and returns
  * what takes them out, for the caller to issue with its own writes. A project that
  * loses its last repository is kept: nobody can read it any more, and it goes with
- * the installation.
+ * the installation. An import it holds in parts is deleted: nobody could finish it.
  */
 export async function repoRemovals(
   storage: DurableObjectStorage,
@@ -132,17 +133,25 @@ export async function repoRemovals(
       indexes.push(projectRepoKey(repo));
     }
   }
+  const left = [...projects.values()]
+    .filter(({ repos, latest }) => repos.length === 0 && latest === 0);
+  const staged = await Promise.all(left.map(async ({ id }) =>
+    ({ id, staging: await readStaging(storage, id) })));
   return () => [
     ...[...projects.values()].map((item) => storage.put(projectKey(item.id), item)),
     ...indexes.map((key) => storage.delete(key)),
+    ...staged.flatMap(({ id, staging }) => stagingDeletions(storage, id, staging)),
   ];
 }
 
-async function sectionHash(section: Section): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(section));
+/** The SHA-256 of the UTF-8 bytes of `text`, in lowercase hex. */
+export async function sha256Hex(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+const sectionHash = (section: Section) => sha256Hex(JSON.stringify(section));
 
 async function readManifest(
   storage: DurableObjectStorage,
@@ -181,7 +190,10 @@ export async function readVersion(
   return { sections };
 }
 
-/** Stores `next` as the version after the latest one. The caller holds the lock. */
+/**
+ * Stores `next` as the version after the latest one. The first version also deletes an
+ * import held in parts, which could no longer be written. The caller holds the lock.
+ */
 export async function writeVersion(
   storage: DurableObjectStorage,
   project: Project,
@@ -197,7 +209,11 @@ export async function writeVersion(
   const { added, changed, deleted } = difference;
   const text = difference.sections.length > 0;
   const version: Version = { n, by, at: now, added, changed, deleted, text };
+  const staging = project.latest === 0
+    ? await readStaging(storage, project.id)
+    : undefined;
   await Promise.all([
+    ...stagingDeletions(storage, project.id, staging),
     ...hashes.flatMap((hash, index) => stored.has(hash)
       ? []
       : [storage.put(sectionKey(project.id, hash), sections[index])]),
