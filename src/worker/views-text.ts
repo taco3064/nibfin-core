@@ -84,7 +84,10 @@ export function hostsText(report: Awaited<ReturnType<typeof hostsView>>): string
   if (!("queue" in report)) {
     return [
       `Stations of ${report.owner}.`,
-      ...notRead([["status", report.statusError]]),
+      ...notRead([
+        ["status", report.statusError],
+        ["repositories", report.reposError],
+      ]),
     ].join("\n");
   }
   const { owner, queue, records } = report;
@@ -94,5 +97,6 @@ export function hostsText(report: Awaited<ReturnType<typeof hostsView>>): string
       `${queue.shared.busy} of ${queue.shared.total} concurrent jobs busy.`,
     `Queue: ${queue.queued} queued, ${queue.running} running.`,
     `Finished in 24 h: ${succeeded} succeeded, ${records.length - succeeded} failed.`,
+    ...notRead([["repositories", report.reposError]]),
   ].join("\n");
 }

@@ -349,6 +349,8 @@ interface Listed {
   ownHosts: number;
   /** The caller's registrations. */
   registrations: number;
+  /** Every user's registrations. */
+  allRegistrations: number;
   /** Diagnostics shown: for the admin 2 rows each, for a member 1. */
   diagnostics: number;
 }
@@ -361,6 +363,7 @@ function listedIn(data: Data, caller: Caller): Listed {
     hosts: count(isAdmin ? "host:" : `host:${caller.id}:`),
     ownHosts: count(`host:${caller.id}:`),
     registrations: count(`reg:${caller.id}:`),
+    allRegistrations: count("repo:"),
     diagnostics: isAdmin ? 2 * count("diag:") : count(`diagu:${caller.id}:`),
   };
 }
@@ -479,6 +482,20 @@ const cases: Case[] = [
     // The Owner's own hosts, counted in the summary.
     lists: ({ ownHosts }) => ownHosts,
     ceiling: ({ ownHosts }) => queue + ownHosts,
+    as: [admin],
+  },
+  {
+    // Sent by the entry alone, for `GET /installations` and the MCP tools.
+    name: "GET /mine",
+    event: ({ service, caller }) => service.mine(caller.id),
+    lists: ({ registrations, ownHosts }) => registrations + ownHosts,
+    ceiling: ({ registrations, ownHosts }) => registrations + ownHosts,
+  },
+  {
+    name: "GET /mine for the admin",
+    event: ({ service, caller }) => service.mine(caller.id, true),
+    lists: ({ allRegistrations, ownHosts }) => allRegistrations + ownHosts,
+    ceiling: ({ allRegistrations, ownHosts }) => allRegistrations + ownHosts,
     as: [admin],
   },
   {

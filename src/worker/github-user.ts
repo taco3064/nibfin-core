@@ -238,6 +238,8 @@ export async function reachesInstallation(
 export interface UserInstallation {
   id: number;
   account: { login: string; type: string };
+  /** The account's GitHub id, apart from `account`, which answers print. */
+  accountId?: number;
   permissions: Record<string, string>;
   events: string[];
   /** The installation's settings page, where its admin accepts new permissions. */
@@ -254,7 +256,7 @@ export async function userInstallations(
   for await (const installations of installationPages(deps, token)) {
     for (const item of installations) {
       const { id, account } = item;
-      const { login, type } = record(account);
+      const { login, type, id: accountId } = record(account);
       if (
         typeof id !== "number" ||
         typeof login !== "string" ||
@@ -266,6 +268,7 @@ export async function userInstallations(
       reached.push({
         id,
         account: { login, type },
+        ...(typeof accountId === "number" ? { accountId } : {}),
         permissions: textValues(item.permissions),
         events: texts(item.events),
         htmlUrl: textOf(item.html_url),
@@ -283,7 +286,19 @@ export interface ReachedRepo {
   /** Write or higher. */
   writable: boolean;
   admin: boolean;
+  url: string;
+  visibility: string;
+  permission: string | null;
 }
+
+/** GitHub's permission flags, highest first, and what each is called. */
+const roles = [
+  ["admin", "ADMIN"],
+  ["maintain", "MAINTAIN"],
+  ["push", "WRITE"],
+  ["triage", "TRIAGE"],
+  ["pull", "READ"],
+] as const;
 
 /**
  * Which of the repositories `asked` (`owner/name`, matched without case, or GitHub
@@ -320,13 +335,20 @@ export async function accessibleRepos(
     total = count;
     seen += repositories.length;
     for (const item of repositories) {
-      const { id: repoId, full_name: name, permissions } = record(item);
-      const { push, maintain, admin } = record(permissions);
+      const listed = record(item);
+      const { id: repoId, full_name: name, permissions, visibility } = listed;
+      const flags = record(permissions);
+      const { push, maintain, admin } = flags;
+      const implied = listed.private === true ? "private" : "public";
       const repo: ReachedRepo = {
         id: typeof repoId === "number" ? repoId : 0,
         fullName: textOf(name),
         writable: [push, maintain, admin].includes(true),
         admin: admin === true,
+        url: textOf(listed.html_url),
+        // GitHub may leave `visibility` out, but always says `private`.
+        visibility: (textOf(visibility) || implied).toUpperCase(),
+        permission: roles.find(([flag]) => flags[flag] === true)?.[1] ?? null,
       };
       for (const key of [keyOf(repo.fullName), repo.id]) {
         const wanted = missing.get(key);

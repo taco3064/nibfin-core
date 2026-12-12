@@ -15,6 +15,7 @@ import { askInstallation } from "./installation-object.ts";
 import { answered, nodesOf, notFoundOnly, readIssues, repoOf }
   from "./issue-search.ts";
 import { chosenInstallation, type ToolContext } from "./mcp-tools.ts";
+import { type NibfinRepo, nibfinRepos, registeredIn } from "./nibfin-repos.ts";
 import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
 
 const pageSize = 50;
@@ -497,6 +498,37 @@ const notInstalled: OpError = {
   message: "The Nibfin App is not installed for the repository's owner",
 };
 
+/** The user's installations, or why they were not listed, read once for a view. */
+async function installationsOf(
+  deps: GitHubDeps,
+  token: string,
+): Promise<{ reached: UserInstallation[] } | { error: OpError }> {
+  try {
+    return { reached: await userInstallations(deps, token) };
+  } catch (error) {
+    return { error: unread(error) };
+  }
+}
+
+/** The repositories the user uses Nibfin in (R9.16), or why the list was not read. */
+async function nibfinReposOf(
+  context: ToolContext,
+  deps: GitHubDeps,
+  token: string,
+  listed: Awaited<ReturnType<typeof installationsOf>>,
+): Promise<{ nibfinRepos: NibfinRepo[] | null; nibfinReposError?: OpError }> {
+  const failed = (error: OpError) =>
+    ({ nibfinRepos: null, nibfinReposError: error });
+  if ("error" in listed) {
+    return failed(listed.error);
+  }
+  try {
+    return { nibfinRepos: await nibfinRepos(context, deps, token, listed.reached) };
+  } catch (error) {
+    return failed(unread(error));
+  }
+}
+
 /** The signed-in user's open `scope` Issues assigned to them (R9.14). */
 export async function personView(context: ToolContext, token: string) {
   const deps = counted(context.deps, context.count);
@@ -515,13 +547,12 @@ export async function personView(context: ToolContext, token: string) {
       issue.jobsError = error;
     }
   };
+  const listedInstallations = await installationsOf(deps, token);
   let reached: UserInstallation[] | undefined;
-  if (ordered.length > 0) {
-    try {
-      reached = await userInstallations(deps, token);
-    } catch (error) {
-      failed(ordered, unread(error));
-    }
+  if ("error" in listedInstallations) {
+    failed(ordered, listedInstallations.error);
+  } else {
+    reached = listedInstallations.reached;
   }
   const owned = new Map<number, Listed[]>();
   for (const [repo, items] of reached === undefined ? [] : repos) {
@@ -546,7 +577,10 @@ export async function personView(context: ToolContext, token: string) {
     statuses.push(answer.status);
     liveJobs.push(...items.flatMap((item) => addJobs(item, answer.status)));
   }
+  // Read last, so that it takes no room from the rest of the view.
+  const used = await nibfinReposOf(context, deps, token, listedInstallations);
   return {
+    ...used,
     login,
     repos: repos.map(([repo, items]) => ({
       repo,
@@ -571,14 +605,15 @@ export async function repoView(context: ToolContext, token: string, asked: strin
   const { viewerPermission } = repository;
   const ordered = [...issues].sort((a, b) => a.issue.number - b.issue.number);
   await pendingStates(context, deps, token, ordered);
+  const listedInstallations = await installationsOf(deps, token);
   let answer: { status: Status } | { error: OpError };
-  try {
-    const found = installedOn(await userInstallations(deps, token), repo);
+  if ("error" in listedInstallations) {
+    answer = listedInstallations;
+  } else {
+    const found = installedOn(listedInstallations.reached, repo);
     answer = found === undefined
       ? { error: notInstalled }
       : await statusOf(context, token, found.id);
-  } catch (error) {
-    answer = { error: unread(error) };
   }
   const liveJobs: LiveJob[] = [];
   let last: ReturnType<typeof times> | undefined;
@@ -598,7 +633,10 @@ export async function repoView(context: ToolContext, token: string, asked: strin
     last = record && times(record);
     queue = queueOf(status, liveJobs);
   }
+  // Read last, so that it takes no room from the rest of the view.
+  const used = await nibfinReposOf(context, deps, token, listedInstallations);
   return {
+    ...used,
     repo,
     permission: typeof viewerPermission === "string" ? viewerPermission : null,
     issues: ordered,
@@ -631,7 +669,8 @@ export async function hostsView(
   org: string | undefined,
 ) {
   const deps = counted(context.deps, context.count);
-  const { id, account } = await chosenInstallation({ ...context, deps }, token, org);
+  const shown = await chosenInstallation({ ...context, deps }, token, org);
+  const { id, account } = shown;
   const answer = await statusOf(context, token, id);
   const head = {
     url: context.origin,
@@ -639,13 +678,18 @@ export async function hostsView(
     owner: account.login,
     ownerType: account.type,
   };
-  const registrations = {
-    repos: null,
-    reposError: {
-      code: "REPOS_NOT_READ",
-      message: "the Worker's status does not list registrations; see gh nibfin status",
-    },
+  let registrations: {
+    repos: { repo: string; worker: string }[] | null;
+    reposError?: OpError;
   };
+  try {
+    const [held] = await registeredIn(context, deps, token, [shown]);
+    const repos = (held?.repos ?? [])
+      .map((repo) => ({ repo, worker: context.origin }));
+    registrations = { repos };
+  } catch (error) {
+    registrations = { repos: null, reposError: unread(error) };
+  }
   if ("error" in answer) {
     return { ...head, statusError: answer.error, ...registrations };
   }

@@ -9,6 +9,7 @@ import {
   diagUserKey,
   limitKey,
   repoKey,
+  repoPrefix,
   repoRegistrants,
   userRepoKey,
   userRepoPrefix,
@@ -151,6 +152,19 @@ export async function registrantsOf(
     }
   }
   return found;
+}
+
+/**
+ * Every repository any user registered, each once though matched without case, in the
+ * order of the repositories' names.
+ */
+export async function allRepos(storage: DurableObjectStorage): Promise<string[]> {
+  const found = new Map<string, string>();
+  const rows = await storage.list<Registration>({ prefix: repoPrefix });
+  for (const { repo } of rows.values()) {
+    found.set(repo.toLowerCase(), repo);
+  }
+  return [...found].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, repo]) => repo);
 }
 
 /** The user's registrations, in the order of the repositories' names. */

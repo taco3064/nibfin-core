@@ -17,7 +17,7 @@ import type { HostRecord } from "./hosts.ts";
 import { json, WorkerError } from "./http.ts";
 import { hasUserToken } from "./identify.ts";
 import type { InitStep } from "./init.ts";
-import { userHeader } from "./my-installations.ts";
+import { adminHeader, userHeader } from "./my-installations.ts";
 import { projectRoute } from "./proposal/routes.ts";
 import type { Service } from "./service.ts";
 
@@ -128,7 +128,8 @@ export async function route(service: Service, request: Request): Promise<Respons
     return json(200, answer);
   }
   if (method === "GET" && path === "/mine") {
-    return service.mine(Number(request.headers.get(userHeader)));
+    const admin = request.headers.get(adminHeader) === "1";
+    return service.mine(Number(request.headers.get(userHeader)), admin);
   }
   if (method === "GET" && path === "/live") {
     return service.live(installation);

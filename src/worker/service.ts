@@ -82,6 +82,7 @@ import {
 import {
   isRegistered,
   isRegisteredBy,
+  allRepos,
   register,
   registrationKeys,
   repoName,
@@ -863,10 +864,13 @@ export class Service {
 
   /**
    * `GET /mine`, which only the Worker's entry sends, with the user it identified: the
-   * repositories and host names that user has in this installation.
+   * repositories and host names that user has in this installation; for its `admin`,
+   * every registered repository instead of the user's own.
    */
-  async mine(userId: number): Promise<Response> {
-    const repos = (await reposOf(this.storage, userId)).map(({ repo }) => repo);
+  async mine(userId: number, admin = false): Promise<Response> {
+    const repos = admin
+      ? await allRepos(this.storage)
+      : (await reposOf(this.storage, userId)).map(({ repo }) => repo);
     const hosts = (await listHosts(this.storage, userId)).map(({ name }) => name);
     return json(200, { repos, hosts });
   }
