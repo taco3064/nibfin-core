@@ -933,6 +933,7 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 | `GET /repos` | `L`: the caller's registrations |
 | the `init` routes | `L`: the caller's registration of the repository and hosts; `Q + L` when `apply` registers |
 | `GET /installations` | in each installation the caller reaches, `L`: the caller's registrations and hosts |
+| `GET /mine` for `stations` and the MCP views | in each installation asked, `L`: the caller's registrations and hosts; for its admin, every registration of it and the caller's hosts |
 | `POST /hosts/codes` | 16, the codes it looks at to remove expired ones |
 
 **Usage counts** add to these:
@@ -1225,28 +1226,49 @@ memory) is not shown.
   has its blockers, its finished Nibfin jobs under `jobs` and, with `pending`, its state
   under `repair` (`repairing`, `choose` or `act`), by the same rule as `exclusion`.
   `summary` holds the counts by stage (from labels alone), `needs_you`, `repairing`, the
-  latest conclusions and the user's own online stations.
+  latest conclusions and the user's own online stations. `nibfinRepos` is under
+  "Nibfin repositories" below.
 - **Repo.** All open Issues with the same data, `edges` (closed blockers too, told by
   their `state`), the newest visible job record as `lastJob`, and `health`: `runs`
   (`success`, `failed` or `none in 24 h`) and `worker` (whether it answered, with the
-  queue counts).
+  queue counts). It answers `nibfinRepos` too.
 - **Hosts.** The installation's stations, queue, running and waiting jobs with why they
-  wait, the records of the last 24 hours and the diagnostics.
+  wait, the records of the last 24 hours and the diagnostics. `repos` holds the
+  installation's registrations as `{repo, worker}`, `worker` being the Worker's origin,
+  in the scope below, with no listing from GitHub; a failed read is `repos: null` with
+  `reposError`, whether or not the status was read.
+- **Nibfin repositories** (R5.46, R5.50, R9.16). `nibfinRepos` of the person and repo
+  answers lists `{repo, url, visibility, permission}`, each repository once, by name
+  without case. A member gets the repositories they registered, and an installation's
+  admin every one registered in it (R14.17), from `GET /mine` of each installation the
+  user reaches; only an admin's request there carries the admin header. The rest comes
+  from GitHub's "List repositories accessible to the user access token", paged once for
+  each installation with registrations and never asked for one repository. A registered
+  repository that a complete listing lacks is left out: the user has no explicit access
+  to it (R2.13), or it was renamed since its registration. A list that cannot be read
+  whole is `null` with `nibfinReposError`, never a part of it: `GITHUB_UNAVAILABLE`,
+  `ORG_MEMBERSHIP_UNREADABLE` (the admin role could not be read), `WORKER_FAILED`, or
+  `SUBREQUESTS_LIMITED` (no subrequest left, more than 30 installations reached, or a
+  registered repository not found within 3 pages of 100).
 - **Schema** (R5.47). The objects follow gh-nibfin's `schema/status.schema.json`:
   `repos[*]` is a `status.RepoIssues`, each Issue a `status.Issue`, `liveJobs[*]` a
   `status.WorkerJob`, `lastJob` a `status.WorkerRecord`, `health.worker.queue` a
-  `status.WorkerQueue`, and the whole `view_hosts` data a `status.WorkerReport`. The
-  person and repo answers as a whole are the tools' own, as `PersonView` and `RepoView`
+  `status.WorkerQueue`, and the whole `view_hosts` data a `status.WorkerReport`.
+  `nibfinRepos[*]` is a `status.NibfinRepo`, `repos[*]` of `view_hosts` a
+  `status.Registration`. The person and repo answers as a whole are the tools' own, as `PersonView` and `RepoView`
   require local data. `testdata/status.schema.json` is a copy of gh-nibfin's at commit
   `04a6c7f`, which the tests check against.
 - **Fixed gaps.** `runs` is always `null` with `RUNS_NOT_READ`, as workflow runs are not
   read. Running and waiting jobs have no start time, so they are in `liveJobs`, not in
-  `jobs`. `repos` of `view_hosts` is `null` with `REPOS_NOT_READ`.
+  `jobs`.
 - **Caps.** 100 Issues of the person and 200 of a repository (`truncated` marks more), 20
-  `pending` states and, for the person, 3 installations.
+  `pending` states and, for the person, 3 installations. The Nibfin repositories are
+  read last, so they take no room from the rest; each installation reached costs a call
+  to its object, each organization a membership read and each installation with
+  registrations a listing page or more.
 - **Partial results.** What could not be read carries an error (`issuesError`,
-  `pendingCommentError`, `jobsError`, `lastJobError`, `statusError`) and the rest is
-  answered. `SUBREQUESTS_LIMITED` is a cap or the request's 50 subrequests;
+  `pendingCommentError`, `jobsError`, `lastJobError`, `statusError`, `reposError`,
+  `nibfinReposError`) and the rest is answered. `SUBREQUESTS_LIMITED` is a cap or the request's 50 subrequests;
   `ISSUE_HISTORY_TOO_LONG` is a history beyond what one read holds (100 comments, 50
   label removals), which `exclusion` reads. Only a failed first read of the user or of
   the Issues, a repository the user cannot see and, for `view_hosts`, an account without
