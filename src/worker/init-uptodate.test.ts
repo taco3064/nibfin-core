@@ -66,7 +66,7 @@ describe("init turning off up to date", () => {
     assert.ok(apply.body.steps!.every((step) => step.done));
     assert.deepEqual(
       w.github.writes().filter((made) => !made.endsWith("/labels")),
-      ["PUT /repos/acme/app/rulesets/8", patch]);
+      ["PATCH /repos/acme/app", "PUT /repos/acme/app/rulesets/8", patch]);
     assert.equal(strictOf(w, 8), false);
     assert.deepEqual(w.github.rulesets.get(8)!.rules, [checks(false)]);
     assert.deepEqual(w.github.protection, {
