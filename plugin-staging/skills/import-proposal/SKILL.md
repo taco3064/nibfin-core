@@ -82,11 +82,14 @@ the sign-in, and never ask for a token.
 
 1. An import goes only into an empty project: one without a version. Find it with
    `projects`, or create one with `project_create`, which needs admin of the repository.
-2. Call `import_proposal` without `yes`. When it is refused, fix every reported line and
-   check again, adding each fix to your list of changes.
+2. Send the converted file. A file of at most 32 KiB goes in one call: call
+   `import_proposal` with it as `markdown`, without `yes`. A larger one goes in parts, see
+   "Send a large file in parts". When it is refused, fix every reported line and check
+   again, adding each fix to your list of changes.
 3. Show the preview (sections, rules, deleted rules) next to the list of changes, and
    compare the counts with the source.
-4. After the user confirms, call it with `yes: true` and the same markdown.
+4. After the user confirms, call it with `yes: true`, and with the same `markdown`, or,
+   for a file sent in parts, with the preview's `sha256` and no `markdown`.
 5. Report the version and `matches`. If `matches` is not true, say that the stored
    Proposal differs from what was sent, and compare it with `proposal_export`.
 
@@ -94,9 +97,32 @@ On `PROJECT_NOT_EMPTY`, stop and say that imports go only into an empty project.
 earlier run of this import may already have written it, read the project with
 `proposal_read` to see.
 
-The whole file goes in one call, and a Proposal is at most 1 MiB. If the source is too
-large for one call, or the call is refused or cut short because of its size, stop and
-tell the user. Never import a part of it, or shorten it, in silence.
+A Proposal is at most 1 MiB. If the file is larger than that, stop and tell the user.
+Never import a part of it, or shorten it, in silence.
+
+## Send a large file in parts
+
+A file over 32 KiB is sent in parts, which the server keeps until the import and which
+change nothing in the project before it.
+
+1. If you have a shell, write the converted file to a local file and cut the parts from
+   it, so that each part is exactly its text.
+2. Cut it into parts of at most 150 lines, each ending at a line end and never over
+   32 KiB. There are at most 64 parts: only when 150 lines a part would need more, use
+   more lines per part, still within 32 KiB.
+3. Send the parts in order: `import_proposal` with the part as `markdown`, `part` (from 1)
+   and `of` (the number of parts), without `yes`.
+4. After each part, compare the returned `bytes` and `lines` with those of your part
+   (`wc -c` and `wc -l`). On a mismatch, start again from part 1.
+5. If a part's answer was lost, or a part is refused as out of order or as not staged,
+   start again from part 1. If another user is sending an import into the project, ask
+   the user before you send part 1, which replaces that one.
+6. The last part answers the preview and the `sha256` of the whole file. With a shell,
+   compare it with the local file's (`sha256sum`); if they differ, do not import, and
+   start again from part 1. Without a shell, tell the user that only the byte and line
+   counts were checked.
+7. On `IMPORT_STAGING_CHANGED` or `IMPORT_NOT_STAGED` at the import, send the parts
+   again from part 1 and show the new preview.
 
 ## Rules for later edits
 
