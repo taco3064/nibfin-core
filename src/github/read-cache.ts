@@ -18,6 +18,18 @@ export function isReadRequest(method: string, url: string, body?: unknown): bool
   return typeof query !== "string" || !/^\s*mutation\b/.test(query);
 }
 
+/**
+ * `isReadRequest` for a request as a caller passes it, before Octokit builds it:
+ * false for a route or options that change GitHub.
+ */
+export function isWriteRoute(route: unknown): boolean {
+  const text =
+    typeof route === "string"
+      ? route
+      : `${(route as { method?: string }).method ?? "GET"} `;
+  return !text.startsWith("GET ") && !text.startsWith("POST /graphql");
+}
+
 type Response = Awaited<ReturnType<Octokit["request"]>>;
 
 /** A request as sent: method, full URL (with query string) and body. */

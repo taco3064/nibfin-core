@@ -1,4 +1,4 @@
-import type { ActingClient, IssueRef } from "../github/index.ts";
+import { type ActingClient, IssueClosedError, type IssueRef } from "../github/index.ts";
 import { describeFailure, type PendingStage, requestPerson } from "../stages/index.ts";
 import { MemoryExhaustedError, memoryExit } from "../stages/pending.ts";
 
@@ -13,8 +13,14 @@ export interface CliIo {
   stderr: OutputStream;
 }
 
-/** Prints a failure to stderr. */
+/**
+ * Prints a failure to stderr. For an Issue closed during the Job, the error it
+ * replaced is printed first, so the Job log keeps it.
+ */
 export function printFailure(io: CliIo, error: unknown): void {
+  if (error instanceof IssueClosedError && error.cause !== undefined) {
+    printFailure(io, error.cause);
+  }
   io.stderr.write(`nibfin: ${describeFailure(error)}\n`);
 }
 
@@ -26,12 +32,16 @@ const toldMemoryCause = new WeakSet<CliIo>();
 
 /**
  * The cause to report for `error`: when the system ended a process of the job for lack
- * of memory, that, with `error` as its cause (Proposal R6.35); otherwise `error`.
+ * of memory, that, with `error` as its cause (Proposal R6.35); otherwise `error`. An
+ * Issue closed during the Job stays the cause (Proposal R4.64).
  */
 export async function memoryCause(
   error: unknown,
   oomKills: ReadOomKills,
 ): Promise<unknown> {
+  if (error instanceof IssueClosedError) {
+    return error;
+  }
   return (await oomKills()) > 0 ? new MemoryExhaustedError(error) : error;
 }
 
@@ -65,7 +75,8 @@ export async function memoryAwareExit(
 /**
  * After a failure for a known Issue: sets `pending` with its comment, naming `stage`
  * when given. When that write fails too (GitHub unreachable), the job's failure is the
- * only record.
+ * only record. Returns the Job's cause: `error`, or the `IssueClosedError` of an Issue
+ * closed during the Job, to which nothing is written (Proposal R4.64).
  */
 export async function askPerson(
   io: CliIo,
@@ -74,7 +85,10 @@ export async function askPerson(
   error: unknown,
   url: string | undefined,
   stage?: PendingStage,
-): Promise<void> {
+): Promise<unknown> {
+  if (error instanceof IssueClosedError) {
+    return error;
+  }
   const name = `${issue.owner}/${issue.repo}#${issue.number}`;
   try {
     await requestPerson(client, issue, error, url, stage);
@@ -83,6 +97,11 @@ export async function askPerson(
       toldMemoryCause.add(io);
     }
   } catch (failure) {
+    if (failure instanceof IssueClosedError) {
+      printFailure(io, failure);
+      return failure;
+    }
     io.stderr.write(`nibfin: could not add pending: ${describeFailure(failure)}\n`);
   }
+  return error;
 }

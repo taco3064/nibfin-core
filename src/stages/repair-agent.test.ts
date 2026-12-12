@@ -8,7 +8,12 @@ import {
   verifyAfterMerge,
 } from "../github/fake-github.test.ts";
 import { checkRun, issue as issueJson } from "../github/fixtures.test.ts";
-import { freshReads, upsertMarkedComment } from "../github/index.ts";
+import {
+  freshReads,
+  guardIssue,
+  IssueClosedError,
+  upsertMarkedComment,
+} from "../github/index.ts";
 import { StageError } from "./errors.ts";
 import { failedActionsCheck, failedCd } from "./fake-delivery.test.ts";
 import {
@@ -25,6 +30,7 @@ import {
   fakeIssue,
   routeIssue,
   unlabel,
+  closedAfterWrite,
 } from "./fake-job.test.ts";
 import { requestPerson } from "./pending.ts";
 import { readRepairNeed, runRepair, systemClock } from "./repair.ts";
@@ -948,5 +954,38 @@ describe("runRepairStage with the scripted provider", () => {
     assert.equal(state.action, "options");
     assert.match(body, /Drop/);
     assert.ok(world.issues.main.labels.includes("pending"));
+  });
+});
+
+describe("runRepairStage on an Issue closed while the agent works", () => {
+  it("stops at its quiet end after a close that followed the last write", async () => {
+    const world = await stoppedWorld([
+      agentResult({ ...base, class: "B", outcome: "RERUN" }),
+    ]);
+    const { github, main } = world.issues;
+    const inner = closedAfterWrite(github.client, main, /Token usage/);
+    const client = await guardIssue(inner, issue);
+    const before = record(world).body;
+    const error = await rejection(
+      runRepairStage(world.context, client, world.repairDeps),
+    );
+    assert.ok(error instanceof IssueClosedError);
+    assert.equal(record(world).body, before);
+  });
+
+  it("writes no record and ends with ISSUE_CLOSED", async () => {
+    const world: RepairWorld = await stoppedWorld([
+      () => {
+        world.issues.main.state = "closed";
+        return agentResult({ ...base, class: "B", outcome: "RERUN" });
+      },
+    ]);
+    const client = await guardIssue(world.issues.github.client, issue);
+    const before = writes(world).length;
+    const error = await rejection(
+      runRepairStage(world.context, client, world.repairDeps),
+    );
+    assert.ok(error instanceof IssueClosedError);
+    assert.equal(writes(world).length, before);
   });
 });

@@ -22,12 +22,14 @@ import {
   findMarkedComment,
   freshReads,
   type IssueRef,
+  reporting,
   upsertMarkedComment,
 } from "../github/index.ts";
 import { withAuthority } from "./authority.ts";
 import type { JobContext } from "./context.ts";
 import { StageError } from "./errors.ts";
 import { checkHostMemory, readMeminfo } from "./host-memory.ts";
+import type { TokenSource } from "./job-token.ts";
 import { composePrompt, type PromptSection, type StageRole } from "./prompt.ts";
 import { ResultCheckError, resultSchema } from "./result.ts";
 import { runScripted, scriptedUsage } from "./scripted.ts";
@@ -221,6 +223,21 @@ async function runCli(
   return { finalMessage, structured, session, usage };
 }
 
+/** The blocked result of a run as the error Core would stop with, if it is one. */
+function blockedResult(
+  role: StageRole,
+  structured: unknown,
+  tokens: TokenSource,
+): StageError | undefined {
+  const result = structured as { outcome?: unknown; reason?: unknown } | null;
+  if (result?.outcome !== "blocked") {
+    return undefined;
+  }
+  const reason = tokens.redact(String(result.reason));
+  const message = `${role.title} returned blocked:\n${reason}`;
+  return new StageError("STAGE_BLOCKED", message);
+}
+
 /** A role's check of its result value; it throws `ResultCheckError` when invalid. */
 export type ResultCheck<T> = (value: unknown) => T;
 
@@ -340,19 +357,24 @@ export async function runStageAgent<T>(
       }
     } catch (error) {
       freshReads(job.client);
-      // Only a run that started reports what it used.
-      if (error instanceof AgentError) {
-        const usage = context.provider === "scripted" ? scriptedUsage : error.usage;
-        if (usage !== undefined) {
-          await record(turn, usage);
+      await reporting(error, async () => {
+        // Only a run that started reports what it used.
+        if (error instanceof AgentError) {
+          const usage = context.provider === "scripted" ? scriptedUsage : error.usage;
+          if (usage !== undefined) {
+            await record(turn, usage);
+          }
         }
-      }
-      await reportLogin(job, error);
+        await reportLogin(job, error);
+      });
       freshReads(job.client);
       throw error;
     }
     freshReads(job.client);
-    await record(turn, output.usage, output.session);
+    // The result is not judged yet; a blocked one is kept for the Job log in case
+    // this write finds the Issue closed.
+    const blocked = blockedResult(role, output.structured, context.tokens);
+    await reporting(blocked, () => record(turn, output.usage, output.session));
     freshReads(job.client);
     await settleLoginComment(job);
     if (role.readOnly) {

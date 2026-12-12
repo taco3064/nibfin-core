@@ -56,8 +56,24 @@ to an agent, whose environment, arguments and prompt are the allowlist in
 Core's process environment; that is accepted as equal to a local agent using its
 user's own credentials. Unknown stages and malformed options print the usage and
 exit 1. Any other failure prints its code and message, sets `pending` (see Pending)
-or reports that it could not, and exits 1, so a non-zero exit always means a person
-must act.
+or reports that it could not, and exits 1, so a non-zero exit means a person must act,
+except for `ISSUE_CLOSED` (below). A failed `run`, `route` or `verify` also writes its
+cause code to `NIBFIN_RESULT_FILE`, when set, as `{"code": …}` for nibfin-host
+(`reportCause` in `src/cli`; a `--sha` run writes its first failure's code). A failed
+write of that file is only logged.
+
+### An Issue closed during a Job
+
+When someone else closes the Job's Issue while the Job runs, Core writes nothing more
+to it (R4.64). `run` and `route --issue` wrap the client in `guardIssue`
+(`src/github`) once they know the Issue: every write, a re-send included, first reads
+the Issue's state, and a stage that would end quietly on a closed Issue after its own
+re-read asks the guard too. The Job then prints `nibfin: ISSUE_CLOSED: …`, after the
+error this replaced when there was one (a blocked reason, a failed run or write), adds
+no `pending`, does not route, and exits 1. When every write was done before the close,
+the Job keeps its result. The Job's own close of the Issue ends the guard, and a Job
+that starts on a closed Issue has none. The Scope stage's writes to other Issues are
+not refused.
 
 ### Product authority
 
@@ -122,7 +138,8 @@ more as the same body with only the fenced message block replaced by "The full m
 in the run log.", then adds `pending` as usual; no size limit applies. The full message
 always goes to the Job log. `nibfin run` and `nibfin route` call it on every failure once
 the Issue is known, whatever the code. The no-progress stop (`STAGE_NO_PROGRESS`, see
-`src/route`) takes the same path. The stage-specific comments stay as they are. A Shape
+`src/route`) takes the same path. An Issue closed during the Job gets no `pending`
+(see "An Issue closed during a Job"). The stage-specific comments stay as they are. A Shape
 or Deliver run that fails while `pause` or `pending` stands reports through the same
 path; with `pending` already there, Core's in-Job report still writes the cause comment,
 and a host report (below) adds nothing. While `pending` is present the Issue derives
@@ -376,9 +393,9 @@ jobs and has no post-stage route:
    `RERUN` is invalid once the stop's key has 3 automatic steps (R4.42); `AMEND` is
    invalid once it has one (R4.44, R4.47).
 
-4. It reads the Issue again. `pending` removed, or a new stop → no write. Paused or
-   closed → a `needs-person` record with the agent's class, summary and proposal, not
-   applied. `AMEND` with a body that changed meanwhile → a `needs-person` record.
+4. It reads the Issue again. Closed during the Job → no write (`ISSUE_CLOSED`).
+   `pending` removed, or a new stop → no write. Paused → a `needs-person` record with the
+   agent's class, summary and proposal, not applied. `AMEND` with a body that changed meanwhile → a `needs-person` record.
 5. It acts. `handled` gains the stop's key only for `RERUN` and `AMEND`. The record is
    written first (W1) except for `AMEND` and a `RERUN` that reruns runs:
    - `RERUN` (class A, B or C) reruns the failed runs behind the stop, taken only from
@@ -619,7 +636,8 @@ for that call, so a job run again counts again. A `scripted` run is recorded wit
 provider and model `scripted` and zero tokens.
 
 A failed write is only logged: the stage's result and `pending` are unchanged, and the
-write does not count as progress. A record that cannot be read, such as an edited one,
+write does not count as progress. A write refused because the Issue was closed ends
+the Job instead. A record that cannot be read, such as an edited one,
 is logged and left as it is. Two jobs write one Issue's comment at once only after a
 job is taken back from an offline host (R4.62); a lost update is then accepted. A run
 whose job or Core dies before the write is not counted.
@@ -879,8 +897,9 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`) and an optional
      code, run, temporary flag and reset, which the repair stage reads (see Reading the
      cause comment), and it is written once more with a pointer to the run log when
      GitHub rejects it (`upsertCauseComment`).
-     After `pending` the Job exits 1, so the CLI adds no second comment and does not
-     route after the stage. When that comment or label cannot be written, the original
+     After `pending` the stage throws `PersonAskedError`: the Job exits 1 with the
+     write's code, and the CLI adds no second comment and does not route after the
+     stage. When that comment or label cannot be written, the original
      failure is thrown and the CLI's generic `pending` applies.
 
    Every write is repeat-safe, so a redo converges: removing `pending`, or the next

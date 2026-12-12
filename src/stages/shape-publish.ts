@@ -7,6 +7,7 @@ import {
   type IssueRef,
   nibfinLabels,
   readIssueSnapshot,
+  reporting,
   setLabels,
   type Stage,
   upsertMarkedComment,
@@ -37,9 +38,11 @@ export async function blockShape(
   reason: string,
 ): Promise<never> {
   const body = `The Shape is blocked (${title}).\n\n${reason}`;
-  const comment = await upsertMarkedComment(client, issue, shapeBlockedCommentKey, body);
-  const message = `${title} returned blocked (${comment.url}):\n${reason}`;
-  throw new StageError("STAGE_BLOCKED", message);
+  const blocked = (where: string) =>
+    new StageError("STAGE_BLOCKED", `${title} returned blocked${where}:\n${reason}`);
+  const comment = await reporting(blocked(""), () =>
+    upsertMarkedComment(client, issue, shapeBlockedCommentKey, body));
+  throw blocked(` (${comment.url})`);
 }
 
 const blockedResolvedBody = "Resolved: the Shape was approved and published.";

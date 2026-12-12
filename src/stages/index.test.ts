@@ -13,6 +13,7 @@ import { shapeWrongCommentKey } from "./shape-wrong.ts";
 test("the stages module exports its public API", () => {
   assert.deepEqual(Object.keys(stages).toSorted(), [
     "NoProgressError",
+    "PersonAskedError",
     "StageError",
     "closedAsDelivered",
     "currentReview",

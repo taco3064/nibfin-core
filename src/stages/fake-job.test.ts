@@ -7,6 +7,7 @@ import { makeTempDir } from "../agent/fake-cli.test.ts";
 import type { RunAgentOptions } from "../agent/run.ts";
 import type { RunUsage } from "../agent/index.ts";
 import type { NibfinConfig } from "../config/index.ts";
+import type { ActingClient } from "../github/index.ts";
 import {
   type FakeGitHub,
   type FakeRequest,
@@ -449,5 +450,28 @@ export function jobContext(
     toolCache: "/cache",
     route: workerRoute(),
     tokens: fakeTokens(fakeToken),
+  };
+}
+
+/**
+ * `client` whose Issue someone else closes right after a write whose body matches
+ * `body`, for the reads that follow it.
+ */
+export function closedAfterWrite(
+  client: ActingClient,
+  target: { state: string },
+  body: RegExp,
+): ActingClient {
+  const send = client.request as unknown as (...args: unknown[]) => Promise<unknown>;
+  const request = async (route: unknown, parameters?: { body?: unknown }) => {
+    const answer = await send(route, parameters);
+    if (body.test(String(parameters?.body))) {
+      target.state = "closed";
+    }
+    return answer;
+  };
+  return {
+    ...client,
+    request: Object.assign(request, client.request),
   };
 }

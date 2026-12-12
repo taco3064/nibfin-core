@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fakeActor, fakeGitHub, paged } from "../github/fake-github.test.ts";
-import { isWriteRoute, trackProgress } from "./progress.ts";
+import { isWriteRoute } from "../github/index.ts";
+import { trackProgress } from "./progress.ts";
 
 describe("trackProgress", () => {
   it("counts writes of its client, not reads or GraphQL queries", async () => {

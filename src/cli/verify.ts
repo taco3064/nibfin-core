@@ -3,6 +3,7 @@ import { readRepo, required, StageError } from "../stages/index.ts";
 import { checkJobSubject, readJobRoute } from "../stages/job-route.ts";
 import { runVerification } from "../verify/run.ts";
 import { type CliIo, printFailure } from "./failure.ts";
+import { reportCause } from "./report-cause.ts";
 import { lineLog, type WorkerDeps } from "./route.ts";
 import { connectJob, workerScope } from "./worker.ts";
 
@@ -24,8 +25,8 @@ function readVerifyInput(args: readonly string[], env: NodeJS.ProcessEnv) {
 
 /**
  * `nibfin verify`: one pass of the repository's verification line, as the App bot. A
- * round belongs to no Issue, so a failure of the job itself is only its exit code and
- * its log.
+ * round belongs to no Issue, so a failure of the job itself is only its exit code, its
+ * cause code for nibfin-host and its log.
  */
 export async function runVerify(
   args: readonly string[],
@@ -48,6 +49,7 @@ export async function runVerify(
     return 0;
   } catch (error) {
     printFailure(io, error);
+    await reportCause(io, env, error);
     return 1;
   }
 }

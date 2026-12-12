@@ -2,6 +2,7 @@ import { readDeliveryAt } from "../config/delivery.ts";
 import {
   type ActingClient,
   freshReads,
+  guardIssue,
   type IssueRef,
   newestMergeOf,
   readBranchHead,
@@ -54,6 +55,7 @@ import {
   printFailure,
   type ReadOomKills,
 } from "./failure.ts";
+import { reportCause } from "./report-cause.ts";
 import {
   type ConnectJob,
   connectJob,
@@ -164,7 +166,9 @@ export const lineLog = (io: CliIo) => (line: string) => void io.stdout.write(`${
  * delivered by hand that has no stage to run (neither `scope` nor `request`, or no
  * Assignee), so they can start (Proposal R4.29). Under after-merge verification `--sha`
  * maps to no Issue (Proposal R3.31): it only wakes the repository's verification job
- * when the commit is the default branch head and a line is declared (R3.61).
+ * when the commit is the default branch head and a line is declared (R3.61). An Issue
+ * closed during a `--issue` job gets no further write (`guardIssue`, Proposal R4.64);
+ * a failed job leaves its first cause code for nibfin-host (`reportCause`).
  */
 export async function runRoute(
   args: readonly string[],
@@ -185,6 +189,7 @@ export async function runRoute(
     client = (await connect(input.route, input.token, log)).client;
   } catch (error) {
     printFailure(io, error);
+    await reportCause(io, env, error);
     return 1;
   }
   const { repo, target, route } = input;
@@ -192,6 +197,9 @@ export async function runRoute(
     if (!(await hasWriteSource(route, client, repo))) {
       log("No writer of this job has write access; not routed");
       return 0;
+    }
+    if ("issue" in target) {
+      client = await guardIssue(client, { ...repo, number: target.issue });
     }
     if ("sha" in target) {
       // The merge itself delivers, so no push or workflow run continues any Issue.
@@ -212,11 +220,14 @@ export async function runRoute(
     issues = await routeEvent(client, repo, target);
   } catch (error) {
     printFailure(io, error);
+    let reported = error;
     // A `--sha` job names no Issue yet, so there is nowhere to ask a person.
     if ("issue" in target) {
       const ref = { ...repo, number: target.issue };
-      await askPerson(io, client, ref, await cause(error), runReference(input));
+      const url = runReference(input);
+      reported = await askPerson(io, client, ref, await cause(error), url);
     }
+    await reportCause(io, env, reported);
     return 1;
   }
   const scope = workerScope(route, client, log, worker.post);
@@ -226,6 +237,11 @@ export async function runRoute(
   }
   const url = runReference(input);
   let code = 0;
+  let firstFailure: unknown;
+  const failed = (reported: unknown) => {
+    firstFailure ??= reported;
+    code = 1;
+  };
   for (const issue of issues) {
     const ref = { ...repo, number: issue };
     try {
@@ -244,8 +260,8 @@ export async function runRoute(
             // The repair stage failed: R4.5's comment names it, so it does not start
             // again for this stop (Proposal R4.50).
             printFailure(io, error);
-            await askPerson(io, client, ref, await cause(error), url, "repair");
-            code = 1;
+            const reported = await cause(error);
+            failed(await askPerson(io, client, ref, reported, url, "repair"));
             continue;
           }
           if (outcome === "released") {
@@ -273,8 +289,7 @@ export async function runRoute(
       }
     } catch (error) {
       printFailure(io, error);
-      await askPerson(io, client, ref, await cause(error), url);
-      code = 1;
+      failed(await askPerson(io, client, ref, await cause(error), url));
     }
   }
   if ("sha" in target) {
@@ -283,12 +298,16 @@ export async function runRoute(
     } catch (error) {
       printFailure(io, error);
       const first = issues[0];
+      let reported = error;
       if (first !== undefined) {
         const ref = { ...repo, number: first };
-        await askPerson(io, client, ref, await cause(error), url);
+        reported = await askPerson(io, client, ref, await cause(error), url);
       }
-      code = 1;
+      failed(reported);
     }
+  }
+  if (code !== 0) {
+    await reportCause(io, env, firstFailure);
   }
   return code;
 }

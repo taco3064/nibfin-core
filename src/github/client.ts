@@ -1,6 +1,7 @@
 import { throttling, type ThrottlingOptions } from "@octokit/plugin-throttling";
 import { Octokit } from "@octokit/rest";
 import { read } from "./errors.ts";
+import type { IssueGuard } from "./issue-guard.ts";
 import { installReadCache } from "./read-cache.ts";
 import { installReadRetries, type LogLine, realWait, type Wait } from "./retry.ts";
 
@@ -40,6 +41,8 @@ export type ActingClient = GitHubClient & {
   readonly actor: Actor;
   readonly ownAuthors?: readonly number[];
   readonly cd?: CdSource;
+  /** Set on a client that guards a Job's Issue against writes after a close. */
+  readonly issueGuard?: IssueGuard;
 };
 
 /** The CD source a client carries, if any. */

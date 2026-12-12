@@ -7,6 +7,7 @@ import {
   createIssue,
   type DependencyIssue,
   GitHubError,
+  IssueClosedError,
   type IssueHandle,
   type IssueRef,
   nibfinLabels,
@@ -879,6 +880,10 @@ export async function publishRequestPlan(
   try {
     return await write(scope, { client: progress.client, before }, found.prepared);
   } catch (error) {
+    // The request was closed: nobody is asked, and nothing more is written to it.
+    if (error instanceof IssueClosedError) {
+      throw error;
+    }
     // A refused write took no effect; any other failure of a sent write may have.
     const refused = codeOf(error) === "GITHUB_WRITE_REJECTED";
     const partial = earlier || (progress.progressed && !refused);

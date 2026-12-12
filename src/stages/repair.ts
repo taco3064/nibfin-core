@@ -444,7 +444,9 @@ async function waitAndRelease(
   log(`${name}: repair: waiting ${Math.ceil(left / 1000)}s for the usage limit reset`);
   await clock.sleep(left);
   freshReads(client);
-  const stage = deriveStage(await readIssueSnapshot(client, issue, issue.number));
+  const snapshot = await readIssueSnapshot(client, issue, issue.number);
+  client.issueGuard?.stopIfClosed(snapshot.issue.state);
+  const stage = deriveStage(snapshot);
   const need =
     stage.stage === "ineligible" && stage.reason === "pending"
       ? await readRepairNeed(client, issue)

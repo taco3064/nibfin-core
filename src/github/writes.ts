@@ -340,7 +340,10 @@ export async function closeIssueAs(
   issue: IssueRef,
   reason: "completed" | "not_planned",
 ): Promise<void> {
-  if ((await readIssueState(client, issue)) === "closed") {
+  const state = await readIssueState(client, issue);
+  if (state === "closed") {
+    // Closed by someone else during the Job: not the quiet end of its own close.
+    client.issueGuard?.stopIfClosed(state);
     return;
   }
   await write(

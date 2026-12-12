@@ -71,6 +71,9 @@ const rejectedCode = "GITHUB_WRITE_REJECTED";
 export const usageLimitCode = "AGENT_USAGE_LIMIT";
 
 /** The code of a failure, if it carries one. */
+/** A cause code Core reports to nibfin-host as a failed Job's result. */
+export const causeCodePattern = /^[A-Z][A-Z0-9_]{0,63}$/;
+
 export function codeOf(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null || !("code" in error)) {
     return undefined;

@@ -332,7 +332,19 @@ Every write goes through `write(client, operation, run, { confirm, recover })`
 A 5xx can come back while GitHub still completes the first write; if it lands only
 after the pre-read, a new marked comment can appear twice. Nibfin reads the oldest
 copy and never deletes the others, so the effect is cosmetic. `writeOnce` is one
-attempt with the same `confirm`/`recover` handling and no retry.
+attempt with the same `confirm`/`recover` handling and no retry. Neither retries nor
+wraps an `IssueClosedError` or an error that already is a `GitHubError`.
+
+`guardIssue(client, issue, { ownIssueOnly })` (`issue-guard.ts`) returns the client of
+a Job that must not write to `issue` once someone else closed it (R4.64). It reads the
+Issue record once: an Issue already closed then is not guarded. Otherwise every write
+request drops the kept reads and reads the state with one REST `GET`; a closed Issue
+throws `IssueClosedError` and an unreadable state throws the read error, and nothing is
+sent in either case. With `ownIssueOnly`, creating an Issue and requests naming another
+Issue pass. The Job's own close of the Issue switches the guard off, and a close GitHub
+refuses (a definite 4xx) switches it on again. `client.issueGuard.stopIfClosed(state)`
+is for a caller that would end quietly, and `reporting(original, run)` keeps the
+replaced error as the `IssueClosedError`'s cause.
 
 - `ensurePullRequest(client, repo, { branch, base, title, body })`: the branch's open
   pull request, created when there is none. A 422 "already exists" re-reads and reuses.

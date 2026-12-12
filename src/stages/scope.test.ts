@@ -8,9 +8,9 @@ import {
   rejection,
 } from "../github/fake-github.test.ts";
 import { operationOf } from "../github/fake-issue-record.test.ts";
-import { GitHubError } from "../github/index.ts";
+import { GitHubError, guardIssue, IssueClosedError } from "../github/index.ts";
 import type { JobContext } from "./context.ts";
-import { StageError } from "./errors.ts";
+import { PersonAskedError, StageError } from "./errors.ts";
 import {
   agentResult,
   type AgentStep,
@@ -617,7 +617,14 @@ describe("runScopeStage publication", () => {
     assert.deepEqual(t.issues.marked("pending"), []);
   });
 
-  it("logs the failure, comments once, adds pending and exits 1", async () => {
+  /** The run ends with the failure a person was already asked about. */
+  async function assertAsked(run: Promise<number>) {
+    const error = await rejection(run);
+    assert.ok(error instanceof PersonAskedError);
+    assert.equal(error.original, unconfirmed);
+  }
+
+  it("logs the failure, comments once, adds pending and ends with it", async () => {
     const t = setup([feasible, planReady()]);
     t.outcomes.push(() =>
       Promise.resolve({
@@ -628,7 +635,7 @@ describe("runScopeStage publication", () => {
         error: unconfirmed,
       }),
     );
-    assert.equal(await t.run(), 1);
+    await assertAsked(t.run());
     assert.ok(
       t.fake.logs.includes("nibfin: GITHUB_WRITE_UNCONFIRMED: " + unconfirmed.message),
     );
@@ -670,7 +677,7 @@ describe("runScopeStage publication", () => {
         ? failure(422, "Body is too long")
         : (post(request) as never),
     );
-    assert.equal(await t.run(), 1);
+    await assertAsked(t.run());
     const [comment] = t.issues.marked("scope-request");
     assert.ok(comment.body.includes("The full message is in the run log."));
     assert.ok(comment.body.includes("Issues published so far:\nNone."));
@@ -933,5 +940,46 @@ describe("runScopeStage with the scripted provider", () => {
     assert.deepEqual(t.published, []);
     assert.ok(t.issues.main.labels.includes("pending"));
     assert.match(t.issues.marked("scope-request")[0].body, /Decide the X format\./);
+  });
+});
+
+describe("runScopeStage with a guarded request", () => {
+  const request = { owner: "acme", repo: "app", number: 1 };
+  async function guarded(t: ReturnType<typeof setup>) {
+    const { client } = t.issues.github;
+    const guard = await guardIssue(client, request, { ownIssueOnly: true });
+    return runScopeStage(t.context, guard, t.deps);
+  }
+
+  it("ends ISSUE_CLOSED for a request closed during the investigation", async () => {
+    const t = setup([
+      () => {
+        t.main.state = "closed";
+        return feasible;
+      },
+    ]);
+    const error = await rejection(guarded(t));
+    assert.ok(error instanceof IssueClosedError);
+    assert.deepEqual(t.issues.github.writes(), []);
+  });
+
+  const unconfirmed = new GitHubError("GITHUB_WRITE_UNCONFIRMED", "unsure", new Error());
+
+  it("keeps the failed write of a publication whose request was closed", async () => {
+    const t = setup([feasible, planReady()]);
+    t.outcomes.push(() => {
+      t.main.state = "closed";
+      return Promise.resolve({
+        kind: "person",
+        verdict: "PARTIAL_PUBLICATION",
+        reason: "r",
+        published: [],
+        error: unconfirmed,
+      });
+    });
+    const error = await rejection(guarded(t));
+    assert.ok(error instanceof IssueClosedError);
+    assert.equal(error.cause, unconfirmed);
+    assert.deepEqual(t.issues.marked("scope-request"), []);
   });
 });

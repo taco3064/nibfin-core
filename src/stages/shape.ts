@@ -61,6 +61,7 @@ function logNotAtShape(job: SnapshotReader, stage: Stage): void {
 async function readStage(job: SnapshotReader, quiet = false) {
   const { context, client } = job;
   const snapshot = await readIssueSnapshot(client, context.repo, context.issue);
+  client.issueGuard?.stopIfClosed(snapshot.issue.state);
   const stage = deriveRunningStage(snapshot);
   if (stage.stage !== "shape" && !quiet) {
     logNotAtShape(job, stage);
