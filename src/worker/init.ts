@@ -44,8 +44,10 @@ import {
   settingChanges,
   settingIds,
   settingProblem,
+  settingsOf,
   settingsUrl,
   settingSteps,
+  unappliedSettings,
 } from "./init-settings.ts";
 import {
   isUpToDate,
@@ -547,11 +549,18 @@ async function applyProtection(
   reading: Reading,
   ruleset: RulesetReading,
   mark: (...ids: string[]) => void,
+  problems: string[],
 ): Promise<void> {
   const changes = settingChanges(reading.access);
   if (Object.keys(changes).length > 0) {
-    await reading.calls.updateSettings(changes);
-    mark(...Object.values(settingIds));
+    const answer = await reading.calls.updateSettings(changes);
+    // The answer judges all three settings, also those the plan's read reported as
+    // holding: a read that misreports them cannot see a write GitHub ignored.
+    const unapplied = unappliedSettings(settingsOf(answer));
+    problems.push(...unapplied);
+    if (unapplied.length === 0) {
+      mark(...Object.values(settingIds));
+    }
   }
   const { target, missing, noPlan } = ruleset;
   // The target's up to date goes off in its one write below: a second write from the
@@ -591,6 +600,7 @@ async function apply(
     }
   };
   let state = "applied";
+  const problems: string[] = [];
   try {
     if (!reading.registered) {
       await register(context.storage, plan.repo, user, context.deps.now());
@@ -606,7 +616,7 @@ async function apply(
       mark(`label:${name}`);
     }
     if (ruleset !== undefined) {
-      await applyProtection(reading, ruleset, mark);
+      await applyProtection(reading, ruleset, mark, problems);
     }
     if (cleanup !== undefined && !cleanup.current) {
       await writeBranch(reading, cleanup);
@@ -634,6 +644,15 @@ async function apply(
     context.readLimits(plan.repo);
   }
   const discovery = reading.progress.cursor;
+  if (problems.length > 0) {
+    const message = `init of ${plan.repo} did not apply: ${problems.join("; ")}`;
+    throw new WorkerError(409, "NOT_APPLIED", message, {
+      state,
+      steps,
+      used: count.used,
+      discovery,
+    });
+  }
   return json(200, { state, steps, used: count.used, discovery });
 }
 

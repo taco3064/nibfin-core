@@ -60,32 +60,53 @@ function mergeMethods(settings: RepositorySettings): string {
   return allowedMerges(settings).join(", ") || "none";
 }
 
-/** The fields one `PATCH` of the repository changes; empty when all hold. */
+const rebaseOnlyOf = ({ merges }: RepositorySettings) =>
+  merges.rebase === true && merges.squash === false && merges.merge === false;
+
+/**
+ * The fields one `PATCH` of the repository sends: all the settings' targets when any
+ * of them differs, so a field the read wrongly reports as holding is still written;
+ * empty when all hold.
+ */
 export function settingChanges(settings: RepositorySettings): Record<string, unknown> {
-  const { prPolicy, deleteOnMerge, merges } = settings;
-  const rebaseOnly =
-    merges.rebase === true && merges.squash === false && merges.merge === false;
-  return {
-    ...(prPolicy === collaborators
-      ? {}
-      : { pull_request_creation_policy: collaborators }),
-    ...(deleteOnMerge === false ? {} : { delete_branch_on_merge: false }),
-    ...(rebaseOnly
-      ? {}
-      : {
-          allow_rebase_merge: true,
-          allow_squash_merge: false,
-          allow_merge_commit: false,
-        }),
-  };
+  const holds = settings.prPolicy === collaborators &&
+    settings.deleteOnMerge === false && rebaseOnlyOf(settings);
+  return holds
+    ? {}
+    : {
+        pull_request_creation_policy: collaborators,
+        delete_branch_on_merge: false,
+        allow_rebase_merge: true,
+        allow_squash_merge: false,
+        allow_merge_commit: false,
+      };
+}
+
+/**
+ * The settings an answer of GitHub reports off target, worded as a read-back failure.
+ * A field the answer does not report gives no problem.
+ */
+export function unappliedSettings(answer: RepositorySettings): string[] {
+  const problems: string[] = [];
+  const { prPolicy, deleteOnMerge } = answer;
+  if (prPolicy !== undefined && prPolicy !== collaborators) {
+    problems.push(`pull_request_creation_policy is ${prPolicy}`);
+  }
+  if (deleteOnMerge === true) {
+    problems.push("delete_branch_on_merge is true");
+  }
+  const methods = mergeMethods(answer);
+  if (methods !== unreported && !rebaseOnlyOf(answer)) {
+    problems.push(`merge methods are ${methods}, want rebase only`);
+  }
+  return problems;
 }
 
 export function settingSteps(settings: RepositorySettings): Step[] {
-  const changes = settingChanges(settings);
   const { prPolicy, deleteOnMerge } = settings;
-  const keepPolicy = !("pull_request_creation_policy" in changes);
-  const keepDelete = !("delete_branch_on_merge" in changes);
-  const keepMerges = !("allow_rebase_merge" in changes);
+  const keepPolicy = prPolicy === collaborators;
+  const keepDelete = deleteOnMerge === false;
+  const keepMerges = rebaseOnlyOf(settings);
   const methods = mergeMethods(settings);
   const from = prPolicy === undefined ? unreported : `from ${prPolicy}`;
   return [

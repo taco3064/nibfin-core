@@ -376,6 +376,87 @@ describe("init of a repository's settings and ruleset", () => {
     assert.ok(!w.github.writes().includes(settingsPath));
   });
 
+  const driftedSettings = {
+    pull_request_creation_policy: "all",
+    delete_branch_on_merge: true,
+    allow_rebase_merge: true,
+    allow_squash_merge: true,
+    allow_merge_commit: true,
+  };
+  const holding = {
+    pull_request_creation_policy: "collaborators_only",
+    delete_branch_on_merge: false,
+  };
+
+  it("writes both fields a stale read reports as holding", async () => {
+    const w = installationObject();
+    w.github.settings = { ...driftedSettings };
+    w.github.staleRead = { ...holding };
+    const { apply } = await w.run();
+    assert.equal(apply.body.state, "applied");
+    assert.deepEqual(w.github.patches, [{
+      ...holding,
+      allow_rebase_merge: true,
+      allow_squash_merge: false,
+      allow_merge_commit: false,
+    }]);
+    assert.deepEqual(w.github.settings, {
+      ...holding,
+      allow_rebase_merge: true,
+      allow_squash_merge: false,
+      allow_merge_commit: false,
+    });
+  });
+
+  it("fails apply naming both fields a stale read hid and GitHub ignored", async () => {
+    const w = installationObject();
+    w.github.settings = { ...driftedSettings };
+    w.github.staleRead = { ...holding };
+    w.github.ignoredWrites = Object.keys(holding);
+    w.github.rulesets.get(7)!.rules!.pop();
+    const plan = await w.init("plan");
+    const apply = await w.init("apply", { hash: plan.body.hash });
+    assert.deepEqual([apply.status, apply.body.code], [409, "NOT_APPLIED"]);
+    assert.match(apply.body.message!, /pull_request_creation_policy is all/);
+    assert.match(apply.body.message!, /delete_branch_on_merge is true/);
+    assert.ok(w.github.writes().includes("PUT /repos/acme/app/rulesets/7"));
+  });
+
+  it("fails apply and read-back naming both fields GitHub ignored", async () => {
+    const w = installationObject();
+    w.github.settings = { ...driftedSettings };
+    w.github.ignoredWrites = Object.keys(holding);
+    const plan = await w.init("plan");
+    const apply = await w.init("apply", { hash: plan.body.hash });
+    assert.deepEqual([apply.status, apply.body.code], [409, "NOT_APPLIED"]);
+    const read = await w.init("readback");
+    for (const answer of [apply, read]) {
+      assert.deepEqual([answer.status, answer.body.code], [409, "NOT_APPLIED"]);
+      assert.match(answer.body.message!, /pull_request_creation_policy is all/);
+      assert.match(answer.body.message!, /delete_branch_on_merge is true/);
+    }
+  });
+
+  it("fails apply naming merge methods GitHub did not change", async () => {
+    const w = installationObject();
+    w.github.settings = { ...driftedSettings };
+    w.github.ignoredWrites = ["allow_squash_merge", "allow_merge_commit"];
+    const plan = await w.init("plan");
+    const apply = await w.init("apply", { hash: plan.body.hash });
+    assert.deepEqual([apply.status, apply.body.code], [409, "NOT_APPLIED"]);
+    assert.match(apply.body.message!, /merge methods are merge, squash, rebase/);
+  });
+
+  it("does not fail apply for a field the write's answer leaves out", async () => {
+    const w = installationObject();
+    w.github.settings = { ...driftedSettings };
+    w.github.omittedInAnswer = ["delete_branch_on_merge"];
+    const { apply } = await w.run();
+    assert.equal(apply.body.state, "applied");
+    const read = await w.init("readback");
+    assert.equal(read.body.deleteBranchOnMerge, false);
+  });
+
   it("writes a delete_branch_on_merge GitHub does not report", async () => {
     const w = installationObject();
     w.github.settings = {
