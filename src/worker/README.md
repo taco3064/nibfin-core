@@ -227,6 +227,8 @@ root; every other path below comes after
 | `POST /repos/{owner}/{repo}/init/apply` `{hash, discovery?}` | user token | `{state: "applied" \| "partial", steps: [{id, done}], used, discovery?}` |
 | `POST /repos/{owner}/{repo}/init/readback` `{discovery?}` | user token | `{state: "confirmed", …, visibility, steps: [{id, confirmed, state, problem}]}`, for an admin also the settings and ruleset fields, see "Init" |
 | `POST /projects/{project id}/import` | user token with write on a project repository | markdown body: `{version, matches}`; with `?check=1`, `{latest, added, sections, rules, deleted}` and nothing written (see "Projects and Proposals") |
+| `PUT /projects/{project id}/import/parts/{n}?of=<N>` | user token with write on a project repository | one part of a file as the body: what it held, see "Import in parts" |
+| `POST /projects/{project id}/import?staged=<sha256>` | user token with write on a project repository | no body: imports the staged file, `{version, matches}` |
 
 `build` on `/live` is the nibfin-core commit the bundle was built from (R5.93), inserted at
 build time; a bundle built without one (tests, `wrangler dev`) answers `build: null`.
@@ -438,7 +440,8 @@ run ended, or the day was dropped) is absent.
   removed (R5.61). Its started jobs end or are taken back as usual; they get no token.
   It also leaves its project (R14.5), in the same storage write. A project that loses its
   last repository is kept: nobody can read it any more, and it is deleted with the
-  installation. The answer is `{state: "withdrawn", repos}`.
+  installation. An import it holds in parts is
+  deleted in that write. The answer is `{state: "withdrawn", repos}`.
 - **Suspension** (`installation` `suspend` and `unsuspend`): the Worker reads the
   installation from GitHub and follows what it says, so deliveries out of order still end
   in the truth; when it cannot be read, the delivery's action counts. While suspended no
@@ -451,11 +454,12 @@ The Worker keeps projects and their Proposals (R14.5–R14.9, R14.12) in the
 installation's object. `proposal/index.ts` holds the functions on them: create and rename
 a project, attach and detach repositories, list projects, read the current Proposal or a
 version, search it, list versions, compare two, apply a batch of edits, export and
-import. The routes below call all of them; the MCP tools (see "MCP") call the routes.
+import. `proposal/import-parts.ts` holds the import sent in parts. The routes below call
+all of them; the MCP tools (see "MCP") call the routes.
 
 Each route is under `/installations/{installation_id}` and takes a user access token of
-the App. A body is a JSON object of at most 64 KiB, else `413 BODY_TOO_LARGE`; the
-import's body is the markdown instead.
+the App. A body is a JSON object of at most 64 KiB, else `413 BODY_TOO_LARGE`; the body
+of an import or of one of its parts is the markdown instead.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
@@ -470,6 +474,8 @@ import's body is the markdown instead.
 | `POST /projects/{id}/diff` | `from`, `to` | the ids and sections that differ, and `texts` |
 | `POST /projects/{id}/export` | `version?`, `cursor?` | a slice of `markdown` |
 | `POST /projects/{id}/import` | the markdown itself | `{version, matches}`; with `?check=1`, `{latest, added, sections, rules, deleted}` and nothing written |
+| `PUT /projects/{id}/import/parts/{n}?of=<N>` | part `n` of the markdown | `part`, `of`, `bytes`, `lines`, `total_bytes`, `total_lines`; the last part also the preview and `sha256` |
+| `POST /projects/{id}/import?staged=<sha256>` | none | `{version, matches}` |
 
 With `preview: true` a change runs every check of the write, answers what it would write
 or refuses as the write would, and writes nothing.
@@ -504,6 +510,36 @@ a project that has one is `409 PROJECT_NOT_EMPTY`, which names the latest versio
 body is the export format below, read up to the 1 MiB limit. The import becomes version 1,
 and `matches` says whether the stored Proposal exports to exactly the imported bytes.
 
+**Import in parts (R14.12).** A file too long for one call is sent in parts of at most
+32 KiB of UTF-8, each ending with a newline, at most 64 of them. The installation keeps
+one staged import for each project. Part 1 starts it and replaces an earlier one, whoever
+sent that; parts 2, 3, … must follow in order, with the same `of` and from the same
+GitHub user. Every part checks the caller's access and changes nothing in the project.
+An accepted part answers its `part`, `of`, `bytes` and `lines` (newlines, as `wc -l`
+counts them) and the totals so far. The last one also answers what `?check=1` answers for
+the assembled file, and its `sha256`; for a file that is not valid it answers
+`422 PROPOSAL_INVALID` with every reason, the counts and the `sha256`, and keeps the part.
+
+A refused part leaves the staging and the project unchanged:
+
+| Refusal | When |
+| --- | --- |
+| `400 ARGUMENT_INVALID` | `of` is not 1–64, or `n` not 1 to `of` |
+| `422 IMPORT_PART_INVALID` | The part is empty, over 32 KiB, not UTF-8 or does not end with a newline |
+| `422 PROPOSAL_INVALID` | The total would pass 1 MiB |
+| `409 IMPORT_NOT_STAGED` | A part after the first without a staging |
+| `409 IMPORT_PART_OUT_OF_ORDER` | A part sent twice or skipped ahead, or another `of`; with `received`, `of` and the totals |
+| `409 IMPORT_STAGED_BY_ANOTHER` | A part after the first from another user |
+
+`?staged=<sha256>` runs every check of an import and writes version 1, for any user with
+write, who is recorded as its editor. Without a staging it is `409 IMPORT_NOT_STAGED`; an
+incomplete one, or one with another hash, is `409 IMPORT_STAGING_CHANGED`. It takes no
+`check=1`.
+
+The staged parts are part of the project's Proposal. They are deleted in the same write
+as version 1, however that is written, when part 1 is sent again, when the project's last
+repository leaves the installation, and with the installation. No timer expires them.
+
 A project belongs to one installation and has 1–20 of its repositories; a repository is
 in at most one project, and is held by its GitHub id, so a rename keeps the link. A
 Proposal is a list of sections: a title, a number or none, rules and id-less paragraphs
@@ -529,7 +565,7 @@ the user in the installation count, so public access does not.
 | Call | Needs |
 | --- | --- |
 | List projects, read, list and compare versions | Explicit access to a project repository |
-| Edit, import, rename | Write or higher on a project repository |
+| Edit, import and each of its parts, rename | Write or higher on a project repository |
 | Create a project, detach a repository | Admin of that repository |
 | Attach a repository | Admin of it, and write on a repository the project has |
 
@@ -550,10 +586,13 @@ hand).
 | Project name | one line of 1–100 characters | `422 PROJECT_NAME_INVALID` |
 | Repositories of a project | 20 | `409 PROJECT_REPOS_LIMIT` |
 | Projects of an installation | 100 | `409 PROJECTS_LIMIT` |
+| One part of an import; parts of one import | 32 KiB of UTF-8; 64 | `422 IMPORT_PART_INVALID`; `400 ARGUMENT_INVALID` |
 
 **Rows read (R2.15).** Listing projects reads only the installation's project records. Any
 other call reads only one project's record and, of it, the versions it asks about or one
-page of the version list. A job's Proposal reads the job, one project record to see
+page of the version list. A part of an import also reads the staging record, the last
+part and the staged import every part; the first version of a project reads the staging
+record, to delete it. A job's Proposal reads the job, one project record to see
 whether there is any project, the repository's index entry, its project and that
 project's latest version.
 
@@ -884,7 +923,7 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 | `POST /hosts/{user_id}/{name}/commands` | `Q + M` |
 | `GET /commands/{id}` | `M` |
 | `POST /hosts/commands/{id}/done` | `M + 2`: the host's key and record |
-| `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories, 1 for each of them for its project, and that project |
+| `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories, 1 for each of them for its project, that project, and its staged import's record when it loses its last repository before a version |
 | `installation` `deleted` | 0 |
 | `POST /jobs/{id}/token` | `Q + L`: the job user's registrations, which the token covers |
 | `GET /jobs/{id}/proposal` | `L`: the job, and what "Projects and Proposals" lists for it |
@@ -988,7 +1027,7 @@ apply.
 | `proposal_versions` | `project`, `from?`, `org?` | a page of versions |
 | `proposal_diff` | `project`, `from`, `to`, `org?` | the ids and sections that differ, with texts |
 | `proposal_export` | `project`, `version?`, `cursor?`, `org?` | a slice of the markdown export |
-| `import_proposal` | `project` (its id), `markdown` in the "Proposal export format", `org?`, `yes?` | preview with the counts and the ids to be added; with `yes`, `{state: "imported", version, matches}`. The client reads its source and converts other formats |
+| `import_proposal` | `project` (its id), `org?`, and `markdown` in the "Proposal export format" with `yes?`; or `markdown` with `part` and `of`; or `sha256` with `yes: true` | preview with the counts and the ids to be added; with `yes`, `{state: "imported", version, matches}`. A part answers what it held, the last one also the preview and `sha256` (see "Import in parts"). The client reads its source and converts other formats |
 | `scope_guide` | none | `scope_skill`, `shape_investigation`, `writing_rules`, `chat_steps` and `build`, under "Planning in a chat" |
 | `repo_tree` | `repo`, `ref?`, `path?`, `page?` | `entries` (`path`, `type`, `size?`), `page`, `next_page?`, `truncated?` |
 | `repo_read` | `repo`, `path`, `ref?`, `start_line?`, `end_line?` | `path`, `ref`, `sha`, `start_line`, `end_line`, `total_lines`, `content`, `next_start_line?`, `line_cut?` |
@@ -1080,8 +1119,9 @@ may be larger, enough for an export of the largest size.
   first and `apply` only after the user has confirmed (R14.3, R5.21).
 - **`yes`.** An account, station or Proposal tool that changes something only previews
   without `yes: true` and changes nothing; its description asks the model to call again
-  with it only after the user has confirmed (R5.21). `init` takes the previewed plan's
-  `hash` instead of `yes`, so it applies only that plan.
+  with it only after the user has confirmed (R5.21). A part of `import_proposal`, which
+  takes no `yes`, is staged but leaves the project unchanged. `init` takes the previewed
+  plan's `hash` instead of `yes`, so it applies only that plan.
 - **`init`.** It says to call again with the same `hash` when applying or reading back
   did not fit in the request, names the `discovery` to pass back with any call again, and
   says when none of the user's stations serves the installation.

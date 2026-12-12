@@ -69,7 +69,7 @@ API key or token and never touches your Claude login.
 | `proposal_read`, `proposal_search` | A project id, rule ids, sections or a search text |
 | `proposal_edit` | The rule, record and title text you confirmed |
 | `proposal_versions`, `proposal_diff`, `proposal_export` | A project id and versions |
-| `import_proposal` | The markdown of the Proposal being imported |
+| `import_proposal` | The markdown of the Proposal being imported, whole or in parts, or the SHA-256 of the staged file |
 | `scope_guide` | Nothing |
 | `repo_tree`, `repo_read`, `code_search`, `issue_search` | A repository, path, ref, query, state or labels |
 | `whoami` | Nothing |
@@ -78,7 +78,9 @@ API key or token and never touches your Claude login.
 | `publish_plan`, `publish_apply` | The manifest you confirmed: plan id, conclusion, Issue titles, bodies, Assignees and edges; `publish_apply` also sends the hash |
 
 A preview of a change sends the same content as the change, and the server writes
-nothing for it.
+nothing for it, except for an import sent in parts: the server keeps the parts, which
+change nothing in the project, until the file is imported, part 1 is sent again, the
+project's last repository leaves the installation or the App is removed.
 
 **Other tools of the server.** The same server also offers Nibfin's tools for projects
 (rename, add or remove a repository), setup and stations, answering Nibfin's questions,
