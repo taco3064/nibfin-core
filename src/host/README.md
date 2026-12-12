@@ -408,7 +408,9 @@ A Worker of an earlier version sends no stop.
 **Restart.** On start, nibfin-host finishes, from step 7, every exited container that
 carries this host's own label or one of its named connections' (see Job containers),
 each through that connection's Worker, and no other (the start-up sweep).
-Running containers come back through the Worker's `hello` replay and are re-attached.
+It also re-attaches every running one, before the first `status.json` is written, so a
+status read during the restart still lists the running jobs (a caller waiting for them
+keeps waiting). The Worker's later replay of such a job is ignored as a replay.
 
 ## Job containers
 

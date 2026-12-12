@@ -331,11 +331,11 @@ export class Podman {
   }
 
   /**
-   * The jobs of the exited containers of this host, or of its named `connection`
-   * (selected by `hostLabel`), rebuilt from their labels; a container whose labels are
-   * not a valid job is left alone.
+   * The jobs of the running and exited containers of this host, or of its named
+   * `connection` (selected by `hostLabel`), rebuilt from their labels; a container whose
+   * labels are not a valid job, or that are in another state, is left alone.
    */
-  async exitedJobs(host: HostIdentity, connection?: string): Promise<HostJob[]> {
+  async startedJobs(host: HostIdentity, connection?: string): Promise<HostJob[]> {
     const out = await this.required([
       "ps",
       "--all",
@@ -343,6 +343,8 @@ export class Podman {
       `label=${hostLabel(host, connection)}`,
       "--filter",
       "status=exited",
+      "--filter",
+      "status=running",
       "--format",
       "json",
     ]);

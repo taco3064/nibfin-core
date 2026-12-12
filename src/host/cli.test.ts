@@ -197,7 +197,10 @@ describe("nibfin host run", () => {
     assert.deepEqual(exits, [0]);
     const out = h.out();
     assert.match(out, /nibfin-host desk for user 42 starting/);
-    assert.match(out, /Could not list exited job containers: HOST_PODMAN_FAILED/);
+    assert.match(
+      out,
+      /Could not list running and exited job containers: HOST_PODMAN_FAILED/,
+    );
     assert.match(out, /HOST_KEY_INVALID/);
     assert.match(out, /Stopped; running job containers keep running/);
     assert.doesNotMatch(out, /key-1/);
