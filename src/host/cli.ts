@@ -155,8 +155,9 @@ function writeHostStatus(
 /**
  * The service: connects to each connection's Worker, runs the jobs they send in the
  * host's shared places, hands the owner's commands to the host's runner and keeps
- * `status.json` current. It finishes every exited job
- * container first. On SIGTERM it closes the links and returns; job containers keep
+ * `status.json` current. It finishes every exited job container and re-attaches every
+ * running one before the first `status.json`, so no status shows a running job as gone.
+ * On SIGTERM it closes the links and returns; job containers keep
  * running and the next start re-attaches to them.
  */
 export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<number> {
@@ -172,7 +173,14 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
   const podman = new Podman(deps.podman, deps.env);
   const images = new ProjectImages({ podman, now: deps.now, after: deps.after });
   const served: Served[] = [];
-  const write = () => writeHostStatus(settings, served, deps.now());
+  // Held until the start-up listing is done: an earlier status would omit the running
+  // job containers that are about to be re-attached.
+  let listed = false;
+  const write = () => {
+    if (listed) {
+      writeHostStatus(settings, served, deps.now());
+    }
+  };
   // Read once, like the settings (R6.26).
   const runner = await readRunner(dir, log);
   const commands = new HostCommands(dir, log);
@@ -251,15 +259,16 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       link.redeclare(declaredTo(settings, pool, connection));
     }
   };
-  write();
   log(`nibfin-host ${settings.name} for user ${settings.user} starting`);
   for (const { host } of served) {
     try {
       await host.sweep();
     } catch (error) {
-      log(`Could not list exited job containers: ${describeFailure(error)}`);
+      log(`Could not list running and exited job containers: ${describeFailure(error)}`);
     }
   }
+  listed = true;
+  write();
   // Opened last, so that a failed start leaves nothing that keeps the process alive.
   const watcher = await commands.watch();
   void commands.deliver();

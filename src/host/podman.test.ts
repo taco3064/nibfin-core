@@ -169,10 +169,10 @@ describe("Podman", () => {
     let answer = JSON.stringify(list);
     const fake = fakePodman(() => ok(answer));
     const podman = new Podman(fake.run, {});
-    const jobs = await podman.exitedJobs({ user: 42 });
+    const jobs = await podman.startedJobs({ user: 42 });
     assert.deepEqual(fake.calls[0].args, [
       "ps", "--all", "--filter", "label=io.github.taco3064.nibfin.user=42",
-      "--filter", "status=exited", "--format", "json",
+      "--filter", "status=exited", "--filter", "status=running", "--format", "json",
     ]);
     assert.deepEqual(jobs, [
       { id: jobId, repo: "o/r", issue: 4, stage: "deliver", provider: "claude",
@@ -181,17 +181,17 @@ describe("Podman", () => {
         writers: [], unconditional: false },
     ]);
     answer = "";
-    assert.deepEqual(await podman.exitedJobs({ user: 42 }), []);
+    assert.deepEqual(await podman.startedJobs({ user: 42 }), []);
     answer = "[1]";
-    assert.deepEqual(await podman.exitedJobs({ user: 42 }), []);
+    assert.deepEqual(await podman.startedJobs({ user: 42 }), []);
   });
 
   it("selects a named instance's containers by its own label alone", async () => {
     const fake = fakePodman(() => ok("[]"));
-    await new Podman(fake.run, {}).exitedJobs({ user: 42, instance: "e2e" });
+    await new Podman(fake.run, {}).startedJobs({ user: 42, instance: "e2e" });
     assert.deepEqual(fake.calls[0].args, [
       "ps", "--all", "--filter", "label=io.github.taco3064.nibfin.instance=42.e2e",
-      "--filter", "status=exited", "--format", "json",
+      "--filter", "status=exited", "--filter", "status=running", "--format", "json",
     ]);
   });
 });

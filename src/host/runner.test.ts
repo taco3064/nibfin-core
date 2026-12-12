@@ -730,6 +730,33 @@ describe("Host: ack and recovery", () => {
     await h.host.idle();
     assert.deepEqual(h.done, [[jobId, "success"]]);
   });
+
+  for (const [name, settings] of [
+    ["no providers left", { providers: {} }],
+    ["no provider of the job's own", { providers: { codex: { slots: 1 } } }],
+  ] as const) {
+    it(`re-attaches a running container on start with ${name}`, async () => {
+      const h = await harness({ settings });
+      h.world.containers.set(`nibfin-job-${jobId}`, { running: true, exitCode: 0 });
+      h.world.exited = [{ Labels: {
+        "io.github.taco3064.nibfin.job": jobId,
+        "io.github.taco3064.nibfin.repo": "octo/app",
+        "io.github.taco3064.nibfin.issue": "7",
+        "io.github.taco3064.nibfin.stage": "deliver",
+        "io.github.taco3064.nibfin.provider": "claude",
+      } }];
+      await h.host.sweep();
+      // Listed as running as soon as the sweep returns, before the container ends.
+      assert.deepEqual(h.host.jobs().map(({ id, state }) => [id, state]),
+        [[jobId, "running"]]);
+      // The Worker's replay of the same job changes nothing.
+      h.host.handle(agentJob);
+      await h.host.idle();
+      assert.equal(h.runs().length, 0);
+      assert.deepEqual(h.done, [[jobId, "success"]]);
+      assert.match(await h.log(jobId), /Re-attached to the running container/);
+    });
+  }
 });
 
 describe("Host: a named instance", () => {

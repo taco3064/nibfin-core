@@ -454,10 +454,10 @@ export class Host {
     }
   }
 
-  /** On start: every exited job container of this connection is reported and acked. */
+  /** On start: finishes exited job containers and re-attaches running ones. */
   async sweep(): Promise<void> {
     const { podman, settings, connection } = this.#deps;
-    for (const job of await podman.exitedJobs(settings, connection)) {
+    for (const job of await podman.startedJobs(settings, connection)) {
       this.handle(job, true);
     }
   }
