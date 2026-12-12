@@ -521,7 +521,8 @@ Podman refuses.
 
 **Build.** `podman build --from <official repository@digest> --pull=never` with an empty
 context. It has no memory, CPU or process limit of its own. Where the settings name a
-slice it runs with `--cgroup-parent <cgroupPath>/build-<job id>`, a child of its own,
+slice it runs with `--cgroup-parent <cgroupSlice>:nibfin-build:<job name>` (the systemd
+`slice:prefix:name` form the runtime requires), a transient scope of its own in the slice,
 and a verification stage's build gets the lowest `--cpu-shares` unless
 `containerLimits` is false (R5.95). A hosting connection builds with
 `--no-cache --layers=false` (R5.100); the default and own connections keep the layer

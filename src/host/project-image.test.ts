@@ -78,6 +78,16 @@ function imageStore() {
       }
     }
     if (command === "build") {
+      // The OCI runtime under the systemd cgroup manager accepts only
+      // `slice:prefix:name` as a cgroup parent, with unit-name characters.
+      const parent = args[args.indexOf("--cgroup-parent") + 1];
+      if (args.includes("--cgroup-parent") &&
+        !/^[\w.-]+\.slice:[\w.-]+:[\w.-]+$/.test(parent)) {
+        return {
+          exitCode: 125,
+          stderr: "expected cgroupsPath to be of format \"slice:prefix:name\"\n",
+        };
+      }
       const labels = args.flatMap((arg, at) =>
         args[at - 1] === "--label" ? [arg.split(/=(.*)/).slice(0, 2)] : []);
       store.count += 1;
@@ -367,10 +377,31 @@ describe("Host: a project image", () => {
       "node", "-e", `setTimeout(() => {}, ${buildLimitMs})`,
     ]);
     assert.equal(valueOf(h.builds()[0], "--cgroup-parent"),
-      `/user.slice/nibfin.slice/build-${jobId}`);
+      `nibfin.slice:nibfin-build:${jobId}`);
     assert.equal(valueOf(check, "--cgroup-parent"), "nibfin.slice");
     assert.doesNotMatch([holder, check, h.builds()[0]].flat().join(" "),
       /--memory|--cpu|--pids/);
+  });
+
+  it("builds the minimal Containerfile in the slice and runs the stage", async () => {
+    const h = await setup({ settings: slice });
+    h.world.containerfile = "FROM nibfin\nRUN true\n";
+    await h.run();
+    assert.deepEqual(h.done, [[jobId, "success"]]);
+    assert.equal(h.builds().length, 1);
+    assert.equal(h.store.images.size, 1);
+    assert.ok(h.calls("run")
+      .some((args) => args[1] === "--rm" && args.includes("image-check")));
+    assert.ok(h.started()[0].includes("built1"));
+  });
+
+  it("builds the minimal Containerfile without a slice or cgroup parent", async () => {
+    const h = await setup();
+    h.world.containerfile = "FROM nibfin\nRUN true\n";
+    await h.run();
+    assert.deepEqual(h.done, [[jobId, "success"]]);
+    assert.ok(!h.builds()[0].includes("--cgroup-parent"));
+    assert.ok(h.started()[0].includes("built1"));
   });
 
   it("removes the slice's container after a failed build", async () => {
