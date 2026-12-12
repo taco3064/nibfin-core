@@ -70,10 +70,10 @@ const rejectedCode = "GITHUB_WRITE_REJECTED";
 /** The provider's usage limit stopped the agent; it is not over before the reset. */
 export const usageLimitCode = "AGENT_USAGE_LIMIT";
 
-/** The code of a failure, if it carries one. */
 /** A cause code Core reports to nibfin-host as a failed Job's result. */
 export const causeCodePattern = /^[A-Z][A-Z0-9_]{0,63}$/;
 
+/** The code of a failure, if it carries one. */
 export function codeOf(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null || !("code" in error)) {
     return undefined;
