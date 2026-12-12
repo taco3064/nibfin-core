@@ -41,7 +41,7 @@ import {
 import {
   allowedMerges,
   issuesManual,
-  settingChanges,
+  settingTargets,
   settingIds,
   settingProblem,
   settingsOf,
@@ -159,6 +159,8 @@ interface Reading {
   };
   /** Undefined for a user who is not an admin, as is `upToDate`. */
   ruleset?: RulesetReading;
+  /** The installation has accepted Administration write; set with `ruleset`. */
+  canWriteSettings?: boolean;
   upToDate?: UpToDate;
   progress: Progress;
   /** Where an admin of another account's repository chooses its repositories. */
@@ -335,6 +337,7 @@ async function readAdminSteps(
 
   const { upToDate, ruleset, notes } = await readProtection(reading);
   reading.ruleset = ruleset;
+  reading.canWriteSettings = permissions.administration === "write";
   reading.upToDate = upToDate;
   const protection =
     [...settingSteps(access), ...upToDateSteps(upToDate), ...rulesetSteps(ruleset)];
@@ -551,9 +554,11 @@ async function applyProtection(
   mark: (...ids: string[]) => void,
   problems: string[],
 ): Promise<void> {
-  const changes = settingChanges(reading.access);
-  if (Object.keys(changes).length > 0) {
-    const answer = await reading.calls.updateSettings(changes);
+  // Always written, even when the read says all hold: a lagging read must not hide a
+  // drift. Without Administration write the plan reached apply only with every
+  // protection step holding, so nothing is written.
+  if (reading.canWriteSettings) {
+    const answer = await reading.calls.updateSettings({ ...settingTargets });
     // The answer judges all three settings, also those the plan's read reported as
     // holding: a read that misreports them cannot see a write GitHub ignored.
     const unapplied = unappliedSettings(settingsOf(answer));

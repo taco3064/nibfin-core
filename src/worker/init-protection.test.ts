@@ -131,7 +131,7 @@ describe("init of a repository's settings and ruleset", () => {
     w.github.calls = [];
     const again = await w.run();
     assert.deepEqual(changing(again.plan.body.steps), []);
-    assert.deepEqual(w.github.writes(), []);
+    assert.deepEqual(w.github.writes(), [settingsPath]);
   });
 
   it("adds to an existing ruleset only what is missing", async () => {
@@ -176,7 +176,8 @@ describe("init of a repository's settings and ruleset", () => {
       ["present",
         afterMergeDetail("those already required are kept as they are")]);
     assert.equal(apply.body.state, "applied");
-    assert.deepEqual(protectionWrites(w), ["PUT /repos/acme/app/rulesets/4"]);
+    assert.deepEqual(protectionWrites(w),
+      [settingsPath, "PUT /repos/acme/app/rulesets/4"]);
 
     const after = w.github.rulesets.get(4)!;
     assert.deepEqual(rulesOf(after),
@@ -225,7 +226,7 @@ describe("init of a repository's settings and ruleset", () => {
     assert.deepEqual(changing(plan.body.steps), []);
     assert.equal(plan.body.steps!.find((step) => step.id === ruleIds[0])!.target,
       "ruleset default branch");
-    assert.deepEqual(protectionWrites(w), []);
+    assert.deepEqual(protectionWrites(w), [settingsPath]);
   });
 
   it("writes no ruleset on a plan without rulesets", async () => {
@@ -283,7 +284,7 @@ describe("init of a repository's settings and ruleset", () => {
     assert.deepEqual([apply.status, apply.body.code], [502, "REPO_UNREADABLE"]);
     assert.match(apply.body.message!, /did not return its bypass_actors/);
     assert.match(apply.body.message!, /settings\/rules\/7/);
-    assert.deepEqual(protectionWrites(w), []);
+    assert.deepEqual(protectionWrites(w), [settingsPath]);
   });
 
   it("takes a create that others did, and fails when the rules stay", async () => {
@@ -352,7 +353,7 @@ describe("init of a repository's settings and ruleset", () => {
     assert.equal(read.body.pullRequestCreation, "not reported by GitHub");
   });
 
-  it("sets both fields when drifted and sends neither when they hold", async () => {
+  it("sets both fields when drifted and rewrites only them when they hold", async () => {
     const w = installationObject();
     w.github.settings = {
       pull_request_creation_policy: "all",
@@ -373,7 +374,7 @@ describe("init of a repository's settings and ruleset", () => {
     const again = await w.run();
     const left = changing(again.plan.body.steps);
     assert.deepEqual(left.filter((id) => settingIds.includes(id)), []);
-    assert.ok(!w.github.writes().includes(settingsPath));
+    assert.deepEqual(w.github.writes(), [settingsPath]);
   });
 
   const driftedSettings = {
@@ -406,6 +407,48 @@ describe("init of a repository's settings and ruleset", () => {
       allow_squash_merge: false,
       allow_merge_commit: false,
     });
+  });
+
+  it("sends the full settings PATCH when the read reports all holding", async () => {
+    const w = installationObject();
+    await w.run();
+    const plan = await w.init("plan");
+    const changes = changing(plan.body.steps);
+    assert.deepEqual(changes.filter((id) => settingIds.includes(id)), []);
+    w.github.calls = [];
+    w.github.patches = [];
+    const apply = await w.init("apply", { hash: plan.body.hash });
+    assert.equal(apply.body.state, "applied");
+    assert.deepEqual(apply.body.steps, []);
+    assert.deepEqual(w.github.patches, [{
+      ...holding,
+      allow_rebase_merge: true,
+      allow_squash_merge: false,
+      allow_merge_commit: false,
+    }]);
+  });
+
+  it("fails apply when the answer to a write after a converged read drifts", async () => {
+    const w = installationObject();
+    const plan = await w.init("plan");
+    w.github.settings = { ...driftedSettings };
+    w.github.staleRead = { ...holding };
+    w.github.ignoredWrites = ["delete_branch_on_merge"];
+    const apply = await w.init("apply", { hash: plan.body.hash });
+    assert.deepEqual([apply.status, apply.body.code], [409, "NOT_APPLIED"]);
+    assert.match(apply.body.message!, /delete_branch_on_merge is true/);
+    assert.doesNotMatch(apply.body.message!, /pull_request_creation_policy/);
+  });
+
+  it("writes no settings without Administration write when converged", async () => {
+    const w = installationObject();
+    w.github.administration = "read";
+    const plan = await w.init("plan");
+    w.github.calls = [];
+    const apply = await w.init("apply", { hash: plan.body.hash });
+    assert.equal(apply.body.state, "applied");
+    assert.deepEqual(w.github.patches, []);
+    assert.ok(!w.github.writes().includes(settingsPath));
   });
 
   it("fails apply naming both fields a stale read hid and GitHub ignored", async () => {
@@ -556,7 +599,7 @@ describe("init of a repository's settings and ruleset", () => {
     w.github.calls = [];
     const second = await w.init("apply", { hash: plan.body.hash });
     assert.equal(second.body.state, "applied");
-    assert.deepEqual(protectionWrites(w), [createPath]);
+    assert.deepEqual(protectionWrites(w), [settingsPath, createPath]);
   });
 });
 

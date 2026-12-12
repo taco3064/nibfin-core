@@ -60,7 +60,8 @@ describe("init of a repository", () => {
     assert.ok(apply.body.steps!.every((step) => step.done));
     assert.deepEqual(w.github.labels, labelNames);
     // No file is written.
-    assert.ok(w.github.writes().every((call) => call.endsWith("/labels")));
+    assert.ok(w.github.writes().every((call) =>
+      call.endsWith("/labels") || call === "PATCH /repos/acme/app"));
 
     const read = await w.init("readback");
     assert.equal(read.body.state, "confirmed");
@@ -74,7 +75,7 @@ describe("init of a repository", () => {
     const again = await w.run();
     assert.deepEqual(changing(again.plan.body.steps), []);
     assert.deepEqual(again.apply.body.steps, []);
-    assert.deepEqual(w.github.writes(), []);
+    assert.deepEqual(w.github.writes(), ["PATCH /repos/acme/app"]);
   });
 
   it("starts the offline limit read of a new registration only with room", async () => {
@@ -115,7 +116,7 @@ describe("init of a repository", () => {
     assert.equal(apply.body.state, "applied");
     assert.deepEqual(w.github.labels, labelNames);
     // Read again before it would be sent again.
-    assert.equal(w.github.writes().length, 6);
+    assert.equal(w.github.writes().length, 7);
   });
 
   it("reads back a label that is not there as not applied", async () => {
@@ -250,7 +251,7 @@ describe("init with old workflow files", () => {
     w.github.calls = [];
     const again = await w.run();
     assert.deepEqual(changing(again.plan.body.steps), []);
-    assert.deepEqual(w.github.writes(), []);
+    assert.deepEqual(w.github.writes(), ["PATCH /repos/acme/app"]);
   });
 
   it("needs the installation to have accepted Workflows write", async () => {

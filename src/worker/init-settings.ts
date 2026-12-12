@@ -64,23 +64,16 @@ const rebaseOnlyOf = ({ merges }: RepositorySettings) =>
   merges.rebase === true && merges.squash === false && merges.merge === false;
 
 /**
- * The fields one `PATCH` of the repository sends: all the settings' targets when any
- * of them differs, so a field the read wrongly reports as holding is still written;
- * empty when all hold.
+ * The fields one `PATCH` of the repository sends: always all the settings' targets, so
+ * that a read which misreports any of them cannot suppress the write.
  */
-export function settingChanges(settings: RepositorySettings): Record<string, unknown> {
-  const holds = settings.prPolicy === collaborators &&
-    settings.deleteOnMerge === false && rebaseOnlyOf(settings);
-  return holds
-    ? {}
-    : {
-        pull_request_creation_policy: collaborators,
-        delete_branch_on_merge: false,
-        allow_rebase_merge: true,
-        allow_squash_merge: false,
-        allow_merge_commit: false,
-      };
-}
+export const settingTargets: Record<string, unknown> = {
+  pull_request_creation_policy: collaborators,
+  delete_branch_on_merge: false,
+  allow_rebase_merge: true,
+  allow_squash_merge: false,
+  allow_merge_commit: false,
+};
 
 /**
  * The settings an answer of GitHub reports off target, worded as a read-back failure.

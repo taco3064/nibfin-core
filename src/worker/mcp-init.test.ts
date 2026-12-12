@@ -330,7 +330,9 @@ describe("the MCP tool init's discovery cursor", () => {
   const named = (said: string) => /discovery "([^"]+)"/.exec(said)![1];
 
   it("passes the cursor from the plan to apply and read-back", async () => {
-    const w = await signedIn(ci(7));
+    const github = ci(7);
+    github.labels = ["request", "scope", "shaped", "delivered", "pause", "pending"];
+    const w = await signedIn(github);
     const first = await w.call({ repo: "acme/app" });
     assert.match(first.said, /did not fit[^]*call init again with discovery "/);
     const plan = await w.call({ repo: "acme/app", discovery: named(first.said) });
