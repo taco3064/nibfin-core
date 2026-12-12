@@ -308,9 +308,17 @@ kind has them under `connections/<id>/`.
 6. The job socket opens, then `podman run --detach` starts the container (below). A
    failed start is `HOST_CONTAINER_START_FAILED` with Podman's error. `podman logs
    --follow` streams into the job log and `podman wait` gives the exit code.
-7. Exit 0 is the result `success`. Exit 137 is `JOB_MEMORY_EXHAUSTED` (see "Memory");
-   another non-zero exit is `JOB_FAILED`; a failure in steps
-   3 to 6 keeps its own code (R1.14). For an Issue job, a failure is reported with
+7. Exit 0 is the result `success`. Otherwise the host reads the cause code Core left in
+   `out/result.json` (`job-result.ts`: a regular file, no symbolic link, at most 4 KiB,
+   `{"code": …}` with a code of capitals, digits and `_`; anything else is no cause).
+   `ISSUE_CLOSED` is the result and is no failure: nothing is reported. Exit 137 is
+   `JOB_MEMORY_EXHAUSTED` (see "Memory"). Otherwise the reported code is the result,
+   with a message that points to the job log, and without one the result is
+   `JOB_FAILED`; a failure in steps 3 to 6 keeps its own code (R1.14). When Core
+   reported no cause, a `scope`, `shape`, `deliver`, `review` or `repair` job reads
+   the Issue's state once before the report (`issue-check.ts`): on a closed Issue the
+   job log keeps the cause, nothing is written to GitHub and the result is
+   `ISSUE_CLOSED` (R4.64). A failed read is a failed report. For an Issue job, a failure is reported with
    `reportJobFailed` as the App bot: `pending` and one comment whose run is `job <id>`
    (R5.7, R4.59). A commit or `verify` job has no Issue to write to. An expiring token is renewed
    first. When that report fails, nibfin-host reads the Issue once more over REST with
@@ -467,7 +475,9 @@ list. It never gets the Podman socket, the host key, the host settings,
   - `NIBFIN_GITHUB_TOKEN`: the job's installation token;
   - `NIBFIN_GITHUB_BOT`: the App bot's login;
   - `NIBFIN_JOB`: the checked job message as JSON;
-  - `NIBFIN_HOST_SOCKET=/nibfin/out/host.sock`.
+  - `NIBFIN_HOST_SOCKET=/nibfin/out/host.sock`;
+  - `NIBFIN_RESULT_FILE=/nibfin/out/result.json`, where a failed command leaves its
+    cause code (step 7).
 
   The first three are passed as `--env NAME`, with their values only in the
   podman-remote child's environment, which podman-remote reads on the client side, so
@@ -496,6 +506,7 @@ when its command ends. A command that failed after such a kill reports
 succeeded only logs it. nibfin-host reports an exit 137, also that of a container whose
 first process was killed, as the same cause: `pending` on the Issue, or for a
 verification stage the commit status, whose `request` says the same (R6.35, R3.66). The
+An `ISSUE_CLOSED` cause stands even with exit 137. The
 remedy is fewer concurrent jobs (`--jobs`) or a larger budget (`--memory`) with
 `gh nibfin station add`. A kill inside an image build or its check fails the build
 (`STAGE_IMAGE_BUILD_FAILED`).

@@ -9,7 +9,12 @@ export interface Outcome {
   cause?: Error;
   /** The exit code of a container that ran and failed. */
   exit?: number;
+  /** Core reported this failure's cause code. */
+  reported?: boolean;
 }
+
+/** The result of a Job whose Issue was closed while it ran; not a failure. */
+export const issueClosed = "ISSUE_CLOSED";
 
 export const success: Outcome = { result: "success", failed: false };
 
@@ -19,17 +24,39 @@ export function failure(error: unknown): Outcome {
   return { result: codeOf(cause) ?? "HOST_JOB_FAILED", failed: true, cause };
 }
 
-// Exit 137 is a `SIGKILL`: Core's, for a failed job the memory budget cost a process,
-// or the container's own first process being killed (R6.35).
-export function exitOutcome(code: number, stage: string): Outcome {
+/** A failure Core reported by its code; the Job log holds its message. */
+class ReportedCauseError extends Error {
+  readonly code: string;
+
+  constructor(stage: string, code: string) {
+    super(`The \`${stage}\` Job failed with \`${code}\`; see the Job log.`);
+    this.name = "ReportedCauseError";
+    this.code = code;
+  }
+}
+
+/**
+ * How a container that exited with `code` ended; `cause` is the code Core reported,
+ * if any (Proposal R4.58). Exit 137 is a `SIGKILL`: Core's, for a failed job the
+ * memory budget cost a process, or the container's own first process being killed
+ * (R6.35).
+ */
+export function exitOutcome(code: number, stage: string, cause?: string): Outcome {
   if (code === 0) {
     return success;
   }
-  if (code === memoryExit) {
-    const cause = new MemoryExhaustedError(stage);
-    return { result: cause.code, failed: true, exit: code, cause };
+  const failed = { failed: true, exit: code, reported: cause !== undefined };
+  if (cause === issueClosed) {
+    return { ...failed, result: issueClosed, failed: false };
   }
-  return { result: "JOB_FAILED", failed: true, exit: code };
+  if (code === memoryExit) {
+    const exhausted = new MemoryExhaustedError(stage);
+    return { ...failed, result: exhausted.code, cause: exhausted };
+  }
+  if (cause !== undefined) {
+    return { ...failed, result: cause, cause: new ReportedCauseError(stage, cause) };
+  }
+  return { ...failed, result: "JOB_FAILED" };
 }
 
 /** The next step of a job held because its stage's result could not be written. */

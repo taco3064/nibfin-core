@@ -14,6 +14,7 @@ import {
 } from "./drive-host.test.ts";
 import { HostError } from "./errors.ts";
 import { jobId, otherJobId } from "./fixtures.test.ts";
+import type { HostJob } from "./job.ts";
 import { WorkerCallError } from "./worker-api.ts";
 
 type Harness = Awaited<ReturnType<typeof harness>>;
@@ -23,10 +24,10 @@ const stopped: [string, string] = [jobId, "JOB_STOPPED"];
 const calls = (h: Harness, command: string) =>
   h.podman.calls.filter((c) => c.args[0] === command).length;
 
-/** Starts the agent job and stops it while its call `at` is unfinished. */
-async function stopAt(h: Harness, at: string) {
+/** Starts the job and stops it while its call `at` is unfinished. */
+async function stopAt(h: Harness, at: string, job: HostJob = agentJob) {
   const held = h.gate(at);
-  h.host.handle(agentJob);
+  h.host.handle(job);
   await held.entered;
   await h.host.stop(jobId);
   return held;
@@ -121,7 +122,11 @@ describe("Host: a job the Worker takes back", () => {
           h.setConnectFails(at === "connect");
         }
         h.setIssueAnswer(deleted());
-        const held = await stopAt(h, at);
+        // A finish job runs on a closed Issue too, so its report reads no state.
+        const finishJob: HostJob = {
+          ...agentJob, stage: "finish", provider: undefined, reason: undefined,
+        };
+        const held = await stopAt(h, at, finishJob);
         assert.equal(h.signals[0].aborted, true);
         await ended(h, held);
         assert.deepEqual(h.issueReads, []);

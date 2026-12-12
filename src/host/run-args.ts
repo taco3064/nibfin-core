@@ -2,6 +2,7 @@
 // (src/host/README.md, "Job containers").
 import { join } from "node:path";
 import type { HostJob } from "./job.ts";
+import { resultFile } from "./job-result.ts";
 import { containerSocketPath } from "./job-socket.ts";
 import { entrypointPath, jobMounts, jobUser } from "./official-layout.ts";
 import { containerName, hostLabel, labelPrefix } from "./podman.ts";
@@ -111,6 +112,7 @@ export function runArgs(
     "--env", "NIBFIN_GITHUB_BOT",
     "--env", "NIBFIN_JOB",
     "--env", `NIBFIN_HOST_SOCKET=${containerSocketPath}`,
+    "--env", `NIBFIN_RESULT_FILE=${jobMounts.out}/${resultFile}`,
   ];
   if (job.stage === "verify") {
     return [...args, image, "nibfin", "verify", "--repo", job.repo];

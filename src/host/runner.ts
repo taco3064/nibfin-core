@@ -29,8 +29,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pullImage } from "./pull-image.ts";
 import type { ActingClient } from "../github/client.ts";
-import { isIssueDeleted } from "../github/issue-state.ts";
-import type { IssueRef } from "../github/repo.ts";
 import type { writeVerifyStatus } from "../github/verification.ts";
 import type { LogLine, Wait } from "../github/retry.ts";
 import type { GitRunner } from "../stages/git.ts";
@@ -42,10 +40,12 @@ import {
 import { describeResult } from "../verify/round.ts";
 import { cloneRepository, fetchTarget } from "./checkout.ts";
 import { HostError } from "./errors.ts";
+import { closedMeanwhile, issueDeleted } from "./issue-check.ts";
 import { removeTree } from "./files.ts";
 import { type HostJob, InvalidJob, isLight, jobReference } from "./job.ts";
 import { containerfileOf, projectImageOf } from "./job-image.ts";
 import { JobLog, logPath, pruneLogs } from "./job-log.ts";
+import { readReportedCause } from "./job-result.ts";
 import { type JobSocket, type JobSocketDeps, socketName } from "./job-socket.ts";
 import {
   exitOutcome,
@@ -546,7 +546,8 @@ export class Host {
         unlessStopped(entry);
       }
     }
-    await this.#ack(entry, outcome.result, log);
+    // The report may have found the Issue closed, which changes the result.
+    await this.#ack(entry, entry.outcome.result, log);
   }
 
   /**
@@ -598,7 +599,7 @@ export class Host {
     unlessStopped(entry);
     if (found !== undefined && !found.running) {
       log.line(`Found the exited container ${name} (exit code ${found.exitCode})`);
-      return exitOutcome(found.exitCode, job.stage);
+      return this.#exited(job, found.exitCode);
     }
     if (found !== undefined) {
       log.line(`Re-attached to the running container ${name}`);
@@ -644,7 +645,13 @@ export class Host {
     await socket.close();
     unlessStopped(entry);
     log.line(`The container exited with code ${code}`);
-    return exitOutcome(code, entry.job.stage);
+    return this.#exited(entry.job, code);
+  }
+
+  /** The outcome of the job's exited container, with the cause Core reported. */
+  async #exited(job: HostJob, code: number): Promise<Outcome> {
+    const cause = await readReportedCause(this.#jobDir(job.id));
+    return exitOutcome(code, job.stage, cause);
   }
 
   #openSocket(entry: Entry, log: JobLog): Promise<JobSocket> {
@@ -833,7 +840,8 @@ export class Host {
 
   /**
    * Step 7: `pending` on the Issue with the failure's cause and the job id as the
-   * run (R5.7, R4.59), written as the App bot. A failed report holds the job, unless
+   * run (R5.7, R4.59), written as the App bot. An Issue closed while a stage Job without
+   * a reported cause ran gets nothing (R4.64). A failed report holds the job, unless
    * GitHub confirms that the Issue is deleted: then nothing can be written there and
    * the job goes on to its `done`. A stop aborts the client, which cuts off a report
    * under way, and the job is neither held nor checked.
@@ -849,6 +857,13 @@ export class Host {
       const { signal } = entry.stop;
       client = await this.#deps.connect(token.token, token.bot.login, line, signal);
       unlessStopped(entry);
+      const closed = await closedMeanwhile(client, issue, job, outcome, log);
+      unlessStopped(entry);
+      if (closed !== undefined) {
+        entry.outcome = closed;
+        entry.reported = true;
+        return;
+      }
       const wrote = await this.#deps.report(
         client, issue, job.stage, outcome.cause, jobReference(job.id), line,
       );
@@ -856,7 +871,7 @@ export class Host {
     } catch (error) {
       unlessStopped(entry);
       log.line(describeFailure(error));
-      if (client === undefined || !(await this.#issueDeleted(client, issue, log))) {
+      if (client === undefined || !(await issueDeleted(client, issue, log))) {
         const code = codeOf(error) ?? "GITHUB_UNAVAILABLE";
         this.#hold(entry, code, log, error, reportNext(job.repo));
         throw new Stop();
@@ -908,20 +923,6 @@ export class Host {
       throw new Stop();
     }
     entry.reported = true;
-  }
-
-  /** Whether the Issue is confirmed deleted; a check that fails confirms nothing. */
-  async #issueDeleted(
-    client: ActingClient,
-    issue: IssueRef,
-    log: JobLog,
-  ): Promise<boolean> {
-    try {
-      return await isIssueDeleted(client, issue);
-    } catch (error) {
-      log.line(describeFailure(error));
-      return false;
-    }
   }
 
   /**

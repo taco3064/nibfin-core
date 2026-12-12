@@ -53,6 +53,7 @@ describe("Host: running a job", () => {
       "--env", "NIBFIN_GITHUB_BOT",
       "--env", "NIBFIN_JOB",
       "--env", "NIBFIN_HOST_SOCKET=/nibfin/out/host.sock",
+      "--env", "NIBFIN_RESULT_FILE=/nibfin/out/result.json",
       "--volume", `${jobDir}/workspace:/workspace:Z`,
       "--volume", "nibfin-home-claude:/nibfin/home",
       "--volume", "nibfin-tools:/nibfin/tools",
@@ -367,7 +368,8 @@ describe("Host: a failed job of a deleted Issue", () => {
   };
   const issueRoute: HostJob = { ...finishJob, stage: "route" };
 
-  for (const job of [agentJob, finishJob, issueRoute]) {
+  // Jobs that run on a closed Issue too, so no state is read before their report.
+  for (const job of [finishJob, issueRoute]) {
     it(`acks a failed ${job.stage} job with its own result and cleans up`, async () => {
       const h = await harness();
       h.world.exitCode = 1;
@@ -445,7 +447,7 @@ describe("Host: a failed job of a deleted Issue", () => {
     h.reportFailures.push(unread());
     h.setIssueAnswer(deleted());
     h.doneFailures.push(new HostError("HOST_WORKER_UNREACHABLE", "down"));
-    h.host.handle(agentJob);
+    h.host.handle(finishJob);
     await h.host.idle();
     assert.equal(h.host.jobs()[0].code, "HOST_WORKER_UNREACHABLE");
     h.host.continueHeld();
@@ -499,7 +501,7 @@ describe("Host: a failed job of a deleted Issue", () => {
       h.world.exitCode = 1;
       h.reportFailures.push(new HostError("GITHUB_WRITE_UNCONFIRMED", "no report"));
       h.setIssueAnswer(answer);
-      h.host.handle(agentJob);
+      h.host.handle(finishJob);
       await h.host.idle();
       assert.deepEqual(h.done, []);
       assert.equal(h.host.jobs()[0].code, "GITHUB_WRITE_UNCONFIRMED");
@@ -527,7 +529,7 @@ describe("Host: a failed job of a deleted Issue", () => {
     const h = await harness();
     h.world.exitCode = 1;
     h.setIssueAnswer(deleted());
-    h.host.handle(agentJob);
+    h.host.handle(finishJob);
     h.host.handle(routeJob);
     await h.host.idle();
     assert.equal(h.done.length, 2);
