@@ -983,7 +983,7 @@ Worker's is `403`.
 
 | Method and path | Answer |
 | --- | --- |
-| `POST /mcp` | MCP, with `Authorization: Bearer <access token>`; else `401` with the metadata address in `WWW-Authenticate` |
+| `POST /mcp` | MCP, with `Authorization: Bearer` and the Worker's access token or a user access token of the Nibfin App (`ghu_…`); else `401` with the metadata address in `WWW-Authenticate` |
 | `GET /.well-known/oauth-protected-resource[/mcp]` | protected resource metadata (RFC 9728) |
 | `GET /.well-known/oauth-authorization-server` | authorization server metadata (RFC 8414) |
 | `POST /oauth/register` | dynamic client registration (RFC 7591); nothing is stored |
@@ -995,6 +995,17 @@ Worker's is `403`.
 
 Every URL is made from the origin the request came to, so each deployment answers with
 its own.
+
+**User access tokens (R14.27).** `/mcp` also accepts a user access token of the Nibfin App
+itself, the kind `gh nibfin` gets by device flow (R5.104), directly as the Bearer. The
+Worker first asks GitHub to check it (`POST /applications/{client_id}/token`, Basic auth
+with the App's client id and `NIBFIN_APP_CLIENT_SECRET`, one more subrequest), which
+fails for a token of another App, and takes the user's id and login from the answer. The
+tools then act with that token, as for a signed-in user. It is used for that request only:
+nothing is stored, no grant is made and no refresh or sign-out happens. A token the check
+or a tool refuses, or an expired one, is `401`; a check GitHub cannot answer is
+`502 GITHUB_UNAVAILABLE`, and one that refuses the App's credentials
+`500 APP_AUTH_REJECTED`. This is how nibfin-e2e calls the staging Worker.
 
 **In-chat view.** The Worker holds no front end (R9.37): gh-nibfin publishes the Dashboard as
 one HTML file, and the Worker forwards it as the resource `ui://nibfin/dashboard`
@@ -1215,8 +1226,10 @@ may be larger, enough for an export of the largest size.
   fields, such as `install_url` or `reasons`, and for a Proposal tool the Proposal `rule`
   enforced. Codes are for example `NOT_ADMIN`, `HOST_NOT_FOUND` or
   `REVOKE_NOT_CONFIRMED`. A used up quota is told as
-  under "Cloudflare quota". A GitHub token GitHub refuses is refreshed once and the tool
-  runs again; if it is still refused, the grant is signed out and the answer is `401`.
+  under "Cloudflare quota". A signed-in user's GitHub token that GitHub refuses is
+  refreshed once and the tool runs again; if it is still refused, the grant is signed out
+  and the answer is `401`. A refused user access token sent as the Bearer is `401` at
+  once.
 
 **Issue tools.** Each GitHub call of these, GraphQL included, is retried up to 3 times
 (R4.37); an Issue or comment is sent again only after GitHub shows the earlier attempt

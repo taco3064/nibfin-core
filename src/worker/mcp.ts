@@ -1,15 +1,18 @@
 // The MCP server at `/mcp` (Streamable HTTP, one JSON message per POST, no session) and
 // the root paths of its sign-in (`oauth.ts`). Every message needs an access token the
-// Worker issued; a tool (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`,
-// `mcp-view-tools.ts`, `mcp-host-tools.ts`, `mcp-request.ts`, `mcp-answer.ts`,
-// `mcp-pause.ts`, `mcp-usage-tools.ts`) then acts with that user's own GitHub token, so
-// it can do no more than the user may (Proposal R14.1). The docs tools
+// Worker issued, or a user access token of the Nibfin App, which GitHub is asked about
+// for that request alone (`mcp-user-token.ts`, Proposal R14.27). A tool
+// (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`, `mcp-view-tools.ts`,
+// `mcp-host-tools.ts`, `mcp-request.ts`, `mcp-answer.ts`, `mcp-pause.ts`,
+// `mcp-usage-tools.ts`) then acts with that user's own GitHub token, so it can do no
+// more than the user may (Proposal R14.1). The docs tools
 // (`mcp-docs-tools.ts`) only read the public docs site and use no token. The in-chat
 // view (`mcp-app.ts`) is a `ui://` resource the Worker forwards from gh-nibfin's
 // published file (R9.37).
 import { type Config, mcpAppUrlOf, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
+import { hasUserToken } from "./identify.ts";
 import { answerTool } from "./mcp-answer.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
 import { mcpAppMime, mcpAppUri, readMcpApp } from "./mcp-app.ts";
@@ -22,11 +25,12 @@ import { proposalTools } from "./mcp-proposal-tools.ts";
 import { repoTools } from "./mcp-repo-tools.ts";
 import { requestTool } from "./mcp-request.ts";
 import { badArgument, tools as stationTools } from "./mcp-tools.ts";
+import { appUserOf } from "./mcp-user-token.ts";
 import { usageTools } from "./mcp-usage-tools.ts";
 import { viewTools } from "./mcp-view-tools.ts";
 import { type Context, oauthRoutes, resourceMetadataPath, resourceOf } from "./oauth.ts";
 import { limits } from "./proposal/model.ts";
-import type { Subrequests } from "./subrequests.ts";
+import { counted, type Subrequests } from "./subrequests.ts";
 
 /** The protocol revisions answered, the latest first. */
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -145,35 +149,26 @@ async function serve(context: Context): Promise<Response> {
   }
   const token = bearer(request);
   const parsed = parseToken(token ?? "");
-  if (parsed?.kind !== "nbf_access") {
+  const grant = parsed?.kind === "nbf_access" ? parsed : undefined;
+  if (token === undefined || (grant === undefined && !hasUserToken(request))) {
     return unauthorized(url, token !== undefined);
   }
   const text = await request.text();
   const message = parse(text);
   const oversized = text.length > maxMessage;
+  const received = { message, oversized };
   // The subrequests of this request, which `init` keeps within Cloudflare's limit.
   const count = { used: 0 };
-  /** The user's GitHub token, from their object, which checks the access token. */
-  const githubToken = async (refused?: string) => {
-    const answer = await askGrants(context.env, parsed.userId, "access", {
-      token,
-      resource: resourceOf(url),
-      refused,
-    });
-    const found = await answer.json() as { githubToken: string; subrequests: number };
-    count.used += 1 + found.subrequests;
-    return found.githubToken;
-  };
-  const signOut = () =>
-    askGrants(context.env, parsed.userId, "revoke", { token });
   try {
-    const github = await githubToken();
-    const received = { message, oversized };
-    const { userId } = parsed;
-    return await answer(
-      context, received, count, userId, github, githubToken, signOut);
+    return grant === undefined
+      ? await answerUserToken(context, received, count, token)
+      : await answerGrant(context, received, count, grant.userId, token);
   } catch (error) {
-    if (error instanceof GrantRefused && error.status === 401) {
+    if (
+      (error instanceof GrantRefused && error.status === 401) ||
+      // GitHub's check refused a user access token sent as the Bearer.
+      (error instanceof WorkerError && error.code === "USER_TOKEN_INVALID")
+    ) {
       return unauthorized(url, true);
     }
     const quota = await quotaOf(error);
@@ -188,9 +183,55 @@ async function serve(context: Context): Promise<Response> {
   }
 }
 
+interface Received {
+  message: Message | undefined;
+  oversized: boolean;
+}
+
+/** Answers with the GitHub token of the grant whose access token `token` is. */
+async function answerGrant(
+  context: Context,
+  received: Received,
+  count: Subrequests,
+  userId: number,
+  token: string,
+): Promise<Response> {
+  /** The user's GitHub token, from their object, which checks the access token. */
+  const githubToken = async (refused?: string) => {
+    const answer = await askGrants(context.env, userId, "access", {
+      token,
+      resource: resourceOf(context.url),
+      refused,
+    });
+    const found = await answer.json() as { githubToken: string; subrequests: number };
+    count.used += 1 + found.subrequests;
+    return found.githubToken;
+  };
+  const signOut = () => askGrants(context.env, userId, "revoke", { token });
+  const github = await githubToken();
+  return answer(context, received, count, userId, github, githubToken, signOut);
+}
+
+/**
+ * Answers with a user access token of the Nibfin App itself. Nothing is kept, so a
+ * token a tool finds refused is neither refreshed nor signed out (Proposal R14.27).
+ */
+async function answerUserToken(
+  context: Context,
+  received: Received,
+  count: Subrequests,
+  token: string,
+): Promise<Response> {
+  const user = await appUserOf(counted(context.deps, count), context.config, token);
+  const refresh = () => Promise.reject(
+    new WorkerError(401, "USER_TOKEN_INVALID", "GitHub did not accept the token"));
+  const signOut = () => Promise.resolve();
+  return answer(context, received, count, user.id, token, refresh, signOut);
+}
+
 async function answer(
   context: Context,
-  { message, oversized }: { message: Message | undefined; oversized: boolean },
+  { message, oversized }: Received,
   count: Subrequests,
   userId: number,
   github: string,
@@ -301,7 +342,8 @@ async function answer(
       return result(id, await run(await refresh(github)));
     }
   } catch (error) {
-    // Still refused after a refresh: the grant is of no use, so the user signs in anew.
+    // Still refused after a refresh, or with no refresh to try: the token is of no use,
+    // so the user signs in anew.
     if (refused(error)) {
       await signOut();
       return unauthorized(context.url, true);

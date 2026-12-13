@@ -47,6 +47,8 @@ export interface Call {
   method: string;
   path: string;
   auth: string;
+  /** How `auth` is sent: `Basic` only where GitHub asks for the App's client secret. */
+  scheme?: "Bearer" | "Basic";
   body?: unknown;
   /** Ends each attempt that takes longer; without it only GitHub ends one. */
   timeoutMs?: number;
@@ -67,7 +69,7 @@ export interface Call {
 
 export async function attempt(
   deps: GitHubDeps,
-  { method, path, auth, body, timeoutMs, accept }: Call,
+  { method, path, auth, scheme, body, timeoutMs, accept }: Call,
 ): Promise<Answer> {
   let response: Response;
   try {
@@ -75,7 +77,7 @@ export async function attempt(
       method,
       headers: {
         accept: accept ?? "application/vnd.github+json",
-        authorization: `Bearer ${auth}`,
+        authorization: `${scheme ?? "Bearer"} ${auth}`,
         "user-agent": "nibfin-worker",
         "x-github-api-version": "2022-11-28",
         ...(body === undefined ? {} : { "content-type": "application/json" }),
