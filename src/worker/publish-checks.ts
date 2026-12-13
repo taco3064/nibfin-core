@@ -14,102 +14,36 @@ import {
   planLine,
   requiredSections,
 } from "../github/publish-steps.ts";
-import type { Config, WorkerEnv } from "./config.ts";
 import { repoInstallation } from "./github-app.ts";
 import { repoAccess } from "./github-user.ts";
-import { call, CallFailed, type GitHubDeps, record } from "./github.ts";
+import { record } from "./github.ts";
 import { WorkerError } from "./http.ts";
 import { askInstallation } from "./installation-object.ts";
 import {
   dependents,
   type Edge,
   type Manifest,
-  maxListingPages,
+  newestGap,
+  newestReads,
   parseReference,
   type PlannedIssue,
   withReferences,
 } from "./publish-manifest.ts";
-import { OutOfRoom, type Subrequests, subrequestLimit } from "./subrequests.ts";
-
-/** What the reads work with; `deps` counts each of its fetches in `count`. */
-export interface Reader {
-  deps: GitHubDeps;
-  env: WorkerEnv;
-  app: Config;
-  origin: string;
-  token: string;
-  count: Subrequests;
-  user: { id: number; login: string };
-}
+import { newestIssues } from "./publish-newest.ts";
+import {
+  type GitHubIssue,
+  issueOf,
+  items,
+  type Reader,
+  readGitHub,
+  repositoryPath,
+} from "./publish-read.ts";
+import { OutOfRoom, subrequestLimit } from "./subrequests.ts";
 
 /** A failed check. */
 export interface Reason {
   code: string;
   message: string;
-}
-
-/** An Issue as GitHub answers it. */
-export interface GitHubIssue {
-  /** The REST `id`, which `issue_id` of a dependency names. */
-  id: number;
-  number: number;
-  url: string;
-  title: string;
-  body: string;
-  state: string;
-  stateReason: string;
-  labels: string[];
-  assignees: string[];
-  userId: unknown;
-  pull: boolean;
-}
-
-const textOf = (value: unknown) => (typeof value === "string" ? value : "");
-const items = (value: unknown) => (Array.isArray(value) ? value.map(record) : []);
-
-export function issueOf(data: unknown): GitHubIssue {
-  const issue = record(data);
-  return {
-    id: Number(issue.id),
-    number: Number(issue.number),
-    url: textOf(issue.html_url),
-    title: textOf(issue.title),
-    body: textOf(issue.body),
-    state: textOf(issue.state),
-    stateReason: textOf(issue.state_reason),
-    labels: items(issue.labels).map((label) => textOf(label.name)),
-    assignees: items(issue.assignees).map((user) => textOf(user.login)),
-    userId: record(issue.user).id,
-    pull: issue.pull_request !== undefined,
-  };
-}
-
-export function repositoryPath(repository: string): string {
-  const [owner, name] = repository.split("/");
-  return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-}
-
-/** A GitHub refusal of the user's token, which the tool runner refreshes it for. */
-export function refusedToken(error: unknown): void {
-  if (error instanceof CallFailed && error.status === 401) {
-    const message = "GitHub did not accept the token";
-    throw new WorkerError(401, "USER_TOKEN_INVALID", message);
-  }
-}
-
-/** One read with the user's token; with `absent`, a 404 is an answer. */
-export async function readGitHub(reader: Reader, path: string, absent = false) {
-  const request = { method: "GET", path, auth: reader.token };
-  try {
-    return await call(reader.deps, request, absent);
-  } catch (error) {
-    refusedToken(error);
-    if (error instanceof CallFailed) {
-      const message = `Reading GitHub failed (${error.status})`;
-      throw new WorkerError(502, "GITHUB_UNAVAILABLE", message);
-    }
-    throw error;
-  }
 }
 
 /** The Issues of one end of an Issue's native dependencies. */
@@ -147,9 +81,10 @@ async function unlessFailed<T>(read: () => Promise<T>, fall: T): Promise<T> {
 }
 
 /**
- * Every Issue of `repository` that has this plan's line or is the caller's own. The
- * caller's newest Issues are listed, since search may lag behind them; a search for
- * the line finds those of others and older ones. `complete` is false when either read
+ * Every Issue of `repository` that has this plan's line or is the caller's own. A search
+ * for the line finds those of others and older ones, but both it and GitHub's listing
+ * may not show an Issue created moments ago, so the newest numbers are also read one by
+ * one unless every planned Issue is already in sight. `complete` is false when a read
  * could not be finished, which says nothing about what is not there.
  */
 export async function lookup(
@@ -160,39 +95,26 @@ export async function lookup(
   const ofPlan = (issue: GitHubIssue) => planIdOf(issue.body) === manifest.plan;
   const wanted = manifest.issues.filter((entry) =>
     entry.repository.toLowerCase() === repository.toLowerCase());
-  const listed = new Map<number, GitHubIssue>();
-  const listing = await unlessFailed(async () => {
-    const query = `creator=${encodeURIComponent(reader.user.login)}&state=all` +
-      "&sort=created&direction=desc&per_page=100";
-    for (let page = 1; page <= maxListingPages; page += 1) {
-      const path = `${repositoryPath(repository)}/issues?${query}&page=${page}`;
-      const { data, link } = await readGitHub(reader, path);
-      if (!Array.isArray(data)) {
-        return false;
-      }
-      for (const issue of data.map(issueOf).filter((found) => !found.pull)) {
-        listed.set(issue.number, issue);
-      }
-      const all = wanted.every((entry) => [...listed.values()]
-        .some((issue) => issue.title === entry.title && ofPlan(issue)));
-      if (all || link?.includes('rel="next"') !== true) {
-        break;
-      }
-    }
-    return true;
-  }, false);
   const query = `repo:${repository} is:issue in:body "${planLine(manifest.plan)}"`;
   const searched = await unlessFailed(
     () => search(reader, query), { complete: false, issues: [] });
   const union = new Map(searched.issues.filter(ofPlan)
     .map((issue) => [issue.number, issue]));
-  // The listing is newer than search's index, so its copy of an Issue counts.
-  for (const issue of listed.values()) {
-    union.set(issue.number, issue);
+  const newest = await newestIssues(reader, repository, {
+    gap: newestGap,
+    reads: newestReads,
+    enough: (page) => wanted.every((entry) => [...union.values(), ...page]
+      .some((issue) => issue.title === entry.title && ofPlan(issue))),
+  });
+  // These are newer than search's index, so their copy of an Issue counts.
+  for (const issue of newest.issues) {
+    if (!issue.pull && (issue.userId === reader.user.id || ofPlan(issue))) {
+      union.set(issue.number, issue);
+    }
   }
   return {
     issues: [...union.values()],
-    complete: listing && searched.complete,
+    complete: newest.complete && searched.complete,
   };
 }
 
