@@ -2,6 +2,6 @@
   "checks": ["npm run check"],
   "verify": { "test": { "workflow": "ci.yml" }, "deploy": { "workflow": "image.yml" } },
   "models": {
-    "claude": { "deliver": "sonnet" }
+    "claude": { "deliver": "sonnet", "accept": "sonnet" }
   }
 }
