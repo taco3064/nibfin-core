@@ -89,13 +89,15 @@ jobs:
           NIBFIN_MCP_GRANT_KEY: ${{ secrets.NIBFIN_MCP_GRANT_KEY }}
           NIBFIN_LIVE_INSTALLATION: ${{ vars.NIBFIN_LIVE_INSTALLATION }}
           NIBFIN_MCP_APP_URL: ${{ vars.NIBFIN_MCP_APP_URL }}
+          NIBFIN_DOCS_URL: ${{ vars.NIBFIN_DOCS_URL }}
         run: |
           umask 077
           file="$RUNNER_TEMP/worker-settings.json"
           trap 'rm -f "$file"' EXIT
           node -e '
             const names = ["NIBFIN_APP_CLIENT_ID", "NIBFIN_APP_PRIVATE_KEY", "NIBFIN_WEBHOOK_SECRET",
-              "NIBFIN_APP_CLIENT_SECRET", "NIBFIN_MCP_GRANT_KEY", "NIBFIN_LIVE_INSTALLATION", "NIBFIN_MCP_APP_URL"];
+              "NIBFIN_APP_CLIENT_SECRET", "NIBFIN_MCP_GRANT_KEY", "NIBFIN_LIVE_INSTALLATION", "NIBFIN_MCP_APP_URL",
+              "NIBFIN_DOCS_URL"];
             const out = {};
             for (const name of names) if (process.env[name]) out[name] = process.env[name];
             require("node:fs").writeFileSync(process.argv[1], JSON.stringify(out), { mode: 0o600 });
