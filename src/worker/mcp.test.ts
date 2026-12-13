@@ -164,6 +164,7 @@ describe("MCP sign-in", () => {
         "scope_guide", "repo_tree", "repo_read", "code_search", "issue_search",
         "docs_search", "docs_read", "usage_summary", "issue_usage",
         "view_person", "view_repo", "view_hosts", "view_delivered",
+        "quality_guide", "issue_read", "quality_metrics",
         "host_upgrade", "host_jobs", "host_remove_provider", "host_serve_installation",
         "host_command", "request", "answer", "pause", "resume"]);
     const who = await body(await rpc(h, access, whoami));
