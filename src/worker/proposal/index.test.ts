@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { webhook } from "../drive-worker.test.ts";
 import { fakeWorker } from "../fake-worker.test.ts";
-import { failure, type WorkerError } from "../http.ts";
+import { failure, WorkerError } from "../http.ts";
 import {
   app,
   fakeProjects,
@@ -26,6 +26,7 @@ import {
   type ProposalContext,
   readProposal,
   renameProject,
+  ruleStates,
 } from "./index.ts";
 import { limits } from "./model.ts";
 
@@ -408,5 +409,74 @@ describe("removal", () => {
     const key = [...(await storage.list({ prefix: "psec:" })).keys()][0];
     await storage.delete(key);
     await assert.rejects(readProposal(owner, id), code("INSTALLATION_UNKNOWN"));
+  });
+});
+
+describe("the rules publishing asks about", () => {
+  const asked = [{ repo: app.id, ids: ["R1.1", "R1.2", "R9.9"] }];
+
+  it("are those the latest version holds, the deleted ones marked", async () => {
+    const { owner, edit } = await seeded();
+    await edit({ kind: "deleteRule", id: "R1.2" });
+    const states = await ruleStates(owner, [...asked, { repo: web.id, ids: [] }]);
+    assert.deepEqual(states, [
+      {
+        repo: app.id,
+        version: 2,
+        rules: [{ id: "R1.1", deleted: false }, { id: "R1.2", deleted: true }],
+      },
+      { repo: web.id, unchecked: "project" },
+    ]);
+  });
+
+  it("are not checked without a version or without access", async () => {
+    const { owner, as } = fakeProjects();
+    await createProject(owner, "Plan", app.name);
+    assert.deepEqual(await ruleStates(owner, asked),
+      [{ repo: app.id, unchecked: "version" }]);
+    assert.deepEqual(await ruleStates(as("eve", [[web, "admin"]]), asked),
+      [{ repo: app.id, unchecked: "project" }]);
+  });
+
+  it("say why the Proposal could not be read", async () => {
+    const { as, owner, installation } = await seeded();
+    const short = as("bob", [], {
+      "GET /user/installations/42/repositories": repoList([[web, "admin"]], 500),
+    });
+    assert.deepEqual(await ruleStates(short, asked),
+      [{ repo: app.id, failed: "PROJECT_ACCESS_UNREADABLE" }]);
+    const get = installation.storage.get.bind(installation.storage);
+    for (const [thrown, failed] of [
+      [new Error("lost"), "WORKER_FAILED"],
+      [new WorkerError(500, "STORAGE_FAILED", "no"), "STORAGE_FAILED"],
+    ] as const) {
+      installation.storage.get = async (key: string) => {
+        if (key.startsWith("psec:")) {
+          throw thrown;
+        }
+        return get(key);
+      };
+      const [state] = await ruleStates(owner, asked);
+      installation.storage.get = get;
+      assert.deepEqual(state, { repo: app.id, failed });
+    }
+  });
+
+  it("throw a refused token and a used up quota", async () => {
+    const { owner } = await seeded();
+    const quota = "Exceeded allowed rows read in Durable Objects free tier.";
+    for (const thrown of [
+      new WorkerError(401, "USER_TOKEN_INVALID", "no"),
+      new Error(quota),
+    ]) {
+      const storage = {
+        ...owner.storage,
+        list: () => {
+          throw thrown;
+        },
+      } as unknown as typeof owner.storage;
+      await assert.rejects(ruleStates({ ...owner, storage }, asked),
+        (error) => error === thrown);
+    }
   });
 });

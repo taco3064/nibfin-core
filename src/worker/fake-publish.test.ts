@@ -1,9 +1,11 @@
 // A GitHub that keeps the Issues, labels and dependencies `publish_plan` and
 // `publish_apply` read and write, and the installation object that lists the caller's
 // registrations. It holds no tests of its own.
+import assert from "node:assert/strict";
 import { appConfig } from "./fake-worker.test.ts";
 import type { GitHubDeps } from "./github.ts";
 import type { ToolContext } from "./mcp-tools.ts";
+import type { RuleState } from "./proposal/index.ts";
 
 export const token = "ghu_USER_TOKEN";
 export const ann = 100;
@@ -46,12 +48,12 @@ export class FakePublishGitHub {
   projects: FakeProject[] = [];
   /** The rules of every project's Proposal. */
   rules: Array<{ id: string; deleted: boolean }> = [];
-  /** How many rules one page of a read holds. */
-  rulesPerPage = 100;
-  /** What the object's Proposal routes answer instead of their data. */
-  proposalFailure: Record<string, { status: number; code: string }> = {};
-  /** The calls of the object's Proposal routes. */
-  proposalCalls: string[] = [];
+  /** The code of a Proposal read that fails. */
+  proposalFailure?: string;
+  /** Whether the object refuses the token when asked about rules. */
+  refusesRules = false;
+  /** The repository ids and rule ids each call about rules asked for. */
+  ruleCalls: Array<Array<{ repo: number; ids: string[] }>> = [];
   repos = new Set(["acme/app", "acme/web"]);
   readOnly = new Set<string>();
   uninstalled = new Set<string>();
@@ -225,29 +227,36 @@ export class FakePublishGitHub {
   /** What the installation object answers on `path`. */
   async object(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname.replace(/^\/installations\/\d+/, "");
-    if (path === "/repos") {
-      return Response.json({ repos: this.registered.map((repo) => ({ repo })) });
+    assert.equal(path, "/repos");
+    const repos = this.registered.map((repo) => ({ repo }));
+    if (request.method === "GET") {
+      return Response.json({ repos });
     }
-    this.proposalCalls.push(`${request.method} ${path}`);
-    const failing = this.proposalFailure[path];
-    if (failing !== undefined) {
-      const { status, code } = failing;
-      return Response.json({ code, message: "no" }, { status });
+    const { rules } = await request.json() as
+      { rules: Array<{ repo: number; ids: string[] }> };
+    this.ruleCalls.push(rules);
+    if (this.refusesRules) {
+      const refusal = { code: "USER_TOKEN_INVALID", message: "no" };
+      return Response.json(refusal, { status: 401 });
     }
-    if (path === "/projects") {
-      return Response.json({ projects: this.projects });
+    const proposals = rules.map((asked) => this.ruleState(asked));
+    return Response.json({ repos, proposals });
+  }
+
+  private ruleState({ repo, ids }: { repo: number; ids: string[] }): RuleState {
+    if (this.proposalFailure !== undefined) {
+      return { repo, failed: this.proposalFailure };
     }
-    const { ids, cursor } = await request.json() as
-      { ids: string[]; cursor?: string };
-    const found = this.rules.filter((rule) => ids.includes(rule.id));
-    const start = Number(cursor ?? 0);
-    const end = start + this.rulesPerPage;
-    return Response.json({
-      version: 3,
-      rules: found.slice(start, end),
-      missing: ids.filter((id) => !found.some((rule) => rule.id === id)),
-      ...(end < found.length ? { next: String(end) } : {}),
-    });
+    const project = this.projects
+      .find((found) => found.repos.some(({ id }) => id === repo));
+    if (project === undefined) {
+      return { repo, unchecked: "project" };
+    }
+    if (project.latest === 0) {
+      return { repo, unchecked: "version" };
+    }
+    const rules = this.rules.filter(({ id }) => ids.includes(id));
+    return { repo, version: project.latest, rules };
   }
 
   /** Whether the Issue is still in the repository and in the user's reach. */

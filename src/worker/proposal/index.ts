@@ -9,7 +9,7 @@
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { Config } from "../config.ts";
 import type { GitHubDeps } from "../github.ts";
-import { WorkerError } from "../http.ts";
+import { isQuotaError, WorkerError } from "../http.ts";
 import { adminOf, caller, mayRead, mayWrite, type Reach } from "./access.ts";
 import type { Subrequests } from "../subrequests.ts";
 import { announce, counted } from "./announce.ts";
@@ -266,6 +266,58 @@ export async function listProjects(context: ProposalContext): Promise<Project[]>
     mayRead(found, projects[0]);
   }
   return readable;
+}
+
+/**
+ * What the Proposal of a repository's project says of some rule ids: those of them
+ * the latest version holds, or why none could be checked.
+ */
+export type RuleState = { repo: number } & (
+  | { version: number; rules: Array<{ id: string; deleted: boolean }> }
+  | { unchecked: "project" | "version" }
+  | { failed: string });
+
+/** The code of a failed read; a refused token and a used up quota are thrown. */
+function failedCode(error: unknown): string {
+  const refused = error instanceof WorkerError && error.code === "USER_TOKEN_INVALID";
+  if (refused || isQuotaError(error)) {
+    throw error;
+  }
+  return error instanceof WorkerError ? error.code : "WORKER_FAILED";
+}
+
+/**
+ * The asked rules of each repository, by its GitHub id, in the projects the user can
+ * read. It checks the user once for all of them, and a failed read refuses nothing.
+ */
+export async function ruleStates(
+  context: ProposalContext,
+  asked: ReadonlyArray<{ repo: number; ids: readonly string[] }>,
+): Promise<RuleState[]> {
+  let projects: Project[];
+  try {
+    projects = await listProjects(context);
+  } catch (error) {
+    const failed = failedCode(error);
+    return asked.map(({ repo }) => ({ repo, failed }));
+  }
+  return Promise.all(asked.map(async ({ repo, ids }): Promise<RuleState> => {
+    const project = projects.find(({ repos }) => repos.some(({ id }) => id === repo));
+    if (project === undefined) {
+      return { repo, unchecked: "project" };
+    }
+    if (project.latest === 0) {
+      return { repo, unchecked: "version" };
+    }
+    try {
+      const proposal = await readVersion(context.storage, project, project.latest);
+      const rules = rulesIn(proposal, ids).rules
+        .map(({ id, deleted }) => ({ id, deleted }));
+      return { repo, version: project.latest, rules };
+    } catch (error) {
+      return { repo, failed: failedCode(error) };
+    }
+  }));
 }
 
 async function readable(context: ProposalContext, id: string): Promise<Project> {

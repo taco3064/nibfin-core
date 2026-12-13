@@ -57,16 +57,14 @@ const messages = ({ reasons = [] }: Answer) =>
 describe("publish_plan rules lines", () => {
   it("accepts known ids and none", async () => {
     const github = world();
-    github.rulesPerPage = 1;
     const answer = await plan(github, manifest(
       issue("a", "Proposal rules: R1.1, R1.2"),
       issue("b", "Proposal rules: none"),
     ));
     assert.equal(answer.state, "ready");
     assert.equal(answer.notes, undefined);
-    assert.deepEqual(github.proposalCalls, [
-      "GET /projects", "POST /projects/p/read", "POST /projects/p/read",
-    ]);
+    // One call of the installation asks about both, with the registrations.
+    assert.deepEqual(github.ruleCalls, [[{ repo: 1, ids: ["R1.1", "R1.2"] }]]);
   });
 
   it("refuses missing, malformed, unknown and deleted, and writes nothing", async () => {
@@ -87,9 +85,9 @@ describe("publish_plan rules lines", () => {
     assert.equal(found[3], "RULE_UNKNOWN d: the line names R1.3, which the " +
       "Proposal (version 3) marks as deleted");
     assert.deepEqual(github.writes(), []);
-    // One list of projects serves both repositories of the installation.
-    assert.equal(
-      github.proposalCalls.filter((call) => call === "GET /projects").length, 1);
+    // One call serves both repositories of the installation.
+    assert.equal(github.ruleCalls.length, 1);
+    assert.deepEqual(github.ruleCalls[0].map(({ repo }) => repo), [1, 2]);
   });
 
   it("checks no line of a manual Issue", async () => {
@@ -114,13 +112,11 @@ describe("publish_plan rules lines", () => {
         github.projects[0].latest = 0;
       }, /has no Proposal yet/],
       [(github) => {
-        github.proposalFailure["/projects"] =
-          { status: 502, code: "PROJECT_ACCESS_UNREADABLE" };
+        github.proposalFailure = "PROJECT_ACCESS_UNREADABLE";
       }, /could not be read \(PROJECT_ACCESS_UNREADABLE\)/],
       [(github) => {
-        github.proposalFailure["/projects/p/read"] =
-          { status: 500, code: "STORAGE_FAILED" };
-      }, /could not be read \(STORAGE_FAILED\)/],
+        github.repoIds = {};
+      }, /belongs to no Nibfin project you can read/],
     ];
     for (const [change, why] of cases) {
       const github = world();
@@ -142,22 +138,20 @@ describe("publish_plan rules lines", () => {
 
   it("passes a refused token on", async () => {
     const github = world();
-    github.proposalFailure["/projects"] =
-      { status: 401, code: "USER_TOKEN_INVALID" };
+    github.refusesRules = true;
     await assert.rejects(plan(github, manifest(issue("a", "Proposal rules: R1.1"))),
       { code: "USER_TOKEN_INVALID" });
   });
 
-  it("answers partial when a Proposal read does not fit", async () => {
-    const made = manifest(issue("a", "Proposal rules: R1.1"));
-    const states = new Set<string>();
-    for (let used = 30; used < 50; used += 1) {
-      const github = world();
-      const answer = await plan(github, made, used);
-      states.add(answer.state);
-      assert.equal(answer.notes, undefined);
+  it("takes no subrequest for the rule ids", async () => {
+    const used: number[] = [];
+    for (const line of ["R1.1", "none"]) {
+      const context = toolContext(world());
+      const made = manifest(issue("a", `Proposal rules: ${line}`));
+      await publishPlan(context, token, { manifest: made });
+      used.push(context.count.used);
     }
-    assert.deepEqual([...states].sort(), ["partial", "ready"]);
+    assert.equal(used[0], used[1]);
   });
 
   it("is checked again by publish_apply", async () => {

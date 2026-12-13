@@ -19,6 +19,7 @@ import {
   type ProposalContext,
   readProposal,
   renameProject,
+  ruleStates,
   searchRules,
 } from "./index.ts";
 import { limits } from "./model.ts";
@@ -177,6 +178,23 @@ function upTo(text: string | null, most: number, name: string): number {
     throw invalid(name);
   }
   return value;
+}
+
+const isAsked = (item: unknown) => {
+  const { repo, ids } = Object(item) as { repo?: unknown; ids?: unknown };
+  return Number.isInteger(repo) && Array.isArray(ids) &&
+    ids.every((id) => typeof id === "string");
+};
+
+/**
+ * The `proposals` of `POST /repos`, whose `rules` names rule ids by repository id:
+ * publishing asks them together with the registrations, so that they take no
+ * further subrequest.
+ */
+export async function ruleRoute(context: ProposalContext, request: Request) {
+  const body = await bodyOf(request);
+  return ruleStates(context,
+    list<{ repo: number; ids: string[] }>(body, "rules", isAsked));
 }
 
 /**
