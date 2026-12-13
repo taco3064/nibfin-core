@@ -1040,6 +1040,42 @@ page. `docs_read` also answers `DOCS_PAGE_NOT_FOUND` for a page the file does no
 `INVALID_ARGUMENT` for a `start_line` past its end. Every other tool works without the
 setting.
 
+**Token usage.** `usage_summary` and `issue_usage` show the token counts Core records on
+each Issue (R6.36, R14.25). The source is the usage comment the App's bot wrote, the oldest
+such one of an Issue, which is the one Core updates; its hidden record is read with
+`usage-record.ts`, as Core reads it. Everything is read live with the signed-in user's
+token, so only repositories the user can see where the App is installed; the bot's name
+comes from `GET /app` (App JWT) and its id from `GET /users/<slug>[bot]` (the user's
+token). The Worker stores nothing and no timer runs (R2.12, R1.15).
+
+A summary lists the Issues updated since the period's start by GraphQL, in creation order,
+with each comment's author and times but no body. It then reads, ten a call, only Nibfin's
+comments of Issues where one of them was updated in the period, oldest first until the
+usage comment, and other authors' comments updated in the period, to count those that carry
+the marker. An Issue counts when its usage comment was last updated in the period; its
+numbers are its running totals, so one that ran again after the period counts in the later
+one.
+
+One request lists at most 4 pages of 50 Issues and starts no further read of bodies after
+256 KiB of them, which keeps a warm request within the about 10 ms of CPU of Workers Free
+(a first request in a new isolate may run over, and only that call fails), and it starts a
+GitHub call only while the call and its retries fit the 50 subrequests. A part that stops
+there answers `complete: false`, `covered` (every Issue created up to that time was
+handled) and `next_cursor`, which holds the period and the place and is sent back with the
+same `repo`; the Worker keeps none of it. The client adds the parts: counts and rows add
+up, and the top lists merge. `issue_usage` does the same across the pages of one Issue's
+comments. A bad cursor is `CURSOR_INVALID`; a period over 7 days, or `since` not before
+`until`, is `INVALID_ARGUMENT`; an unknown or invisible repository or Issue (a pull request
+included) is `NOT_FOUND`.
+
+A comment marked as usage by another author, and a record that cannot be read, are not
+counted and are reported in `skipped` with up to 10 URLs each. Answers hold token counts
+only, never money, and say that per-model counts, subscription quota left and pauses inside
+a Job are not available. Both tool descriptions ask the model to suggest only existing
+settings and documented practice (per-stage models in `.nibfin/settings.json`, a station's
+`NIBFIN_MODEL`, the docs site's page on saving tokens) and to say that changing them is the
+user's step (R14.26).
+
 **Tools.** Each but the two docs tools acts with the signed-in user's own GitHub token, so a
 write is made under their account and GitHub enforces their permission (R14.1). The account
 and station tools run the Worker logic behind `gh nibfin`, so the same permission checks
@@ -1074,6 +1110,8 @@ apply.
 | `issue_search` | `repo`, `state?`, `labels?`, `query?`, `cursor?` | `issues` with labels, Assignees and `blocked_by`, `total_count`, `next_cursor` |
 | `docs_search` | `query` | `query`, `results`: at most 8 sections, best first, each with `title`, `heading` (`null` for a page's intro), `url` with its anchor, and `excerpt` |
 | `docs_read` | `path` (a page URL or its path on the docs site), `start_line?` | `url`, `title`, `start_line`, `end_line`, `total_lines`, `content` (at most 1,000 lines and 64 KiB), `next_start_line?`, `line_cut?` |
+| `usage_summary` | `repo`, `since?`, `until?` (`YYYY-MM-DD` or RFC 3339; at most 7 days, the last 7 by default), `cursor?` | `repo`, `since`, `until`, `complete`, `covered?`, `next_cursor?`, `issues_counted`, `rows` (per stage and role: `runs`, `retries`, `tokens` and `retry_tokens` in four columns, `retry_share`, `models`, `partial`), `stages`, `total`, `models`, `top_tokens` and `top_retry_share` (at most 5 Issues each, with URLs), `skipped`, `notes` |
+| `issue_usage` | `repo`, `issue`, `cursor?` | `issue`, `usage` (`comment_url`, `updated_at`, `rows`, `stages`, `total`, `models`; `null` without a usage comment), `delivered` (of a `delivered` Issue: `comment_url` and `text`, the "Pull requests" and "Delivered" sections of its closing comment, `null` without those headings; else `null`), `skipped`, `complete`, `next_cursor?`, `notes` |
 | `view_person` | none | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
 | `view_repo` | `repo` as `OWNER/REPO` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |

@@ -1,13 +1,14 @@
 // The Worker's GitHub calls made as the App: its registration, an installation's
 // account and organization memberships read with the App JWT, installation tokens
 // signed with the App key for the registered repositories of one installation, and the
-// App's bot account, read with such a token. Error text never carries a token, the JWT,
-// the key or a secret.
+// App's bot account, read with such a token or with a signed-in user's. Error text never
+// carries a token, the JWT, the key or a secret.
 import { appJwt } from "./app-jwt.ts";
 import type { Config } from "./config.ts";
 import {
   type Answer,
   call,
+  type Caller,
   type GitHubDeps,
   perPage,
   record,
@@ -409,17 +410,22 @@ export interface Bot {
 }
 
 /**
- * The App's bot account `<slug>[bot]` and its user id, read with an installation
- * token of the App (R4.60). The token was just minted, so GitHub refusing it is an
- * outage, not a wrong user credential.
+ * The App's bot account `<slug>[bot]` and its user id (R4.60), read with `token`, which
+ * `caller` names. By default it is an installation token of the App: it was just
+ * minted, so GitHub refusing it is an outage, not a wrong user credential.
  */
-export async function botOf(deps: GitHubDeps, token: string, slug: string): Promise<Bot> {
+export async function botOf(
+  deps: GitHubDeps,
+  token: string,
+  slug: string,
+  caller: Caller = "installation",
+): Promise<Bot> {
   const path = `/users/${encodeURIComponent(`${slug}[bot]`)}`;
   let answer: Answer;
   try {
     answer = await call(deps, { method: "GET", path, auth: token });
   } catch (error) {
-    throw unavailable("Reading the App bot", error, "installation");
+    throw unavailable("Reading the App bot", error, caller);
   }
   const { id, login } = record(answer.data);
   if (typeof id !== "number" || typeof login !== "string") {
