@@ -1085,8 +1085,12 @@ counted and are reported in `skipped` with up to 10 URLs each. Answers hold toke
 only, never money, and say that per-model counts, subscription quota left and pauses inside
 a Job are not available. Both tool descriptions ask the model to suggest only existing
 settings and documented practice (per-stage models in `.nibfin/settings.json`, a station's
-`NIBFIN_MODEL`, the docs site's page on saving tokens) and to say that changing them is the
-user's step (R14.26).
+`NIBFIN_MODEL`, a role skill's `extend` file (R7.6), the docs site's page on saving tokens)
+and to say that changing them is the user's step. When the same kind of fix repeats over
+several Issues and retries are high, they ask it to suggest writing the project's own
+convention or lesson into the user's `extend` file or Proposal, and to say that this is the
+user's project setting, changed through the maintenance route, and that Nibfin does not
+write lessons back into a Proposal or skill by itself (R14.26).
 
 **Tools.** Each but the two docs tools acts with the signed-in user's own GitHub token, so a
 write is made under their account and GitHub enforces their permission (R14.1). The account

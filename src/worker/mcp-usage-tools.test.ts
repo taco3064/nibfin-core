@@ -773,6 +773,11 @@ describe("the descriptions", () => {
         /nibfin-host restart/,
         /subscription quota left, pauses inside a Job or per-model token counts/,
         /do not estimate/,
+        /a role skill's `extend` file \(`skills` in `\.nibfin\/settings\.json`.*R7\.6\)/,
+        /same kind of fix repeats over several Issues and retries are high/,
+        /into their own `extend` file or Proposal/,
+        /changed by the user through the maintenance route.*\(R3\.46, R3\.51\)/,
+        /Nibfin does not write lessons back into a Proposal or skill by itself/,
       ]) {
         assert.match(description, said);
       }
