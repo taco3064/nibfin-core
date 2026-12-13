@@ -21,6 +21,8 @@ export interface FakeIssue {
   user: number;
   blockedBy: number[];
   pull?: boolean;
+  /** The repository a transferred Issue now is in, where a read of it redirects. */
+  movedTo?: string;
 }
 
 /** A failing answer of a call: how often, and after taking effect or not. */
@@ -40,6 +42,12 @@ export class FakePublishGitHub {
   /** Issues search does not find yet, by number. */
   unindexed = new Set<number>();
   search: { incomplete?: boolean; total?: number; status?: number } = {};
+  /** Issues the listing does not show yet, by number. */
+  unlisted = new Set<number>();
+  /** Deleted Issues, by number: a read of one answers 410. */
+  deleted = new Set<number>();
+  /** Numbers in use that answer 404, as one moved out of the user's reach. */
+  hidden = new Set<number>();
   /** Whether the listing answers something else than a list. */
   badListing = false;
   /** Drops what GitHub would for a creator without push access. */
@@ -144,8 +152,11 @@ export class FakePublishGitHub {
       if (this.badListing) {
         return [200, {}];
       }
-      const page = Number(url.searchParams.get("page"));
-      const mine = here.filter((issue) => issue.user === ann).reverse();
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const creator = url.searchParams.get("creator");
+      const mine = here.filter((issue) => this.shown(issue) &&
+        !this.unlisted.has(issue.number) &&
+        (creator === null || issue.user === ann)).reverse();
       const more = mine.length > page * 100;
       const headers = more ? { link: `<x>; rel="next"` } : undefined;
       const shown = mine.slice((page - 1) * 100, page * 100);
@@ -159,12 +170,15 @@ export class FakePublishGitHub {
       return [201, this.json(made)];
     }
     const issue = here.find((found) => found.number === Number(number));
-    if (issue === undefined) {
+    if (issue === undefined || this.hidden.has(issue.number)) {
       return [404, {}];
+    }
+    if (this.deleted.has(issue.number)) {
+      return [410, {}];
     }
     const route = `${method} ${rest.join("/")}`;
     if (route === "GET ") {
-      return [200, this.json(issue)];
+      return [200, this.json({ ...issue, repo: issue.movedTo ?? repo })];
     }
     if (route === "POST labels") {
       issue.labels.push(...body.labels as string[]);
@@ -189,6 +203,12 @@ export class FakePublishGitHub {
     return [500, {}];
   }
 
+  /** Whether the Issue is still in the repository and in the user's reach. */
+  private shown({ number, movedTo }: FakeIssue): boolean {
+    return movedTo === undefined && !this.deleted.has(number) &&
+      !this.hidden.has(number);
+  }
+
   private found(query: string): [number, unknown] {
     if (this.search.status !== undefined) {
       return [this.search.status, {}];
@@ -196,7 +216,7 @@ export class FakePublishGitHub {
     const [, repo, field, phrase] =
       /^repo:(\S+) is:issue in:(body|title) "(.*)"$/.exec(query)!;
     const items = this.issues.filter((issue) => issue.repo === repo &&
-      !issue.pull && !this.unindexed.has(issue.number) &&
+      !issue.pull && this.shown(issue) && !this.unindexed.has(issue.number) &&
       issue[field as "body" | "title"].includes(phrase));
     return [200, {
       total_count: this.search.total ?? items.length,

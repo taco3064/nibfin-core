@@ -65,6 +65,11 @@ export interface Call {
    * for a GraphQL error GitHub answers with 200. Without it every 2xx is an answer.
    */
   answered?: (data: unknown) => boolean;
+  /**
+   * Error statuses that are an answer here, as the 410 of a deleted Issue, taken on the
+   * first attempt like a 404 with `absent`.
+   */
+  answers?: readonly number[];
 }
 
 export async function attempt(
@@ -118,7 +123,8 @@ export async function call(
     answer = await attempt(deps, request);
     const ok = answer.status >= 200 && answer.status < 300 &&
       (request.answered?.(answer.data) ?? true);
-    if (ok || (absent && answer.status === 404)) {
+    if (ok || (absent && answer.status === 404) ||
+      request.answers?.includes(answer.status) === true) {
       return answer;
     }
   }

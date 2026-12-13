@@ -26,15 +26,9 @@ import {
   edgeLeft,
   emptyAssessment,
   finalBody,
-  type GitHubIssue,
-  issueOf,
   existingManual,
   lookup,
-  readGitHub,
-  type Reader,
   referencesOf,
-  refusedToken,
-  repositoryPath,
   scoped,
   stepsLeft,
 } from "./publish-checks.ts";
@@ -46,6 +40,14 @@ import {
   parseReference,
   type PlannedIssue,
 } from "./publish-manifest.ts";
+import {
+  type GitHubIssue,
+  issueOf,
+  type Reader,
+  readGitHub,
+  refusedToken,
+  repositoryPath,
+} from "./publish-read.ts";
 import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
 
 const manifestProperty = {

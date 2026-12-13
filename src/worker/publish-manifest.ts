@@ -40,8 +40,20 @@ export const maxRepositories = 3;
 /** Pairs of a repository and an Assignee. */
 export const maxAssignees = 6;
 export const maxBlockers = 4;
-/** Pages of 100 of the caller's Issues listed in each repository for the plan id. */
-export const maxListingPages = 2;
+/**
+ * How many numbers in a row must answer 404, past the newest number in use, before no
+ * later Issue is taken to exist. One 404 does not prove that: a number in use can answer
+ * it too.
+ */
+export const newestGap = 2;
+/**
+ * The most numbers read one by one in each repository, past its newest listed one. A
+ * first preview costs one listing page, `newestGap` such reads and one search per
+ * repository. Each Issue of the plan read this way needs no search for its title, and at
+ * most one read of its dependencies; only other Issues and pull requests that the
+ * listing does not show yet cost more, up to this many.
+ */
+export const newestReads = 20;
 
 const planPattern = /^[A-Za-z0-9._-]{1,64}$/;
 const keyPattern = /^[A-Za-z0-9_-]{1,40}$/;

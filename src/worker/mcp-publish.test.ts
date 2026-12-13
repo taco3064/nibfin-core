@@ -248,12 +248,12 @@ describe("publish_plan", () => {
 
   it("answers partial without a hash when the reads do not fit", async () => {
     const github = new FakePublishGitHub();
-    const answer = await plan(github, two, 45);
+    const answer = await plan(github, two, 41);
     assert.equal(answer.state, "partial");
     assert.equal(answer.hash, undefined);
     assert.deepEqual(answer.checked, ["plan id"]);
     // The object's own call has no room either.
-    assert.equal((await plan(github, two, 43)).state, "partial");
+    assert.equal((await plan(github, two, 39)).state, "partial");
     assert.equal(github.objectCalls, 0);
   });
 
@@ -275,7 +275,7 @@ describe("publish_plan", () => {
       ["PLAN_CONFLICT"]);
   });
 
-  it("finds the caller's Issues beyond the listing, and lists until found", async () => {
+  it("finds an Issue older than the newest page by search", async () => {
     const github = new FakePublishGitHub();
     const old = earlier(github, "a", { labels: ["scope"] });
     for (let at = 0; at < 250; at += 1) {
@@ -288,13 +288,14 @@ describe("publish_plan", () => {
       `https://github.com/acme/app/issues/${old.number}`);
     const listed = () => github.calls.filter(
       (call) => call === "GET /repos/acme/app/issues").length;
-    assert.equal(listed(), 2);
-    // One the search does not know yet is found on the first page, which is enough.
+    assert.equal(listed(), 1);
+    // One the search does not know yet is on that page, so no number is read.
     const fresh = earlier(github, "b", { labels: ["scope"] });
     github.unindexed.add(fresh.number);
     github.calls = [];
     await plan(github, manifestOf([planned("b")]));
     assert.equal(listed(), 1);
+    assert.ok(github.calls.every((call) => !/\/issues\/\d+$/.test(call)));
   });
 });
 
