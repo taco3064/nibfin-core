@@ -16,6 +16,9 @@ const writingRules = [
 
 const chatSteps = [
   "Judge feasibility and do the whole Plan in this chat, following the Scope skill.",
+  "Give every automatic Issue body its `Proposal rules:` line (Scope skill, Issue " +
+    "body); `publish_plan` refuses it missing, malformed or naming an id the " +
+    "Proposal lacks.",
   "Go through the Proposal rule by rule, check the code and the existing Issues for " +
     "duplicates, and find contradictions and open points.",
   "Ask every question the user must decide in one go, before any Issue is opened.",

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { before, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import {
   type FakeRequest,
   failure,
@@ -7,236 +7,40 @@ import {
   paged,
   rejection,
 } from "../github/fake-github.test.ts";
-import { operationOf } from "../github/fake-issue-record.test.ts";
 import { GitHubError, guardIssue, IssueClosedError } from "../github/index.ts";
-import type { JobContext } from "./context.ts";
 import { PersonAskedError, StageError } from "./errors.ts";
 import {
   agentResult,
-  type AgentStep,
-  answerCommentQuery,
-  fakeDeps,
-  fakeIssue,
   fakeUsage,
   type FakeIssue,
-  fakeIssues,
   jobContext,
-  makeCommittedWorkspace,
   seedComment,
 } from "./fake-job.test.ts";
+import {
+  feasible,
+  newIssue,
+  ownUrl,
+  planReady,
+  requestUrl,
+  roleOf,
+  setup,
+  workspace,
+} from "./fake-scope.test.ts";
 import { jobId } from "./fake-worker.test.ts";
 import { readCause } from "./pending.ts";
 import { publishRequestPlan } from "./scope-publish.ts";
 import {
   defaultScopeDeps,
   type PublishOutcome,
-  type PublishScope,
-  type RequestPlan,
   runScopeStage,
-  type ScopeDeps,
 } from "./scope.ts";
 
-let workspace: string;
-before(async () => {
-  workspace = await makeCommittedWorkspace("scope-");
-});
-
-const requestUrl = "https://github.com/acme/app/issues/1";
 const marker = "<!-- nibfin:scope-request -->";
-const ownUrl = "https://github.com/acme/lib/issues/7";
+const noProject = "the repository belongs to no Nibfin project with a Proposal";
 /** A stop line without facts, as Core writes it right after the marker. */
 const plainStop = /^<!-- nibfin:stop at=\d{4}-\d\d-\d\dT[\d:.]+Z -->$/;
 const lineTwo = (body: string) => body.split("\n")[1];
 const causeOf = (body: string) => readCause({ key: "scope-request", body });
-
-const page = <T>(nodes: T[]) => ({
-  pageInfo: { hasNextPage: false, endCursor: null },
-  nodes,
-});
-const list = <T>(nodes: T[]) => ({ totalCount: nodes.length, nodes });
-
-interface World {
-  visibility: Record<string, string>;
-  /** Whether each `owner/repo:login` can be assigned; unlisted logins can. */
-  unassignable: Set<string>;
-  /** The request's own Issue on acme/lib, if any. */
-  origin: "open" | "closed" | false;
-}
-
-/** acme/lib holds an open and a closed Issue and an open pull request; acme/app none. */
-const lib = (repository: string) => repository === "acme/lib";
-
-function openIssues(repository: string, world: World) {
-  const nodes = lib(repository)
-    ? [
-        {
-          number: 50,
-          url: "https://github.com/acme/lib/issues/50",
-          title: "Existing work in lib",
-          body: "Existing body",
-          labels: list([{ name: "scope" }]),
-          assignees: list([{ login: "taco" }]),
-          issueDependenciesSummary: { totalBlockedBy: 1 },
-          blockedBy: {
-            nodes: [{ url: "https://github.com/acme/lib/issues/49", state: "OPEN" }],
-          },
-        },
-      ]
-    : [];
-  return { visibility: world.visibility[repository], issues: page(nodes) };
-}
-
-function closedIssues(repository: string) {
-  const nodes = lib(repository)
-    ? [
-        {
-          number: 48,
-          url: "https://github.com/acme/lib/issues/48",
-          title: "Old work",
-          stateReason: "COMPLETED",
-          labels: list([{ name: "delivered" }]),
-        },
-        {
-          number: 47,
-          url: "https://github.com/acme/lib/issues/47",
-          title: "Older work",
-          stateReason: null,
-          labels: list([]),
-        },
-      ]
-    : [];
-  return { issues: page(nodes) };
-}
-
-function openPulls(repository: string) {
-  const nodes = lib(repository)
-    ? [
-        {
-          number: 51,
-          url: "https://github.com/acme/lib/pull/51",
-          title: "Fix lib",
-          headRefName: "nibfin/issue-50",
-        },
-      ]
-    : [];
-  return { pullRequests: page(nodes) };
-}
-
-/** The scope stage's GraphQL reads; the comment query as the stage fakes answer it. */
-function graphql(world: World, main: FakeIssue) {
-  return (request: FakeRequest) => {
-    const operation = operationOf(request.body);
-    const { variables } = request.body as {
-      variables: { owner: string; repo: string };
-    };
-    const repository = `${variables.owner}/${variables.repo}`;
-    const answer = (data: unknown) => ({ data: { data } });
-    switch (operation) {
-      case "RequestOrigins":
-        return answer({
-          repository: {
-            issue: {
-              timelineItems: page(
-                world.origin !== false
-                  ? [
-                      {
-                        __typename: "CrossReferencedEvent",
-                        source: {
-                          __typename: "Issue",
-                          number: 7,
-                          url: ownUrl,
-                          title: "Earlier part",
-                          body: `Part.\nOrigin: ${requestUrl}`,
-                          state: world.origin === "closed" ? "CLOSED" : "OPEN",
-                          stateReason: world.origin === "closed" ? "COMPLETED" : null,
-                          repository: { nameWithOwner: "acme/lib" },
-                          labels: list([]),
-                          assignees: list([]),
-                        },
-                      },
-                    ]
-                  : [],
-              ),
-            },
-          },
-        });
-      case "RepositoryOpenIssues":
-        return answer({ repository: openIssues(repository, world) });
-      case "RepositoryClosedIssues":
-        return answer({ repository: closedIssues(repository) });
-      case "RepositoryOpenPulls":
-        return answer({ repository: openPulls(repository) });
-      default:
-        return answerCommentQuery([main], request);
-    }
-  };
-}
-
-function setup(
-  steps: AgentStep[],
-  overrides: Partial<FakeIssue> = {},
-  worldOverrides: Partial<World> = {},
-) {
-  const main = fakeIssue({ labels: ["request"], title: "Please add X", ...overrides });
-  const issues = fakeIssues(main);
-  const world: World = {
-    visibility: { "acme/app": "PUBLIC", "acme/lib": "PRIVATE" },
-    unassignable: new Set(),
-    origin: false,
-    ...worldOverrides,
-  };
-  const { github } = issues;
-  github.routes.set("POST /graphql", graphql(world, main));
-  github.routes.set("PATCH /repos/acme/app/issues/1", (request) => {
-    const { state } = request.body as { state: "closed" };
-    main.state = state;
-    return { data: {} };
-  });
-  for (const repository of ["acme/app", "acme/lib"]) {
-    github.routes.set(`GET /repos/${repository}/assignees/taco`, () =>
-      world.unassignable.has(`${repository}:taco`)
-        ? failure(404, "Not Found")
-        : { status: 204 },
-    );
-  }
-  const fake = fakeDeps(steps);
-  const published: Array<{ scope: PublishScope; plan: RequestPlan }> = [];
-  /** What the stubbed publication does; it records its call and stops by default. */
-  const outcomes: Array<(scope: PublishScope) => Promise<PublishOutcome>> = [];
-  const deps: ScopeDeps = {
-    ...fake.deps,
-    publish: (scope, plan) => {
-      published.push({ scope, plan });
-      const next = outcomes.shift();
-      return next === undefined ? Promise.resolve({ kind: "stopped" }) : next(scope);
-    },
-  };
-  const context: JobContext = jobContext(workspace);
-  const run = () => runScopeStage(context, github.client, deps);
-  return { issues, main, world, context, fake, deps, published, outcomes, run };
-}
-
-const roleOf = (prompt: string) => /Your role is ([^.]+)\./.exec(prompt)?.[1];
-
-const feasible = agentResult({
-  outcome: "feasible",
-  reason: "Feasible in acme/lib's parser.",
-  repositories: ["acme/lib"],
-});
-const newIssue = {
-  key: "parser",
-  repository: "acme/lib",
-  title: "Add the X parser",
-  body: `Parse X.\n\nOrigin: ${requestUrl}`,
-  blockedBy: [],
-};
-const planReady = (deduplication = "verified") =>
-  agentResult({
-    outcome: "PLAN_READY",
-    deduplication,
-    report: "## Plan\nOne Issue.",
-    issues: [newIssue],
-  });
 
 describe("runScopeStage eligibility", () => {
   for (const [name, overrides, expected] of [
@@ -432,6 +236,7 @@ describe("runScopeStage Plan", () => {
       report: "## Plan\nOne Issue.",
       issues: [newIssue],
       rootCause: null,
+      rulesNote: noProject,
     });
     const [, planRun] = t.fake.runs;
     assert.equal(roleOf(planRun.prompt), "Plan");
@@ -903,11 +708,12 @@ describe("runScopeStage with the scripted provider", () => {
           repository: "acme/app",
           title: "Please add X",
           // The script block goes along, so it can drive the new Issue too.
-          body: `Make X.\n\n${block}\n\nOrigin: ${requestUrl}`,
+          body: `Make X.\n\n${block}\n\nProposal rules: none\n\nOrigin: ${requestUrl}`,
           blockedBy: [],
         },
       ],
       rootCause: null,
+      rulesNote: noProject,
     });
   });
 
@@ -916,12 +722,12 @@ describe("runScopeStage with the scripted provider", () => {
     assert.equal(await scripted(t), 0);
     const [issue] = t.published[0].plan.issues;
     assert.ok("body" in issue);
-    assert.equal(issue.body, `Origin: ${requestUrl}`);
+    assert.equal(issue.body, `Origin: ${requestUrl}\n\nProposal rules: none`);
     const u = setup([], { body: null });
     assert.equal(await scripted(u), 0);
     const [empty] = u.published[0].plan.issues;
     assert.ok("body" in empty);
-    assert.equal(empty.body, `Origin: ${requestUrl}`);
+    assert.equal(empty.body, `Proposal rules: none\n\nOrigin: ${requestUrl}`);
   });
 
   it("reuses the request's own Issues", async () => {

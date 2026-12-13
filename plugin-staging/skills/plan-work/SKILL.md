@@ -120,9 +120,10 @@ Build the `publish_plan` manifest:
 - `plan`: the id from step 3;
 - `conclusion`: the conclusion as shown to the user;
 - `issues`: each with `key`, `repository`, `title`, `body` and `assignees`. A body has
-  the five Scope "Issue body" headings, no `Plan:` line (the Worker adds it), and
-  `{{key}}` where it names an Issue planned earlier in the manifest. Run the disclosure
-  check: no secrets, private source excerpts or internal logs;
+  the five Scope "Issue body" headings and the `Proposal rules:` line, no `Plan:` line
+  (the Worker adds it), and `{{key}}` where it names an Issue planned earlier in the
+  manifest. Run the disclosure check: no secrets, private source excerpts or internal
+  logs;
 - `edges`: each with `blocked` and `blocked_by`.
 
 The limits are at most 10 Issues, 3 repositories, 6 pairs of a repository and an

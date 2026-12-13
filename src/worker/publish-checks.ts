@@ -14,6 +14,7 @@ import {
   planLine,
   requiredSections,
 } from "../github/publish-steps.ts";
+import { rulesLineProblem } from "../github/rules-line.ts";
 import { repoInstallation } from "./github-app.ts";
 import { repoAccess } from "./github-user.ts";
 import { record } from "./github.ts";
@@ -38,6 +39,7 @@ import {
   readGitHub,
   repositoryPath,
 } from "./publish-read.ts";
+import { checkRuleIds, type RepositoryPlace } from "./publish-rules.ts";
 import { OutOfRoom, subrequestLimit } from "./subrequests.ts";
 
 /** A failed check. */
@@ -129,6 +131,8 @@ export interface Assessment {
   blockers: Map<string, GitHubIssue>;
   /** What was checked so far, told when the reads did not fit. */
   checked: string[];
+  /** What could not be checked, and why; it refuses nothing. */
+  notes: string[];
 }
 
 export function emptyAssessment(): Assessment {
@@ -138,6 +142,7 @@ export function emptyAssessment(): Assessment {
     present: new Set(),
     blockers: new Map(),
     checked: [],
+    notes: [],
   };
 }
 
@@ -243,13 +248,14 @@ function judge(
 /**
  * The user can write to each repository, and registered it (Proposal R5.50). Returns
  * the lowercase names of those the user cannot write to, about which nothing else is
- * asked.
+ * asked, and where each other repository with the App is.
  */
 async function checkRepositories(
   reader: Reader,
   repositories: readonly string[],
   state: Assessment,
-): Promise<Set<string>> {
+): Promise<{ unwritable: Set<string>; places: Map<string, RepositoryPlace> }> {
+  const places = new Map<string, RepositoryPlace>();
   const registered = new Map<number, Set<string>>();
   const unwritable = new Set<string>();
   for (const repository of repositories) {
@@ -262,6 +268,10 @@ async function checkRepositories(
     }
     const { status, id } =
       await repoInstallation(reader.deps, reader.app, repository);
+    if (status !== 404 && typeof id === "number") {
+      const place = { installation: id, id: access.id };
+      places.set(repository.toLowerCase(), place);
+    }
     if (status !== 404 && typeof id === "number" && !registered.has(id)) {
       // The object's own call is a subrequest of this invocation too.
       if (reader.count.used >= subrequestLimit) {
@@ -279,7 +289,7 @@ async function checkRepositories(
       state.reasons.push({ code: "REPO_NOT_REGISTERED", message });
     }
   }
-  return unwritable;
+  return { unwritable, places };
 }
 
 /**
@@ -412,6 +422,11 @@ export async function assess(
       const message = `${key}: the body lacks the section "${section}"`;
       state.reasons.push({ code: "SECTION_MISSING", message });
     }
+    const problem = manual === true ? undefined : rulesLineProblem(body);
+    if (problem !== undefined) {
+      const message = `${key}: ${problem}`;
+      state.reasons.push({ code: "RULES_LINE_INVALID", message });
+    }
   }
   // Which edges exist decides whether a manual Issue is done, so they are read first.
   const reading = manifest.issues.filter((entry) =>
@@ -438,9 +453,14 @@ export async function assess(
   const targets = new Set(manifest.issues
     .filter((entry) => !entryDone(manifest, state, entry))
     .map((entry) => entry.repository.toLowerCase()));
-  const unwritable = await checkRepositories(reader,
+  const { unwritable, places } = await checkRepositories(reader,
     repositories.filter((name) => targets.has(name.toLowerCase())), state);
   state.checked.push("repositories");
+  const rules = await checkRuleIds(reader, missing.filter((entry) =>
+    entry.manual !== true && !unwritable.has(entry.repository.toLowerCase())), places);
+  state.reasons.push(...rules.reasons);
+  state.notes.push(...rules.notes);
+  state.checked.push("proposal rules");
   const asked = new Set<string>();
   for (const entry of missing.filter((planned) =>
     !unwritable.has(planned.repository.toLowerCase()))) {

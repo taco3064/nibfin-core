@@ -118,6 +118,14 @@ describe("publishRequestPlan", () => {
     assert.match(comment!.body, /\n\n### Token usage\n[\s\S]*\n\| Scope \| 1 \| 10 \|/);
   });
 
+  it("says in the published comment that rule ids were not checked", async () => {
+    const t = setup();
+    const plan = planOf([fresh("parser", "acme/lib", "Add the X parser")]);
+    await publishRequestPlan(t.scope, { ...plan, rulesNote: "why" });
+    const [comment] = t.request.comments;
+    assert.match(comment.body, /\n\nProposal rule ids were not checked: why\.\n\n###/);
+  });
+
   it("creates, links, assigns and labels, then comments and closes", async () => {
     const t = setup();
     const outcome = await t.publish([

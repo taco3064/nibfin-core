@@ -58,6 +58,7 @@ import {
   planRole,
   type RequestPlan,
 } from "./scope-roles.ts";
+import { proposalRules } from "./scope-rules.ts";
 import {
   type Assignability,
   assignabilitySection,
@@ -169,8 +170,8 @@ async function scopeRound(
   let decision: Decision;
   if (judgment.outcome === "feasible") {
     deps.log(`Round ${round}: ${planRole.title}`);
-    const plan = await planRequest(job, sources, judgment);
-    decision = planDecision(sources, judgment, plan);
+    const { result, rulesNote } = await planRequest(job, sources, judgment);
+    decision = planDecision(sources, judgment, result, rulesNote);
   } else {
     decision = judgmentDecision(judgment);
   }
@@ -213,7 +214,7 @@ async function planRequest(
   job: StageJob,
   sources: ScopeSources,
   judgment: Extract<InvestigationResult, { outcome: "feasible" }>,
-): Promise<PlanResult> {
+): Promise<{ result: PlanResult; rulesNote?: string }> {
   const { client } = job;
   const { request } = sources;
   const inventories = [...sources.inventories];
@@ -243,13 +244,19 @@ async function planRequest(
   ];
   const origins = sources.origins.map((issue) => issue.url);
   const defaults = defaultPlanResult(request, origins);
+  const rules = await proposalRules(job.context.proposal);
+  if (rules.unchecked !== undefined) {
+    job.deps.log(`Proposal rule ids not checked: ${rules.unchecked}`);
+  }
   const context = {
     requestUrl: request.url,
     repositories: new Set(names),
     originUrls: new Set(origins),
+    rules,
   };
   const check = (value: unknown) => parsePlanResult(value, context);
-  return runStageAgent(job, planRole, sections, defaults, check);
+  const result = await runStageAgent(job, planRole, sections, defaults, check);
+  return { result, rulesNote: rules.unchecked };
 }
 
 interface Acting {
@@ -313,6 +320,7 @@ function planDecision(
   sources: ScopeSources,
   judgment: Extract<InvestigationResult, { outcome: "feasible" }>,
   plan: PlanResult,
+  rulesNote: string | undefined,
 ): Decision {
   if (plan.outcome !== "PLAN_READY") {
     return { kind: "person", verdict: plan.outcome, reason: plan.reason };
@@ -326,7 +334,14 @@ function planDecision(
   const investigation = judgment.reason;
   return {
     kind: "publish",
-    plan: { request, investigation, report, issues, rootCause },
+    plan: {
+      request,
+      investigation,
+      report,
+      issues,
+      rootCause,
+      ...(rulesNote === undefined ? {} : { rulesNote }),
+    },
   };
 }
 

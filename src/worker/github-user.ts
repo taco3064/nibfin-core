@@ -129,6 +129,8 @@ export async function membershipOf(
 }
 
 export interface RepositoryAccess extends RepositorySettings {
+  /** GitHub's id of the repository, when it answers one. */
+  id?: number;
   fullName: string;
   writable: boolean;
   /** Whether the user has triage or higher. */
@@ -175,6 +177,7 @@ export async function repoAccess(
   const { triage, push, maintain, admin } = record(permissions);
   const writable = [push, maintain, admin].includes(true);
   return {
+    ...(typeof data.id === "number" ? { id: data.id } : {}),
     fullName,
     writable,
     triage: writable || triage === true,

@@ -21,7 +21,8 @@ beforeEach(() => {
 });
 afterEach(() => logMock.mock.restore());
 
-const sections = requiredSections.map((name) => `## ${name}\n\ntext`).join("\n\n");
+const headings = requiredSections.map((name) => `## ${name}\n\ntext`).join("\n\n");
+const sections = `${headings}\n\nProposal rules: none`;
 
 const planned = (
   key: string,
@@ -181,7 +182,7 @@ describe("publish_plan", () => {
     assert.equal(answer.state, "refused");
     assert.deepEqual(codes(answer), [
       "CYCLE", "DUPLICATE_ISSUE", "NOT_ASSIGNABLE", "REPO_NOT_REGISTERED",
-      "REPO_WRITE_REQUIRED", "SECTION_MISSING",
+      "REPO_WRITE_REQUIRED", "RULES_LINE_INVALID", "SECTION_MISSING",
     ]);
     assert.equal(
       answer.reasons!.filter((reason) => reason.code === "DUPLICATE_ISSUE").length, 1);
@@ -573,8 +574,8 @@ describe("manual Issues", () => {
       planned("a", "acme/app", { body: manualBody }),
     ]);
     const answer = await plan(github, wrong);
-    assert.deepEqual(codes(answer), ["SECTION_MISSING"]);
-    assert.equal(answer.reasons!.length, 3 + 5);
+    assert.deepEqual(codes(answer), ["RULES_LINE_INVALID", "SECTION_MISSING"]);
+    assert.equal(answer.reasons!.length, 3 + 5 + 1);
   });
 
   it("take only true or false as the flag, and keep older hashes", async () => {

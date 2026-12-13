@@ -1,7 +1,9 @@
 import type { JsonRecord } from "../agent/json.ts";
 import { hasOriginLine } from "../github/index.ts";
 import { blockedByCycle } from "../github/publish-steps.ts";
+import { rulesLabel, rulesLineProblem } from "../github/rules-line.ts";
 import type { StageRole } from "./prompt.ts";
+import type { ProposalRules } from "./scope-rules.ts";
 import {
   checkResult,
   choice,
@@ -164,6 +166,8 @@ export type PlanResult =
 export interface RequestPlan {
   /** The request's URL. */
   request: string;
+  /** Why the Proposal rule ids of the new Issues were not checked, if they were not. */
+  rulesNote?: string;
   /** The feasible judgment's reason. */
   investigation: string;
   report: string;
@@ -214,6 +218,8 @@ export interface PlanContext {
   repositories: ReadonlySet<string>;
   /** The URLs of the request's own Issues. */
   originUrls: ReadonlySet<string>;
+  /** The Proposal's rules, or why the ids of a new Issue cannot be checked. */
+  rules: ProposalRules;
 }
 
 function entryText(entry: JsonRecord, field: string, where: string): string {
@@ -257,6 +263,10 @@ function parseEntry(
   if (!hasOriginLine(body, context.requestUrl)) {
     const why = `${where}: the body lacks the line Origin: ${context.requestUrl}`;
     throw invalidResult(why);
+  }
+  const problem = rulesLineProblem(body, context.rules.rules);
+  if (problem !== undefined) {
+    throw invalidResult(`${where}: ${problem}`);
   }
   return { key, repository, title, body, blockedBy };
 }
@@ -335,8 +345,9 @@ export interface ScriptedPlanRequest {
 /**
  * The scripted Plan's result when the request's script sets none: it reuses each of
  * the request's own Issues (`originUrls`), or with none plans one new Issue in the
- * request repository with the request's title and body (its script block included)
- * and the request's `Origin:` line.
+ * request repository with the request's title and body (its script block included),
+ * the line `Proposal rules: none` when the body has no rules line, and the request's
+ * `Origin:` line.
  */
 export function defaultPlanResult(
   request: ScriptedPlanRequest,
@@ -353,9 +364,13 @@ export function defaultPlanResult(
   }
   const origin = `Origin: ${request.url}`;
   const text = request.body.trimEnd();
-  const body = hasOriginLine(text, request.url)
-    ? text
-    : [text, origin].filter((part) => part !== "").join("\n\n");
+  const lines = text.split("\n");
+  // A line the request body already has stays, and the plan's check judges it.
+  const rules = lines.some((line) => line.startsWith(rulesLabel))
+    ? ""
+    : `${rulesLabel} none`;
+  const tail = hasOriginLine(text, request.url) ? "" : origin;
+  const body = [text, rules, tail].filter((part) => part !== "").join("\n\n");
   const issue = {
     key: "issue-1",
     repository: request.repository,

@@ -141,6 +141,8 @@ interface Prepared {
   moved: DependencyIssue[];
   request?: IssueHandle;
   assignment: Assignment;
+  /** Why the Proposal rule ids were not checked, if they were not. */
+  rulesNote?: string;
 }
 
 type Refresh =
@@ -329,7 +331,15 @@ async function refresh(scope: PublishScope, plan: RequestPlan): Promise<Refresh>
   const request = moved.length === 0 ? undefined : await readIssueId(client, scope.issue);
   return {
     kind: "ready",
-    prepared: { slots, edges: edges.bySlot, blockers, moved, request, assignment },
+    prepared: {
+      slots,
+      edges: edges.bySlot,
+      blockers,
+      moved,
+      request,
+      assignment,
+      rulesNote: plan.rulesNote,
+    },
   };
 }
 
@@ -731,12 +741,16 @@ function publishedBody(
   published: readonly PublishedIssue[],
   moved: readonly DependencyIssue[],
   usage: string,
+  rulesNote: string | undefined,
 ): string {
   const lines = moved.map((issue) => `- ${issue.url}`).join("\n");
   return [
     "Nibfin's Scope stage published this request, so it is closed as completed.",
     `Issues:\n${listIssues(published)}`,
     ...(moved.length === 0 ? [] : [`Moved Blocked by:\n${lines}`]),
+    ...(rulesNote === undefined
+      ? []
+      : [`Proposal rule ids were not checked: ${rulesNote}.`]),
     usage,
   ].join("\n\n");
 }
@@ -839,6 +853,7 @@ async function write(
       published,
       moved,
       await readUsageSummary(client, scope.issue, scope.log),
+      prepared.rulesNote,
     ),
   );
   scope.log(`Published ${published.length} Issues (${comment.url})`);
