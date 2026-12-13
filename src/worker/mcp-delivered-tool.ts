@@ -10,14 +10,12 @@ import {
   type ScopeRepo,
 } from "./delivered-read.ts";
 import {
-  accessibleRepos,
   maxInstallationPages,
   type UserInstallation,
   userInstallations,
 } from "./github-user.ts";
 import { perPage } from "./github.ts";
 import { WorkerError } from "./http.ts";
-import { askInstallation } from "./installation-object.ts";
 import {
   type Arguments,
   chosenInstallation,
@@ -27,83 +25,25 @@ import {
   type ToolContext,
 } from "./mcp-tools.ts";
 import { viewResult } from "./mcp-view-tools.ts";
-import type { Project } from "./proposal/index.ts";
-import { repository } from "./repo-name.ts";
-import { notFound } from "./repo-reads.ts";
 import { counted, OutOfRoom } from "./subrequests.ts";
+import {
+  listingCapped,
+  noRoom,
+  projectInScope,
+  repoInScope,
+  scoped,
+} from "./tool-scope.ts";
 import { type OpError, outOfRoom, unread } from "./view-errors.ts";
-import { addDays, dateOf, dayMs, startOf, zoneOf } from "./zoned-days.ts";
+import { dateOf, defaultDays, type Period, zonedPeriod } from "./zoned-days.ts";
 
 /** The most calendar days of one period. */
 const maxDays = 14;
-/** The days of a period whose start is not given, its last day included. */
-const defaultDays = 7;
-
-const listingCapped: OpError = {
-  code: "LISTING_CAPPED",
-  message: "Not every installation or repository was listed, as the page cap cut it",
-};
 
 type DeliveredArguments = Omit<Arguments, "from" | "to"> & {
   from?: string;
   to?: string;
   time_zone?: string;
 };
-
-const invalid = (message: string) => new WorkerError(400, "INVALID_ARGUMENT", message);
-
-const noRoom = () => new WorkerError(
-  503, "TRY_AGAIN", "This request has no GitHub call left; call again");
-
-/** An RFC 3339 date-time with its offset, or a date alone. */
-const timePattern = new RegExp(
-  "^(\\d{4}-\\d{2}-\\d{2})" +
-  "(T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?" +
-  "(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d))?$",
-  "i");
-
-/**
- * The instant `value` names. A date alone is its first instant in `zone`, or with
- * `end` its last.
- */
-function instant(name: string, value: string, zone: string, end: boolean): number {
-  const [, date, time] = timePattern.exec(value) ?? [];
-  const midnight = Date.parse(`${date}T00:00:00Z`);
-  // A day its month does not have, as 30 February, does not come back as it was.
-  if (Number.isNaN(midnight) || !new Date(midnight).toISOString().startsWith(date)) {
-    throw invalid(`\`${name}\` must be an RFC 3339 time with its offset, or a date`);
-  }
-  if (time !== undefined) {
-    return Date.parse(value.toUpperCase());
-  }
-  return end ? startOf(addDays(date, 1), zone) - 1 : startOf(date, zone);
-}
-
-interface Period {
-  from: number;
-  to: number;
-  zone: string;
-  /** The local dates of the period, oldest first. */
-  dates: string[];
-}
-
-function periodOf(args: DeliveredArguments, now: number): Period {
-  const zone = zoneOf(args.time_zone);
-  const to = args.to === undefined ? now : instant("to", args.to, zone, true);
-  const from = args.from === undefined
-    ? startOf(addDays(dateOf(to, zone), 1 - defaultDays), zone)
-    : instant("from", args.from, zone, false);
-  if (from > to) {
-    throw invalid("`from` is after `to`");
-  }
-  const first = dateOf(from, zone);
-  const days = (Date.parse(dateOf(to, zone)) - Date.parse(first)) / dayMs + 1;
-  if (days > maxDays) {
-    throw invalid(`A period covers at most ${maxDays} days; this one has ${days}`);
-  }
-  const dates = Array.from({ length: days }, (_, i) => addDays(first, i));
-  return { from, to, zone, dates };
-}
 
 /** One search to make, and the repositories whose results count. */
 interface Target {
@@ -155,39 +95,20 @@ interface Scope {
   repo?: string;
 }
 
-/** `context` whose GitHub calls are counted, once one more of them fits. */
-function scoped(context: ToolContext): ToolContext {
-  if (!hasRoom(context.count)) {
-    throw noRoom();
-  }
-  return { ...context, deps: counted(context.deps, context.count) };
-}
-
 async function repoScope(
   context: ToolContext,
   token: string,
   args: DeliveredArguments,
   reads: Reads,
 ): Promise<{ scope: Scope; target: Target }> {
-  const repo = repository(args.repo!);
-  const [owner] = repo.split("/");
-  if (args.org !== undefined && args.org.toLowerCase() !== owner.toLowerCase()) {
-    throw invalid("`org` is not the owner of `repo`");
-  }
-  const shown = await chosenInstallation(scoped(context), token, owner);
-  const { found, complete } =
-    await accessibleRepos(scoped(context).deps, token, shown.id, [repo]);
-  const listed = found.get(repo);
-  if (listed === undefined) {
-    if (complete) {
-      throw notFound();
-    }
+  const { installation, name, repo, capped } =
+    await repoInScope(context, token, args.repo!, args.org);
+  if (capped) {
     reads.problems.set(listingCapped.code, listingCapped);
   }
-  const name = listed?.fullName ?? repo;
   return {
-    scope: { org: shown.account.login, repo: name },
-    target: { qualifier: `repo:${name}`, repos: listed === undefined ? [] : [listed] },
+    scope: { org: installation.account.login, repo: name },
+    target: { qualifier: `repo:${name}`, repos: repo === undefined ? [] : [repo] },
   };
 }
 
@@ -197,28 +118,14 @@ async function projectScope(
   args: DeliveredArguments,
   reads: Reads,
 ): Promise<{ scope: Scope; target: Target }> {
-  const { env, origin, count } = context;
-  const shown = await chosenInstallation(scoped(context), token, args.org);
-  // The call to the installation's object is one subrequest too.
-  scoped(context);
-  count.used += 1;
-  const answer = await askInstallation(env, origin, shown.id, token, "/projects");
-  const project = (answer as { projects: Project[] }).projects
-    .find(({ id }) => id === args.project);
-  if (project === undefined) {
-    const message =
-      "There is no such project, or you can read none of its repositories";
-    throw new WorkerError(404, "PROJECT_UNKNOWN", message);
-  }
-  // Matched by id, so a repository renamed since it joined the project still counts.
-  const { found, complete } = await accessibleRepos(
-    scoped(context).deps, token, shown.id, project.repos.map(({ id }) => id));
-  if (!complete) {
+  const { installation, project, repos, capped } =
+    await projectInScope(context, token, args.project!, args.org);
+  if (capped) {
     reads.problems.set(listingCapped.code, listingCapped);
   }
   return {
-    scope: { org: shown.account.login, project: project.id },
-    target: { qualifier: qualifierOf(shown), repos: [...found.values()] },
+    scope: { org: installation.account.login, project: project.id },
+    target: { qualifier: qualifierOf(installation), repos },
   };
 }
 
@@ -353,9 +260,10 @@ async function viewDelivered(
   args: DeliveredArguments,
 ): Promise<object> {
   if (args.project !== undefined && args.repo !== undefined) {
-    throw invalid("Give `project` or `repo`, not both");
+    const message = "Give `project` or `repo`, not both";
+    throw new WorkerError(400, "INVALID_ARGUMENT", message);
   }
-  const period = periodOf(args, context.deps.now());
+  const period = zonedPeriod(args, context.deps.now(), maxDays);
   const reads: Reads = { deliveries: [], problems: new Map(), names: new Map() };
   let scope: Scope;
   try {

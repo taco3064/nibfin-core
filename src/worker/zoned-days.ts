@@ -1,6 +1,6 @@
 // Calendar days in an IANA time zone, worked out with the platform's
-// `Intl.DateTimeFormat`. A date is `YYYY-MM-DD`; an instant is in milliseconds since the
-// epoch.
+// `Intl.DateTimeFormat`, and the period of such days an MCP tool is asked for. A date is
+// `YYYY-MM-DD`; an instant is in milliseconds since the epoch.
 import { WorkerError } from "./http.ts";
 
 export const dayMs = 86_400_000;
@@ -65,4 +65,74 @@ export function startOf(date: string, zone: string): number {
     .sort((a, b) => a - b);
   // The last candidate is never earlier than the date, so one is always found.
   return candidates.find((at) => dateOf(at, zone) >= date) as number;
+}
+
+/** The days of a period whose start is not given, its last day included. */
+export const defaultDays = 7;
+
+const invalid = (message: string) => new WorkerError(400, "INVALID_ARGUMENT", message);
+
+/** An RFC 3339 date-time with its offset, or a date alone. */
+const timePattern = new RegExp(
+  "^(\\d{4}-\\d{2}-\\d{2})" +
+  "(T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?" +
+  "(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d))?$",
+  "i");
+
+/**
+ * The instant `value` names. A date alone is its first instant in `zone`, or with
+ * `end` its last.
+ */
+function instant(name: string, value: string, zone: string, end: boolean): number {
+  const [, date, time] = timePattern.exec(value) ?? [];
+  const midnight = Date.parse(`${date}T00:00:00Z`);
+  // A day its month does not have, as 30 February, does not come back as it was.
+  if (Number.isNaN(midnight) || !new Date(midnight).toISOString().startsWith(date)) {
+    throw invalid(`\`${name}\` must be an RFC 3339 time with its offset, or a date`);
+  }
+  if (time !== undefined) {
+    return Date.parse(value.toUpperCase());
+  }
+  return end ? startOf(addDays(date, 1), zone) - 1 : startOf(date, zone);
+}
+
+/** The local dates from that of `from` to that of `to`, oldest first. */
+export function datesBetween(from: number, to: number, zone: string): string[] {
+  const first = dateOf(from, zone);
+  const days = (Date.parse(dateOf(to, zone)) - Date.parse(first)) / dayMs + 1;
+  return Array.from({ length: days }, (_, i) => addDays(first, i));
+}
+
+export interface Period {
+  from: number;
+  to: number;
+  zone: string;
+  /** The local dates of the period, oldest first. */
+  dates: string[];
+}
+
+/**
+ * The period `given` names, of at most `maxDays` calendar dates in its zone: `to` is
+ * `now` without one, and `from` the start of the date 6 days before that of `to`.
+ */
+export function zonedPeriod(
+  given: { from?: string; to?: string; time_zone?: string },
+  now: number,
+  maxDays: number,
+): Period {
+  const zone = zoneOf(given.time_zone);
+  const to = given.to === undefined ? now : instant("to", given.to, zone, true);
+  const from = given.from === undefined
+    ? startOf(addDays(dateOf(to, zone), 1 - defaultDays), zone)
+    : instant("from", given.from, zone, false);
+  if (from > to) {
+    throw invalid("`from` is after `to`");
+  }
+  const dates = datesBetween(from, to, zone);
+  if (dates.length > maxDays) {
+    const message =
+      `A period covers at most ${maxDays} days; this one has ${dates.length}`;
+    throw invalid(message);
+  }
+  return { from, to, zone, dates };
 }
