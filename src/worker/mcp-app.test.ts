@@ -85,9 +85,9 @@ describe("readMcpApp", () => {
 
   it("reads the tag in either attribute order and quote style", async () => {
     for (const meta of [
-      `<meta content="1" name="nibfin-mcp-app-contract">`,
-      `<meta charset="utf-8"><meta name='nibfin-mcp-app-contract' content='1'>`,
-      `<META NAME=nibfin-mcp-app-contract CONTENT=1 />`,
+      `<meta content="2" name="nibfin-mcp-app-contract">`,
+      `<meta charset="utf-8"><meta name='nibfin-mcp-app-contract' content='2'>`,
+      `<META NAME=nibfin-mcp-app-contract CONTENT=2 />`,
     ]) {
       assert.equal((await read(() => new Response(page(meta)))).got.html, page(meta));
     }
@@ -122,9 +122,9 @@ describe("readMcpApp", () => {
     ]) {
       assert.equal(await code(() => new Response(html)), "MCP_APP_CONTRACT_MISSING");
     }
-    const { got } = await read(() => new Response(page(tag("2"))));
+    const { got } = await read(() => new Response(page(tag("1"))));
     assert.equal(got.refused?.code, "MCP_APP_CONTRACT_MISMATCH");
-    assert.match(got.refused.message, /contract 2.*speak 1/);
+    assert.match(got.refused.message, /contract 1.*speak 2/);
   });
 });
 
@@ -201,7 +201,7 @@ describe("the MCP endpoint", () => {
     }
     for (
       const [answer, expected] of [
-        [() => new Response(page(tag("2"))), "MCP_APP_CONTRACT_MISMATCH"],
+        [() => new Response(page(tag("1"))), "MCP_APP_CONTRACT_MISMATCH"],
         [() => new Response(page("")), "MCP_APP_CONTRACT_MISSING"],
         [() => new Response("", { status: 500 }), "MCP_APP_UNAVAILABLE"],
       ] as const
@@ -217,21 +217,21 @@ describe("the MCP endpoint", () => {
     assert.equal(error.data.code, "MCP_APP_NOT_CONFIGURED");
   });
 
-  it("links exactly the view tools while the version matches", async () => {
+  it("links exactly the card tools while the version matches", async () => {
     const { h, access } = await make(url, () => new Response(good));
     const tools = await toolsOf(h, access);
     assert.deepEqual(
       tools.filter((t) => t._meta !== undefined).map((t) => [t.name, t._meta]),
-      ["view_person", "view_repo", "view_hosts"].map((name) =>
+      ["view_person", "view_repo", "view_hosts", "view_delivered"].map((name) =>
         [name, { ui: { resourceUri: mcpAppUri } }]));
     assert.equal(tools[0].name, "whoami");
-    assert.equal(tools.length, 42);
+    assert.equal(tools.length, 43);
   });
 
   it("links no tool otherwise", async () => {
     for (
       const [value, answer] of [
-        [url, () => new Response(page(tag("2")))],
+        [url, () => new Response(page(tag("1")))],
         [url, () => new Response("", { status: 404 })],
         [undefined, () => new Response(good)],
       ] as const
