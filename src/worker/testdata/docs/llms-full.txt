@@ -1,0 +1,980 @@
+<!-- page: https://taco3064.github.io/gh-nibfin/ -->
+# Nibfin
+
+Hand Nibfin the running of the whole project and get time back, focus on what to build, and work that keeps going after hours.
+
+**Issues in, delivered changes out**
+
+You hand Nibfin the running of the whole project, from your spec to split and ordered Issues, delivery, verification after the merge and fixing its own failures, and you get time back, more focus on deciding what to build, and work that keeps going after hours.
+
+- [Quick start](https://taco3064.github.io/gh-nibfin/quick-start/)
+- [How it works](https://taco3064.github.io/gh-nibfin/how-it-works/)
+
+## What Nibfin guarantees {#what-nibfin-guarantees}
+
+Whatever the agents do, these six things hold.
+
+**The agent that writes the code never accepts it**
+
+Another agent checks the work before it merges. [See the stages](https://taco3064.github.io/gh-nibfin/how-it-works/stages/#the-stages).
+
+**Agents cannot change your rules**
+
+They cannot change a Proposal kept in Nibfin, the workflows, Secrets or protected paths. [See protected paths](https://taco3064.github.io/gh-nibfin/setup/repository-settings/#protected-paths) and [where a Proposal can live](https://taco3064.github.io/gh-nibfin/mcp/proposals/#where-a-proposal-can-live).
+
+**State is what happened on GitHub**
+
+Status comes only from labels, branches, pull requests and run results. [See labels and states](https://taco3064.github.io/gh-nibfin/how-it-works/issues-and-labels/#labels-and-states).
+
+**Outsiders cannot start work**
+
+When Issue creation is set to collaborators only, an outsider’s Issue starts no work until a collaborator labels or assigns it. [See who can start work](https://taco3064.github.io/gh-nibfin/how-it-works/security/#who-can-start-work).
+
+**Code runs only on your stations**
+
+Work runs only on stations you or your team register. [See stations](https://taco3064.github.io/gh-nibfin/setup/stations/) and [teams](https://taco3064.github.io/gh-nibfin/setup/teams-and-hosting/#collaborators).
+
+**Pause anytime, remove the App to stop everything**
+
+You can pause at any point, and removing the App stops all work. [See pause](https://taco3064.github.io/gh-nibfin/how-it-works/issues-and-labels/#pending-and-pause) and [what removal deletes](https://taco3064.github.io/gh-nibfin/privacy/#what-the-worker-keeps).
+
+## Why it does not run away {#why-it-does-not-run-away}
+
+Five problems of running many agents at once, each quoted from Tejas Kumar’s [AI Software Factories Were a Mistake: We’re Not There Yet](https://tej.as/blog/ai-software-factories-were-a-mistake) ([Internet Archive copy](https://web.archive.org/web/20261208103633/https://tej.as/blog/ai-software-factories-were-a-mistake)), each followed by Nibfin’s answer.
+
+**1. Status is what the agent says**
+
+> “I honestly can’t tell whether a thing is done, not done, half done or *full* done.”
+>
+> — Tejas Kumar, [the article](https://tej.as/blog/ai-software-factories-were-a-mistake)
+
+**Nibfin:** state is what really happened on GitHub: labels, branches, pull requests and run results. [See labels and states](https://taco3064.github.io/gh-nibfin/how-it-works/issues-and-labels/#labels-and-states).
+
+**2. Dispatch has no limit**
+
+> “My factory had no limit and reached 70.”
+>
+> — Tejas Kumar, [the article](https://tej.as/blog/ai-software-factories-were-a-mistake)
+
+**Nibfin:** agents work only within the concurrent jobs of your stations, and an Issue waits while its `Blocked by` Issues are open. [See stations](https://taco3064.github.io/gh-nibfin/setup/stations/#concurrent-jobs-and-the-resource-budget).
+
+**3. Questions arrive without context**
+
+> “And I have *absolutely no context*.”
+>
+> — Tejas Kumar, [the article](https://tej.as/blog/ai-software-factories-were-a-mistake)
+
+**Nibfin:** the question stays on the Issue, with the background and numbered options to choose from. [See pending and pause](https://taco3064.github.io/gh-nibfin/how-it-works/issues-and-labels/#pending-and-pause).
+
+**4. Verification cannot keep up**
+
+> “A factory is a machine for producing work faster than I can validate it!!”
+>
+> — Tejas Kumar, [the article](https://tej.as/blog/ai-software-factories-were-a-mistake)
+
+**Nibfin:** verification is independent and follows only the specification, and full verification runs after the merge. [See why verify after the merge](https://taco3064.github.io/gh-nibfin/how-it-works/verification/#why-verify-after-the-merge).
+
+**5. Features keep being added**
+
+> “I once added many features just because I could and I wouldn’t repeat it.”
+>
+> — Tejas Kumar, [the article](https://tej.as/blog/ai-software-factories-were-a-mistake)
+
+**Nibfin:** every Issue traces to one specification source, and the work stays within the Issue and its approved plan. [See the stages](https://taco3064.github.io/gh-nibfin/how-it-works/stages/#the-stages).
+
+Check it on Nibfin’s own work: open Issues in [nibfin-core](https://github.com/taco3064/nibfin-core/issues), [gh-nibfin](https://github.com/taco3064/gh-nibfin/issues), [nibfin-e2e](https://github.com/taco3064/nibfin-e2e/issues) and [nibfin-plugin](https://github.com/taco3064/nibfin-plugin/issues), or the [live summary](https://taco3064.github.io/gh-nibfin/#live-on-its-own-repositories) below.
+
+## What Nibfin is {#what-nibfin-is}
+
+Nibfin takes a GitHub Issue to a merged change with AI agents that run on your own machines.
+
+**GitHub holds the state**
+
+Every result is written back to your Issues and pull requests.
+
+**Your stations run the work**
+
+The Nibfin App passes your repositories’ events to a station on your machine. The [Privacy policy](https://taco3064.github.io/gh-nibfin/privacy/) lists what is kept.
+
+**You operate it with gh nibfin**
+
+The `gh nibfin` extension and its Dashboard install the App, add stations, register repositories and show where each Issue stands.
+
+## From Issue to merge {#from-issue-to-merge}
+
+Assign an Issue with the `scope` label to one person, and it runs on their stations.
+
+**Who acts at each step**
+
+Six steps, each marked with who acts. A person can stop any step with pause, and Nibfin waits for a person whenever it adds pending.
+
+Who acts:
+
+- Agent work: The Shape Author and Validator, the Writer and Acceptor, the reviewer.
+- GitHub: The merge under the repository’s rules.
+- Nibfin, no agent: Publishes the Shape and adds shaped, opens the pull request, writes the delivered comment, adds delivered, closes the Issue and wakes the Issues it blocked.
+- A person’s control point: Adds scope or request and an Assignee, can stop any step with pause, is asked when Nibfin adds pending, and gives the required reviews.
+
+1. Issue: scope or request label, then one Assignee. Labels: scope, request. Who acts: A person’s control point. Leads to Shape.
+2. Shape: Author, then Validator, then Shape published. Labels: shaped. Who acts: Agent work; Nibfin, no agent. Leads to Deliver.
+3. Deliver: Writer, then Accept, then pull request. Who acts: Agent work; Nibfin, no agent. Leads to Review.
+4. Review: review against the Shape. Who acts: Agent work. Leads to Merge.
+5. Merge: merged into the base, after required reviews. Who acts: GitHub; A person’s control point. Leads to Delivered.
+6. Delivered: delivered comment and label, then Issue closed, then downstream Issues woken. Labels: delivered. Who acts: Nibfin, no agent.
+
+`pause` stops it at any point, and [verification](https://taco3064.github.io/gh-nibfin/how-it-works/verification/) runs after the merge.
+
+## Live on its own repositories {#live-on-its-own-repositories}
+
+Nibfin builds itself, and these counts come from its own repositories as it works.
+
+These numbers are live: the page reads them from Nibfin’s public live data while it is open. The status line shows:
+
+- The connection: Connecting, Live, Reconnecting, or Disconnected: reconnecting. While not connected, the data shown is kept and may be out of date.
+- Freshness: the time of the last good GitHub check, marked Current, or Stale when over 5 minutes old. Data no GitHub check has confirmed yet is marked so.
+- A failed GitHub check, with its code and message.
+
+* Issues since 21 Nov 2026: the Issues created since then in Nibfin’s own repositories.
+* Delivered automatically: the Issues closed with the delivered label since then.
+* Delivered per day, last 7 days: one bar per Taipei day, today last, with the 7-day total.
+
+[See the live view](https://taco3064.github.io/gh-nibfin/live/)
+
+## Where to go next {#where-to-go-next}
+
+[Try it yourself](https://taco3064.github.io/gh-nibfin/quick-start/): Install and run your first Issue.
+
+[Bring a team](https://taco3064.github.io/gh-nibfin/organization/): Share Nibfin across an organization.
+
+[Use it from Claude](https://taco3064.github.io/gh-nibfin/mcp/): Operate Nibfin through MCP.
+
+[Connect outside services](https://taco3064.github.io/gh-nibfin/extended-uses/): Extend what Nibfin reaches.
+
+<!-- page: https://taco3064.github.io/gh-nibfin/cli/ -->
+# CLI commands
+
+Every gh nibfin command with its flags and arguments, generated from the CLI definition, and troubleshooting.
+
+`gh nibfin` is a [GitHub CLI](https://cli.github.com/) extension that runs with the account `gh` is logged in with and never switches it, and manages your [stations](https://taco3064.github.io/gh-nibfin/setup/stations/). A command that changes something shows its plan (`[no change]` for what is already in place), asks you to confirm, then reads every change back. `--yes` skips the question, `pause` and `resume` ask nothing, and `status` only reads. The [Dashboard](https://taco3064.github.io/gh-nibfin/setup/dashboard/) runs the same commands. An error prints `<code>: <message>` and exits with status 1: the code names the original cause and the message says what to do next (see [Common failure codes](https://taco3064.github.io/gh-nibfin/cli/#common-failure-codes)).
+
+- [`gh nibfin dashboard`](https://taco3064.github.io/gh-nibfin/cli/#dashboard): Start the local Dashboard.
+- [`gh nibfin init`](https://taco3064.github.io/gh-nibfin/cli/#init): Set up Nibfin in a repository.
+- [`gh nibfin login`](https://taco3064.github.io/gh-nibfin/cli/#login): Log in to a provider for your station.
+- [`gh nibfin pause`](https://taco3064.github.io/gh-nibfin/cli/#pause): Pause Nibfin work on Issues.
+- [`gh nibfin resume`](https://taco3064.github.io/gh-nibfin/cli/#resume): Resume Nibfin work on Issues.
+- [`gh nibfin setup`](https://taco3064.github.io/gh-nibfin/cli/#setup): Install the Nibfin App.
+- [`gh nibfin station`](https://taco3064.github.io/gh-nibfin/cli/#station): Manage your station and the stations registered to the Nibfin Worker.
+- [`gh nibfin station add`](https://taco3064.github.io/gh-nibfin/cli/#station-add): Add a provider to your station and set its concurrent jobs and resource budget.
+- [`gh nibfin station code`](https://taco3064.github.io/gh-nibfin/cli/#station-code): Create a one-time station registration code.
+- [`gh nibfin station list`](https://taco3064.github.io/gh-nibfin/cli/#station-list): List the stations registered to the Nibfin Worker.
+- [`gh nibfin station remove`](https://taco3064.github.io/gh-nibfin/cli/#station-remove): Remove a provider from your station.
+- [`gh nibfin station revoke`](https://taco3064.github.io/gh-nibfin/cli/#station-revoke): Revoke a station registered to the Nibfin Worker.
+- [`gh nibfin status`](https://taco3064.github.io/gh-nibfin/cli/#status): Show your station, logins and the Issues Nibfin works on.
+- [`gh nibfin upgrade`](https://taco3064.github.io/gh-nibfin/cli/#upgrade): Upgrade Nibfin on this host.
+
+## gh nibfin dashboard {#dashboard}
+
+**In this section**
+
+Start the local Dashboard server in the foreground; Ctrl-C stops it.
+
+```
+gh nibfin dashboard [--no-browser] [--port N]
+```
+
+More about `gh nibfin dashboard`:
+
+It listens on 127.0.0.1 only and opens your browser on a session URL. The proof in that URL works once: the first page or client that opens it gets the run's only session, with the same access as your gh login on this machine, and the terminal prints "session opened". Keep the URL private until then; restart for a new one. --no-browser prints the session URL instead of opening a browser.
+
+The page is the Dashboard UI built from dashboard/; a binary built without it serves a placeholder page. The API is under /api/.
+
+### Arguments {#dashboard-arguments}
+
+No arguments.
+
+### Flags {#dashboard-flags}
+
+| Flag           | Type | Default | Required | Description                                | Allowed values |
+| -------------- | ---- | ------- | -------- | ------------------------------------------ | -------------- |
+| `--no-browser` | bool |         | no       | do not open a browser                      |                |
+| `--port N`     | int  |         | no       | port to listen on (default: any free port) |                |
+
+## gh nibfin init {#init}
+
+**In this section**
+
+Set up Nibfin in a repository.
+
+```
+gh nibfin init [--repo [HOST/]OWNER/REPO] [--yes]
+```
+
+More about `gh nibfin init`:
+
+init registers that you, the current gh user, use Nibfin in the repository, with the shared Nibfin Worker, and writes no file, Secret or variable; it installs no station. It works only with repositories on github.com (on another host it stops with invalid_argument). It uses the Nibfin App's authorization (it shows a device code when it has no usable token). When the App's installation does not cover the repository it stops before any write with app_not_installed and the install link; without admin rights, ask an admin to install it. When this machine has your station and it does not serve the repository's installation yet, init registers it there, keeps the key in a file with mode 0600 and restarts nibfin-host once no job is running.
+
+init's GitHub and Worker steps run in the Nibfin Worker with the Nibfin App's authorization, so the Worker must be reachable; the station joins after them. Without a usable token the plan shows the authorization, and when the Worker then plans repository changes, init stops so you can run it again and review them. Repository changes need the App installation's Administration write permission (scope_missing names its settings).
+
+Without admin rights init changes no repository setting: it only registers. As an admin it also sets the labels request, scope, shaped, delivered, pause and pending; pull request creation limited to collaborators; "Automatically delete head branches" off; only rebase merge allowed; "Require branches to be up to date before merging" off in the repository rulesets and the branch protection on the default branch, with every other rule kept (it lists inherited organization or enterprise rulesets as a note with their link); and a repository ruleset on the default branch that requires a pull request (0 approvals, stale approvals dismissed on push, conversations resolved) and blocks force pushes and deletion: it creates one when none applies and otherwise adds only what is missing to the repository ruleset, keeping everything else (on a private repository whose plan has no rulesets it writes nothing and says so).
+
+Only when .nibfin/settings.json on the default branch sets "waitForCi": true does it also add the CI jobs that ran on the latest pull request as required status checks, without up to date (with no CI job found it adds none and says so). Otherwise (after-merge mode, the default) it adds no required status check and keeps those the repository already has; a .nibfin/settings.json that cannot be parsed counts as after-merge mode and is reported. The old root .nibfin.json is no longer read: a repository with only that file counts as after-merge mode, and init reports it with a note to move it to .nibfin/settings.json.
+
+When old Nibfin workflow files are on the default branch, init opens one PR from nibfin-maint/remove-workflows that only deletes them (deleting them needs the App installation's Workflows write permission).
+
+GitHub offers Issues "Creation allowed by: Collaborators only" only in the web UI; init prints the Settings link to set it there.
+
+### Arguments {#init-arguments}
+
+No arguments.
+
+### Flags {#init-flags}
+
+| Flag                           | Type   | Default | Required | Description                                                                           | Allowed values |
+| ------------------------------ | ------ | ------- | -------- | ------------------------------------------------------------------------------------- | -------------- |
+| `-R, --repo [HOST/]OWNER/REPO` | string |         | no       | target repository as \[HOST/]OWNER/REPO (default: the current directory's repository) |                |
+| `--yes`                        | bool   |         | no       | apply the plan without asking to confirm                                              |                |
+
+## gh nibfin login {#login}
+
+**In this section**
+
+Log in to a provider for your station on this host, in the Nibfin image.
+
+```
+gh nibfin login [claude|codex]
+```
+
+More about `gh nibfin login`:
+
+Only the providers of your gh user's station on this host are offered, and the login runs that nibfin-host's image. Without such a provider it stops with no_stations: add it first with gh nibfin station add \<provider>.
+
+### Arguments {#login-arguments}
+
+| Argument   | Required | Values            |
+| ---------- | -------- | ----------------- |
+| `provider` | optional | `claude`, `codex` |
+
+### Flags {#login-flags}
+
+No flags.
+
+## gh nibfin pause {#pause}
+
+**In this section**
+
+Pause Nibfin work on Issues.
+
+```
+gh nibfin pause <issue>... [--repo [HOST/]OWNER/REPO]
+```
+
+More about `gh nibfin pause`:
+
+An issue is a number (N or #N) in the -R repository, or an Issue URL. Several issues can be given at once; there is no confirmation step.
+
+### Arguments {#pause-arguments}
+
+| Argument | Required              | Values    |
+| -------- | --------------------- | --------- |
+| `issue`  | required, one or more | Any value |
+
+### Flags {#pause-flags}
+
+| Flag                           | Type   | Default | Required | Description                                                                           | Allowed values |
+| ------------------------------ | ------ | ------- | -------- | ------------------------------------------------------------------------------------- | -------------- |
+| `-R, --repo [HOST/]OWNER/REPO` | string |         | no       | target repository as \[HOST/]OWNER/REPO (default: the current directory's repository) |                |
+
+## gh nibfin resume {#resume}
+
+**In this section**
+
+Resume Nibfin work on Issues.
+
+```
+gh nibfin resume <issue>... [--option N] [--reply REPLY] [--repo [HOST/]OWNER/REPO]
+```
+
+More about `gh nibfin resume`:
+
+An issue is a number (N or #N) in the -R repository, or an Issue URL. Several issues can be given at once; there is no confirmation step.
+
+On one pending Issue whose repair record waits for a choice (gh nibfin status shows its options, which are suggestions), it first writes the decision, then removes pause and pending, and reads both back: --option N      writes the marked decision comment for option N. --reply TEXT    posts TEXT, trimmed, as one ordinary comment without a marker; Nibfin's next Shape run takes it as written. For a long reply use the shell, for example --reply "$(cat reply.md)". Use one of them, not both. The Nibfin Worker writes the decision with the Nibfin App's authorization, and you need write permission on the repository.
+
+### Arguments {#resume-arguments}
+
+| Argument | Required              | Values    |
+| -------- | --------------------- | --------- |
+| `issue`  | required, one or more | Any value |
+
+### Flags {#resume-flags}
+
+| Flag                           | Type   | Default | Required | Description                                                                           | Allowed values |
+| ------------------------------ | ------ | ------- | -------- | ------------------------------------------------------------------------------------- | -------------- |
+| `--option N`                   | int    |         | no       | answer the repair record's options with option N (one Issue)                          |                |
+| `--reply REPLY`                | string |         | no       | answer the repair record in your own words; posted as written (one Issue)             |                |
+| `-R, --repo [HOST/]OWNER/REPO` | string |         | no       | target repository as \[HOST/]OWNER/REPO (default: the current directory's repository) |                |
+
+## gh nibfin setup {#setup}
+
+**In this section**
+
+Install the Nibfin App, which the Nibfin owner runs, on the current gh account, or with --org on an organization you are an active admin of. setup creates no App and no Worker and signs in to no other service.
+
+```
+gh nibfin setup [--org ORG] [--yes]
+```
+
+More about `gh nibfin setup`:
+
+setup opens the App's install page: choose the account, choose the repositories it covers, then click Install. It waits up to 15 minutes for the installation, reading it back through the Nibfin Worker every few seconds; Ctrl-C stops only the wait. It then prints the account, the repositories covered and any permission or event the installation has yet to accept, with the link where its admin accepts them. Without the installation the install item is not confirmed: finish installing and run setup again. When the App is already installed, running setup again only reports.
+
+To read the installation back, setup authorizes the Nibfin App for your account the first time: it shows a code and opens GitHub's device page, where you enter it. Authorize as the account gh is signed in as; another account is refused and nothing is stored. The token, which can do only what the App may do, is kept on this machine in a file with mode 0600 and refreshed when it expires; when it can no longer be refreshed, the code is shown again. Your gh login token is never sent to the Nibfin Worker.
+
+### Arguments {#setup-arguments}
+
+No arguments.
+
+### Flags {#setup-flags}
+
+| Flag        | Type   | Default | Required | Description                                                                                    | Allowed values |
+| ----------- | ------ | ------- | -------- | ---------------------------------------------------------------------------------------------- | -------------- |
+| `--org ORG` | string |         | no       | install the App on this organization, which you are an active admin of (default: your account) |                |
+| `--yes`     | bool   |         | no       | apply the plan without asking to confirm                                                       |                |
+
+## gh nibfin station {#station}
+
+**In this section**
+
+Manage your station and the stations registered to the Nibfin Worker.
+
+- [`gh nibfin station add`](https://taco3064.github.io/gh-nibfin/cli/#station-add): Add a provider to your station and set its concurrent jobs and resource budget.
+- [`gh nibfin station code`](https://taco3064.github.io/gh-nibfin/cli/#station-code): Create a one-time station registration code.
+- [`gh nibfin station list`](https://taco3064.github.io/gh-nibfin/cli/#station-list): List the stations registered to the Nibfin Worker.
+- [`gh nibfin station remove`](https://taco3064.github.io/gh-nibfin/cli/#station-remove): Remove a provider from your station.
+- [`gh nibfin station revoke`](https://taco3064.github.io/gh-nibfin/cli/#station-revoke): Revoke a station registered to the Nibfin Worker.
+
+## gh nibfin station add {#station-add}
+
+**In this section**
+
+Add a provider to your station and set its concurrent jobs and resource budget.
+
+```
+gh nibfin station add <claude|codex> [--code CODE] [--dedicated] [--jobs COUNT] [--json] [--memory SIZE] [--no-prompt] [--verification-jobs N] [--yes]
+```
+
+More about `gh nibfin station add`:
+
+Add a provider to your station on this host (the Linux host, or the podman machine VM) and set the station's concurrent jobs and the machine's resource budget:
+
+station add \<claude|codex> \[--jobs N|auto] \[--memory SIZE|auto | --dedicated] \[--verification-jobs N] \[--code CODE] \[--no-prompt] \[--json]
+
+The station is the nibfin-host of your gh user, which belongs to you and not to a repository. A provider is added after the ones the station already has. station add registers the station with the shared Nibfin Worker, with the Nibfin App's authorization (it shows a device code when it has no usable token), in every installation where you have registered a repository with gh nibfin init. With none yet, nibfin-host is installed but not started; it connects when gh nibfin init runs in a repository.
+
+A station has one number of concurrent jobs that its providers share. By default it is automatic: the budget's memory divided by 2 GiB, less the verification jobs, from 1 to 64. --jobs N (1 to 64) fixes it and --jobs auto makes it automatic again.
+
+On Linux the budget is the systemd user slice nibfin.slice (\~/.config/systemd/user/nibfin.slice): a memory limit of the total memory less 4 GiB or 25% of it, whichever is larger, no swap, and a CPU weight below your programs. --memory SIZE (at least 2G, such as 12G) sets the limit, --memory auto returns to the default, and --dedicated, for a host that only runs Nibfin, sets no memory limit. Every station of your system user (other GitHub accounts and test profiles) shares the slice. Each computes its automatic number from the whole budget, so split the budget with --jobs. When a run changes the budget, the other stations' automatic numbers change too and their nibfin-host restarts. When the memory and cpu cgroup controllers are not delegated to your user, no slice is written, only the memory check before each agent run protects the host, and --memory and --dedicated have no effect until the controllers are delegated. On Windows and macOS the budget is the podman machine's memory: station add only prints the recommended size when it does not fit, which --memory and --dedicated change.
+
+Options you do not give keep their last value; the first run uses the defaults.
+
+The first run installs nibfin-host from the latest attested image as a rootless Podman quadlet, the systemd user service nibfin-host-\<user id>.service (unit \~/.config/containers/systemd/nibfin-host-\<user id>.container; settings and host key in \~/.local/share/nibfin/host/\<user id>, under XDG_CONFIG_HOME and XDG_DATA_HOME when set), enables podman.socket and linger so it runs after logout and reboot, and registers the station with the Nibfin Worker. A host key goes only into host-key, or into host-keys/\<connection id> for a further installation (mode 0600). A station registered with a Worker from before the shared one is registered again, with the latest image. Each GitHub user on the host has their own station; they never replace each other. A Podman without Quadlet stops station add before any write: install or upgrade Podman. Settings you added, such as a provider's model, are kept. On a Linux host it also installs the MCP command relay: a systemd user path unit that watches nibfin-host's commands directory and a service that runs the commands MCP starts through gh nibfin, as you and without prompting; nibfin-host then starts again to declare it. --verification-jobs sets how many verification jobs the station runs at once, apart from the concurrent jobs (0 to 64): without it the current count is kept, and a new station has 1.
+
+A provider's model in nibfin-host's settings.json applies to every kind of work of that provider's jobs on this host, ahead of the repository's models entry in .nibfin/settings.json; restart nibfin-host after changing it.
+
+Without a terminal station add still reads a pasted code from stdin for an authorization or a login, and shows what to open and enter on stderr. --no-prompt, for a caller that must not prompt, never starts either: when the Nibfin App authorization is needed it stops before any write with auth_unavailable, and when only a provider login is needed with login_needed, naming in command the station add line to run in your own terminal (on a stopped podman machine it stops after starting it). --json prints one JSON object on stdout: {plan, result} on success, {code, message, plan, command} on failure (plan once planned, command when you have to run something yourself).
+
+With --code the station also serves an installation as a hosting operator: the code, shown as \<installation id>.\<code> by gh nibfin station code, comes from that installation's admin and works once, within one hour. station add first makes sure the provider is on the station, installing the station when there is none, with the same options as without --code. Then it registers the station under its name with the code, keeps the key only in host-keys/hosting-\<installation id> (mode 0600), adds one hosting connection to settings.json and restarts nibfin-host. That connection runs verification jobs only; your own connections and settings are kept. It refuses an installation the station already serves as yours. When a run lost the key (the code is then spent), the admin revokes the station (gh nibfin station revoke) and gives a new code.
+
+### Arguments {#station-add-arguments}
+
+| Argument   | Required | Values            |
+| ---------- | -------- | ----------------- |
+| `provider` | required | `claude`, `codex` |
+
+### Flags {#station-add-flags}
+
+| Flag                    | Type   | Default | Required | Description                                                                                                                                                              | Allowed values |
+| ----------------------- | ------ | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------- |
+| `--code CODE`           | string |         | no       | one-time registration code of an installation's admin: after making sure the provider is on the station, register the station in that installation for verification jobs |                |
+| `--dedicated`           | bool   |         | no       | this host only runs Nibfin: set no memory limit                                                                                                                          |                |
+| `--jobs COUNT`          | string |         | no       | the station's concurrent jobs, a COUNT from 1 to 64 or auto; without the flag the current count is kept, and a new station's is automatic                                |                |
+| `--json`                | bool   |         | no       | print the result as JSON                                                                                                                                                 |                |
+| `--memory SIZE`         | string |         | no       | memory budget of this machine, SIZE (such as 12G) or auto; without the flag the current one is kept                                                                      |                |
+| `--no-prompt`           | bool   |         | no       | never start the Nibfin App authorization or a provider login: stop with auth_unavailable or login_needed and the command to run in your own terminal                     |                |
+| `--verification-jobs N` | int    |         | no       | verification jobs the station runs at once, apart from the concurrent jobs (default 1 on a new station; without the flag the current count is kept)                      |                |
+| `--yes`                 | bool   |         | no       | apply the plan without asking to confirm                                                                                                                                 |                |
+
+## gh nibfin station code {#station-code}
+
+**In this section**
+
+Create a one-time station registration code of the installation and show it as \<installation id>.\<code>, with its expiry and the command the hosting operator runs. The code works once, within one hour. It is shown only in this result: gh nibfin stores it nowhere. The operator does not need to be a member of your organization. A station registered with it runs verification jobs only.
+
+```
+gh nibfin station code [--org ORG] [--yes]
+```
+
+More about `gh nibfin station code`:
+
+It acts on the Nibfin App's installation on your account, or with --org on that of an organization you are an admin of, and needs the Nibfin App's authorization (gh nibfin setup). Where the App is not installed it stops with app_not_installed and the install link.
+
+### Arguments {#station-code-arguments}
+
+No arguments.
+
+### Flags {#station-code-flags}
+
+| Flag        | Type   | Default | Required | Description                                                                                              | Allowed values |
+| ----------- | ------ | ------- | -------- | -------------------------------------------------------------------------------------------------------- | -------------- |
+| `--org ORG` | string |         | no       | act on the stations of this organization, which you are an active admin of (default: your own account's) |                |
+| `--yes`     | bool   |         | no       | apply the plan without asking to confirm                                                                 |                |
+
+## gh nibfin station list {#station-list}
+
+**In this section**
+
+List the stations registered to the Nibfin Worker.
+
+```
+gh nibfin station list [--json] [--org ORG]
+```
+
+More about `gh nibfin station list`:
+
+List every station registered in the installation: \<user id>:\<name>, the login that registered it (or created its code), code or gh for how it registered, online or offline, and when it was created. It only reads.
+
+It acts on the Nibfin App's installation on your account, or with --org on that of an organization you are an admin of, and needs the Nibfin App's authorization (gh nibfin setup). Where the App is not installed it stops with app_not_installed and the install link.
+
+### Arguments {#station-list-arguments}
+
+No arguments.
+
+### Flags {#station-list-flags}
+
+| Flag        | Type   | Default | Required | Description                                                                                              | Allowed values |
+| ----------- | ------ | ------- | -------- | -------------------------------------------------------------------------------------------------------- | -------------- |
+| `--json`    | bool   |         | no       | print the result as JSON                                                                                 |                |
+| `--org ORG` | string |         | no       | act on the stations of this organization, which you are an active admin of (default: your own account's) |                |
+
+## gh nibfin station remove {#station-remove}
+
+**In this section**
+
+Remove a provider from your station on this host (the Linux host, or the podman machine VM).
+
+```
+gh nibfin station remove <claude|codex> [--delete-login] [--json] [--yes]
+```
+
+More about `gh nibfin station remove`:
+
+station remove takes the provider off your gh user's station and restarts nibfin-host at once: running jobs keep running and finish, and no new job of the provider starts. The station keeps its concurrent jobs for the other providers. With the last provider it waits until no job runs (it reads nibfin-host's status feed; no timer), stops nibfin-host, removes its unit, revokes the key of every connection with the Worker and deletes them. settings.json stays without providers, with its verification job count and your own connections, which a later station add registers again; hosting connections are removed, as only a new code renews them. --delete-login deletes the provider's login (the nibfin-home-\<provider> volume) once no job of it remains. The resource budget slice nibfin.slice and the autostart entry go when no other nibfin-host on this host needs them; .wslconfig is kept. With the last provider the MCP command relay of a Linux host is removed too.
+
+Without a station of yours on this host it stops with no_stations; add one first with gh nibfin station add \<provider>. On a stopped podman machine it stops with machine_stopped.
+
+\--json prints one JSON object on stdout: {plan, result} on success, {code, message, plan} on failure.
+
+### Arguments {#station-remove-arguments}
+
+| Argument   | Required | Values            |
+| ---------- | -------- | ----------------- |
+| `provider` | required | `claude`, `codex` |
+
+### Flags {#station-remove-flags}
+
+| Flag             | Type | Default | Required | Description                                              | Allowed values |
+| ---------------- | ---- | ------- | -------- | -------------------------------------------------------- | -------------- |
+| `--delete-login` | bool |         | no       | also delete the provider login once no job of it remains |                |
+| `--json`         | bool |         | no       | print the result as JSON                                 |                |
+| `--yes`          | bool |         | no       | apply the plan without asking to confirm                 |                |
+
+## gh nibfin station revoke {#station-revoke}
+
+**In this section**
+
+Revoke a station registered to the Nibfin Worker.
+
+```
+gh nibfin station revoke <station> [--org ORG] [--yes]
+```
+
+More about `gh nibfin station revoke`:
+
+Revoke a station registered in the installation, named as gh nibfin station list shows it. Its key stops working, the Worker closes its connections and queues its unfinished jobs again. A station that is already gone needs no change. Revoking this machine's own station stops its link until station add registers it again.
+
+It acts on the Nibfin App's installation on your account, or with --org on that of an organization you are an admin of, and needs the Nibfin App's authorization (gh nibfin setup). Where the App is not installed it stops with app_not_installed and the install link.
+
+### Arguments {#station-revoke-arguments}
+
+| Argument  | Required | Values    |
+| --------- | -------- | --------- |
+| `station` | required | Any value |
+
+### Flags {#station-revoke-flags}
+
+| Flag        | Type   | Default | Required | Description                                                                                              | Allowed values |
+| ----------- | ------ | ------- | -------- | -------------------------------------------------------------------------------------------------------- | -------------- |
+| `--org ORG` | string |         | no       | act on the stations of this organization, which you are an active admin of (default: your own account's) |                |
+| `--yes`     | bool   |         | no       | apply the plan without asking to confirm                                                                 |                |
+
+## gh nibfin status {#status}
+
+**In this section**
+
+Show your station, logins and the Issues Nibfin works on. It only reads.
+
+```
+gh nibfin status [--json] [--repo [HOST/]OWNER/REPO]
+```
+
+More about `gh nibfin status`:
+
+Always: the podman machine and its free memory, this machine's nibfin-host with its jobs, each provider's login, the Nibfin Worker's build commit and, per installation of the Nibfin App, your registered repositories. With a station here, each installation it serves is read with its host key: stations, queue, queued and running jobs, job records and diagnostics. Without one, status shows only your installations, registrations and each installation's queue count, read with the Nibfin App's authorization (gh nibfin setup), and says that this machine has no station yet.
+
+With or without a station, each pending Issue's repair state is read from the Nibfin Worker with the Nibfin App's authorization; without it, on another host or when the Worker fails, the Issue says why instead.
+
+Without -R (the person view): your open scope or request Issues across repositories, with pause/pending, the pending comment, blockers and Nibfin jobs. With -R (the repository view): all open Issues of that repository the same way, whether the repository is registered with a Worker and its last Nibfin job.
+
+### Arguments {#status-arguments}
+
+No arguments.
+
+### Flags {#status-flags}
+
+| Flag                           | Type   | Default | Required | Description                                                               | Allowed values |
+| ------------------------------ | ------ | ------- | -------- | ------------------------------------------------------------------------- | -------------- |
+| `--json`                       | bool   |         | no       | print the result as JSON                                                  |                |
+| `-R, --repo [HOST/]OWNER/REPO` | string |         | no       | show the repository view of \[HOST/]OWNER/REPO (default: the person view) |                |
+
+## gh nibfin upgrade {#upgrade}
+
+**In this section**
+
+Upgrade Nibfin on this host.
+
+```
+gh nibfin upgrade [--json] [--repo [HOST/]OWNER/REPO] [--yes]
+```
+
+More about `gh nibfin upgrade`:
+
+Upgrade Nibfin. It takes no version: it moves to the latest attested image: the one this release pins, or GHCR's latest attested main image in a build from source.
+
+It changes no repository; -R is ignored. It updates only this machine:
+
+\- nibfin-host on this host gets the latest image and the current quadlet unit; its providers, jobs, models, scripted jobs, verification jobs and limits are kept. It is restarted only once no job runs (upgrade waits on nibfin-host's status feed); running jobs keep their image. A machine without a station has nothing to update. A station from before the shared Worker is refused: run gh nibfin station add. - No Worker is deployed and no App is changed. For an installation that has yet to accept new permissions of the App it prints the link where its admin accepts them.
+
+On a Linux host it also installs or aligns the MCP command relay (a systemd user path unit that watches nibfin-host's commands directory), restarting nibfin-host once no job runs when it changed what nibfin-host declares; an aligned relay changes nothing.
+
+\--json prints one JSON object on stdout: {plan, result} on success, {code, message, plan} on failure.
+
+### Arguments {#upgrade-arguments}
+
+No arguments.
+
+### Flags {#upgrade-flags}
+
+| Flag                           | Type   | Default | Required | Description                                                                           | Allowed values |
+| ------------------------------ | ------ | ------- | -------- | ------------------------------------------------------------------------------------- | -------------- |
+| `--json`                       | bool   |         | no       | print the result as JSON                                                              |                |
+| `-R, --repo [HOST/]OWNER/REPO` | string |         | no       | target repository as \[HOST/]OWNER/REPO (default: the current directory's repository) |                |
+| `--yes`                        | bool   |         | no       | apply the plan without asking to confirm                                              |                |
+
+## Troubleshooting {#troubleshooting}
+
+**In this section**
+
+How to answer `pending`, what the common failure codes mean, and what to do about an offline station. Read it when a command or a Job stops.
+
+### Answering `pending` {#answering-pending}
+
+Read Nibfin’s comment on the Issue, act on it, then remove the `pending` label or run `gh nibfin resume <issue>`. [`pending`](https://taco3064.github.io/gh-nibfin/how-it-works/issues-and-labels/#pending-and-pause) is Nibfin asking you something; nothing runs for that Issue while it is set.
+
+| Kind                                                                                                | What the comment holds                                                                                                                           | What you do                                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A decision or missing information                                                                   | The background and, where a decision is needed, numbered options.                                                                                | Answer on the Issue, or update the Proposal when it did not say enough.                                                                                             |
+| An environment problem, such as an expired login, too little memory on a station or a rejected push | The cause code, the message and the Job’s id. The [Job’s log](https://taco3064.github.io/gh-nibfin/cli/#reading-a-jobs-log) has the full output. | Fix the cause the comment names. A comment that says the failure *looks temporary* (a network or GitHub error, or a single agent run that went wrong) needs no fix. |
+
+1. Open the Issue, or its pull request, and read Nibfin’s comment.
+2. Answer or fix what it names.
+3. Remove `pending`, or run `gh nibfin resume <issue>`, which also removes `pause`. Nibfin reads the Issue’s state from GitHub again and continues the unfinished stage.
+
+There is no retry limit: every stage that stops leaves `pending` with its comment. Work that waits for an offline station has not stopped and gets no `pending`; see [An offline station](https://taco3064.github.io/gh-nibfin/cli/#an-offline-station).
+
+### Reading a Job’s log {#reading-a-jobs-log}
+
+The station that ran the Job keeps its log for 7 days.
+
+- **In the Dashboard,** use **Open log** in the Station view while nibfin-host still lists the Job.
+
+- **Otherwise,** run this where nibfin-host runs: on the Linux host, or after `podman machine ssh` on Windows and macOS. `<user id>` is your GitHub user id, which `gh api user --jq .id` prints.
+
+  ```sh
+  podman exec nibfin-host-<user id> nibfin host log <job id>
+  ```
+
+### Common failure codes {#common-failure-codes}
+
+Each code reads: cause. What to do. Open the list that matches where you saw the code.
+
+**Codes from `gh nibfin` on your host**
+
+- `podman_missing`: Podman is not installed. [Install Podman](https://podman.io/docs/installation); gh nibfin never installs system software.
+- `machine_missing`: Windows or macOS has no `podman machine`. Run `podman machine init`.
+- `machine_start_failed`: The `podman machine` did not start. Start it with `podman machine start` and read its error.
+- `machine_stopped`: `status` could not read a part because the machine is stopped, and `status` never starts it. Start the machine; see [An offline station](https://taco3064.github.io/gh-nibfin/cli/#an-offline-station).
+- `no_stations`: This machine has no station of yours, or your station does not have that provider. Add it first with `gh nibfin station add <provider>`.
+- `not_logged_in`: The provider CLI is not logged in after `login` or `station add`. Run `gh nibfin login <provider>` again.
+- `scope_missing`: Your `gh` login lacks a scope the command needs. Run the `gh auth refresh` command the message names, for example `gh auth refresh -s read:org`.
+- `station_install_failed`: nibfin-host could not be installed, changed or started. Fix what the message names where nibfin-host runs, then run the command again.
+- `autostart_failed`: The task or LaunchAgent that keeps the machine up could not be set. Read the message and fix what it names; nothing after it was changed.
+- `unsupported_host`: The host lacks something nibfin-host needs, such as WSL 2 or a Podman with Quadlet. Install or upgrade what the message names, for example `wsl --update`.
+- `worker_missing`: There is no station key to read the Nibfin Worker with. Run `gh nibfin station add <provider>`.
+- `not_org_admin`: `setup --org` was run by someone who is not an active admin of the organization. Ask an admin to run it.
+- `app_not_installed`: The Nibfin App does not cover the account or repository. Install it with the link in the message; without admin rights, ask an admin.
+- `worker_error`: The Nibfin Worker refused a request or did not answer. Read the Worker’s own code and reason in the message, fix what it names, then run the command again.
+- `listen_failed`: The Dashboard’s port is taken. Use another `--port`, or leave it out for any free port.
+- `proof_invalid`: The Dashboard’s session URL was wrong or already used. Restart `gh nibfin dashboard` for a new URL.
+
+**Job results that are not failures**
+
+- `ISSUE_CLOSED`: Someone else closed the Issue while its Job ran, so the Job stopped writing to it. This is not a failure and needs no action. `status` shows “stopped: Issue closed”, and the Dashboard shows “Stopped: Issue closed”.
+
+**Codes in a `pending` comment from a Job**
+
+- `STAGE_BLOCKED`: The stage stopped and named something only a person can decide or supply. Read the comment, answer or fix it on the Issue, then remove `pending`.
+- `STAGE_PROTECTED_PATH`: The branch changed a [protected path](https://taco3064.github.io/gh-nibfin/setup/repository-settings/#protected-paths). Change that path through your own maintenance route, then remove `pending`.
+- `STAGE_PUSH_REJECTED`: GitHub rejected the push of the branch. Check the branch’s rules and its remote head, then remove `pending`.
+- `JOB_FAILED`: The Job ended without reporting a cause. Read the [Job’s log](https://taco3064.github.io/gh-nibfin/cli/#reading-a-jobs-log), fix what it names, then remove `pending`.
+- `CONFIG_INVALID`: The repository’s `.nibfin/settings.json` or [`.nibfin/Containerfile`](https://taco3064.github.io/gh-nibfin/setup/repository-settings/#job-environment) is invalid, or only the old root `.nibfin.json` exists. Fix what the comment lists on the default branch, then remove `pending`.
+- `STAGE_IMAGE_BUILD_FAILED`: The repository’s [Job environment](https://taco3064.github.io/gh-nibfin/setup/repository-settings/#job-environment) could not be built, or the build changed something it must not. Read the build log in the comment, fix `.nibfin/Containerfile`, then remove `pending`.
+- `STAGE_IMAGE_PULL_FAILED`: nibfin-host could not pull the Nibfin image. Check the station’s network and disk space, then remove `pending`.
+- `HOST_CONTAINER_START_FAILED`: Podman could not start the Job’s container. Fix what Podman’s error in the comment names, then remove `pending`.
+- `STAGE_HOST_MEMORY_LOW`: The station had too little free memory to start an agent. Free memory on the station, or lower its concurrent jobs or raise its memory budget, then remove `pending`.
+- `JOB_MEMORY_EXHAUSTED`: The station’s memory budget ran out and the system ended a process of the job. Lower the station’s concurrent jobs (`gh nibfin station add <provider> --jobs N`) or raise its memory budget (`--memory SIZE`), then remove `pending`.
+- `STAGE_NO_PROGRESS`: The stage ended without progress, and the same stage would run again. Read the comment and the [Job’s log](https://taco3064.github.io/gh-nibfin/cli/#reading-a-jobs-log), fix what they name, then remove `pending`.
+- `AGENT_USAGE_LIMIT`: The provider’s usage limit was reached. Nibfin waits for the reset time the provider CLI reported, then removes `pending` itself. Act only when a comment gives advice instead, for example with no reset time or one past the Job time limit: follow the advice, then remove `pending` after the reset.
+- `GITHUB_READ_FAILED`: A read from GitHub failed. Usually temporary: remove `pending` to retry.
+
+### An offline station {#an-offline-station}
+
+Run `gh nibfin status` and follow the row for what it shows.
+
+| `status` shows                                        | What to do                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Windows or macOS:** the `podman machine` is stopped | nibfin-host runs inside the machine, so the station is offline while it is stopped. Run `podman machine start`. `station add` set up the Windows task `Nibfin podman machine` or the macOS LaunchAgent that starts it at login (and on Windows, on resume from sleep); `status` shows whether it is there, and adding a station sets it up again. |
+| **Linux:** the service is not active                  | nibfin-host is a systemd user service with linger, so it runs from boot. Read its log with `journalctl --user -u nibfin-host-<user id>.service`.                                                                                                                                                                                                  |
+| `connecting`                                          | The service runs but has no connection to the Worker yet. It keeps trying on its own; check the machine’s network.                                                                                                                                                                                                                                |
+| `key-refused`                                         | The Worker no longer accepts the station’s key. Run `gh nibfin station add <provider>` to register the station again.                                                                                                                                                                                                                             |
+
+Work waits and nothing is lost; see [Offline stations](https://taco3064.github.io/gh-nibfin/setup/stations/#offline-stations). To take a provider off a station, see [Removing a provider](https://taco3064.github.io/gh-nibfin/setup/stations/#removing-a-provider); if you stop `gh nibfin station remove` while it waits for running Jobs, run it again to finish.
+
+<!-- page: https://taco3064.github.io/gh-nibfin/how-it-works/issues-and-labels/ -->
+# Issues and labels
+
+Label order, what pending and pause do, automatic and manual Issues, who gets the Job and when consent is needed.
+
+## Labels and states {#labels-and-states}
+
+Labels decide what Nibfin does next: it checks an Issue’s state in this order and stops at the first match.
+
+**Label states, checked in order**
+
+Core checks from the top and stops at the first match: yes goes to the outcome, no goes to the next check.
+
+1. The Issue is closed. Lane: Checks, in order. Leads to closed (yes), to No scope or request label (no).
+2. closed: A closed Issue never runs. Lane: Nothing runs.
+3. No scope or request label. Labels: scope, request. Lane: Checks, in order. Leads to no-scope (yes), to pause is set (no).
+4. no-scope: Only Issues with scope or request belong to Nibfin. Lane: Nothing runs.
+5. pause is set. Labels: pause. Lane: Checks, in order. Leads to paused (yes), to pending is set (no).
+6. paused: A person stopped the Issue. Removing pause resumes it. Lane: Nothing runs.
+7. pending is set. Labels: pending. Lane: Checks, in order. Leads to pending (yes), to Blocked by an undelivered Issue (no).
+8. pending: Nibfin asked a person to act in a marked comment. Removing pending resumes it. Lane: Nothing runs.
+9. Blocked by an undelivered Issue. Labels: delivered. Lane: Checks, in order. Leads to blocked (yes), to No Assignee (no).
+10. blocked: Each Blocked by Issue must be closed with delivered first. Lane: Nothing runs.
+11. No Assignee. Lane: Checks, in order. Leads to no-assignee (yes), to request label, no scope label (no).
+12. no-assignee: The first Assignee’s station does the work, so assign one person. Lane: Nothing runs.
+13. request label, no scope label. Labels: request. Lane: Checks, in order. Leads to scope (yes), to No shaped label (no).
+14. scope: The Scope stage checks whether the request is feasible and, when it is, opens scope Issues for it. Lane: A stage runs.
+15. No shaped label. Labels: shaped. Lane: Checks, in order. Leads to shape (yes), to Shaped, no pull request yet (no).
+16. shape: Shape writes and validates the plan, publishes it and adds shaped. Lane: A stage runs.
+17. Shaped, no pull request yet. Labels: shaped. Lane: Checks, in order. Leads to deliver (yes), to The pull request conflicts with its base (no).
+18. deliver: Deliver implements the Shape; after Accept passes it opens the pull request. Lane: A stage runs.
+19. The pull request conflicts with its base. Lane: Checks, in order. Leads to conflict (yes), to Traditional mode: required checks still running (no).
+20. conflict: Deliver rebases the branch onto the base. Lane: A stage runs.
+21. Traditional mode: required checks still running. Lane: Checks, in order. Leads to awaiting-ci (yes), to Traditional mode: a required check failed (no).
+22. awaiting-ci: The check results wake the Issue again. Lane: Nothing runs.
+23. Traditional mode: a required check failed. Lane: Checks, in order. Leads to ci-failed (yes), to Pull request open (traditional mode: required checks passed) (no).
+24. ci-failed: Deliver fixes what the failed run reports. Lane: A stage runs.
+25. Pull request open (traditional mode: required checks passed). Lane: Checks, in order. Leads to review (yes), to Traditional mode: merged, CD still running (no).
+26. review: Review checks the pull request against the Shape, then merges it or sends problems back. Lane: A stage runs.
+27. Traditional mode: merged, CD still running. Lane: Checks, in order. Leads to awaiting-cd (yes), to Traditional mode: a CD run failed after the merge (no).
+28. awaiting-cd: The CD runs wake the Issue again. Lane: Nothing runs.
+29. Traditional mode: a CD run failed after the merge. Lane: Checks, in order. Leads to cd-failed (yes), to Merged (traditional mode: and CD passed) (no).
+30. cd-failed: Deliver fixes it on a new branch from the latest base, in a new pull request. Lane: A stage runs.
+31. Merged (traditional mode: and CD passed). Labels: delivered. Lane: Checks, in order. Leads to done (yes).
+32. done: Nibfin comments the delivery record, adds delivered, closes the Issue and wakes the Issues it blocked. Lane: Delivered.
+
+| State         | When                                                         | Labels         | Outcome      | Meaning                                                                                                |
+| ------------- | ------------------------------------------------------------ | -------------- | ------------ | ------------------------------------------------------------------------------------------------------ |
+| `closed`      | The Issue is closed                                          |                | Nothing runs | A closed Issue never runs.                                                                             |
+| `no-scope`    | No scope or request label                                    | scope, request | Nothing runs | Only Issues with scope or request belong to Nibfin.                                                    |
+| `paused`      | pause is set                                                 | pause          | Nothing runs | A person stopped the Issue. Removing pause resumes it.                                                 |
+| `pending`     | pending is set                                               | pending        | Nothing runs | Nibfin asked a person to act in a marked comment. Removing pending resumes it.                         |
+| `blocked`     | Blocked by an undelivered Issue                              | delivered      | Nothing runs | Each Blocked by Issue must be closed with delivered first.                                             |
+| `no-assignee` | No Assignee                                                  |                | Nothing runs | The first Assignee’s station does the work, so assign one person.                                      |
+| `scope`       | request label, no scope label                                | request        | A stage runs | The Scope stage checks whether the request is feasible and, when it is, opens scope Issues for it.     |
+| `shape`       | No shaped label                                              | shaped         | A stage runs | Shape writes and validates the plan, publishes it and adds shaped.                                     |
+| `deliver`     | Shaped, no pull request yet                                  | shaped         | A stage runs | Deliver implements the Shape; after Accept passes it opens the pull request.                           |
+| `conflict`    | The pull request conflicts with its base                     |                | A stage runs | Deliver rebases the branch onto the base.                                                              |
+| `awaiting-ci` | Traditional mode: required checks still running              |                | Nothing runs | The check results wake the Issue again.                                                                |
+| `ci-failed`   | Traditional mode: a required check failed                    |                | A stage runs | Deliver fixes what the failed run reports.                                                             |
+| `review`      | Pull request open (traditional mode: required checks passed) |                | A stage runs | Review checks the pull request against the Shape, then merges it or sends problems back.               |
+| `awaiting-cd` | Traditional mode: merged, CD still running                   |                | Nothing runs | The CD runs wake the Issue again.                                                                      |
+| `cd-failed`   | Traditional mode: a CD run failed after the merge            |                | A stage runs | Deliver fixes it on a new branch from the latest base, in a new pull request.                          |
+| `done`        | Merged (traditional mode: and CD passed)                     | delivered      | Delivered    | Nibfin comments the delivery record, adds delivered, closes the Issue and wakes the Issues it blocked. |
+
+**Read as text**
+
+The first six states run nothing; the rest are the stages. Read the chart from the top: the first check that answers yes leads to its outcome on the same row, marked Nothing runs, A stage runs or Delivered. The CI and CD rows apply only in [traditional mode](https://taco3064.github.io/gh-nibfin/how-it-works/stages/#traditional-mode).
+
+## Pending and pause {#pending-and-pause}
+
+`pending` is Nibfin asking you, not the line being stuck. When the Proposal does not say enough or a decision is needed, Nibfin does not guess: it comments with the background and numbered options. Answer, then remove `pending`, and the work continues; see [Answering `pending`](https://taco3064.github.io/gh-nibfin/cli/#answering-pending).
+
+- **`pause`** stops an Issue on purpose: `gh nibfin pause <issue>`.
+- **`resume`** removes `pause` and `pending`: `gh nibfin resume <issue>`.
+
+Both commands take several Issues, as numbers or URLs.
+
+**The other kind of pending**
+
+It comes from the environment: an expired login, a usage limit or a problem on a station, such as a Job that failed to start. The comment names the cause code, the message, the Job id and what to do. The Job’s log is on the station that ran it.
+
+## Automatic and manual Issues {#automatic-and-manual-issues}
+
+An Issue with the `scope` label and one Assignee is automatic; work that needs a person goes in a manual Issue.
+
+| Nibfin does (automatic)                                                  | A person does (manual)                                                                                             |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Code, tests, configuration and documentation outside the protected paths | The [protected paths](https://taco3064.github.io/gh-nibfin/setup/repository-settings/#protected-paths) and Secrets |
+|                                                                          | Settings that need the repository Owner or an admin account                                                        |
+|                                                                          | Settings and sign-ins on web pages                                                                                 |
+|                                                                          | Actions in third-party service accounts                                                                            |
+
+To open a manual Issue:
+
+1. **Leave out `scope`** and assign it to the person who does the work.
+2. **Write three body sections:** `What to do`, `Why a person` and `When done`.
+3. **List it under `Blocked by`** in each automatic Issue that needs its result. Those Issues wait.
+4. **When the work is done,** add `delivered` and close the Issue, in either order. This needs write access to the repository. Nibfin then starts the Issues it blocks.
+
+Closing it without `delivered` does not release them; they stay blocked.
+
+**Example body and edge cases**
+
+```md
+## What to do
+Add the DEPLOY_TOKEN secret to the repository.
+
+## Why a person
+Secrets are a protected path, so Nibfin cannot write it.
+
+## When done
+The secret exists. Add `delivered` and close this Issue.
+```
+
+A manual Issue can wait too. List an automatic Issue under the manual Issue’s `Blocked by` when the person’s step needs its result. When that Issue is delivered, Nibfin starts nothing and sends no notice; the person sees through GitHub’s `Blocked by` that it is no longer blocked.
+
+The Scope skill sorts the work for you, including when you plan in a chat through Nibfin MCP: it publishes manual Issues without `scope`, with their `Blocked by` edges, and adds `scope` only to automatic ones. It can also make new Issues wait on an existing manual Issue, which must be open, have an Assignee, and have neither `pending` nor `pause`; otherwise add the edge yourself. An unattended `request` that needs a person’s step opens no manual Issue: it gets `pending` and a comment that lists the steps.
+
+## Working with several people {#working-with-several-people}
+
+**In this section**
+
+Who runs an Issue, and the consent step before work for someone else starts. For Issues assigned to anyone other than the repository’s owner.
+
+Assign an Issue to one person; Nibfin runs it on that person’s stations.
+
+### Who gets the Job {#who-gets-the-job}
+
+Only the first Assignee GitHub returns gets the Job.
+
+- Other Assignees’ stations do nothing.
+- If the first Assignee has not registered the repository, Nibfin does nothing and leaves no comment.
+- If all their stations are offline, the work waits for them; see [offline stations](https://taco3064.github.io/gh-nibfin/setup/stations/#offline-stations).
+- Changing the Assignee does not stop queued or running work. The next dispatch uses the new first Assignee.
+- An Issue has one Job at a time, so it never has two Writers.
+
+### Consent before work starts {#consent-before-work-starts}
+
+Remove `pause` to go ahead. When the first Assignee does not own the Issue’s repository, Nibfin adds `pause` before any work and asks them in a comment, once per Issue. Read the Issue, then remove the label or run `gh nibfin resume <issue>`. This step is about consent, not security.
+
+<!-- page: https://taco3064.github.io/gh-nibfin/organization/ -->
+# Organizations
+
+Install the Nibfin App on an organization once, let each member add a station, and manage hosting.
+
+An organization’s admin installs the shared Nibfin App once, then each member adds a station and runs `init`.
+
+**Installing in an organization**
+
+An admin installs the App once, then each member adds a station and runs init.
+
+Who acts:
+
+- An organization admin: Once per organization.
+- Each member: On their own machine.
+
+1. An admin installs the App: gh nibfin setup --org ORG. Who acts: An organization admin. Leads to Each member adds a station.
+2. Each member adds a station: gh nibfin station add. Who acts: Each member. Leads to Each member runs init.
+3. Each member runs init: gh nibfin init -R ORG/REPO. Who acts: Each member.
+
+## Who can install it {#who-can-install-it}
+
+Only an **active admin** of the organization runs [`gh nibfin setup --org ORG`](https://taco3064.github.io/gh-nibfin/cli/#setup), with their own gh login. `setup` never switches the gh account; log in as the admin first.
+
+**Who is refused**
+
+Before it changes anything, `setup` reads the gh login’s membership of the organization:
+
+- A member who is not an admin, an admin whose invitation is still pending, or someone outside the organization is refused with `not_org_admin`.
+
+- A gh login that cannot read the membership is refused with `scope_missing`. Add the scope and run it again:
+
+  ```sh
+  gh auth refresh -s read:org
+  ```
+
+## Set it up {#set-it-up}
+
+1. **An admin installs the App,** once per organization:
+
+   ```sh
+   gh nibfin setup --org ORG
+   ```
+
+   It opens the App’s install page: choose the organization and the repositories the App covers, then click **Install**.
+
+2. **Each member adds a station** on their own machine:
+
+   ```sh
+   gh nibfin station add claude
+   ```
+
+3. **Each member runs `init`** in the repositories they work on:
+
+   ```sh
+   gh nibfin init -R ORG/REPO
+   ```
+
+An Issue runs on the station of its first Assignee. Running `setup --org ORG` again only reports. You can also run `setup` from the [Dashboard](https://taco3064.github.io/gh-nibfin/setup/dashboard/).
+
+## Hosting {#hosting}
+
+An active admin can let a hosting operator, who need not be a member, run the organization’s verification work on the operator’s own station. See [Hosting](https://taco3064.github.io/gh-nibfin/setup/teams-and-hosting/#hosting) for the commands and what the operator’s station sees.
+
+<!-- page: https://taco3064.github.io/gh-nibfin/setup/teams-and-hosting/ -->
+# Teams and hosting
+
+How team members and organization members run Nibfin on their own machines, and how an admin lets a hosting operator run verification work.
+
+## Collaborators {#collaborators}
+
+Each collaborator runs Nibfin on their own station, and Issues whose first Assignee is them run on their machine. Read this if you work on a repository with others. For an organization, see also [Organization](https://taco3064.github.io/gh-nibfin/organization/).
+
+**Their own station**
+
+Each person adds their own [station](https://taco3064.github.io/gh-nibfin/setup/stations/) with their own provider login.
+
+**Their own Issues**
+
+An Issue whose first Assignee is a collaborator runs on their machine.
+
+**One installation**
+
+An admin installs the Nibfin App on the repository once, for everyone.
+
+### Joining {#joining}
+
+1. **The collaborator gets write access** to the repository, so Issues can be assigned to them.
+
+2. **An admin of the repository installs the Nibfin App** on it, once, with [`gh nibfin setup`](https://taco3064.github.io/gh-nibfin/cli/#setup) or the install link that `init` prints with `app_not_installed`.
+
+3. **The collaborator adds their station and registers the repository:**
+
+   ```sh
+   gh nibfin station add claude
+   gh nibfin init -R OWNER/REPO
+   ```
+
+   Without admin rights on the repository, `init` changes none of its settings; it only registers.
+
+[`gh nibfin status`](https://taco3064.github.io/gh-nibfin/cli/#status) lists, for an ordinary member, only the Jobs of repositories they registered. An admin of the installation sees all.
+
+### Withdrawing access {#withdrawing-access}
+
+Remove the repository from the App’s installation to withdraw it for everyone: all registrations of it and its queued Jobs are removed. A person’s own [`gh nibfin station remove`](https://taco3064.github.io/gh-nibfin/cli/#station-remove) affects only their station.
+
+> **Only for teams that trust each other**
+>
+> A collaborator’s station runs the repository’s code and uses the collaborator’s own provider CLI login. Work this way only within a team whose members trust each other with that.
+
+> **Windows**
+>
+> On Windows nibfin-host runs in a WSL-based VM, and WSL can read and write the Windows user folder. gh nibfin does not change that setting.
+
+## Hosting {#hosting}
+
+A hosting operator’s station can run an installation’s verification work, the [`verify`](https://taco3064.github.io/gh-nibfin/setup/repository-settings/#verify) stages declared with `run`, and never agent Jobs. Read this if you are the installation’s admin or the hosting operator.
+
+**Admin**
+
+Creates a one-time registration code with `gh nibfin station code`.
+
+**Operator**
+
+Connects their station with `gh nibfin station add claude --code CODE`.
+
+**Verification jobs only**
+
+The connection runs `run` stages and never agent Jobs.
+
+### For the installation’s admin {#for-the-installations-admin}
+
+The admin is the account of a personal installation, or an active admin of the organization. Only an admin runs these commands. For an organization’s installation, add `--org ORG`.
+
+1. **Create a registration code** with [`gh nibfin station code [--org ORG]`](https://taco3064.github.io/gh-nibfin/cli/#station-code). The code works once, within one hour, and is shown only once.
+
+2. **Give the operator the code** and the operator’s command line, which the same result shows. The operator does not need to be a member of your organization.
+
+> **What the operator’s station sees**
+>
+> The operator’s station reads your repository’s code at the commit being verified, runs your `run` command and holds its log. Give a code only to an operator you would let read that code.
+>
+> - The verification container gets no GitHub token and mounts no login.
+> - Each connected installation’s jobs, logs and tool cache are kept apart from the others’.
+> - Your deployment credentials stay in GitHub, because `deploy` accepts only `workflow`.
+
+**List and revoke stations**
+
+- [`gh nibfin station list [--org ORG]`](https://taco3064.github.io/gh-nibfin/cli/#station-list) shows every station registered in the installation: its `<user id>:<name>`, the login that registered it or created its code, whether it registered by `code` or by `gh` login, whether it is online and when it was created.
+- [`gh nibfin station revoke <user id>:<name> [--org ORG]`](https://taco3064.github.io/gh-nibfin/cli/#station-revoke) revokes a station. Its key stops working, and its unfinished jobs are queued again.
+- The [Dashboard](https://taco3064.github.io/gh-nibfin/setup/dashboard/) offers the same commands on the Worker’s card.
+
+### For the hosting operator {#for-the-hosting-operator}
+
+Connect your station with the code, shown as `<installation id>.<code>`. `station add` first makes sure the provider is on your station, installing the station when there is none:
+
+```sh
+gh nibfin station add claude --code CODE
+```
+
+The [Dashboard](https://taco3064.github.io/gh-nibfin/setup/dashboard/) offers the same with **Host an installation…**. The connection runs only within your station’s [verification jobs](https://taco3064.github.io/gh-nibfin/setup/stations/#verification-jobs); with 0 it gets no work.
+
+**What is kept, shared and lost**
+
+- Your own connections and settings are kept, and your `gh` token is never sent to the Nibfin Worker.
+- The connection shares your verification jobs with your own verification work, in the order jobs arrive.
+- Removing your station’s last provider removes hosting connections too. Only a new code renews them.
+- When a code has registered the station but its key is lost, the code is spent. The admin revokes that station and creates a new code. A revoked station also needs a new code.

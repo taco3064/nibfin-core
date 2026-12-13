@@ -177,7 +177,7 @@ function textOf(base64: string): string | undefined {
  * The lines from `start` to `end` (1-based, both included) that fit in one answer. A
  * first line too long on its own is cut at a character boundary.
  */
-function linesOf(lines: string[], start: number, end: number) {
+export function linesOf(lines: string[], start: number, end: number) {
   const encoder = new TextEncoder();
   const taken: string[] = [];
   let size = 0;

@@ -162,6 +162,7 @@ describe("MCP sign-in", () => {
         "project_detach", "proposal_read", "proposal_search", "proposal_edit",
         "proposal_versions", "proposal_diff", "proposal_export", "import_proposal",
         "scope_guide", "repo_tree", "repo_read", "code_search", "issue_search",
+        "docs_search", "docs_read",
         "view_person", "view_repo", "view_hosts",
         "host_upgrade", "host_jobs", "host_remove_provider", "host_serve_installation",
         "host_command", "request", "answer", "pause", "resume"]);

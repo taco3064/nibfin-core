@@ -1,7 +1,7 @@
 // The Worker's settings: the three values of the shared Nibfin App and, optionally, the
 // installation `/live` summarizes, set as Worker secrets by whoever deploys the shared
-// Worker (README.md), and optionally the address of the in-chat view. Two more
-// secrets serve only the MCP sign-in.
+// Worker (README.md), and optionally the addresses of the in-chat view and of the docs
+// site's text. Two more secrets serve only the MCP sign-in.
 import type { DurableObjectNamespace } from "cloudflare:workers";
 import { log, WorkerError } from "./http.ts";
 
@@ -19,6 +19,11 @@ export interface WorkerEnv {
   NIBFIN_LIVE_INSTALLATION?: string;
   /** Not secret; set like one so that a deploy keeps it. The published in-chat view. */
   NIBFIN_MCP_APP_URL?: string;
+  /**
+   * Not secret; set like one so that a deploy keeps it. The `https:` URL of the docs
+   * site's `llms-full.txt`, which the docs tools read (Proposal R14.24, R9.77).
+   */
+  NIBFIN_DOCS_URL?: string;
 }
 
 export interface Config {
@@ -53,11 +58,14 @@ export function liveInstallationOf(env: WorkerEnv): number | undefined {
 }
 
 /**
- * The address of the in-chat view gh-nibfin publishes (R9.37), an absolute `https:` URL;
- * undefined for none. A value that is no such URL counts as none, and is never logged.
+ * A setting that holds an address: the trimmed value when it is an absolute `https:`
+ * URL, else undefined. A set value that is none is logged by `invalidCode` alone.
  */
-export function mcpAppUrlOf(env: WorkerEnv): string | undefined {
-  const found = env.NIBFIN_MCP_APP_URL?.trim() ?? "";
+function httpsSetting(
+  setting: string | undefined,
+  invalidCode: string,
+): string | undefined {
+  const found = setting?.trim() ?? "";
   if (found === "") {
     return undefined;
   }
@@ -68,9 +76,23 @@ export function mcpAppUrlOf(env: WorkerEnv): string | undefined {
   } catch {
     // Not a URL: counted as unset below.
   }
-  log("MCP_APP_URL_INVALID");
+  log(invalidCode);
   return undefined;
 }
+
+/**
+ * The address of the in-chat view gh-nibfin publishes (R9.37), an absolute `https:` URL;
+ * undefined for none. A value that is no such URL counts as none, and is never logged.
+ */
+export const mcpAppUrlOf = (env: WorkerEnv) =>
+  httpsSetting(env.NIBFIN_MCP_APP_URL, "MCP_APP_URL_INVALID");
+
+/**
+ * The address of the docs site's `llms-full.txt` (R9.77), an absolute `https:` URL;
+ * undefined for none. A value that is no such URL counts as none, and is never logged.
+ */
+export const docsUrlOf = (env: WorkerEnv) =>
+  httpsSetting(env.NIBFIN_DOCS_URL, "DOCS_URL_INVALID");
 
 /**
  * The Worker's settings; a missing one is `500 WORKER_CONFIG_MISSING`, naming the

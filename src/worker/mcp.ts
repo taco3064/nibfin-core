@@ -3,7 +3,8 @@
 // Worker issued; a tool (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`,
 // `mcp-view-tools.ts`, `mcp-host-tools.ts`, `mcp-request.ts`, `mcp-answer.ts`,
 // `mcp-pause.ts`) then acts with that user's own GitHub token, so it can do no more
-// than the user may (Proposal R14.1). The in-chat view (`mcp-app.ts`) is a `ui://`
+// than the user may (Proposal R14.1). The docs tools (`mcp-docs-tools.ts`) only read the
+// public docs site and use no token. The in-chat view (`mcp-app.ts`) is a `ui://`
 // resource the Worker forwards from gh-nibfin's published file (R9.37).
 import { type Config, mcpAppUrlOf, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
@@ -11,6 +12,7 @@ import { bearer, failure, json, WorkerError } from "./http.ts";
 import { answerTool } from "./mcp-answer.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
 import { mcpAppMime, mcpAppUri, readMcpApp } from "./mcp-app.ts";
+import { docsTools } from "./mcp-docs-tools.ts";
 import { hostTools } from "./mcp-host-tools.ts";
 import { argumentsOf } from "./mcp-issue-tool.ts";
 import { pauseTool, resumeTool } from "./mcp-pause.ts";
@@ -37,6 +39,7 @@ const tools = [
   ...stationTools,
   ...proposalTools,
   ...repoTools,
+  ...docsTools,
   ...viewTools,
   ...hostTools,
   requestTool,

@@ -74,6 +74,12 @@ in-chat view gh-nibfin publishes, for example
 set as a secret too, so that a deploy keeps it. A value that is no absolute `https:` URL
 counts as unset and logs `MCP_APP_URL_INVALID`, never the value.
 
+`NIBFIN_DOCS_URL` is also optional and not secret: the `https:` URL of the docs site's
+`llms-full.txt`, which the MCP docs tools read, for example
+`https://taco3064.github.io/gh-nibfin/llms-full.txt` (see "Docs" under "MCP"). It is set
+as a secret too, so that a deploy keeps it. A value that is no absolute `https:` URL
+counts as unset and logs `DOCS_URL_INVALID`, never the value.
+
 **Once it is set, `/live` shows to anyone the repository names and Issue titles of the
 Owner's busy slots in that installation, private repositories included.** It never shows
 those of the installation's other users. An organization's installation gives no summary.
@@ -99,12 +105,12 @@ npm run deploy:worker -- <staging|production> <image>@sha256:<digest>
 
 In this repository the workflow `worker.yml` runs it: `image.yml` calls it for `staging`
 after every image of `main`, and the Owner runs it for `production` by hand with the digest
-an e2e gate verified (the evidence run of a release). Each target is a GitHub Environment
-of the same name, holding `CLOUDFLARE_API_TOKEN` and the secret settings below as secrets,
-and `CLOUDFLARE_ACCOUNT_ID`, `NIBFIN_APP_CLIENT_ID`, `NIBFIN_LIVE_INSTALLATION` and
-`NIBFIN_MCP_APP_URL` as variables. After each deploy the workflow writes every setting the
-Environment holds to the Worker with `wrangler secret bulk`; one it does not hold is left as
-it is on the Worker.
+an e2e gate verified (the evidence run of a release). Each target is a GitHub Environment of
+the same name, holding `CLOUDFLARE_API_TOKEN` and the secret settings below as secrets, and
+`CLOUDFLARE_ACCOUNT_ID`, `NIBFIN_APP_CLIENT_ID`, `NIBFIN_LIVE_INSTALLATION`,
+`NIBFIN_MCP_APP_URL` and `NIBFIN_DOCS_URL` as variables. After each deploy the workflow
+writes every setting the Environment holds to the Worker with `wrangler secret bulk`; one it
+does not hold is left as it is on the Worker.
 
 The script (`.github/scripts/deploy-worker.sh`) needs Docker and reads
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` of the target's account from the
@@ -126,6 +132,7 @@ openssl rand -base64 32 | npx wrangler secret put NIBFIN_MCP_GRANT_KEY --config 
 # Optional:
 npx wrangler secret put NIBFIN_LIVE_INSTALLATION --config src/worker/wrangler.jsonc --env <target> < installation-id-file
 npx wrangler secret put NIBFIN_MCP_APP_URL --config src/worker/wrangler.jsonc --env <target> < mcp-app-url-file
+npx wrangler secret put NIBFIN_DOCS_URL --config src/worker/wrangler.jsonc --env <target> < docs-url-file
 ```
 
 ## Compatibility
@@ -1008,9 +1015,34 @@ a tool the view calls changes in a way an older view or Worker would misread. Ot
 `_meta.ui.resourceUri` only while the file can be served; otherwise no tool carries a link.
 The tools answer text and JSON either way (R14.16).
 
-**Tools.** Each acts with the signed-in user's own GitHub token, so a write is made
-under their account and GitHub enforces their permission (R14.1). The account and
-station tools run the Worker logic behind `gh nibfin`, so the same permission checks
+**Docs.** `docs_search` and `docs_read` answer questions about using Nibfin from the public
+docs site (R14.24). Their source is the site's text version, `llms-full.txt` (R9.77), at
+`NIBFIN_DOCS_URL`: each page starts with a `<!-- page: URL -->` line and each section
+heading ends in ` {#anchor}`. Each call reads it with one anonymous `GET` (one subrequest)
+through Cloudflare's cache, which keeps a success for 5 minutes and never a failure; the
+Worker stores nothing and no timer runs. A file over 320 KiB is refused: indexing and
+searching a larger one would not fit the about 10 ms of CPU a Workers Free request may
+take, so raising the cap needs a new measurement. While the isolate lives it keeps the
+search index of the latest text and reuses it only for identical text. The first docs
+search in a new isolate, which also compiles the code, may run over the CPU limit; if
+Cloudflare ends that request (error 1102), only that call fails and calling again answers.
+
+Matching is plain text, with no AI model, embedding or vector store (R1.16). A query is
+split at blanks and ASCII punctuation other than `-` and `_`, ignoring case; its first 10
+words of two characters or more count. A section scores its hits (at most 10 a word) and 5
+more for each word in its page title or heading; a word is followed through its first
+2,000 hits. The best 8 sections are answered. A query of over 256 characters or without
+such a word is an invalid argument. Code fences are not read for headings.
+
+Both refuse with `DOCS_UNAVAILABLE` and the reason when the setting is missing or invalid,
+the fetch fails or answers a status other than 200, or the file is too large or holds no
+page. `docs_read` also answers `DOCS_PAGE_NOT_FOUND` for a page the file does not hold and
+`INVALID_ARGUMENT` for a `start_line` past its end. Every other tool works without the
+setting.
+
+**Tools.** Each but the two docs tools acts with the signed-in user's own GitHub token, so a
+write is made under their account and GitHub enforces their permission (R14.1). The account
+and station tools run the Worker logic behind `gh nibfin`, so the same permission checks
 apply.
 
 | Tool | Input | Answer |
@@ -1040,6 +1072,8 @@ apply.
 | `repo_read` | `repo`, `path`, `ref?`, `start_line?`, `end_line?` | `path`, `ref`, `sha`, `start_line`, `end_line`, `total_lines`, `content`, `next_start_line?`, `line_cut?` |
 | `code_search` | `repo`, `query`, `page?` | `total_count`, `incomplete_results`, `items` (`path`, `sha`, `fragments`), `page`, `next_page?` |
 | `issue_search` | `repo`, `state?`, `labels?`, `query?`, `cursor?` | `issues` with labels, Assignees and `blocked_by`, `total_count`, `next_cursor` |
+| `docs_search` | `query` | `query`, `results`: at most 8 sections, best first, each with `title`, `heading` (`null` for a page's intro), `url` with its anchor, and `excerpt` |
+| `docs_read` | `path` (a page URL or its path on the docs site), `start_line?` | `url`, `title`, `start_line`, `end_line`, `total_lines`, `content` (at most 1,000 lines and 64 KiB), `next_start_line?`, `line_cut?` |
 | `view_person` | none | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
 | `view_repo` | `repo` as `OWNER/REPO` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
