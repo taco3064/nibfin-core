@@ -516,6 +516,28 @@ diff, and reads code without changing it. It checks:
 - no product behavior drift is hidden as refactoring;
 - no required check was bypassed and no credential appears in the change.
 
+Do not count on Accept having caught defects: the stage does not give you its verdict,
+and it may run on a smaller model than you. Read the changed code for what a pass can
+miss:
+
+- trace each changed behavior through the inputs, states and paths it handles, error,
+  retry and resume paths, edge values and stored state the change writes or replaces
+  included, and confirm each does what the Issue and the Shape require;
+- read the callers and uses of every interface, type, helper or message the diff changes,
+  moves or removes, both on the PR head and on the current `origin/<base>`: a commit
+  merged since the PR's base can rely on what the PR changes, and a merge without a
+  textual conflict can still break it;
+- check by reading that the tests of the changed behavior can reach their assertions, and
+  that the checks the repository enforces, such as a dead-code, size or line-length limit,
+  still hold for what the diff changes;
+- check that documentation, help text and messages the diff adds or changes, or that
+  describe behavior it changes, match the code.
+
+A problem is something that breaks a requirement, a binding decision of the Shape,
+existing behavior or a check the repository enforces. Name the file, the case and what
+happens. A preference about style or structure is not a problem: each problem costs a
+fix round and another review.
+
 Return one of three semantic outcomes with the PR head reviewed; the stage supplies the
 exact output format:
 
