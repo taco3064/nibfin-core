@@ -86,6 +86,9 @@ export interface Arguments {
   sections?: unknown[];
   ids?: unknown[];
   cursor?: string;
+  /** The first and last time of a period. */
+  since?: string;
+  until?: string;
   query?: string;
   /** The stage of a job, and the result that job records are chosen by. */
   jobStage?: string;
