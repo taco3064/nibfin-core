@@ -15,6 +15,7 @@ const context: PlanContext = {
   requestUrl,
   repositories: new Set(["acme/app", "acme/lib"]),
   originUrls: new Set([reuseUrl]),
+  rules: { rules: new Map() },
 };
 
 function invalid(run: () => unknown, pattern: RegExp) {
@@ -119,7 +120,7 @@ describe("parseInvestigationResult", () => {
   });
 });
 
-const body = `Do it.\n\nOrigin: ${requestUrl}`;
+const body = `Do it.\n\nProposal rules: none\n\nOrigin: ${requestUrl}`;
 const fresh = (key: string, blockedBy: string[] = []) => ({
   key,
   repository: "acme/lib",

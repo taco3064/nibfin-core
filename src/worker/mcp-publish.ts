@@ -59,8 +59,9 @@ const manifestProperty = {
     "blocker is an automatic Issue in delivery or an open, assigned manual Issue " +
     "without `request`, `pending` or `pause`. Each body has the " +
     `headings ${requiredSections.join(", ")}, except the body of a manual Issue, ` +
-    `which has ${manualSections.join(", ")}; {{key}} in a body names an Issue ` +
-    "created before it.",
+    `which has ${manualSections.join(", ")}; the body of an automatic Issue has ` +
+    "one line `Proposal rules: ` with rule ids or `none`; {{key}} in a body names " +
+    "an Issue created before it.",
 };
 
 export const publishPlanTool: Tool["definition"] = {
@@ -185,10 +186,12 @@ export async function publishPlan(
     const message = "The checks did not fit in one request; call publish_plan again.";
     return { state: "partial", plan, checked, reasons, message };
   }
+  const notes = state.notes.length === 0 ? {} : { notes: state.notes };
   if (state.reasons.length > 0) {
-    return { state: "refused", plan, reasons: state.reasons };
+    return { state: "refused", plan, reasons: state.reasons, ...notes };
   }
   return {
+    ...notes,
     state: "ready",
     plan,
     conclusion,

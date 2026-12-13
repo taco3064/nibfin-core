@@ -243,7 +243,13 @@ Each Issue body must be readable on its own:
 
 - Outcome and ownership: the current gap, the authority anchors and their approval status,
   the observable result, the owning repository, included and excluded work, and adjacent
-  interfaces. A bootstrap Issue states its minimal baseline and its exclusions.
+  interfaces. A bootstrap Issue states its minimal baseline and its exclusions. It holds
+  exactly one line `Proposal rules: ` from column 1, followed by the rule ids of the
+  product authority whose behavior this Issue adds or changes, such as
+  `Proposal rules: R1.2, R3.4` (separated by ", ", no ranges, each once), or by `none`,
+  as when the authority labels no rules with ids. A rule the Issue only relies on stays
+  in the prose. A manual Issue has no such line. Publishing refuses a missing or
+  malformed line, or an id the Proposal does not have or marks as deleted.
 - Boundaries and feasibility: existing capabilities relevant to the split, platform and
   permission constraints, and what another Issue must provide first, with the code or
   provider facts behind the split and material assumptions.

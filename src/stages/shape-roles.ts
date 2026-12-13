@@ -1,3 +1,8 @@
+import {
+  malformedRulesLine,
+  readRulesLine,
+  rulesLabel,
+} from "../github/rules-line.ts";
 import { scriptedWriterFile } from "./deliver-roles.ts";
 import type { StageRole } from "./prompt.ts";
 import {
@@ -74,9 +79,6 @@ function normalize(text: string): string {
   return text.replace(/\r\n?/g, "\n").trim();
 }
 
-const rulesLabel = "Proposal rules:";
-const rulesLine = /^Proposal rules: (none|R\d+\.\d+(, R\d+\.\d+)*)$/;
-
 /**
  * Rejects a malformed `Proposal rules:` line, the one that lists the product
  * authority's rule ids a change touches: a line starting with the label at column 1,
@@ -85,20 +87,12 @@ const rulesLine = /^Proposal rules: (none|R\d+\.\d+(, R\d+\.\d+)*)$/;
  * can tell whether one is due.
  */
 function checkRulesLine(shape: string): void {
-  const lines = shape.split("\n").filter((line) => line.startsWith(rulesLabel));
-  if (lines.length === 0) {
-    return;
-  }
-  if (lines.length > 1) {
+  const read = readRulesLine(shape);
+  if (read.kind === "several") {
     throw invalidResult(`shape must have at most one "${rulesLabel}" line`);
   }
-  const ids = rulesLine.exec(lines[0])?.[1].split(", ");
-  if (ids === undefined || new Set(ids).size !== ids.length) {
-    throw invalidResult(
-      `shape has a malformed line ${JSON.stringify(lines[0])}: write ` +
-        `"${rulesLabel} " and then "none" or distinct rule ids such as R1.2, ` +
-        'separated by ", "',
-    );
+  if (read.kind === "malformed") {
+    throw invalidResult(`shape ${malformedRulesLine(read.line)}`);
   }
 }
 

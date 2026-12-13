@@ -1153,7 +1153,9 @@ with the Scope skill's Publish rules (R14.18). `manifest` is one object:
   before it as `{{key}}`, which becomes `owner/repo#n`. `manual: true` marks work only a
   person can do (R3.75 to R3.77): its body has the headings `What to do`,
   `Why a person` and `When done` instead, and any other value than a boolean is
-  `MANIFEST_INVALID`. The preview shows it as "manual, no `scope`".
+  `MANIFEST_INVALID`. The preview shows it as "manual, no `scope`". The body of an
+  automatic Issue also has one line `Proposal rules: ` followed by rule ids separated by
+  `, ` or by `none` (R3.74).
 - `edges`: `{blocked: <key>, blocked_by: <key> | "owner/repo#n"}`.
 
 One manifest holds at most 10 Issues, 3 repositories, 6 pairs of a repository and an
@@ -1194,12 +1196,20 @@ one key and writes no more.
 | `REPO_NOT_REGISTERED` | a target repository the caller has not registered (R5.50) |
 | `NOT_ASSIGNABLE` | an Assignee the repository cannot assign |
 | `SECTION_MISSING` | a body without a required section (the manual ones for a manual Issue) |
+| `RULES_LINE_INVALID` | a not yet published automatic Issue without exactly one well-formed `Proposal rules:` line |
+| `RULE_UNKNOWN` | a rules line naming an id that the latest Proposal of the repository's project does not have or marks as deleted |
 | `CYCLE` | the planned edges have a cycle |
 | `BLOCKER_NOT_IN_DELIVERY` | an existing blocker, or an open Issue blocking it, that is not an open Issue (not a pull request) with an Assignee and `scope` or, as a manual Issue, without `request`, or has `pending` or `pause` |
 | `DUPLICATE_ISSUE` | an Issue with the same title without the plan line, not closed as not planned or duplicate |
 | `PLAN_CONFLICT` | an Issue of the plan by another user, two for one key, one the manifest does not name, or an automatic one changed before it got `scope`; never a manual Issue |
 | `PLAN_ISSUE_CLOSED` | a published automatic Issue was closed while writes are left; never a manual Issue |
 | `PLAN_LOOKUP_INCOMPLETE` | the Issues could not all be read |
+
+The rule ids are read with the caller's token from the installation's object: the
+projects the caller can read, matched to the repository by its GitHub id, and the named
+rules of the project's latest version. When the repository is in no such project, the
+project has no Proposal yet or a read fails, only the format is checked, and a `ready`
+or `refused` answer of `publish_plan` says in `notes` which ids were not checked and why.
 
 The Proposal tools answer pages as under "Projects and Proposals"; `sections` takes
 section numbers, or `{position}` for a section without one; `sections` or `ids` are

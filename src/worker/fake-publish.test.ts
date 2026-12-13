@@ -32,8 +32,26 @@ interface Failure {
   applied?: boolean;
 }
 
+/** A project as the installation object lists it. */
+export interface FakeProject {
+  id: string;
+  latest: number;
+  repos: Array<{ id: number }>;
+}
+
 export class FakePublishGitHub {
   issues: FakeIssue[] = [];
+  /** GitHub's id of a repository, for those a test gives one. */
+  repoIds: Record<string, number> = {};
+  projects: FakeProject[] = [];
+  /** The rules of every project's Proposal. */
+  rules: Array<{ id: string; deleted: boolean }> = [];
+  /** How many rules one page of a read holds. */
+  rulesPerPage = 100;
+  /** What the object's Proposal routes answer instead of their data. */
+  proposalFailure: Record<string, { status: number; code: string }> = {};
+  /** The calls of the object's Proposal routes. */
+  proposalCalls: string[] = [];
   repos = new Set(["acme/app", "acme/web"]);
   readOnly = new Set<string>();
   uninstalled = new Set<string>();
@@ -127,7 +145,8 @@ export class FakePublishGitHub {
     }
     if (rest.length === 0) {
       const permissions = { push: !this.readOnly.has(repo) };
-      return [200, { full_name: repo, default_branch: "main", permissions }];
+      const id = this.repoIds[repo];
+      return [200, { id, full_name: repo, default_branch: "main", permissions }];
     }
     if (rest[0] === "installation") {
       return this.uninstalled.has(repo)
@@ -203,6 +222,34 @@ export class FakePublishGitHub {
     return [500, {}];
   }
 
+  /** What the installation object answers on `path`. */
+  async object(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname.replace(/^\/installations\/\d+/, "");
+    if (path === "/repos") {
+      return Response.json({ repos: this.registered.map((repo) => ({ repo })) });
+    }
+    this.proposalCalls.push(`${request.method} ${path}`);
+    const failing = this.proposalFailure[path];
+    if (failing !== undefined) {
+      const { status, code } = failing;
+      return Response.json({ code, message: "no" }, { status });
+    }
+    if (path === "/projects") {
+      return Response.json({ projects: this.projects });
+    }
+    const { ids, cursor } = await request.json() as
+      { ids: string[]; cursor?: string };
+    const found = this.rules.filter((rule) => ids.includes(rule.id));
+    const start = Number(cursor ?? 0);
+    const end = start + this.rulesPerPage;
+    return Response.json({
+      version: 3,
+      rules: found.slice(start, end),
+      missing: ids.filter((id) => !found.some((rule) => rule.id === id)),
+      ...(end < found.length ? { next: String(end) } : {}),
+    });
+  }
+
   /** Whether the Issue is still in the repository and in the user's reach. */
   private shown({ number, movedTo }: FakeIssue): boolean {
     return movedTo === undefined && !this.deleted.has(number) &&
@@ -236,10 +283,9 @@ export function toolContext(github: FakePublishGitHub, used = 0): ToolContext {
     QUEUE: {
       idFromName: (name: string) => name,
       get: () => ({
-        fetch: () => {
+        fetch: (request: Request) => {
           github.objectCalls += 1;
-          const repos = github.registered.map((repo) => ({ repo }));
-          return Promise.resolve(Response.json({ repos }));
+          return github.object(request);
         },
       }),
     },

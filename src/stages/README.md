@@ -598,7 +598,7 @@ decision and the route does not send the Issue to Shape for it.
     left out.
 
   Each role's parser runs `checkResult` and then its own rules (non-empty texts, the
-  pinned `reviewedHead`, `Origin:` lines, Issue URLs, keys and cycles, repair classes
+  pinned `reviewedHead`, `Origin:` and `Proposal rules:` lines, Issue URLs, keys and cycles, repair classes
   and the guard, the options and steps rules). Inside list items the parser applies
   `isAbsent` too: a Plan entry is a reuse entry when `reuse` is not absent, and one
   with a `repository`, `title` or `body` is rejected; an absent `blockedBy` or
@@ -725,7 +725,8 @@ Without a script entry, each role takes a fixed action that completes the Issue:
 | `scope-investigation` | `feasible` in the request repository                              |
 | `scope-plan`          | `PLAN_READY`, verified: reuse each of the request's own Issues,   |
 |                       | else one new Issue in the request repository with the request's   |
-|                       | title and body (its script block included) and its `Origin:` line |
+|                       | title and body (its script block included) and its `Origin:` line, |
+|                       | plus `Proposal rules: none` when the body has no such line       |
 | `shape-author`        | `ready` with a short fixed Shape naming `scripted/issue-<n>.md`     |
 |                       | and the line `Proposal rules: none`                               |
 | `shape-validator`     | `approved`                                                        |
@@ -787,6 +788,13 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`) and an optional
    the request's own Issues (or is reused twice), and a `blockedBy` entry that is
    neither a key nor an Issue URL, a self-edge or a cycle, and a `rootCause` that is not
    an Issue URL (`STAGE_RESULT_INVALID`).
+
+   It also rejects a new Issue body without exactly one `Proposal rules:` line in the
+   format under "Shape results", or with an id that the Job's Proposal file does not
+   have or marks as deleted (R3.74). Without a Proposal (the repository is in no
+   project with a version), or when the file cannot be read, only the format is
+   checked: the Job log and the published `scope-request` comment say that ids were not
+   checked, and why.
 5. Re-reads the snapshot and the request text: not at `scope` any more (`pause`,
    `pending`, closed, `scope`, no Assignee) ends without writing (R4.12, R4.13); a
    changed title or body starts again at step 3, without a limit.
@@ -880,7 +888,8 @@ title, body, blockedBy}` or reused `{key, reuse, blockedBy}`) and an optional
       the request are listed as moved.
    7. The `scope-request` comment lists every created, reused or adopted Issue by key
       and URL, then the moved Issues under `Moved Blocked by:` (left out when there
-      are none) and the Token usage section, and `closeIssueAs(..., "completed")`.
+      are none), why Proposal rule ids were not checked (when they were not) and the
+      Token usage section, and `closeIssueAs(..., "completed")`.
       Exit 0. A request closed in
       any other way (R3.8, or by a person) keeps its edges; its downstream Issues get
       `pending` from their routes.
@@ -972,7 +981,7 @@ Results:
 list; `shape` must not start with `<!-- nibfin:`. A `shape` may hold at most one line
 starting with `Proposal rules:` at column 1 (fenced blocks included), and that line must
 be the label, a space and then `none` or distinct `R<digits>.<digits>` ids separated by
-`, `. A `shape` without the line is accepted: whether the product authority calls for
+`, ` (the format an Issue body's line has too). A `shape` without the line is accepted: whether the product authority calls for
 one is the Validator's check. A `blocked` result from either role
 writes the marked `shape-blocked` comment with the reason and stops with
 `STAGE_BLOCKED`. The prompt tells both roles that `shape` and `reason` are posted as

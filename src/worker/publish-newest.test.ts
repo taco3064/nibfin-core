@@ -14,7 +14,10 @@ beforeEach(() => {
 });
 afterEach(() => logMock.mock.restore());
 
-const body = requiredSections.map((name) => `## ${name}\n\ntext`).join("\n\n");
+const body = [
+  ...requiredSections.map((name) => `## ${name}\n\ntext`),
+  "Proposal rules: none",
+].join("\n\n");
 
 const planned = (key: string, repository = "acme/app") =>
   ({ key, repository, title: `Do ${key}`, body, assignees: ["ann"] });
