@@ -3,12 +3,12 @@
 // Worker issued, or a user access token of the Nibfin App, which GitHub is asked about
 // for that request alone (`mcp-user-token.ts`, Proposal R14.27). A tool
 // (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`, `mcp-view-tools.ts`,
-// `mcp-delivered-tool.ts`, `mcp-host-tools.ts`, `mcp-request.ts`, `mcp-answer.ts`,
-// `mcp-pause.ts`, `mcp-usage-tools.ts`) then acts with that user's own GitHub token, so
-// it can do no more than the user may (Proposal R14.1). The docs tools
-// (`mcp-docs-tools.ts`) only read the public docs site and use no token. The in-chat
-// view (`mcp-app.ts`) is a `ui://` resource the Worker forwards from gh-nibfin's
-// published file (R9.37).
+// `mcp-delivered-tool.ts`, `mcp-quality-tools.ts`, `mcp-host-tools.ts`,
+// `mcp-request.ts`, `mcp-answer.ts`, `mcp-pause.ts`, `mcp-usage-tools.ts`) then acts
+// with that user's own GitHub token, so it can do no more than the user may (Proposal
+// R14.1). The docs tools (`mcp-docs-tools.ts`) only read the public docs site and use no
+// token. The in-chat view (`mcp-app.ts`) is a `ui://` resource the Worker forwards from
+// gh-nibfin's published file (R9.37).
 import { type Config, mcpAppUrlOf, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
@@ -23,6 +23,7 @@ import { argumentsOf } from "./mcp-issue-tool.ts";
 import { pauseTool, resumeTool } from "./mcp-pause.ts";
 import { parseToken } from "./mcp-token.ts";
 import { proposalTools } from "./mcp-proposal-tools.ts";
+import { qualityTools } from "./mcp-quality-tools.ts";
 import { repoTools } from "./mcp-repo-tools.ts";
 import { requestTool } from "./mcp-request.ts";
 import { badArgument, tools as stationTools } from "./mcp-tools.ts";
@@ -50,6 +51,7 @@ const tools = [
   ...usageTools,
   ...viewTools,
   deliveredTool,
+  ...qualityTools,
   ...hostTools,
   requestTool,
   answerTool,

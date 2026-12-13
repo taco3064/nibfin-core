@@ -1132,6 +1132,9 @@ apply.
 | `view_repo` | `repo` as `OWNER/REPO` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
 | `view_delivered` | `from?`, `to?` (RFC 3339 with an offset, or a date), `time_zone?` (IANA; UTC by default), `org?`, `project?` or `repo?` | `from`, `to`, `time_zone`, `scope` (`org?`, `project?`, `repo?`), `total`, `repos` (`repo`, `total`), `days` (`date`, `total`, `repos` as `repo` and `count`, `complete`, `incomplete?` as `code` and `message`), `complete`; see "Delivered trend" |
+| `quality_guide` | none | `method`, `report_format`; see "Quality review" |
+| `issue_read` | `repo`, `issue`, `cursor?` | `repo`, `number`, `title`, `url`, `state`, `state_reason`, `labels`, `created_at`, `closed_at`, `body` (first page), `comments` (`author`, `created_at`, `url`, `body`), `comments_total`, `complete`, `next_cursor?`; see "Quality review" |
+| `quality_metrics` | `repo?` or `project?`, `org?`, `from?`, `to?`, `time_zone?` (as `view_delivered`), `cursor?` | `from`, `to`, `time_zone`, `scope`, `period` (a block and `days`), `previous` (`from`, `to`, a block and `days`), `closed` (`repo`, `number`, `title`, `url`, `closed_at`, `delivered`), `complete`, `rows?`, `next_cursor?`; see "Quality review" |
 | `host_upgrade` | `installation`, `host`, `mode` | the `upgrade` command (see "Host commands") |
 | `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`), `mode` | the `jobs` command |
 | `host_remove_provider` | `installation`, `host`, `provider`, `mode` | the `remove_provider` command |
@@ -1436,6 +1439,57 @@ card (R14.29).
   unknown time zone, both `project` and `repo`, or an `org` other than `repo`'s owner),
   `NOT_INSTALLED`, `NOT_FOUND` (a repository the user cannot see), `PROJECT_UNKNOWN` and
   `TRY_AGAIN` (no subrequest left before anything was read). A refused token is `401`.
+- **Nothing is stored** (R2.12).
+
+**Quality review** (R14.30, R14.31). Three read-only tools let the user's Claude review
+how automated work went over a period. The Worker runs no AI (R1.16) and schedules
+nothing (R1.15): Claude reads the Issues and writes the report in the chat, and a
+recurring report is the user's own client scheduling. They answer text and JSON, and no
+card.
+
+- **Guide.** `quality_guide` answers the reading method and the report format bundled with
+  the Worker (`quality-guide.ts`), the same on every call of one build.
+- **One Issue.** `issue_read` reads an Issue and its comments with one GraphQL call. A
+  page holds at most 10 comments, and fewer once the bodies in the answer would pass 64 KiB
+  (at least one comment always comes). `next_cursor` holds the last comment's GraphQL
+  cursor; only the first page has `body`. It reads any repository the user's token
+  reaches, as `issue_search` does. A pull request is `INVALID_ARGUMENT`, a missing or
+  invisible Issue or repository `NOT_FOUND`, and a cursor of another Issue
+  `CURSOR_INVALID`.
+- **Scope and period.** `quality_metrics` takes exactly one of `repo` or `project` (`org`
+  only locates the project, and with `repo` must be its owner). `from`, `to` and
+  `time_zone` are as `view_delivered`'s, but a period covers at most 7 dates. The
+  previous period is the same length of time, ending just before `from`.
+- **Blocks.** Each day of both periods and each whole period has: `delivered` (Issues
+  closed with `delivered`, as R9.41); `lead_time_median_hours` (creation to close);
+  `pending_share` (`numerator`: delivered Issues that had `pending`, `denominator`: the
+  delivered ones, `value`); `pending_median_hours` (over the Issues that had `pending`);
+  `reopens`; `complete` and `incomplete?`. The first four belong to the day the Issue was
+  closed, a reopening to the day of its event. An Issue's `pending` time is the sum of its
+  spells, each ending when the label is removed or the Issue is closed, a spell begun
+  before the period included. A median of an even count is the mean of the middle two;
+  hours have one decimal. Pull requests never count.
+- **Reads.** GraphQL lists each repository's Issues updated since the previous period's
+  start, 50 a page, oldest created first, each with its `pending` label events and its
+  reopenings. The REST events would take one call per Issue, or dozens of pages of a
+  repository's event feed, more than the 50 subrequests of a request. A request reads at
+  most 4 pages, to stay within the CPU time of Workers Free.
+- **Incomplete answers.** A block that is not complete keeps its counts and numerator and
+  denominator, has `null` medians and share value, and names why. The answer then has
+  `rows`, one for each read Issue delivered in either period or reopened in them
+  (`repo`, `number`, `created_at`, `delivered_at`, `had_pending`, `pending_hours`,
+  `reopened_at`, `events_complete`), and `next_cursor` when the read stopped early. A
+  client merges the rows of all parts and never estimates. The cursor holds the scope,
+  the period and the place (repository, GraphQL page cursor and the last Issue's creation
+  time and number, so no Issue counts twice); a call with it may leave out the scope and
+  period, and another one's is `CURSOR_INVALID`. Nothing of it is kept.
+- **Incomplete codes.** `SUBREQUESTS_LIMITED`, `PAGE_CAP`, `RATE_LIMITED` and
+  `GITHUB_UNAVAILABLE` (the read stopped, with a cursor), `RESUMED_PART` (the call went on
+  from a cursor, so it holds only a part), `ISSUE_EVENTS_CAPPED` (an Issue has over 100
+  label or reopen events), `LISTING_CAPPED` (the repository listing was cut) and
+  `NOT_FOUND` (a repository went away).
+- **Refusals.** `INVALID_ARGUMENT`, `NOT_INSTALLED`, `NOT_FOUND`, `PROJECT_UNKNOWN`,
+  `CURSOR_INVALID` and `TRY_AGAIN`. A refused token is `401`.
 - **Nothing is stored** (R2.12).
 
 **Flow.** A client reads the metadata, then identifies itself by a Client ID Metadata
