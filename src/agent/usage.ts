@@ -1,21 +1,9 @@
 import { type AgentEvent } from "./stream.ts";
 import { isRecord, type JsonRecord, stringField } from "./json.ts";
 import { modelPattern } from "./provider.ts";
+import { addCounts, type TokenCounts, tokenColumns } from "./token-counts.ts";
 
-/** The four token counts; `undefined` is a count the provider does not report. */
-export interface TokenCounts {
-  uncachedInput?: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-  output?: number;
-}
-
-export const tokenColumns = [
-  "uncachedInput",
-  "cacheRead",
-  "cacheWrite",
-  "output",
-] as const;
+export { addCounts, type TokenCounts, tokenColumns };
 
 export interface ModelUsage extends TokenCounts {
   model: string;
@@ -26,17 +14,6 @@ export interface RunUsage {
   models: ModelUsage[];
   /** The CLI gave no final report; the counts are what its stream showed. */
   partial: boolean;
-}
-
-/** Adds two counts; a column is absent only when neither reports it. */
-export function addCounts(a: TokenCounts, b: TokenCounts): TokenCounts {
-  const sum: TokenCounts = {};
-  for (const column of tokenColumns) {
-    if (a[column] !== undefined || b[column] !== undefined) {
-      sum[column] = (a[column] ?? 0) + (b[column] ?? 0);
-    }
-  }
-  return sum;
 }
 
 /** Collects the usage of one run from its event stream. */

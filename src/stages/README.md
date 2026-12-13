@@ -638,7 +638,9 @@ provider and model `scripted` and zero tokens.
 A failed write is only logged: the stage's result and `pending` are unchanged, and the
 write does not count as progress. A write refused because the Issue was closed ends
 the Job instead. A record that cannot be read, such as an edited one,
-is logged and left as it is. Two jobs write one Issue's comment at once only after a
+is logged and left as it is. The record's format and its reader are
+`usage-record.ts`, which needs no Node built-in, so the Worker reads the same records
+for its usage tools (R14.25). Two jobs write one Issue's comment at once only after a
 job is taken back from an offline host (R4.62); a lost update is then accepted. A run
 whose job or Core dies before the write is not counted.
 

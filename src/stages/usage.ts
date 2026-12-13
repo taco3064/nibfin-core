@@ -7,8 +7,6 @@ import {
   type TokenCounts,
   tokenColumns,
 } from "../agent/index.ts";
-import { isRecord } from "../agent/json.ts";
-import { modelPattern } from "../agent/provider.ts";
 import {
   type ActingClient,
   findMarkedComment,
@@ -16,27 +14,15 @@ import {
   type IssueRef,
   upsertMarkedComment,
 } from "../github/index.ts";
-import { isStage, type Stage } from "../host/job.ts";
+import type { Stage } from "../host/job.ts";
 import type { StageJob } from "./agent.ts";
 import { untracked } from "./progress.ts";
-
-export const usageCommentKey = "usage";
-
-/** The runs of one role in one job. */
-interface Entry {
-  job: string;
-  stage: Stage;
-  role: string;
-  runs: number;
-  total: TokenCounts;
-  /** Runs other than the role's first of its stage on the Issue, and their counts. */
-  retries: number;
-  retry: TokenCounts;
-  used: Array<{ provider: string; model: string }>;
-  partial: boolean;
-  /** The counted runs, `<session>:<turn>`; each is counted once. */
-  keys: string[];
-}
+import {
+  type Entry,
+  parseUsageRecord,
+  stageOrder,
+  usageCommentKey,
+} from "./usage-record.ts";
 
 /** One finished agent run. */
 export interface FinishedRun {
@@ -50,63 +36,6 @@ export interface FinishedRun {
 }
 
 export const sessionPattern = /^[A-Za-z0-9._-]{1,128}$/;
-const jobPattern = /^[A-Za-z0-9-]{1,64}$/;
-const namePattern = /^[a-z][a-z0-9-]{0,63}$/;
-const keyPattern = /^[A-Za-z0-9._-]{1,128}:[1-9]$/;
-const recordPattern = /\n<!-- usage-data:([A-Za-z0-9_-]+) -->$/;
-
-const matches = (pattern: RegExp, value: unknown): value is string =>
-  typeof value === "string" && pattern.test(value);
-
-const isCount = (value: unknown): value is number =>
-  Number.isSafeInteger(value) && (value as number) >= 0;
-
-function isCounts(value: unknown): value is TokenCounts {
-  return (
-    isRecord(value) &&
-    tokenColumns.every((column) => value[column] === undefined || isCount(value[column]))
-  );
-}
-
-function isUse(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    matches(namePattern, value.provider) &&
-    matches(modelPattern, value.model)
-  );
-}
-
-function isEntry(value: unknown): value is Entry {
-  return (
-    isRecord(value) &&
-    matches(jobPattern, value.job) &&
-    isStage(value.stage) &&
-    matches(namePattern, value.role) &&
-    isCount(value.runs) &&
-    isCount(value.retries) &&
-    isCounts(value.total) &&
-    isCounts(value.retry) &&
-    Array.isArray(value.used) &&
-    value.used.every(isUse) &&
-    typeof value.partial === "boolean" &&
-    Array.isArray(value.keys) &&
-    value.keys.every((key) => matches(keyPattern, key))
-  );
-}
-
-/** The hidden record of a usage comment; `undefined` when it cannot be read. */
-function parseRecord(body: string): Entry[] | undefined {
-  const encoded = recordPattern.exec(body.replaceAll("\r\n", "\n").trimEnd())?.[1];
-  if (encoded === undefined) {
-    return undefined;
-  }
-  try {
-    const value: unknown = JSON.parse(Buffer.from(encoded, "base64url").toString());
-    return Array.isArray(value) && value.every(isEntry) ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /** `entries` with `run` of job `job` added; `undefined` when it is counted already. */
 function addRun(
@@ -153,8 +82,6 @@ function addRun(
   };
   return index === -1 ? [...entries, entry] : entries.with(index, entry);
 }
-
-const stageOrder: readonly Stage[] = ["scope", "shape", "deliver", "review", "repair"];
 
 function stageName(stage: Stage): string {
   return `${stage[0].toUpperCase()}${stage.slice(1)}`;
@@ -250,7 +177,7 @@ async function write(
   const { context, deps } = job;
   const issue = { ...context.repo, number: context.issue };
   const comment = await findMarkedComment(client, issue, usageCommentKey);
-  const entries = comment === undefined ? [] : parseRecord(comment.body);
+  const entries = comment === undefined ? [] : parseUsageRecord(comment.body);
   if (entries === undefined) {
     deps.log(
       `The token usage record of ${comment?.url} cannot be read; it is left as it is ` +
@@ -289,7 +216,7 @@ export async function readUsageSummary(
   log: (line: string) => void,
 ): Promise<string> {
   const comment = await findMarkedComment(client, issue, usageCommentKey);
-  const entries = comment === undefined ? undefined : parseRecord(comment.body);
+  const entries = comment === undefined ? undefined : parseUsageRecord(comment.body);
   if (entries !== undefined) {
     return summary(entries);
   }
