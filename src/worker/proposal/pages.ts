@@ -3,6 +3,7 @@
 // and the texts of a difference. Each page stays within a size budget, so an answer
 // never grows with the Proposal, and a cursor names the version it was read from, so
 // that the pages of one read agree while others edit. Nothing here reads storage.
+import { fnv1a } from "../fnv.ts";
 import { WorkerError } from "../http.ts";
 import {
   byteLength,
@@ -37,11 +38,7 @@ export function selectionOf(sections: unknown, ids: unknown): string | undefined
   if (sections === undefined && ids === undefined) {
     return undefined;
   }
-  let hash = 0x811c9dc5;
-  for (const char of JSON.stringify({ sections, ids })) {
-    hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193);
-  }
-  return (hash >>> 0).toString(16);
+  return fnv1a(JSON.stringify({ sections, ids }));
 }
 
 /** The page with the mark of its choice on the cursor of the next one. */

@@ -89,16 +89,18 @@ const answering = (of: (number: number) => unknown, errors?: object[]): Graph =>
 
 const open = answering(() => ({ state: "OPEN", stateReason: null }));
 
-async function hosts(h: Harness, access: string) {
+/** The answer of `view_hosts`; successful records show only when `asked` for them. */
+async function hosts(h: Harness, access: string, asked: object = {}) {
   const answer = await rpc(h, access,
-    call("tools/call", { name: "view_hosts", arguments: {} }));
+    call("tools/call", { name: "view_hosts", arguments: asked }));
   const { result } = await answer.json() as {
-    result: { content: { text: string }[]; structuredContent: { records: Row[] } };
+    result: {
+      content: { text: string }[];
+      structuredContent: { records: Row[]; recent: Row[] };
+    };
   };
-  return {
-    text: result.content[0].text,
-    records: result.structuredContent.records,
-  };
+  const { records, recent } = result.structuredContent;
+  return { text: result.content[0].text, records, recent };
 }
 
 const stateOf = ({ issueState, issueStateReason, issueStateError }: Row) => ({
@@ -137,7 +139,9 @@ describe("the Issue states of view_hosts", () => {
       ran("ann/app", 6, 3000),
       ran("ann/app", undefined, 2000),
     ]), answering((number) => states[number], [{ type: "NOT_FOUND" }]));
-    const { text, records } = await hosts(h, access);
+    const { text, records, recent } =
+      await hosts(h, access, { repo: "ann/app" });
+    assert.deepEqual(recent.map(stateOf), records.map(stateOf));
     const none = { reason: undefined, error: undefined };
     const closed = (reason: string | null) => ({ ...none, state: "closed", reason });
     const not = (error: string) => ({ state: undefined, reason: undefined, error });
@@ -164,8 +168,8 @@ describe("the Issue states of view_hosts", () => {
   it("reads nothing without an Issue record", async () => {
     const { h, access, asked } =
       await started(statusWith([ran("ann/app", undefined, 2000)]), open);
-    const { records } = await hosts(h, access);
-    assert.equal(records.length, 1);
+    const { recent } = await hosts(h, access);
+    assert.equal(recent.length, 1);
     assert.deepEqual(asked, []);
   });
 
@@ -173,30 +177,46 @@ describe("the Issue states of view_hosts", () => {
     const { h, access, asked } = await started(
       statusWith([ran("ann/bad", 1, 3000), ran("ann/app", 1, 2000)]),
       (variables) => variables.name === "bad" ? { status: 500 } : open(variables));
-    const { records } = await hosts(h, access);
+    const { records } = await hosts(h, access, { result: "success" });
     assert.deepEqual(codes(records), ["GITHUB_UNAVAILABLE", undefined]);
     assert.equal(records[1].issueState, "open");
     assert.equal(asked.filter(({ name }) => name === "bad").length, 4);
     assert.equal(asked.length, 5);
   });
 
-  it("asks 100 Issues a call and ten calls, the newest first", async () => {
+  it("asks a repository once, and ten calls, the newest first", async () => {
     const many = Array.from(
-      { length: 101 }, (_, i) => ran("ann/app", i + 1, 100_000 - i));
+      { length: 30 }, (_, i) => ran("ann/app", i + 1, 200_000 - i));
     const others = Array.from(
-      { length: 9 }, (_, i) => ran(`ann/r${i}`, 1, 200_000 - i));
-    const last = ran("ann/last", 1, 1);
+      { length: 10 }, (_, i) => ran(`ann/r${i}`, 1, 100_000 - i));
     const { h, access, asked } =
-      await started(statusWith([...many, ...others, last]), open);
-    const { records } = await hosts(h, access);
+      await started(statusWith([...others, ...many]), open);
+    const { records } = await hosts(h, access, { result: "success" });
     assert.equal(asked.length, 10);
-    assert.deepEqual(numbersOf(asked[9]).length, 100);
-    // The second batch of `ann/app` and `ann/last` are past the ten calls.
+    assert.equal(numbersOf(asked[0]).length, 30);
+    // The oldest repository is past the ten calls.
     assert.deepEqual(
       records.filter((record) => record.issueStateError !== undefined)
         .map((record) => [record.repo, record.issue, stateOf(record).error]),
-      [["ann/app", 101, "SUBREQUESTS_LIMITED"],
-        ["ann/last", 1, "SUBREQUESTS_LIMITED"]]);
+      [["ann/r9", 1, "SUBREQUESTS_LIMITED"]]);
+  });
+
+  it("reads only the Issues of the recent records and of the page", async () => {
+    // 20 newer successes, then 60 failures of which a page holds 50.
+    const newer = Array.from(
+      { length: 20 }, (_, i) => ran("ann/app", i + 1, 200_000 - i));
+    const failed = Array.from({ length: 60 },
+      (_, i) => ran("ann/app", 101 + i, 100_000 - i, "JOB_FAILED"));
+    const { h, access, asked } =
+      await started(statusWith([...failed, ...newer]), open);
+    const { records, recent } = await hosts(h, access);
+    assert.deepEqual([recent.length, records.length], [20, 50]);
+    assert.equal(asked.length, 1);
+    assert.deepEqual(numbersOf(asked[0]), [
+      ...Array.from({ length: 20 }, (_, i) => i + 1),
+      ...Array.from({ length: 50 }, (_, i) => 101 + i),
+    ]);
+    assert.ok([...records, ...recent].every((record) => record.issueState === "open"));
   });
 
   it("marks an Issue no subrequest is left for", async () => {
@@ -213,8 +233,8 @@ describe("the Issue states of view_hosts", () => {
       count: { used: 41 },
       userId: 7,
     }, "ghu_x", undefined);
-    assert.ok("records" in view);
-    assert.equal(view.records[0].issueStateError?.code, "SUBREQUESTS_LIMITED");
+    assert.ok("recent" in view);
+    assert.equal(view.recent[0].issueStateError?.code, "SUBREQUESTS_LIMITED");
     assert.ok(!deps.calls.some((made) => made.url === "/graphql"));
   });
 

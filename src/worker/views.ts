@@ -10,6 +10,13 @@ import { type Comment, exclusionState } from "./exclusion.ts";
 import { appSlug } from "./github-app.ts";
 import { type UserInstallation, userInstallations, userOf } from "./github-user.ts";
 import { call, type GitHubDeps, record, textOf, unavailable } from "./github.ts";
+import {
+  parseRecordCursor,
+  recentOf,
+  type RecordFilters,
+  recordPage,
+  summaryOf,
+} from "./host-records.ts";
 import { askInstallation } from "./installation-object.ts";
 import { answered, nodesOf, notFoundOnly, readIssues, repoOf }
   from "./issue-search.ts";
@@ -98,6 +105,8 @@ export interface ViewIssue {
   title: string;
   url: string;
   labels: string[];
+  /** Told from the labels alone. */
+  stage: Stage;
   pause: boolean;
   pending: boolean;
   pendingCommentError?: OpError;
@@ -106,7 +115,6 @@ export interface ViewIssue {
   blockedBy: Blocker[];
   /** Workflow runs are not read; Nibfin's jobs are under `jobs`. */
   runs: null;
-  runsError: OpError;
   jobs?: IssueJob[];
   jobsError?: OpError;
 }
@@ -115,17 +123,11 @@ export interface ViewIssue {
 export interface Listed {
   repo: string;
   permission: string | null;
-  stage: Stage;
   blockedByComplete: boolean;
   issue: ViewIssue;
   /** Null when the jobs were not read. */
   latestRun: "running" | JobOutcome | "none" | null;
 }
-
-const runsError: OpError = {
-  code: "RUNS_NOT_READ",
-  message: "workflow runs are not read by the MCP views; Nibfin jobs are under jobs",
-};
 
 function listed(node: Record<string, unknown>): Listed {
   const labels = nodesOf(node.labels).map((label) => textOf(label.name));
@@ -142,7 +144,6 @@ function listed(node: Record<string, unknown>): Listed {
   return {
     repo: repoOf(node),
     permission: typeof viewerPermission === "string" ? viewerPermission : null,
-    stage: stageOf(names),
     blockedByComplete: !(Number(totalBlockedBy) > blockedBy.length),
     latestRun: null,
     issue: {
@@ -150,12 +151,12 @@ function listed(node: Record<string, unknown>): Listed {
       title: textOf(node.title),
       url: textOf(node.url),
       labels,
+      stage: stageOf(names),
       pause: names.includes("pause"),
       pending: names.includes("pending"),
       createdAt: textOf(node.createdAt),
       blockedBy,
       runs: null,
-      runsError,
     },
   };
 }
@@ -377,7 +378,7 @@ export interface LiveJob {
   waiting?: string;
 }
 
-interface Finished {
+export interface Finished {
   repo: string;
   issue?: number;
   sha?: string;
@@ -639,12 +640,31 @@ function queueOf({ hosts, shared, verification }: Status, jobs: readonly LiveJob
   };
 }
 
-/** One installation's stations, queue and 24 h records, as `status.WorkerReport`. */
+/** A record with the address of its Issue, where Nibfin's comment gives a failure. */
+function answeredRecord<T extends Finished>(record: T) {
+  const { repo, issue } = record;
+  return {
+    ...times(record),
+    ...(issue === undefined
+      ? {}
+      : { issueUrl: `https://github.com/${repo}/issues/${issue}` }),
+  };
+}
+
+/**
+ * One installation's stations, queue and 24 h records, as `status.WorkerReport` with
+ * additions: of the records, their counts, the newest ones and a page of those
+ * `asked` matches.
+ */
 export async function hostsView(
   context: ToolContext,
   token: string,
   org: string | undefined,
+  asked: RecordFilters & { cursor?: string } = {},
 ) {
+  // A cursor that cannot be one is refused before anything is read.
+  const cursor =
+    asked.cursor === undefined ? undefined : parseRecordCursor(asked.cursor);
   const deps = counted(context.deps, context.count);
   const shown = await chosenInstallation({ ...context, deps }, token, org);
   const { id, account } = shown;
@@ -671,8 +691,11 @@ export async function hostsView(
     return { ...head, statusError: answer.error, ...registrations };
   }
   const { status } = answer;
-  // Read last, so that it takes no room from the rest of the view.
-  const records = await withIssueStates(deps, token, newestFirst(status.records));
+  const recent = recentOf(status.records);
+  const page = recordPage(status.records, asked, cursor);
+  // Read last, so that it takes no room from the rest of the view. The recent records
+  // go first, so that their Issues are read before those of an older page.
+  const read = await withIssueStates(deps, token, [...recent, ...page.records]);
   return {
     ...head,
     queue: {
@@ -682,7 +705,11 @@ export async function hostsView(
     },
     hosts: status.hosts,
     jobs: status.jobs,
-    records: records.map(times),
+    summary: summaryOf(status.records),
+    recent: read.slice(0, recent.length).map(answeredRecord),
+    records: read.slice(recent.length).map(answeredRecord),
+    recordsTotal: page.recordsTotal,
+    ...(page.next === undefined ? {} : { next: page.next }),
     diagnostics: status.diagnostics,
     ...registrations,
   };
