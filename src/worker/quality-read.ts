@@ -47,7 +47,7 @@ const pageCap: OpError = {
   code: "PAGE_CAP",
   message: "One request reads no more pages of Issues",
 };
-const repositoryGone: OpError = {
+export const repositoryGone: OpError = {
   code: "NOT_FOUND",
   message: "A repository in scope was not found, or you cannot see it any more",
 };

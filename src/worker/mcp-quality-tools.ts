@@ -14,10 +14,28 @@ import {
 } from "./mcp-tools.ts";
 import { viewResult } from "./mcp-view-tools.ts";
 import { qualityGuide } from "./quality-guide.ts";
-import { type Position, type QualityIssue, readQuality } from "./quality-read.ts";
+import { type Position, readQuality } from "./quality-read.ts";
+import {
+  add,
+  type Block,
+  blockOf,
+  cursorCapped,
+  dayIndexes,
+  emptyTally,
+  eventsCapped,
+  hasCutEvents,
+  maxQualityCursor,
+  note,
+  qualityCursor,
+  qualityFields,
+  type Spans,
+  spansOf,
+  type Tally,
+  tallyOf,
+} from "./quality-tally.ts";
 import { repository } from "./repo-name.ts";
 import { counted, OutOfRoom } from "./subrequests.ts";
-import { cursorFields, cursorOf, isAfter, isTime } from "./tool-cursor.ts";
+import { isAfter, isTime } from "./tool-cursor.ts";
 import {
   listingCapped,
   noRoom,
@@ -26,21 +44,10 @@ import {
   scoped,
 } from "./tool-scope.ts";
 import type { OpError } from "./view-errors.ts";
-import { dateOf, datesBetween, type Period, zonedPeriod } from "./zoned-days.ts";
+import { type Period, zonedPeriod } from "./zoned-days.ts";
 
 /** The most calendar days of one period. */
 const maxDays = 7;
-const hourMs = 60 * 60_000;
-
-const eventsCapped: OpError = {
-  code: "ISSUE_EVENTS_CAPPED",
-  message: "An Issue has more events than one read holds",
-};
-const resumedPart: OpError = {
-  code: "RESUMED_PART",
-  message: "This answer holds only what was read from the cursor on; merge its rows " +
-    "with those of the earlier parts",
-};
 
 interface Scope {
   org: string;
@@ -63,20 +70,22 @@ const badCursor = () => new WorkerError(
     "scope and period as the call that answered it, or without them",
 );
 
-/** What a cursor holds: the call it goes on, and where. */
+/** What a cursor holds: the call it goes on, where, and what was read before. */
 interface Resumed {
   scope: Partial<Scope> & { org: string };
   period: Period;
   position: Position;
+  tally: Tally;
 }
 
 const optionalText = (value: unknown): value is string | undefined =>
   value === undefined || typeof value === "string";
 
 function resumedFrom(cursor: string, now: number): Resumed {
+  const fields = qualityFields(cursor) ?? {};
   const {
     org: account, project, repo, from, to, time_zone: zone, id, after, created, number,
-  } = cursorFields(cursor) ?? {};
+  } = fields;
   if (
     typeof account !== "string" ||
     !optionalText(project) ||
@@ -98,7 +107,13 @@ function resumedFrom(cursor: string, now: number): Resumed {
   } catch {
     throw badCursor();
   }
+  const { dates, previousDates } = spansOf(period);
+  const tally = tallyOf(fields, dates.length + previousDates.length);
+  if (tally === undefined) {
+    throw badCursor();
+  }
   return {
+    tally,
     scope: { org: account, project, repo },
     period,
     position: {
@@ -134,118 +149,6 @@ function resumedCall(args: QualityArguments, now: number): Resumed {
   return resumed;
 }
 
-/** The sums of one block: a day or a whole period. */
-interface Tally {
-  delivered: number;
-  leads: number[];
-  pendings: number[];
-  reopens: number;
-  problems: Map<string, OpError>;
-}
-
-/** A period with the tallies of its whole and of each of its days. */
-interface Span {
-  from: number;
-  to: number;
-  total: Tally;
-  days: Map<string, Tally>;
-}
-
-const tally = (): Tally =>
-  ({ delivered: 0, leads: [], pendings: [], reopens: 0, problems: new Map() });
-
-const span = (from: number, to: number, dates: string[]): Span => ({
-  from,
-  to,
-  total: tally(),
-  days: new Map(dates.map((date) => [date, tally()])),
-});
-
-/** The tallies the instant `at` counts in: its day's and its period's; else none. */
-function talliesOf(spans: Span[], at: number, zone: string): Tally[] {
-  const found = spans.find(({ from, to }) => at >= from && at <= to);
-  const day = found?.days.get(dateOf(at, zone));
-  return found === undefined || day === undefined ? [] : [found.total, day];
-}
-
-const allTallies = (spans: Span[]) =>
-  spans.flatMap(({ total, days }) => [total, ...days.values()]);
-
-const note = (into: Tally[], problem: OpError) =>
-  into.forEach(({ problems }) => problems.set(problem.code, problem));
-
-/** Adds `issue` to the blocks its delivery and its reopenings fall in. */
-function count(spans: Span[], issue: QualityIssue, zone: string): void {
-  const { delivered, closedAt, createdAt, pendingMs, reopenedAt } = issue;
-  if (delivered) {
-    const into = talliesOf(spans, closedAt!, zone);
-    for (const block of into) {
-      block.delivered += 1;
-      block.leads.push(closedAt! - createdAt);
-      if (typeof pendingMs === "number") {
-        block.pendings.push(pendingMs);
-      }
-    }
-    if (pendingMs === undefined) {
-      note(into, eventsCapped);
-    }
-  }
-  for (const at of reopenedAt) {
-    for (const block of talliesOf(spans, at, zone)) {
-      block.reopens += 1;
-    }
-  }
-  if (!issue.reopensComplete) {
-    note(allTallies(spans), eventsCapped);
-  }
-}
-
-const rounded = (value: number, digits: number) =>
-  Math.round(value * 10 ** digits) / 10 ** digits;
-
-const hours = (ms: number) => rounded(ms / hourMs, 1);
-
-/** The median of `times` in hours, the mean of the middle two of an even count. */
-function medianHours(times: number[]): number | null {
-  if (times.length === 0) {
-    return null;
-  }
-  const sorted = [...times].sort((a, b) => a - b);
-  const middle = (sorted.length - 1) / 2;
-  return hours((sorted[Math.floor(middle)] + sorted[Math.ceil(middle)]) / 2);
-}
-
-interface Block {
-  delivered: number;
-  lead_time_median_hours: number | null;
-  pending_share: { numerator: number; denominator: number; value: number | null };
-  pending_median_hours: number | null;
-  reopens: number;
-  complete: boolean;
-  incomplete?: OpError[];
-}
-
-/** `block` as answered: an incomplete one has its counts but no median or share. */
-function blockOf({ delivered, leads, pendings, reopens, problems }: Tally): Block {
-  const complete = problems.size === 0;
-  return {
-    delivered,
-    lead_time_median_hours: complete ? medianHours(leads) : null,
-    pending_share: {
-      numerator: pendings.length,
-      denominator: delivered,
-      value: complete && delivered > 0 ? rounded(pendings.length / delivered, 3) : null,
-    },
-    pending_median_hours: complete ? medianHours(pendings) : null,
-    reopens,
-    complete,
-    ...(complete ? {} : { incomplete: [...problems.values()] }),
-  };
-}
-
-const daysOf = ({ days }: Span) =>
-  [...days].map(([date, block]) => ({ date, ...blockOf(block) }));
-
 function lineOf(label: string, block: Block): string {
   const shown = (value: number | null) => value === null ? "n/a" : String(value);
   const { numerator, denominator, value } = block.pending_share;
@@ -255,29 +158,6 @@ function lineOf(label: string, block: Block): string {
     `${numerator}/${denominator} (${shown(value)}), median pending time ` +
     `${shown(block.pending_median_hours)} h, reopens ${block.reopens}` +
     `${codes === undefined ? "" : `; incomplete: ${codes}`}`;
-}
-
-/** What one read Issue adds to the metrics, for a client to merge the parts. */
-function rowOf(issue: QualityIssue, spans: Span[]): object[] {
-  const within = (at: number) =>
-    spans.some(({ from, to }) => at >= from && at <= to);
-  const { repo, number, createdAt, closedAt, pendingMs, reopensComplete } = issue;
-  const delivered = issue.delivered && within(closedAt!);
-  const reopened = issue.reopenedAt.filter(within);
-  if (!delivered && reopened.length === 0 && reopensComplete) {
-    return [];
-  }
-  const known = delivered && pendingMs !== undefined;
-  return [{
-    repo,
-    number,
-    created_at: new Date(createdAt).toISOString(),
-    delivered_at: delivered ? new Date(closedAt!).toISOString() : null,
-    had_pending: known ? pendingMs !== null : null,
-    pending_hours: known && pendingMs !== null ? hours(pendingMs) : null,
-    reopened_at: reopened.map((at) => new Date(at).toISOString()),
-    events_complete: reopensComplete && (!delivered || pendingMs !== undefined),
-  }];
 }
 
 /** The repositories the arguments or the cursor name, and how the answer names them. */
@@ -313,70 +193,149 @@ async function qualityMetrics(
   const now = context.deps.now();
   const resumed = cursor === undefined ? undefined : resumedCall(args, now);
   const period = resumed?.period ?? zonedPeriod(args, now, maxDays);
-  const { from, to, zone, dates } = period;
-  const previousFrom = from - (to - from);
-  const current = span(from, to, dates);
-  const previous = span(previousFrom, from - 1,
-    previousFrom < from ? datesBetween(previousFrom, from - 1, zone) : []);
-  const spans = [current, previous];
+  const spans = spansOf(period);
+  const { from, to, zone } = period;
 
   const { scope, repos, capped } =
     await scopeOf(context, token, resumed?.scope ?? args);
   const read = await readQuality(
     counted(context.deps, context.count), token, context.count, repos,
-    new Date(previousFrom).toISOString(), resumed?.position);
+    new Date(spans.previousFrom).toISOString(), resumed?.position);
 
-  const problems = [
-    ...(resumed === undefined ? [] : [resumedPart]),
-    ...(capped ? [listingCapped] : []),
-    ...read.problems,
-  ];
-  problems.forEach((problem) => note(allTallies(spans), problem));
-  read.issues.forEach((issue) => count(spans, issue, zone));
+  const tally = resumed?.tally ?? emptyTally();
+  if (capped) {
+    note(tally, listingCapped);
+  }
+  read.problems.forEach((problem) => note(tally, problem));
+  read.issues.forEach((issue) => add(tally, spans, issue));
 
-  const complete = allTallies(spans).every((block) => block.problems.size === 0);
   const iso = (at: number) => new Date(at).toISOString();
+  const head = { from: iso(from), to: iso(to), time_zone: zone, scope };
   const closed = read.issues
     .filter(({ closedAt }) =>
       closedAt !== undefined && closedAt >= from && closedAt <= to)
     .sort((a, b) => a.closedAt! - b.closedAt!)
     .map(({ repo, number, title, url, closedAt, delivered }) =>
       ({ repo, number, title, url, closed_at: iso(closedAt!), delivered }));
-  const periodBlock = { ...blockOf(current.total), days: daysOf(current) };
-  const previousBlock = {
-    from: iso(previousFrom),
-    // The previous period ends just before this one starts.
-    to: iso(from),
-    ...blockOf(previous.total),
-    days: daysOf(previous),
+  const next = read.next === undefined
+    ? undefined
+    : qualityCursor({
+        ...scope,
+        from: head.from,
+        to: head.to,
+        time_zone: zone,
+        id: read.next.repo,
+        after: read.next.after,
+        created: read.next.created,
+        number: read.next.number,
+      }, tally);
+  if (next !== undefined && next.length <= maxQualityCursor) {
+    const finished = repos.filter((repo) => repo.id < read.next!.repo).length;
+    const stopped = [
+      ...read.problems,
+      ...tally.codes.values(),
+      ...(hasCutEvents(tally) ? [eventsCapped] : []),
+    ];
+    return progressPart(head, tally, spans, {
+      repos: { finished, total: repos.length },
+      // A problem both found now and carried is named once.
+      stopped: [...new Map(stopped.map((problem) => [problem.code, problem])).values()],
+      closed,
+      next_cursor: next,
+    });
+  }
+  const names = scope.project === undefined
+    ? undefined
+    : new Set([
+        ...[...repos].sort((a, b) => a.id - b.id).map(({ fullName }) => fullName),
+        ...tally.repos.keys(),
+      ]);
+  // A cursor over its cap ends the read with what it has.
+  return lastPart(
+    head, tally, spans, next === undefined ? [] : [cursorCapped], closed, names);
+}
+
+interface Head {
+  from: string;
+  to: string;
+  time_zone: string;
+  scope: Scope;
+}
+
+/** A part the read goes on from: only how far it got. */
+function progressPart(
+  head: Head,
+  tally: Tally,
+  spans: Spans,
+  { repos, stopped, closed, next_cursor }: {
+    repos: { finished: number; total: number };
+    stopped: OpError[];
+    closed: object[];
+    next_cursor: string;
+  },
+) {
+  const delivered = {
+    period: blockOf(tally, dayIndexes(spans)).delivered,
+    previous: blockOf(tally, dayIndexes(spans, true)).delivered,
   };
   const data = {
-    from: iso(from),
-    to: iso(to),
-    time_zone: zone,
-    scope,
+    ...head,
+    complete: false,
+    progress: { repos, issues_read: tally.read, delivered },
+    stopped,
+    closed,
+    next_cursor,
+  };
+  const text = `Read so far: ${repos.finished} of ${repos.total} repositories ` +
+    `finished, ${tally.read} Issues, delivered ${delivered.period} in the period and ` +
+    `${delivered.previous} in the previous one; stopped: ` +
+    `${stopped.map(({ code }) => code).join(", ")}. Call again with next_cursor.`;
+  return viewResult(text, data);
+}
+
+/** The last part: every block over all that was read, per repository for a project. */
+function lastPart(
+  head: Head,
+  tally: Tally,
+  spans: Spans,
+  ending: OpError[],
+  closed: object[],
+  names?: Set<string>,
+) {
+  const { from, previousFrom, zone, dates, previousDates } = spans;
+  const block = (indexes: number[], repo?: string) =>
+    blockOf(tally, indexes, ending, repo);
+  const daysOf = (indexes: number[], of: string[]) =>
+    indexes.map((index, i) => ({ date: of[i], ...block([index]) }));
+  const current = dayIndexes(spans);
+  const before = dayIndexes(spans, true);
+  const periodBlock = { ...block(current), days: daysOf(current, dates) };
+  const previousBlock = {
+    from: new Date(previousFrom).toISOString(),
+    // The previous period ends just before this one starts.
+    to: new Date(from).toISOString(),
+    ...block(before),
+    days: daysOf(before, previousDates),
+  };
+  const data = {
+    ...head,
     period: periodBlock,
     previous: previousBlock,
-    closed,
-    complete,
-    ...(complete ? {} : { rows: read.issues.flatMap((issue) => rowOf(issue, spans)) }),
-    ...(read.next === undefined
+    ...(names === undefined
       ? {}
       : {
-          next_cursor: cursorOf({
-            ...scope,
-            from: iso(from),
-            to: iso(to),
-            time_zone: zone,
-            id: read.next.repo,
-            after: read.next.after,
-            created: read.next.created,
-            number: read.next.number,
-          }),
+          repos: [...names].map((repo) => ({
+            repo,
+            period: block(current, repo),
+            previous: block(before, repo),
+          })),
         }),
+    closed,
+    // A day's problems mark its whole period too.
+    complete: periodBlock.complete && previousBlock.complete,
   };
   const text = [
-    lineOf(`Period ${data.from} to ${data.to} (${zone})`, periodBlock),
+    lineOf(`Period ${head.from} to ${head.to} (${zone})`, periodBlock),
     ...periodBlock.days.map((day) => lineOf(day.date, day)),
     lineOf(`Previous period from ${previousBlock.from} up to ${previousBlock.to}`,
       previousBlock),
@@ -453,10 +412,12 @@ export const qualityTools: readonly Tool[] = [
         `the period. The period is at most ${maxDays} days; without \`from\` and ` +
         "`to` it is the last 7 days including today. Pass the user's IANA time zone " +
         "as `time_zone`: without it the days are UTC days. Give exactly one of " +
-        "`repo` or `project`. When `complete` is false, call again with " +
-        "`cursor: next_cursor` while there is one, merge the `rows` of all parts by " +
-        "repository and number, and compute medians and shares only from complete " +
-        "data; never estimate.",
+        "`repo` or `project`; a project's answer also has each repository's " +
+        "period and previous period. A long read comes in parts: call again with " +
+        "`cursor: next_cursor` until an answer has none, and use that last part's " +
+        "numbers; put the `closed` lists of all parts together. When the last " +
+        "part's `complete` is false, say which numbers are incomplete; never " +
+        "estimate.",
       inputSchema: inputs({
         repo: repoProperty,
         project: {

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
 import { call, harness, rpc, signedIn } from "./fake-mcp.test.ts";
+import { emptyTally, qualityCursor } from "./quality-tally.ts";
 
 let logMock: ReturnType<typeof mock.method>;
 beforeEach(() => {
@@ -218,7 +219,20 @@ interface Metrics {
   previous: Block & { from: string; to: string; days: (Block & { date: string })[] };
   closed: { repo: string; number: number; delivered: boolean }[];
   complete: boolean;
-  rows?: Record<string, unknown>[];
+  repos?: { repo: string; period: Block; previous: Block }[];
+  next_cursor?: string;
+}
+
+/** A part the read goes on from. */
+interface Part {
+  complete: boolean;
+  progress: {
+    repos: { finished: number; total: number };
+    issues_read: number;
+    delivered: { period: number; previous: number };
+  };
+  stopped: { code: string }[];
+  closed: Metrics["closed"];
   next_cursor?: string;
 }
 
@@ -234,6 +248,20 @@ const figures = (block: Block) => [
 ];
 
 const codes = (block: Block) => block.incomplete?.map(({ code }) => code);
+
+const stopped = (part: Part) => part.stopped.map(({ code }) => code);
+
+/** Follows `next_cursor` to the last part; the earlier ones are only progress. */
+async function followed(w: Test, args: object) {
+  const parts: Part[] = [];
+  let answer = await ok<Metrics & Part>(w, "quality_metrics", args);
+  while (answer.next_cursor !== undefined) {
+    parts.push(answer);
+    answer = await ok<Metrics & Part>(
+      w, "quality_metrics", { cursor: answer.next_cursor });
+  }
+  return { parts, last: answer as Metrics };
+}
 
 const decoded = (cursor: string) =>
   JSON.parse(Buffer.from(cursor, "base64url").toString()) as object;
@@ -400,7 +428,7 @@ describe("quality_metrics", () => {
     assert.deepEqual(
       answer.closed.map(({ number, delivered }) => [number, delivered]),
       [[1, true], [5, true], [3, false]]);
-    assert.equal(answer.rows, undefined);
+    assert.equal(answer.repos, undefined);
     assert.equal(answer.next_cursor, undefined);
     assert.equal(w.asked[0].since, "2026-12-07T00:00:00.001Z");
     const lines = found.content[0].text.split("\n");
@@ -476,47 +504,74 @@ describe("quality_metrics", () => {
     pending: [["+", at(9)]], reopened: [at(11)],
   });
 
-  it("answers a part with rows and goes on from its cursor", async () => {
-    const pages: Record<string, object> = {
-      start: pageOf([one(1)], "a1"),
-      a1: pageOf([one(2)], "a2"),
-      a2: pageOf([one(3)], "a3"),
-      a3: pageOf([one(4)], "a4"),
-      // An Issue already read comes again.
-      a4: pageOf([one(4), one(5)]),
-    };
-    const w = await world({
+  const given = { from: period.from, to: period.to, project: "p1" };
+
+  /** Issues of both periods, two of them with `pending`, and a reopening. */
+  const varied: Recorded[] = [
+    { number: 11, created: at(6), closed: at(8, 1, 10) },
+    { number: 12, created: at(7), closed: at(8), pending: [["+", at(7, 1)]] },
+    { number: 13, created: at(8), closed: at(10, 0, 7), reopened: [at(11)] },
+    { number: 14, created: at(9), closed: at(10, 5), pending: [["+", at(9, 23)]] },
+    { number: 15, created: at(9, 3), closed: at(11, 9, 41) },
+    { number: 16, created: at(9, 4), closed: at(12, 2), pending: [["+", at(12)]] },
+  ];
+  const web: Recorded[] = [
+    { number: 21, created: at(9), closed: at(10, 17) },
+    { number: 22, created: at(9, 1), closed: at(9, 2, 20) },
+  ];
+
+  /** The `app` Issues one a page, each page repeating the one before it. */
+  const paged = ({ name, after }: Variables) => {
+    if (name === "web") {
+      return pageOf(web);
+    }
+    const i = Number(after?.slice(1) ?? 0);
+    return pageOf(varied.slice(Math.max(0, i - 1), i + 1),
+      i + 1 < varied.length ? `a${i + 1}` : undefined);
+  };
+
+  it("answers a read in parts as it answers one read", async () => {
+    const whole = await world({
       projects,
-      graphql: ({ name, after }) =>
-        name === "web" ? pageOf([one(9)]) : pages[after ?? "start"],
+      graphql: ({ name }) => pageOf(name === "web" ? web : varied),
     });
-    const given = { from: period.from, to: period.to, project: "p1" };
+    const single = await metrics(whole, given);
+    assert.equal(single.next_cursor, undefined);
+    const w = await world({ projects, graphql: paged });
+    const { parts, last } = await followed(w, given);
+    assert.equal(parts.length, 1);
+    const answered = ({ period, previous, repos, complete }: Metrics) =>
+      ({ period, previous, repos, complete });
+    assert.deepEqual(answered(last), answered(single));
+    assert.equal(last.complete, true);
+    assert.deepEqual(
+      [...parts.flatMap(({ closed }) => closed), ...last.closed], single.closed);
+    assert.deepEqual([last.from, last.to, last.scope],
+      [single.from, single.to, single.scope]);
+    assert.deepEqual(
+      single.repos!.map(({ repo, period, previous }) =>
+        [repo, period.delivered, previous.delivered]),
+      [["ann/app", 4, 2], ["ann/web", 1, 1]]);
+    assert.equal(single.repos![1].previous.lead_time_median_hours, 1.3);
+  });
+
+  it("answers only its progress in an intermediate part", async () => {
+    const w = await world({ projects, graphql: paged });
     const found = await result(w, "quality_metrics", given);
-    const first = found.structuredContent as unknown as Metrics;
-    assert.equal(first.complete, false);
-    assert.deepEqual(codes(first.period), ["PAGE_CAP"]);
-    assert.deepEqual(codes(first.previous), ["PAGE_CAP"]);
-    assert.deepEqual(figures(first.period), [4, null, [4, 4, null], null, 4]);
-    assert.match(found.content[0].text, /; incomplete: PAGE_CAP/);
-    assert.equal(first.rows!.length, 4);
-    assert.deepEqual(first.rows![0], {
-      repo: "ann/app",
-      number: 1,
-      created_at: at(1, 1),
-      delivered_at: at(10, 1),
-      had_pending: true,
-      pending_hours: 25,
-      reopened_at: [at(11)],
-      events_complete: true,
+    const part = found.structuredContent as unknown as Part & Record<string, unknown>;
+    assert.deepEqual(Object.keys(part), ["from", "to", "time_zone", "scope",
+      "complete", "progress", "stopped", "closed", "next_cursor"]);
+    assert.equal(part.complete, false);
+    assert.deepEqual(part.progress, {
+      repos: { finished: 0, total: 2 },
+      issues_read: 4,
+      delivered: { period: 2, previous: 2 },
     });
-    const cursor = first.next_cursor!;
-    const rest = await metrics(w, { cursor });
-    assert.deepEqual(rest.rows!.map((row) => row.number), [5, 9]);
-    assert.equal(rest.next_cursor, undefined);
-    assert.equal(rest.complete, false);
-    assert.deepEqual(codes(rest.period), ["RESUMED_PART"]);
-    assert.deepEqual([rest.from, rest.to, rest.scope],
-      [first.from, first.to, first.scope]);
+    assert.deepEqual(stopped(part), ["PAGE_CAP"]);
+    assert.deepEqual(part.closed.map(({ number }) => number), [13, 14]);
+    assert.match(found.content[0].text,
+      /^Read so far: 0 of 2 repositories finished, 4 Issues.*PAGE_CAP/);
+    const cursor = part.next_cursor!;
     // The same call named again is accepted, another is not.
     await metrics(w, { cursor, ...given, org: "ANN", time_zone: "utc" });
     for (const other of [
@@ -526,25 +581,95 @@ describe("quality_metrics", () => {
       assert.equal(await refused(w, "quality_metrics", { cursor, ...other }),
         "CURSOR_INVALID", JSON.stringify(other));
     }
+    const miscopied = cursor.slice(0, 60) + (cursor[60] === "A" ? "B" : "A") +
+      cursor.slice(61);
+    assert.equal(await refused(w, "quality_metrics", { cursor: miscopied }),
+      "CURSOR_INVALID");
+  });
+
+  it("keeps what no later part can clear on the last part", async () => {
+    const w = await world({
+      total: 900,
+      projects: [{ id: "p1", name: "P", repos: [
+        { id: 4200, name: "ann/gone" }, { id: 4201, name: "ann/app" },
+        // Not in the listing, which is cut.
+        { id: 4299, name: "ann/hidden" },
+      ] }],
+      repos: ["ann/gone", "ann/app"],
+      graphql: (variables) => {
+        if (variables.name === "gone") {
+          return { data: { repository: null }, errors: [{ type: "NOT_FOUND" }] };
+        }
+        const i = Number(variables.after?.slice(1) ?? 0);
+        return pageOf([{
+          number: i + 1, created: at(9, i), closed: at(10, i), eventsCut: i === 0,
+        }], i < 4 ? `a${i + 1}` : undefined);
+      },
+    });
+    const { parts, last } = await followed(w, given);
+    assert.deepEqual(stopped(parts[0]),
+      ["NOT_FOUND", "PAGE_CAP", "LISTING_CAPPED", "ISSUE_EVENTS_CAPPED"]);
+    const all = ["LISTING_CAPPED", "NOT_FOUND", "ISSUE_EVENTS_CAPPED"];
+    assert.equal(last.complete, false);
+    assert.deepEqual(codes(last.period), all);
+    assert.deepEqual(codes(last.period.days[0]), all);
+    assert.deepEqual(codes(last.previous), all.slice(0, 2));
+    assert.deepEqual(last.repos!.map(({ repo, period }) => [repo, codes(period)]),
+      [["ann/gone", all.slice(0, 2)], ["ann/app", all]]);
+    // The figures cover what was read.
+    assert.deepEqual(figures(last.period), [5, 24, [0, 5, 0], null, 0]);
+  });
+
+  it("ends the read when the values pass what a cursor carries", async () => {
+    const many = Array.from({ length: 3000 }, (_, i) =>
+      ({ number: i + 1, created: at(1), closed: at(10) }));
+    const w = await world({
+      graphql: ({ after }) => {
+        const i = Number(after?.slice(1) ?? 0);
+        return pageOf(i === 0 ? many : [], `a${i + 1}`);
+      },
+    });
+    const answer = await metrics(w, period);
+    assert.equal(answer.next_cursor, undefined);
+    assert.equal(answer.complete, false);
+    assert.deepEqual(codes(answer.period), ["CURSOR_CAPPED"]);
+    assert.deepEqual(codes(answer.previous), ["CURSOR_CAPPED"]);
+    assert.deepEqual(figures(answer.period), [3000, 216, [0, 3000, 0], null, 0]);
   });
 
   it("goes on in a repository, and refuses a cursor it did not make", async () => {
     const w = await world({ graphql: () => pageOf([one(1), one(2)]) });
     const own = {
-      v: 1, org: "ann", repo: "ann/app", from: at(10), to: at(12), time_zone: "UTC",
+      org: "ann", repo: "ann/app", from: at(10), to: at(12), time_zone: "UTC",
       id: 4200, after: null, created: at(1, 1), number: 1,
     };
-    const rest = await metrics(w, { cursor: encoded(own), repo: "Ann/App" });
-    assert.deepEqual(rest.rows!.map((row) => row.number), [2]);
+    const made = (over: object) =>
+      qualityCursor({ ...own, ...over }, emptyTally());
+    const rest = await metrics(w, { cursor: made({}), repo: "Ann/App" });
+    assert.deepEqual(rest.closed.map(({ number }) => number), [2]);
+    assert.equal(rest.period.delivered, 1);
     for (const over of [
-      { v: 2 }, { org: 1 }, { project: 1 }, { repo: 1 }, { project: "p1" },
+      { org: 1 }, { project: 1 }, { repo: 1 }, { project: "p1" },
       { repo: undefined }, { from: "x" }, { to: 1 }, { time_zone: 1 },
       { time_zone: "Mars/Base" }, { from: at(1) }, { id: "1" }, { after: 1 },
       { created: "x" }, { number: 1.5 },
     ]) {
-      const cursor = encoded({ ...own, ...over });
-      assert.equal(await refused(w, "quality_metrics", { cursor }), "CURSOR_INVALID",
+      assert.equal(
+        await refused(w, "quality_metrics", { cursor: made(over) }), "CURSOR_INVALID",
         JSON.stringify(over));
+    }
+    const outside = emptyTally();
+    outside.repos.set("ann/app", {
+      reopensCut: false,
+      days: new Map([[6, { leads: [], pendings: [], reopens: 0, cut: false }]]),
+    });
+    for (const cursor of [
+      qualityCursor(own, outside),
+      // A cursor without a checksum.
+      encoded({ v: 1, ...own }),
+    ]) {
+      assert.equal(
+        await refused(w, "quality_metrics", { cursor }), "CURSOR_INVALID");
     }
   });
 
@@ -596,9 +721,9 @@ describe("quality_metrics", () => {
       [graphql, true],
     ] as const) {
       const answer = await costly(redirected, failures);
-      assert.deepEqual(codes(answer.period), ["SUBREQUESTS_LIMITED"]);
-      assert.notEqual(answer.next_cursor, undefined);
-      assert.equal(answer.period.lead_time_median_hours, null);
+      const part = answer as unknown as Part;
+      assert.deepEqual(stopped(part), ["SUBREQUESTS_LIMITED"]);
+      assert.notEqual(part.next_cursor, undefined);
     }
   });
 
@@ -640,18 +765,14 @@ describe("quality_metrics", () => {
       [["ISSUE_EVENTS_CAPPED"], undefined, undefined]);
     assert.deepEqual(codes(answer.period), ["ISSUE_EVENTS_CAPPED"]);
     assert.equal(codes(answer.previous), undefined);
+    assert.equal(answer.period.days[0].lead_time_median_hours, 24);
     assert.equal(answer.period.days[1].lead_time_median_hours, 48);
-    assert.deepEqual(answer.rows!.map((row) =>
-      [row.number, row.had_pending, row.pending_hours, row.events_complete]),
-    [[1, null, null, false], [2, false, null, true]]);
     const reopens = await world({
       graphql: () => pageOf([{ number: 4, created: at(9), reopensCut: true }]),
     });
     const cut = await metrics(reopens, period);
     assert.deepEqual([...cut.period.days, ...cut.previous.days].map(codes),
       Array.from({ length: 6 }, () => ["ISSUE_EVENTS_CAPPED"]));
-    assert.deepEqual(cut.rows!.map((row) => [row.number, row.events_complete]),
-      [[4, false]]);
   });
 
   it("marks what GitHub did not answer, with a cursor", async () => {
@@ -670,8 +791,8 @@ describe("quality_metrics", () => {
       const w = await world({
         instead: (url) => url.pathname === "/graphql" ? answer() : undefined,
       });
-      const found = await metrics(w, period);
-      assert.deepEqual(codes(found.period), [code]);
+      const found = await ok<Part>(w, "quality_metrics", period);
+      assert.deepEqual(stopped(found), [code]);
       assert.notEqual(found.next_cursor, undefined);
     }
   });
@@ -687,7 +808,7 @@ describe("quality_metrics", () => {
     const long = await world({ total: 900, repos: ["ann/web"] });
     const hidden = await metrics(long, period);
     assert.deepEqual(codes(hidden.period), ["LISTING_CAPPED"]);
-    assert.deepEqual([hidden.rows, hidden.next_cursor], [[], undefined]);
+    assert.equal(hidden.next_cursor, undefined);
     const project = await world({ total: 900, projects, repos: [] });
     const none = await metrics(project, { project: "p1" });
     assert.deepEqual(codes(none.period), ["LISTING_CAPPED"]);
