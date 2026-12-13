@@ -8,11 +8,17 @@ export const cursorOf = (data: object) =>
   btoa(JSON.stringify({ v: 1, ...data }))
     .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
-/** The fields of the cursor `value`; `undefined` when it is none of this version. */
-export function cursorFields(value: string): Record<string, unknown> | undefined {
+/**
+ * The fields of the cursor `value`; `undefined` when it is none of this version or has
+ * more than `max` characters.
+ */
+export function cursorFields(
+  value: string,
+  max = maxCursor,
+): Record<string, unknown> | undefined {
   let data: unknown;
   try {
-    if (value.length <= maxCursor && /^[A-Za-z0-9_-]+$/.test(value)) {
+    if (value.length <= max && /^[A-Za-z0-9_-]+$/.test(value)) {
       data = JSON.parse(atob(value.replaceAll("-", "+").replaceAll("_", "/")));
     }
   } catch {

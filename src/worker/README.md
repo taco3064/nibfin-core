@@ -1134,7 +1134,7 @@ apply.
 | `view_delivered` | `from?`, `to?` (RFC 3339 with an offset, or a date), `time_zone?` (IANA; UTC by default), `org?`, `project?` or `repo?` | `from`, `to`, `time_zone`, `scope` (`org?`, `project?`, `repo?`), `total`, `repos` (`repo`, `total`), `days` (`date`, `total`, `repos` as `repo` and `count`, `complete`, `incomplete?` as `code` and `message`), `complete`; see "Delivered trend" |
 | `quality_guide` | none | `method`, `report_format`; see "Quality review" |
 | `issue_read` | `repo`, `issue`, `cursor?` | `repo`, `number`, `title`, `url`, `state`, `state_reason`, `labels`, `created_at`, `closed_at`, `body` (first page), `comments` (`author`, `created_at`, `url`, `body`), `comments_total`, `complete`, `next_cursor?`; see "Quality review" |
-| `quality_metrics` | `repo?` or `project?`, `org?`, `from?`, `to?`, `time_zone?` (as `view_delivered`), `cursor?` | `from`, `to`, `time_zone`, `scope`, `period` (a block and `days`), `previous` (`from`, `to`, a block and `days`), `closed` (`repo`, `number`, `title`, `url`, `closed_at`, `delivered`), `complete`, `rows?`, `next_cursor?`; see "Quality review" |
+| `quality_metrics` | `repo?` or `project?`, `org?`, `from?`, `to?`, `time_zone?` (as `view_delivered`), `cursor?` | the last part: `from`, `to`, `time_zone`, `scope`, `period` (a block and `days`), `previous` (`from`, `to`, a block and `days`), `repos?` (of a project: `repo`, `period`, `previous`), `closed` (`repo`, `number`, `title`, `url`, `closed_at`, `delivered`), `complete`; an intermediate part: `from`, `to`, `time_zone`, `scope`, `complete`, `progress`, `stopped`, `closed`, `next_cursor`; see "Quality review" |
 | `host_upgrade` | `installation`, `host`, `mode` | the `upgrade` command (see "Host commands") |
 | `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`), `mode` | the `jobs` command |
 | `host_remove_provider` | `installation`, `host`, `provider`, `mode` | the `remove_provider` command |
@@ -1474,20 +1474,36 @@ card.
   reopenings. The REST events would take one call per Issue, or dozens of pages of a
   repository's event feed, more than the 50 subrequests of a request. A request reads at
   most 4 pages, to stay within the CPU time of Workers Free.
-- **Incomplete answers.** A block that is not complete keeps its counts and numerator and
-  denominator, has `null` medians and share value, and names why. The answer then has
-  `rows`, one for each read Issue delivered in either period or reopened in them
-  (`repo`, `number`, `created_at`, `delivered_at`, `had_pending`, `pending_hours`,
-  `reopened_at`, `events_complete`), and `next_cursor` when the read stopped early. A
-  client merges the rows of all parts and never estimates. The cursor holds the scope,
-  the period and the place (repository, GraphQL page cursor and the last Issue's creation
-  time and number, so no Issue counts twice); a call with it may leave out the scope and
-  period, and another one's is `CURSOR_INVALID`. Nothing of it is kept.
+- **Parts.** A read one request does not finish goes on with another: the client calls
+  again with `next_cursor` until an answer has none, and does no arithmetic. An
+  intermediate part has no blocks: `complete` is `false`, `progress` says how far the read
+  got (`repos` `finished` of `total`, `issues_read`, and `delivered` in the `period` and the
+  `previous` one so far) and `stopped` (`code` and `message`) why it stopped, with the
+  problems found so far that no later part can clear. The last part, the one without
+  `next_cursor`, computes every block over everything read in all parts and, for a
+  project, `repos`: the whole-period blocks of both periods for each repository in scope
+  or with values read. In either kind, `closed` lists only the Issues of the requested
+  period that this part read, so all parts' lists together are the full one.
+- **Cursor.** It holds the scope, the period and the place (repository, GraphQL page
+  cursor and the last Issue's creation time and number, so no Issue counts twice), and the
+  values read so far: by repository and day, each delivered Issue's lead time and
+  `pending` time and the number of reopenings, which events were cut, the problems that
+  stay, and the number of Issues read. A call with it may leave out the scope and period,
+  and another one's is `CURSOR_INVALID`. This tool's cursor may have up to 16 KiB (the
+  other tools' 1,024 characters). A checksum refuses a miscopied cursor
+  (`CURSOR_INVALID`; start again); it is not a signature, as editing the values changes
+  only the user's own report of data they can read. Nothing of it is kept.
+- **Whole minutes.** Lead and `pending` times are rounded to whole minutes before any
+  median, in a single read as in one of many parts, so both give the same numbers.
+- **Incomplete answers.** A block of the last part that is not complete names why, and its
+  counts, medians and share value cover what was read; nothing is estimated.
 - **Incomplete codes.** `SUBREQUESTS_LIMITED`, `PAGE_CAP`, `RATE_LIMITED` and
-  `GITHUB_UNAVAILABLE` (the read stopped, with a cursor), `RESUMED_PART` (the call went on
-  from a cursor, so it holds only a part), `ISSUE_EVENTS_CAPPED` (an Issue has over 100
-  label or reopen events), `LISTING_CAPPED` (the repository listing was cut) and
-  `NOT_FOUND` (a repository went away).
+  `GITHUB_UNAVAILABLE` stop a part, with a cursor; only an intermediate part names them.
+  `ISSUE_EVENTS_CAPPED` (an Issue has over 100 label or reopen events), `LISTING_CAPPED`
+  (the repository listing was cut) and `NOT_FOUND` (a repository went away) travel in the
+  cursor and stay on the last part's blocks. `CURSOR_CAPPED`: the values read would make
+  the cursor pass 16 KiB, so the call answers a last part over what was read, with no
+  `next_cursor`; nothing is cut from the values.
 - **Refusals.** `INVALID_ARGUMENT`, `NOT_INSTALLED`, `NOT_FOUND`, `PROJECT_UNKNOWN`,
   `CURSOR_INVALID` and `TRY_AGAIN`. A refused token is `401`.
 - **Nothing is stored** (R2.12).

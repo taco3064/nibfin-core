@@ -6,8 +6,10 @@
 const method = `Review the Issues of one period by reading them.
 
 1. Get the numbers and the list of closed Issues with \`quality_metrics\`, and the daily
-trend with \`view_delivered\` if wanted. When \`complete\` is false, continue with the
-cursor, or say the numbers are incomplete. Never estimate.
+trend with \`view_delivered\` if wanted. While an answer has \`next_cursor\`, call again
+with it, and use the last part's numbers and the \`closed\` lists of all parts together.
+When the last part's \`complete\` is false, say which numbers are incomplete. Never
+estimate.
 2. Read every Issue closed in the period with \`issue_read\`: its body and all its
 comments. Counts are no conclusion.
 3. For each Issue, ask:
