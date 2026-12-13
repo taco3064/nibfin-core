@@ -2,6 +2,7 @@
 // (Proposal R14.30), read by one GraphQL call with the signed-in user's own token
 // (R14.1). Nothing read is stored (R2.12).
 import { call, type GitHubDeps, record, unavailable } from "./github.ts";
+import { withoutHiddenData } from "./hidden-data.ts";
 import { WorkerError } from "./http.ts";
 import { answered, nodesOf } from "./issue-search.ts";
 import { notFound } from "./repo-reads.ts";
@@ -50,7 +51,7 @@ function positionOf(cursor: string, repo: string, issue: number): string {
 
 /**
  * The Issue `issue` of `repo` with its next comments after `cursor`; the body comes
- * with the first page only.
+ * with the first page only. Long hidden HTML comments are left out of both unless `raw`.
  */
 export async function issueRead(
   deps: GitHubDeps,
@@ -58,6 +59,7 @@ export async function issueRead(
   repo: string,
   issue: number,
   cursor?: string,
+  raw = false,
 ): Promise<object> {
   const after = cursor === undefined ? null : positionOf(cursor, repo, issue);
   const [owner, name] = repo.split("/");
@@ -96,13 +98,16 @@ export async function issueRead(
   if (typeof node.number !== "number" || !Array.isArray(edges)) {
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no Issue");
   }
-  const text = after === null ? String(node.body) : undefined;
+  // The page's bytes are counted on the texts as they are answered.
+  const shown = (written: unknown) =>
+    raw ? String(written) : withoutHiddenData(String(written));
+  const text = after === null ? shown(node.body) : undefined;
   let bytes = byteLength(text ?? "");
   const comments: object[] = [];
   let last: unknown = null;
   for (const edge of edges.map(record)) {
     const comment = record(edge.node);
-    const said = String(comment.body);
+    const said = shown(comment.body);
     bytes += byteLength(said);
     // The first is taken whatever its length, so that every call gets further.
     if (comments.length > 0 && bytes > maxBodyBytes) {

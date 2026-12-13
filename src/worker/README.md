@@ -1133,7 +1133,7 @@ apply.
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
 | `view_delivered` | `from?`, `to?` (RFC 3339 with an offset, or a date), `time_zone?` (IANA; UTC by default), `org?`, `project?` or `repo?` | `from`, `to`, `time_zone`, `scope` (`org?`, `project?`, `repo?`), `total`, `repos` (`repo`, `total`), `days` (`date`, `total`, `repos` as `repo` and `count`, `complete`, `incomplete?` as `code` and `message`), `complete`; see "Delivered trend" |
 | `quality_guide` | none | `method`, `report_format`; see "Quality review" |
-| `issue_read` | `repo`, `issue`, `cursor?` | `repo`, `number`, `title`, `url`, `state`, `state_reason`, `labels`, `created_at`, `closed_at`, `body` (first page), `comments` (`author`, `created_at`, `url`, `body`), `comments_total`, `complete`, `next_cursor?`; see "Quality review" |
+| `issue_read` | `repo`, `issue`, `cursor?`, `raw?` | `repo`, `number`, `title`, `url`, `state`, `state_reason`, `labels`, `created_at`, `closed_at`, `body` (first page), `comments` (`author`, `created_at`, `url`, `body`), `comments_total`, `complete`, `next_cursor?`; see "Quality review" |
 | `quality_metrics` | `repo?` or `project?`, `org?`, `from?`, `to?`, `time_zone?` (as `view_delivered`), `cursor?` | the last part: `from`, `to`, `time_zone`, `scope`, `period` (a block and `days`), `previous` (`from`, `to`, a block and `days`), `repos?` (of a project: `repo`, `period`, `previous`), `closed` (`repo`, `number`, `title`, `url`, `closed_at`, `delivered`), `complete`; an intermediate part: `from`, `to`, `time_zone`, `scope`, `complete`, `progress`, `stopped`, `closed`, `next_cursor`; see "Quality review" |
 | `host_upgrade` | `installation`, `host`, `mode` | the `upgrade` command (see "Host commands") |
 | `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`), `mode` | the `jobs` command |
@@ -1456,6 +1456,13 @@ card.
   reaches, as `issue_search` does. A pull request is `INVALID_ARGUMENT`, a missing or
   invisible Issue or repository `NOT_FOUND`, and a cursor of another Issue
   `CURSOR_INVALID`.
+- **Hidden data.** By default each HTML comment (`<!-- … -->`, across lines) over 200
+  characters in the body and in every comment is answered as
+  `<!-- removed: N characters -->`, N being its length: Nibfin hides machine data there,
+  such as a usage comment's `usage-data` block. Short markers such as
+  `<!-- nibfin:shape -->` stay. The 64 KiB of a page are counted on the answered bodies.
+  `raw: true` answers the text unchanged; it applies to that call only, so pass it again
+  with `cursor`.
 - **Scope and period.** `quality_metrics` takes exactly one of `repo` or `project` (`org`
   only locates the project, and with `repo` must be its owner). `from`, `to` and
   `time_zone` are as `view_delivered`'s, but a period covers at most 7 dates. The
