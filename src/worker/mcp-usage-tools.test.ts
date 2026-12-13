@@ -476,6 +476,16 @@ describe("usage_summary", () => {
     assert.equal(found.complete, false);
   });
 
+  it("covers no time when its first Issue does not fit", async () => {
+    const session = await started({
+      issues: [issue(1, Array.from({ length: 600 }, () =>
+        comment("<!-- nibfin:shape -->")))],
+    });
+    const found = await data(session, "usage_summary");
+    assert.deepEqual([found.complete, found.covered], [false, undefined]);
+    assert.ok(found.next_cursor);
+  });
+
   it("does not let others' comments hold a request back", async () => {
     const others = Array.from({ length: 600 }, () =>
       comment("Hello", { author: person }));
