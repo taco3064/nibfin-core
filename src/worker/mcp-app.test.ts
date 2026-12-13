@@ -225,7 +225,7 @@ describe("the MCP endpoint", () => {
       ["view_person", "view_repo", "view_hosts"].map((name) =>
         [name, { ui: { resourceUri: mcpAppUri } }]));
     assert.equal(tools[0].name, "whoami");
-    assert.equal(tools.length, 38);
+    assert.equal(tools.length, 40);
   });
 
   it("links no tool otherwise", async () => {
