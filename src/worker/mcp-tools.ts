@@ -87,6 +87,9 @@ export interface Arguments {
   ids?: unknown[];
   cursor?: string;
   query?: string;
+  /** The stage of a job, and the result that job records are chosen by. */
+  jobStage?: string;
+  result?: string;
   base?: number;
   edits?: unknown[];
   from?: number;

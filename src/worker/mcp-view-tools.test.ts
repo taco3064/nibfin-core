@@ -95,19 +95,22 @@ function check(value: unknown, rule: Schema, at: string): void {
 const valid = (value: unknown, name: string) =>
   check(value, { $ref: `#/$defs/${name}` }, name);
 
+/** `value` without the named fields, which the views add to the schema's objects. */
+function without(value: object, ...names: string[]): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(value).filter(([name]) => !names.includes(name)));
+}
+
 /**
- * `view_hosts` data against the schema, without the Issue state fields its records add
- * to it; `issue-states.test.ts` checks those.
+ * `view_hosts` data against the schema, without what it adds to it; `recent` holds
+ * records as `records` does.
  */
 function validReport(data: Record<string, unknown>): void {
-  const records = (data.records as Record<string, unknown>[]).map((record) => {
-    const rest = { ...record };
-    delete rest.issueState;
-    delete rest.issueStateReason;
-    delete rest.issueStateError;
-    return rest;
-  });
-  valid({ ...data, records }, "status.WorkerReport");
+  const plain = (records: unknown) => (records as object[]).map((record) => without(
+    record, "issueUrl", "issueState", "issueStateReason", "issueStateError"));
+  const report = without(data, "summary", "recent", "recordsTotal", "next");
+  valid({ ...report, records: plain(data.records) }, "status.WorkerReport");
+  plain(data.recent).forEach((record) => valid(record, "status.WorkerRecord"));
 }
 
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -304,7 +307,9 @@ interface PersonData {
 
 function validPerson(data: unknown): PersonData {
   const person = data as PersonData;
-  person.repos.forEach((repo) => valid(repo, "status.RepoIssues"));
+  person.repos.forEach((repo) => valid(
+    { ...repo, issues: repo.issues.map((issue) => without(issue, "stage")) },
+    "status.RepoIssues"));
   person.liveJobs.forEach((job) => valid(job, "status.WorkerJob"));
   return person;
 }
@@ -325,7 +330,7 @@ interface RepoData {
 
 function validRepo(data: unknown): RepoData {
   const repo = data as RepoData;
-  repo.issues.forEach((issue) => valid(issue, "status.Issue"));
+  repo.issues.forEach((issue) => valid(without(issue, "stage"), "status.Issue"));
   repo.liveJobs.forEach((job) => valid(job, "status.WorkerJob"));
   if (repo.lastJob !== undefined) {
     valid(repo.lastJob, "status.WorkerRecord");
@@ -424,7 +429,10 @@ describe("view_person", () => {
     assert.deepEqual(two.jobs, []);
     assert.deepEqual(person.liveJobs.map((job) => job.issue), [2, 3]);
     assert.equal(code(person.repos[1].issues[0].jobsError), "NOT_INSTALLED");
-    assert.equal(code(one.runsError), "RUNS_NOT_READ");
+    const issues = person.repos.flatMap((repo) => repo.issues);
+    assert.deepEqual(issues.map((issue) => [issue.stage, issue.runs]),
+      [["done", null], ["deliver", null], ["shape", null], ["shape", null]]);
+    assert.ok(issues.every((issue) => !("runsError" in issue)));
     assert.deepEqual(person.summary, {
       open: 4,
       stages: { shape: 2, deliver: 1, done: 1 },
@@ -729,6 +737,8 @@ describe("view_repo", () => {
     assert.equal(repo.repo, "ann/app");
     assert.equal(repo.permission, "WRITE");
     assert.deepEqual(repo.issues.map((issue) => issue.number), [1, 2]);
+    assert.deepEqual(repo.issues.map((issue) => issue.stage), [null, "scope"]);
+    assert.ok(repo.issues.every((issue) => !("runsError" in issue)));
     assert.deepEqual(repo.edges, [
       { dependent: 2, blocker: { repo: "ann/app", number: 1, state: "OPEN" } },
       { dependent: 2, blocker: { repo: "ann/lib", number: 7, state: "CLOSED" } },

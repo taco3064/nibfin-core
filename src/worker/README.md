@@ -1042,7 +1042,7 @@ apply.
 | `issue_search` | `repo`, `state?`, `labels?`, `query?`, `cursor?` | `issues` with labels, Assignees and `blocked_by`, `total_count`, `next_cursor` |
 | `view_person` | none | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
 | `view_repo` | `repo` as `OWNER/REPO` | the repository's open Issues, their dependency edges and health; see "Views" |
-| `view_hosts` | `org?` | the installation's stations, queue and 24 h records; see "Views" |
+| `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
 | `host_upgrade` | `installation`, `host`, `mode` | the `upgrade` command (see "Host commands") |
 | `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`), `mode` | the `jobs` command |
 | `host_remove_provider` | `installation`, `host`, `provider`, `mode` | the `remove_provider` command |
@@ -1230,10 +1230,10 @@ memory) is not shown. A job result of `ISSUE_CLOSED` (the job's Issue was closed
 it ran, R4.58) is not a failure: the views tell it apart as stopped.
 
 - **Person.** The open Issues with `scope` assigned to the user, as `repos`. Each Issue
-  has its blockers, its finished Nibfin jobs under `jobs` and, with `pending`, its state
-  under `repair` (`repairing`, `choose` or `act`), by the same rule as `exclusion`.
-  `summary` holds the counts by stage (from labels alone), `needs_you`, `repairing`, the
-  latest conclusions and the user's own online stations. An Issue's `latestRun` is
+  has its `stage`, its blockers, its finished Nibfin jobs under `jobs` and, with
+  `pending`, its state under `repair` (`repairing`, `choose` or `act`), by the same rule
+  as `exclusion`. `summary` holds the counts by stage (from labels alone), `needs_you`,
+  `repairing`, the latest conclusions and the user's own online stations. An Issue's `latestRun` is
   `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`),
   `none` or, when its jobs were not read, `null`; `summary.runs` counts them.
   `nibfinRepos` is under "Nibfin repositories" below.
@@ -1242,18 +1242,33 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   (`success`, `failed`, `stopped` for `ISSUE_CLOSED`, or `none in 24 h`) and `worker` (whether it answered, with the
   queue counts). It answers `nibfinRepos` too.
 - **Hosts.** The installation's stations, queue, running and waiting jobs with why they
-  wait, the records of the last 24 hours and the diagnostics. `repos` holds the
-  installation's registrations as `{repo, worker}`, `worker` being the Worker's origin,
+  wait, the diagnostics and the records of the last 24 hours (see "Records"). `repos`
+  holds the installation's registrations as `{repo, worker}`, `worker` being the Worker's origin,
   in the scope below, with no listing from GitHub; a failed read is `repos: null` with
-  `reposError`, whether or not the status was read. The summary counts the records
-  that succeeded, failed and stopped (`ISSUE_CLOSED`) apart.
-- **Issue states** (R14.21). Each record of an Issue job in `view_hosts` has that
-  Issue's current state: `issueState: "open"`; `issueState: "closed"` with
+  `reposError`, whether or not the status was read. The text summary counts the records
+  that succeeded, failed and stopped (`ISSUE_CLOSED`) apart, from `summary`.
+- **Records** (R14.22). `summary` is `{success, failed, ISSUE_CLOSED}` over all visible
+  records, whatever the filters. `recent` is the newest 20 of any result. `records` is a
+  page of 50 matching records, newest first by `endedAt`; `recordsTotal` counts all that
+  match and `next`, absent on the last page, is sent back as `cursor`. Without filters,
+  the records whose result is not `success` match. `repo` (`OWNER/REPO`, without case),
+  `jobStage` (a job's stage) and `result` (`success`, `failed` for every failure,
+  `ISSUE_CLOSED` or one exact code) replace that default and must all hold. A cursor is
+  `<endedAt>.<hash>.<n>`: the end time and a hash of the last record given, and how many
+  with both have been given, so the pages stay right while the 24-hour window moves;
+  another form is `422 CURSOR_INVALID`. A record of an Issue job has `issueUrl`, built
+  without a read; Nibfin's comment there gives the reason of a failure, which the Worker
+  does not store (R2.12).
+- **Stages** (R14.23). The `stage` of an Issue comes from its labels alone: without
+  `scope`, `scope` with `request` and `null` otherwise; with `scope`, `done` with
+  `delivered`, else `deliver` with `shaped`, else `shape`.
+- **Issue states** (R14.21). Each record of an Issue job in `records` and `recent` has
+  that Issue's current state: `issueState: "open"`; `issueState: "closed"` with
   `issueStateReason` (`completed`, `not_planned`, `duplicate`, or `null` when GitHub
   gives none); or, when it was not read, `issueStateError` and no `issueState`. Records
   of commits and verifications have none of these. They are read with the user's token,
-  one GraphQL call for up to 100 Issues of a repository, at most 10 calls, those of the
-  newest records first.
+  only for the at most 70 records of the answer: one GraphQL call for each repository,
+  at most 10 calls, the repositories of the `recent` records first.
 - **Nibfin repositories** (R5.46, R5.50, R9.16). `nibfinRepos` of the person and repo
   answers lists `{repo, url, visibility, permission}`, each repository once, by name
   without case. A member gets the repositories they registered, and an installation's
@@ -1272,15 +1287,19 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `status.WorkerJob`, `lastJob` a `status.WorkerRecord`, `health.worker.queue` a
   `status.WorkerQueue`, and the whole `view_hosts` data a `status.WorkerReport`.
   `nibfinRepos[*]` is a `status.NibfinRepo`, `repos[*]` of `view_hosts` a
-  `status.Registration`. `issueState`, `issueStateReason` and `issueStateError` of
-  `view_hosts` records are additions that the schema does not have (R14.21). The person and repo answers as a whole are the tools' own, as `PersonView` and `RepoView`
-  require local data. `testdata/status.schema.json` is a copy of gh-nibfin's at commit
-  `04a6c7f`, which the tests check against.
-- **Fixed gaps.** `runs` is always `null` with `RUNS_NOT_READ`, as workflow runs are not
-  read. Running and waiting jobs have no start time, so they are in `liveJobs`, not in
-  `jobs`.
+  `status.Registration`. The additions that the schema does not have (R14.17) are
+  `summary`, `recent`, `recordsTotal` and `next` of `view_hosts`; `issueUrl`,
+  `issueState`, `issueStateReason` and `issueStateError` of its records, those of
+  `recent` included; and `stage` of an Issue. `records` is a page, not every record
+  (R14.22). The person and repo answers as a whole are the tools' own, as `PersonView`
+  and `RepoView` require local data. `testdata/status.schema.json` is a copy of
+  gh-nibfin's at commit `04a6c7f`, which the tests check against.
+- **Fixed gaps.** `runs` is always `null`, with no error field, as workflow runs are not
+  read; Nibfin's jobs are under `jobs`. Running and waiting jobs have no start time, so
+  they are in `liveJobs`, not in `jobs`.
 - **Caps.** 100 Issues of the person and 200 of a repository (`truncated` marks more), 20
-  `pending` states, 10 Issue state calls and, for the person, 3 installations. The
+  `pending` states, 50 records a page and 20 recent ones, 10 Issue state calls (for the
+  Issues of those at most 70 records) and, for the person, 3 installations. The
   Issue states of `view_hosts`, and the Nibfin repositories of the other views, are
   read last, so they take no room from the rest; each installation reached costs a call
   to its object, each organization a membership read and each installation with

@@ -1,6 +1,5 @@
 // The counts and the short text of the MCP views (Proposal R9.1, R14.3). The text
 // holds counts and codes only, never an Issue's own words.
-import { type JobOutcome, outcomeOf } from "./job-outcome.ts";
 import type { OpError } from "./view-errors.ts";
 import type { hostsView, Listed, Status } from "./views.ts";
 
@@ -9,7 +8,8 @@ const needsYou = ({ issue }: Listed) =>
   issue.pause || (issue.pending && issue.repair?.state !== "repairing");
 
 export function issueCounts(issues: readonly Listed[]) {
-  const staged = (stage: string) => issues.filter((item) => item.stage === stage).length;
+  const staged = (stage: string) =>
+    issues.filter(({ issue }) => issue.stage === stage).length;
   return {
     open: issues.length,
     stages: {
@@ -94,17 +94,15 @@ export function hostsText(report: Awaited<ReturnType<typeof hostsView>>): string
       ]),
     ].join("\n");
   }
-  const { owner, queue, records } = report;
-  const ended = (outcome: JobOutcome) =>
-    records.filter((record) => outcomeOf(record.result) === outcome).length;
+  const { owner, queue, summary, records, recent } = report;
   return [
     `Stations of ${owner}: ${queue.hostsOnline} of ${queue.hostsTotal} online, ` +
       `${queue.shared.busy} of ${queue.shared.total} concurrent jobs busy.`,
     `Queue: ${queue.queued} queued, ${queue.running} running.`,
-    `Finished in 24 h: ${ended("succeeded")} succeeded, ${ended("failed")} failed, ` +
-      `${ended("stopped")} stopped (Issue closed).`,
+    `Finished in 24 h: ${summary.success} succeeded, ${summary.failed} failed, ` +
+      `${summary.ISSUE_CLOSED} stopped (Issue closed).`,
     ...notRead([
-      ...records.map((record): [string, OpError | undefined] =>
+      ...[...records, ...recent].map((record): [string, OpError | undefined] =>
         ["Issue states", record.issueStateError]),
       ["repositories", report.reposError],
     ]),

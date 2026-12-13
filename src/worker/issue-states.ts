@@ -7,9 +7,10 @@ import { answered } from "./issue-search.ts";
 import { OutOfRoom } from "./subrequests.ts";
 import { type OpError, outOfRoom, unread } from "./view-errors.ts";
 
-/** The most Issues one GraphQL call asks, to keep the query small. */
-const batchSize = 100;
-/** The most GraphQL calls of one view; further Issues are not read. */
+/**
+ * The most GraphQL calls of one view; the Issues of further repositories are not read.
+ * One call asks all the Issues of a repository: the caller bounds how many it names.
+ */
 const maxBatches = 10;
 
 /** The fields a record of an Issue job gets: its state, or why it was not read. */
@@ -29,26 +30,23 @@ interface Named {
 interface Asked {
   repo: string;
   number: number;
-  /** Its place among the Issues, those of newer records first. */
-  at: number;
 }
 
 const keyOf = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`;
 
-/** The distinct Issues of `records` by repository, each batch for one call. */
+/**
+ * The distinct Issues of `records` by repository, one batch for each call, in the order
+ * the records first name the repositories.
+ */
 function batchesOf(records: readonly Named[]): Asked[][] {
   const issues = new Map<string, Asked>();
   for (const { repo, issue } of records) {
     if (issue !== undefined && !issues.has(keyOf(repo, issue))) {
-      issues.set(keyOf(repo, issue), { repo, number: issue, at: issues.size });
+      issues.set(keyOf(repo, issue), { repo, number: issue });
     }
   }
   const byRepo = Map.groupBy(issues.values(), ({ repo }) => repo.toLowerCase());
-  return [...byRepo.values()]
-    .flatMap((asked) =>
-      Array.from({ length: Math.ceil(asked.length / batchSize) }, (_, i) =>
-        asked.slice(i * batchSize, (i + 1) * batchSize)))
-    .sort((a, b) => a[0].at - b[0].at);
+  return [...byRepo.values()];
 }
 
 function statesRequest(batch: readonly Asked[]) {
@@ -114,7 +112,8 @@ async function batchStates(
 }
 
 /**
- * `records`, newest first, with each one that names an Issue given that Issue's state.
+ * `records`, those to read first at the front, with each one that names an Issue given
+ * that Issue's state.
  * The calls run together, so a failing repository delays the view by the retries of
  * one call only.
  */
