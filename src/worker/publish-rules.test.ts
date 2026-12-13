@@ -90,6 +90,23 @@ describe("publish_plan rules lines", () => {
     assert.deepEqual(github.ruleCalls[0].map(({ repo }) => repo), [1, 2]);
   });
 
+  it("leaves the ids of a repository it refuses unchecked", async () => {
+    for (const refuse of ["readOnly", "uninstalled"] as const) {
+      const github = world();
+      github[refuse].add("acme/web");
+      const answer = await plan(github, manifest(
+        issue("a", "Proposal rules: R1.1"),
+        issue("b", "Proposal rules: R7.1", "acme/web"),
+      ));
+      assert.equal(answer.state, "refused");
+      assert.equal(answer.reasons!.length, 1);
+      assert.match(answer.reasons![0].message, /acme\/web/);
+      assert.equal(answer.notes, undefined);
+      // Only the repository that can be published to is asked about.
+      assert.deepEqual(github.ruleCalls, [[{ repo: 1, ids: ["R1.1"] }]]);
+    }
+  });
+
   it("checks no line of a manual Issue", async () => {
     const answer = await plan(world(), manifest({
       key: "m", repository: "acme/app", title: "Do m", assignees: ["ann"],
