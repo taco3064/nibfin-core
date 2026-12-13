@@ -382,7 +382,10 @@ export const qualityTools: readonly Tool[] = [
       description: "One Issue's title, state, close reason, labels, created and " +
         "closed times, body and comments. Comments come in pages: while `complete` " +
         "is false, call again with `cursor: next_cursor`; the body comes with the " +
-        "first page only. Pull requests are refused.",
+        "first page only. Pull requests are refused. HTML comments over 200 " +
+        "characters (Nibfin's hidden machine data) are answered as " +
+        "`<!-- removed: N characters -->`; short markers stay. `raw: true` answers " +
+        "the text unchanged on that call.",
       inputSchema: inputs({
         repo: repoProperty,
         issue: {
@@ -392,14 +395,18 @@ export const qualityTools: readonly Tool[] = [
           description: "The Issue's number",
         },
         cursor: cursorProperty,
+        raw: {
+          type: "boolean",
+          description: "true for the text as written, hidden HTML comments included",
+        },
       }, ["repo", "issue"]),
       annotations: readOnly,
     },
     run: async (context, token, args) => {
       const name = repository(args.repo!);
       const { deps } = scoped(context);
-      return toolResult(
-        await issueRead(deps, token, name, args.issue!, args.cursor));
+      return toolResult(await issueRead(
+        deps, token, name, args.issue!, args.cursor, args.raw === true));
     },
   },
   {

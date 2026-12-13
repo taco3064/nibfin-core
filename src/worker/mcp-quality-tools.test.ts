@@ -372,6 +372,27 @@ describe("issue_read", () => {
     assert.equal((decoded(answer.next_cursor!) as { after: string }).after, "c0");
   });
 
+  it("leaves long hidden data out unless `raw`", async () => {
+    const data = `<!-- usage-data:${"A".repeat(70 * 1024)} -->`;
+    const written = `<!-- nibfin:usage -->${data}`;
+    const shown =
+      `<!-- nibfin:usage --><!-- removed: ${data.length} characters -->`;
+    const w = await world({
+      graphql: () => issuePage([written, "two"], false, { body: written }),
+    });
+    const answer = await ok<Read>(w, "issue_read", issue7);
+    assert.equal(answer.body, shown);
+    // The 64 KiB are counted on what is answered, so the next comment fits.
+    assert.deepEqual(answer.comments.map(({ body }) => body), [shown, "two"]);
+    const raw = await ok<Read>(w, "issue_read", { ...issue7, raw: true });
+    assert.equal(raw.body, written);
+    assert.deepEqual(raw.comments.map(({ body }) => body), [written]);
+    const bad: unknown =
+      await (await w.run("issue_read", { ...issue7, raw: "yes" })).json();
+    assert.deepEqual((bad as { error: object }).error,
+      { code: -32602, message: "Invalid argument: raw" });
+  });
+
   it("refuses a pull request and what cannot be seen", async () => {
     const answers: [object, string][] = [
       [{ data: { repository: { issueOrPullRequest: { __typename: "PullRequest" } } } },

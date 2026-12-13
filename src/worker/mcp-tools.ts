@@ -86,6 +86,8 @@ export interface Arguments {
   sections?: unknown[];
   ids?: unknown[];
   cursor?: string;
+  /** Whether a text is answered as written, its hidden data included. */
+  raw?: boolean;
   /** The first and last time of a period. */
   since?: string;
   until?: string;
