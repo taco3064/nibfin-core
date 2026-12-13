@@ -1022,8 +1022,9 @@ a tool the view calls changes in a way an older view or Worker would misread. Ot
 `resources/read` answers `-32002` with `data.code`: `MCP_APP_NOT_CONFIGURED`,
 `MCP_APP_UNAVAILABLE` (a failed fetch or a status other than 200),
 `MCP_APP_CONTRACT_MISSING` or `MCP_APP_CONTRACT_MISMATCH` (the message names both versions).
-`tools/list` links `view_person`, `view_repo` and `view_hosts` to it with
+`tools/list` links `view_person`, `view_repo`, `view_hosts` and `view_delivered` to it with
 `_meta.ui.resourceUri` only while the file can be served; otherwise no tool carries a link.
+Contract 2 covers the arguments and result fields of `view_delivered`.
 The tools answer text and JSON either way (R14.16).
 
 **Docs.** `docs_search` and `docs_read` answer questions about using Nibfin from the public
@@ -1126,6 +1127,7 @@ apply.
 | `view_person` | none | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
 | `view_repo` | `repo` as `OWNER/REPO` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
+| `view_delivered` | `from?`, `to?` (RFC 3339 with an offset, or a date), `time_zone?` (IANA; UTC by default), `org?`, `project?` or `repo?` | `from`, `to`, `time_zone`, `scope` (`org?`, `project?`, `repo?`), `total`, `repos` (`repo`, `total`), `days` (`date`, `total`, `repos` as `repo` and `count`, `complete`, `incomplete?` as `code` and `message`), `complete`; see "Delivered trend" |
 | `host_upgrade` | `installation`, `host`, `mode` | the `upgrade` command (see "Host commands") |
 | `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`), `mode` | the `jobs` command |
 | `host_remove_provider` | `installation`, `host`, `provider`, `mode` | the `remove_provider` command |
@@ -1397,6 +1399,40 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   the Issues, a repository the user cannot see and, for `view_hosts`, an account without
   the App refuse the whole call.
 - **Nothing is kept** (R2.12).
+
+**Delivered trend** (R14.28). `view_delivered` is read-only and counts the Issues closed
+with `delivered` (R9.41) on each day of a period. It answers a text with the counts per day
+and per repository, for clients without cards, then the JSON; it opens the delivered trend
+card (R14.29).
+
+- **Period.** `from` and `to` are RFC 3339 times with `Z` or an offset, or dates: a date is
+  its first instant for `from` and its last for `to`. `to` is now by default, `from` the
+  start of the date 6 days before `to`'s. Days are the calendar dates of `time_zone` (UTC
+  without it), oldest first; the first and last count only the time inside the period. A
+  period covers at most 14 dates.
+- **Scope.** Without a filter, every repository the user has explicit access to in every
+  installation they reach. `org` narrows it to that account's installation. `project` (an
+  id, looked up as `projects` does, in `org`'s or the user's own installation) narrows it to
+  the project's repositories, matched by id. `repo` names one repository; its owner gives
+  the installation. `repos` in the answer holds the repositories with at least one count.
+- **Reads.** One search per installation, paged over the whole period, not one per day:
+  `is:issue is:closed label:delivered closed:<from>..<to>` with `user:`, `org:` or, for
+  `repo`, `repo:`, a second wider at each end. A result counts only if it is no pull
+  request, has `delivered`, was closed inside the period and is of a repository in scope.
+- **Limits.** A request has 50 subrequests, a listing 3 pages of 100, a search 1,000
+  results, and GitHub allows each user 30 searches a minute, shared with all their other
+  searches. A search cannot be cut off at a date, so when one stops or falls short every
+  day of the period has `complete: false` and the reasons under `incomplete`, the counts
+  read are kept, and nothing is estimated: `SUBREQUESTS_LIMITED` (no subrequest left),
+  `RATE_LIMITED` (no further search is made), `SEARCH_INCOMPLETE` (GitHub's search timed
+  out), `SEARCH_CAPPED` (over 1,000 results), `LISTING_CAPPED` (an installation or
+  repository listing was cut) and `GITHUB_UNAVAILABLE` (another failure of a search or of
+  a later installation's listing).
+- **Refusals.** `INVALID_ARGUMENT` (an unreadable time, `from` after `to`, over 14 days, an
+  unknown time zone, both `project` and `repo`, or an `org` other than `repo`'s owner),
+  `NOT_INSTALLED`, `NOT_FOUND` (a repository the user cannot see), `PROJECT_UNKNOWN` and
+  `TRY_AGAIN` (no subrequest left before anything was read). A refused token is `401`.
+- **Nothing is stored** (R2.12).
 
 **Flow.** A client reads the metadata, then identifies itself by a Client ID Metadata
 Document (its `client_id` is the document's `https` URL) or by dynamic registration. The

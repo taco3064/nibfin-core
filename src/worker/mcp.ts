@@ -3,9 +3,9 @@
 // Worker issued, or a user access token of the Nibfin App, which GitHub is asked about
 // for that request alone (`mcp-user-token.ts`, Proposal R14.27). A tool
 // (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`, `mcp-view-tools.ts`,
-// `mcp-host-tools.ts`, `mcp-request.ts`, `mcp-answer.ts`, `mcp-pause.ts`,
-// `mcp-usage-tools.ts`) then acts with that user's own GitHub token, so it can do no
-// more than the user may (Proposal R14.1). The docs tools
+// `mcp-delivered-tool.ts`, `mcp-host-tools.ts`, `mcp-request.ts`, `mcp-answer.ts`,
+// `mcp-pause.ts`, `mcp-usage-tools.ts`) then acts with that user's own GitHub token, so
+// it can do no more than the user may (Proposal R14.1). The docs tools
 // (`mcp-docs-tools.ts`) only read the public docs site and use no token. The in-chat
 // view (`mcp-app.ts`) is a `ui://` resource the Worker forwards from gh-nibfin's
 // published file (R9.37).
@@ -16,6 +16,7 @@ import { hasUserToken } from "./identify.ts";
 import { answerTool } from "./mcp-answer.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
 import { mcpAppMime, mcpAppUri, readMcpApp } from "./mcp-app.ts";
+import { deliveredTool } from "./mcp-delivered-tool.ts";
 import { docsTools } from "./mcp-docs-tools.ts";
 import { hostTools } from "./mcp-host-tools.ts";
 import { argumentsOf } from "./mcp-issue-tool.ts";
@@ -48,6 +49,7 @@ const tools = [
   ...docsTools,
   ...usageTools,
   ...viewTools,
+  deliveredTool,
   ...hostTools,
   requestTool,
   answerTool,
@@ -266,9 +268,10 @@ async function answer(
     case "ping":
       return result(id, {});
     case "tools/list": {
-      // The three view tools link to the in-chat view only while it can be served.
+      // The tools that open a card link to the in-chat view only while it can be served.
       const view = await readMcpApp(context.deps, context.env, count);
-      const views = new Set(viewTools.map((tool) => tool.definition.name));
+      const views = new Set(
+        [...viewTools, deliveredTool].map((tool) => tool.definition.name));
       const link = { _meta: { ui: { resourceUri: mcpAppUri } } };
       return result(id, {
         tools: tools.map(({ definition }) =>

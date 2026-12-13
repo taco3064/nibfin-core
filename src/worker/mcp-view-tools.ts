@@ -17,7 +17,7 @@ import {
 import { hostsView, type Listed, personView, repoView } from "./views.ts";
 
 /** A tool result with a summary before the JSON of `data`. */
-function viewResult(summary: string, data: object): object {
+export function viewResult(summary: string, data: object): object {
   return {
     content: [
       { type: "text", text: summary },

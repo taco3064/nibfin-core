@@ -15,7 +15,7 @@ import { counted, type Subrequests } from "./subrequests.ts";
  * gh-nibfin's `docs/reference.md`, "The MCP App"): raise it whenever one of those
  * changes in a way an older view or Worker would misread.
  */
-export const mcpAppContract = 1;
+export const mcpAppContract = 2;
 
 export const mcpAppUri = "ui://nibfin/dashboard";
 export const mcpAppMime = "text/html;profile=mcp-app";
