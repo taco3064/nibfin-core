@@ -493,8 +493,15 @@ describe("publish_apply", () => {
     assert.deepEqual(github.writes(), ["POST /repos/acme/web/issues/2/labels"]);
   });
 
-  it("keeps the largest manifest moving within the limit", async () => {
+  const largest = async (line: string) => {
     const github = new FakePublishGitHub();
+    github.repoIds = { "acme/app": 1, "acme/web": 2, "acme/lib": 3 };
+    github.projects =
+      [{ id: "p", latest: 1, repos: [{ id: 1 }, { id: 2 }, { id: 3 }] }];
+    github.rules = [
+      { id: "R1.1", deleted: false }, { id: "R1.2", deleted: false },
+    ];
+    const body = `${headings}\n\nProposal rules: ${line}`;
     github.repos.add("acme/lib");
     github.registered.push("acme/lib");
     const repos = ["acme/app", "acme/web", "acme/lib"];
@@ -502,7 +509,8 @@ describe("publish_apply", () => {
       title: "base", labels: ["scope"], assignees: ["bo"],
     });
     const issues = Array.from({ length: 10 }, (_, at) =>
-      planned(`k${at}`, repos[at % 3], { assignees: at < 3 ? ["ann", "bo"] : ["ann"] }));
+      planned(`k${at}`, repos[at % 3],
+        { body, assignees: at < 3 ? ["ann", "bo"] : ["ann"] }));
     const edges = issues.slice(1).map((issue, at) => edge(issue.key, `k${at}`));
     const outside = edge("k0", `acme/app#${base.number}`);
     const manifest = manifestOf(issues, [...edges, outside]);
@@ -519,6 +527,17 @@ describe("publish_apply", () => {
     assert.equal(github.writes().length, 30);
     assert.ok(github.issues.every((issue) => issue.labels.includes("scope")));
     assert.ok(calls > 1);
+    return github;
+  };
+
+  it("keeps the largest manifest moving within the limit", async () => {
+    assert.deepEqual((await largest("none")).ruleCalls, []);
+  });
+
+  it("publishes the largest manifest that names rule ids", async () => {
+    const { ruleCalls } = await largest("R1.1, R1.2");
+    assert.ok(ruleCalls.length > 0);
+    assert.deepEqual(ruleCalls[0].map(({ repo }) => repo), [1, 2, 3]);
   });
 });
 

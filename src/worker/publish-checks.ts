@@ -39,7 +39,8 @@ import {
   readGitHub,
   repositoryPath,
 } from "./publish-read.ts";
-import { checkRuleIds, type RepositoryPlace } from "./publish-rules.ts";
+import type { RuleState } from "./proposal/index.ts";
+import { checkRuleIds, type RepositoryPlace, rulesAsked } from "./publish-rules.ts";
 import { OutOfRoom, subrequestLimit } from "./subrequests.ts";
 
 /** A failed check. */
@@ -246,18 +247,23 @@ function judge(
 }
 
 /**
- * The user can write to each repository, and registered it (Proposal R5.50). Returns
- * the lowercase names of those the user cannot write to, about which nothing else is
- * asked, and where each other repository with the App is.
+ * The user can write to each repository, and registered it (Proposal R5.50). One call
+ * of each installation's object answers both its registrations and, for the rule ids
+ * that the `entries` of its repositories name, what their Proposals say of them: the
+ * largest manifest leaves no subrequest for a call of its own. Returns the lowercase
+ * names of the repositories the user cannot write to, about which nothing else is
+ * asked, where each other repository with the App is, and those answers by repository
+ * id.
  */
 async function checkRepositories(
   reader: Reader,
   repositories: readonly string[],
+  entries: readonly PlannedIssue[],
   state: Assessment,
-): Promise<{ unwritable: Set<string>; places: Map<string, RepositoryPlace> }> {
+) {
   const places = new Map<string, RepositoryPlace>();
-  const registered = new Map<number, Set<string>>();
   const unwritable = new Set<string>();
+  const writable: string[] = [];
   for (const repository of repositories) {
     const access = await repoAccess(reader.deps, reader.token, repository);
     if (access?.writable !== true) {
@@ -266,30 +272,48 @@ async function checkRepositories(
       unwritable.add(repository.toLowerCase());
       continue;
     }
+    writable.push(repository);
     const { status, id } =
       await repoInstallation(reader.deps, reader.app, repository);
     if (status !== 404 && typeof id === "number") {
       const place = { installation: id, id: access.id };
       places.set(repository.toLowerCase(), place);
     }
-    if (status !== 404 && typeof id === "number" && !registered.has(id)) {
-      // The object's own call is a subrequest of this invocation too.
-      if (reader.count.used >= subrequestLimit) {
-        throw new OutOfRoom();
-      }
-      reader.count.used += 1;
-      const { env, origin, token } = reader;
-      const answer = await askInstallation(env, origin, id, token, "/repos");
-      const { repos } = answer as { repos: Array<{ repo: string }> };
-      registered.set(id, new Set(repos.map(({ repo }) => repo.toLowerCase())));
+  }
+  const registered = new Map<number, Set<string>>();
+  const proposals = new Map<number, RuleState>();
+  const asked = rulesAsked(entries, places);
+  for (const { installation } of places.values()) {
+    if (registered.has(installation)) {
+      continue;
     }
-    if (registered.get(id as number)?.has(repository.toLowerCase()) !== true) {
+    // The object's own call is a subrequest of this invocation too.
+    if (reader.count.used >= subrequestLimit) {
+      throw new OutOfRoom();
+    }
+    reader.count.used += 1;
+    const { env, origin, token } = reader;
+    const rules = asked.get(installation);
+    const answer = await askInstallation(env, origin, installation, token, "/repos",
+      rules === undefined ? "GET" : "POST", rules && { rules });
+    const found = answer as
+      { repos: Array<{ repo: string }>; proposals?: RuleState[] };
+    const names = found.repos.map(({ repo }) => repo.toLowerCase());
+    registered.set(installation, new Set(names));
+    for (const proposal of found.proposals ?? []) {
+      proposals.set(proposal.repo, proposal);
+    }
+  }
+  for (const repository of writable) {
+    const name = repository.toLowerCase();
+    const installation = places.get(name)?.installation as number;
+    if (registered.get(installation)?.has(name) !== true) {
       const message = `${repository} is not one of your registered repositories; ` +
         "run `init` for it first";
       state.reasons.push({ code: "REPO_NOT_REGISTERED", message });
     }
   }
-  return { unwritable, places };
+  return { unwritable, places, proposals };
 }
 
 /**
@@ -453,11 +477,11 @@ export async function assess(
   const targets = new Set(manifest.issues
     .filter((entry) => !entryDone(manifest, state, entry))
     .map((entry) => entry.repository.toLowerCase()));
-  const { unwritable, places } = await checkRepositories(reader,
-    repositories.filter((name) => targets.has(name.toLowerCase())), state);
+  const automatic = missing.filter((entry) => entry.manual !== true);
+  const { unwritable, places, proposals } = await checkRepositories(reader,
+    repositories.filter((name) => targets.has(name.toLowerCase())), automatic, state);
   state.checked.push("repositories");
-  const rules = await checkRuleIds(reader, missing.filter((entry) =>
-    entry.manual !== true && !unwritable.has(entry.repository.toLowerCase())), places);
+  const rules = checkRuleIds(automatic, places, proposals);
   state.reasons.push(...rules.reasons);
   state.notes.push(...rules.notes);
   state.checked.push("proposal rules");

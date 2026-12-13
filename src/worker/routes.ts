@@ -154,7 +154,7 @@ export async function route(service: Service, request: Request): Promise<Respons
   if (method === "GET" && command !== null) {
     return service.command(installation, request, command[1]);
   }
-  if (method === "GET" && path === "/repos") {
+  if ((method === "GET" || method === "POST") && path === "/repos") {
     return service.repos(installation, request);
   }
   if (repo !== null && (method === "PUT" || method === "DELETE")) {

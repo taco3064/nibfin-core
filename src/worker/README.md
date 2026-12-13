@@ -231,6 +231,7 @@ root; every other path below comes after
 | `PUT /repos/{owner}/{repo}` | user token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | user token | `{state: "unregistered", repo}` |
 | `GET /repos` | user token | `{repos: [{repo, by, at}]}` |
+| `POST /repos` `{rules: [{repo, ids}]}` | user token | `{repos, proposals}`: `repos` as `GET /repos`, and for each asked repository (`repo` is its GitHub id) `{repo, version, rules: [{id, deleted}]}` with the ids the latest Proposal of its project holds, `{repo, unchecked: "project" \| "version"}` or `{repo, failed: <code>}`; publishing asks both at once, see "Publishing a plan" |
 | `POST /repos/{owner}/{repo}/init/plan` `{discovery?}` | user token | `{state: "planned", repo, installation, admin, steps, notes, stations, hash, discovery?}`, see "Init" |
 | `POST /repos/{owner}/{repo}/init/apply` `{hash, discovery?}` | user token | `{state: "applied" \| "partial", steps: [{id, done}], used, discovery?}` |
 | `POST /repos/{owner}/{repo}/init/readback` `{discovery?}` | user token | `{state: "confirmed", …, visibility, steps: [{id, confirmed, state, problem}]}`, for an admin also the settings and ruleset fields, see "Init" |
@@ -944,6 +945,7 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 | `GET /live` | `Q + L`: the Owner's hosts, which it counts |
 | `GET /hosts` | `C + L`: the hosts listed |
 | `GET /repos` | `L`: the caller's registrations |
+| `POST /repos` | `L`: the caller's registrations; and the installation's projects, each asked repository's project version and its sections |
 | the `init` routes | `L`: the caller's registration of the repository and hosts; `Q + L` when `apply` registers |
 | `GET /installations` | in each installation the caller reaches, `L`: the caller's registrations and hosts |
 | `GET /mine` for `stations` and the MCP views | in each installation asked, `L`: the caller's registrations and hosts; for its admin, every registration of it and the caller's hosts |
@@ -1207,7 +1209,9 @@ one key and writes no more.
 
 The rule ids are read with the caller's token from the installation's object: the
 projects the caller can read, matched to the repository by its GitHub id, and the named
-rules of the project's latest version. When the repository is in no such project, the
+rules of the project's latest version. The one call that asks an installation for the
+registrations (`POST /repos`) asks this too, so the ids take no further subrequest and
+the largest manifest still fits. When the repository is in no such project, the
 project has no Proposal yet or a read fails, only the format is checked, and a `ready`
 or `refused` answer of `publish_plan` says in `notes` which ids were not checked and why.
 

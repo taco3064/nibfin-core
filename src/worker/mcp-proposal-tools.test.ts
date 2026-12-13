@@ -403,3 +403,28 @@ describe("project routes", () => {
     }
   });
 });
+
+describe("POST /repos", () => {
+  it("answers the registrations with what was asked about rules", async () => {
+    const { fake } = await seeded();
+    const ask = async (body: object) => {
+      const request = new Request("https://w.example/installations/42/repos", {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { authorization: "Bearer ghu_x" },
+      });
+      const answer = await route(fake.service, request).catch(failure);
+      return await answer.json() as { code?: string };
+    };
+    assert.deepEqual(await ask({ rules: [{ repo: app.id, ids: ["R1.1"] }] }), {
+      repos: [],
+      proposals: [
+        { repo: app.id, version: 1, rules: [{ id: "R1.1", deleted: false }] },
+      ],
+    });
+    for (const rules of [undefined, [{ repo: "1", ids: [] }], [{ repo: 1 }],
+      [{ repo: 1, ids: [1] }]]) {
+      assert.equal((await ask({ rules })).code, "ARGUMENT_INVALID");
+    }
+  });
+});

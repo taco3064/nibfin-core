@@ -62,6 +62,7 @@ import {
 } from "./keys.ts";
 import { liveSummary, OwnerAccount } from "./live.ts";
 import { jobProposal } from "./proposal/index.ts";
+import { ruleRoute } from "./proposal/routes.ts";
 import {
   forgetLimit,
   limitKeys,
@@ -859,7 +860,11 @@ export class Service {
       by,
       at,
     }));
-    return json(200, { repos });
+    if (request.method === "GET") {
+      return json(200, { repos });
+    }
+    const context = this.proposalContext(installation, request);
+    return json(200, { repos, proposals: await ruleRoute(context, request) });
   }
 
   /**
