@@ -254,7 +254,8 @@ export async function runRoute(
           log(`${name}#${issue}: repair (${state.repair.kind})`);
           let outcome: RepairOutcome;
           try {
-            const dispatcher = repairDispatcher(scope, repo, issue, state.assignees);
+            const { assignees, title } = state;
+            const dispatcher = repairDispatcher(scope, repo, issue, assignees, title);
             outcome = await runRepair(client, ref, state.repair, clock, log, dispatcher);
           } catch (error) {
             // The repair stage failed: R4.5's comment names it, so it does not start
@@ -272,7 +273,7 @@ export async function runRoute(
           log(`${name}#${issue}: nothing to run (${describeStage(state.stage)})`);
           await stopUndelivered(scope, ref, state, url);
         } else {
-          await dispatchStage(scope, repo, issue, state.route);
+          await dispatchStage(scope, repo, issue, state.route, state.title);
         }
         if (!state.open && state.route === null) {
           // No stage runs for this closed Issue, so wake the Issues it blocks and let

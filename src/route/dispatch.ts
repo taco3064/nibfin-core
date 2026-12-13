@@ -3,6 +3,7 @@ import type { HostJob } from "../host/job.ts";
 import type { FixReason, RepairDispatcher } from "../stages/index.ts";
 import { type HostPost, postHost, refusalOf } from "../stages/host-socket.ts";
 import type { VerifyStage } from "../verify/line.ts";
+import { usableTitle } from "./issue-title.ts";
 import type { IssueRoute } from "./route.ts";
 
 /**
@@ -28,6 +29,8 @@ interface JobWake {
   stage: string;
   reason?: string;
   assignee?: number;
+  /** The Issue's title, for `/live`; sent only when a job keeps it. */
+  title?: string;
   /** The one stage a `verify` job runs on a host; absent for a pass. */
   verifyStage?: VerifyStage;
 }
@@ -42,12 +45,14 @@ interface JobWake {
 async function postWake(scope: WorkerScope, wake: JobWake): Promise<boolean> {
   const subject = wake.issue === undefined ? "" : `#${wake.issue}`;
   const name = `${repoName(wake.repo)}${subject} · ${wake.stage}`;
+  const title = usableTitle(wake.title);
   const body = {
     repo: repoName(wake.repo),
     ...(wake.issue === undefined ? {} : { issue: wake.issue }),
     stage: wake.stage,
     ...(wake.reason === undefined ? {} : { reason: wake.reason }),
     ...(wake.assignee === undefined ? {} : { assignee: wake.assignee }),
+    ...(title === undefined ? {} : { title }),
     ...(wake.verifyStage === undefined ? {} : { verifyStage: wake.verifyStage }),
   };
   const answer = await (scope.post ?? postHost)(scope.socket, "/jobs", body);
@@ -172,26 +177,30 @@ function postStage(
   issue: number,
   target: DispatchTarget,
   assignee: number,
+  title: string,
 ): Promise<boolean> {
   const reason = workerReason(scope, repo, issue, target);
-  return postWake(scope, { repo, issue, stage: target.stage, reason, assignee });
+  const { stage } = target;
+  return postWake(scope, { repo, issue, stage, reason, assignee, title });
 }
 
 /**
- * Dispatches the stage of `route` for the Issue to its first Assignee (`planDispatch`).
- * Returns whether the Worker queued the job (a new or merged one).
+ * Dispatches the stage of `route` for the Issue to its first Assignee (`planDispatch`),
+ * with the Issue's `title`. Returns whether the Worker queued the job (a new or merged
+ * one).
  */
 export async function dispatchStage(
   scope: WorkerScope,
   repo: Repo,
   issue: number,
   route: IssueRoute,
+  title: string,
 ): Promise<boolean> {
   const plan = planDispatch(scope, repo, issue, route);
   if (plan.kind !== "ready") {
     return false;
   }
-  return postStage(scope, repo, issue, route, plan.assignee);
+  return postStage(scope, repo, issue, route, plan.assignee, title);
 }
 
 /**
@@ -204,12 +213,13 @@ export function repairDispatcher(
   repo: Repo,
   issue: number,
   assignees: readonly Actor[],
+  title: string,
 ): RepairDispatcher {
   const target: DispatchTarget = { stage: "repair", reason: null, assignees };
   return {
     plan: () => planDispatch(scope, repo, issue, target),
     dispatch: async (assignee) => {
-      await postStage(scope, repo, issue, target, assignee);
+      await postStage(scope, repo, issue, target, assignee, title);
     },
   };
 }

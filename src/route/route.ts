@@ -46,13 +46,14 @@ export interface IssueRoute {
 }
 
 /**
- * An Issue's route, whether it is open, its derived stage for the log, its Assignees
- * in GitHub's order (the repair agent's candidates, #778), and for an Issue that
- * derives `ineligible (pending)` its repair need (#777; `null` otherwise or when
- * there is nothing to repair).
+ * An Issue's route, whether it is open, its title (untrusted text, sent with a stage's
+ * wake), its derived stage for the log, its Assignees in GitHub's order (the repair
+ * agent's candidates, #778), and for an Issue that derives `ineligible (pending)` its
+ * repair need (#777; `null` otherwise or when there is nothing to repair).
  */
 export interface RouteState {
   open: boolean;
+  title: string;
   route: IssueRoute | null;
   stage: Stage;
   assignees: readonly Actor[];
@@ -160,6 +161,7 @@ async function readSnapshotOrConfigInvalidStop(
     );
     return {
       open: true,
+      title: record.title,
       route: null,
       stage: held,
       assignees: record.assignees,
@@ -189,13 +191,13 @@ export async function readRoute(
   const stage = deriveStage(snapshot);
   const ref = { ...repo, number: issue };
   const next = await nextFor(client, ref, snapshot, stage, log);
-  const { assignees } = snapshot.issue;
+  const { assignees, title } = snapshot.issue;
   const open = snapshot.issue.state === "open";
   const pending = stage.stage === "ineligible" && stage.reason === "pending";
   const repair = pending ? await readRepairNeed(client, ref) : null;
   if (next.stage === null || assignees.length === 0) {
-    return { open, route: null, stage, assignees, repair };
+    return { open, title, route: null, stage, assignees, repair };
   }
   const route = { stage: next.stage, reason: next.reason, assignees };
-  return { open, route, stage, assignees, repair };
+  return { open, title, route, stage, assignees, repair };
 }

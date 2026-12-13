@@ -24,8 +24,9 @@ offline limits and the App's bot account, and whether the installation is suspen
 (`meta:suspended`). Two indexes are derived from what was read of offline limits and
 hold nothing else: the registered repositories by when they are due to be read (`due:`),
 and the problem codes of their settings, for the admin (`diag:`) and for each user who
-registered them (`diagu:`). A queued or running job also keeps the Issue title of the delivery
-that woke it, when it carried one. It keeps no account or installation record.
+registered them (`diagu:`). A queued or running job also keeps its Issue's title, when the
+delivery or the `POST /jobs` wake that queued it carried one; no other place stores a
+title. It keeps no account or installation record.
 For the usage counts it also keeps the last day it counted (`meta:counted`); the counts
 themselves, numbers only, are in one more object of the class, named `usage` (see "Usage
 counts").
@@ -215,7 +216,7 @@ root; every other path below comes after
 | `POST /hosts/commands/{id}/done` `{result}` | host key | `{state: "done"}`; a host registered with a code gets `403 HOST_NOT_ALLOWED` |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place, its stop notices are removed and its pending commands end |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
-| `POST /jobs` `{repo, issue, stage, reason?, assignee?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job |
+| `POST /jobs` `{repo, issue, stage, reason?, assignee?, title?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job. `title` is the Issue's title for `/live`; one that is not a string, is blank or is over 256 characters is ignored, as is one on a `verify` wake, and never refuses the wake |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
 | `GET /jobs/{id}/proposal` | host key | `{proposal: null}` or `{proposal: {project: {id, name}, version, markdown}}`, see "Projects and Proposals" |
@@ -266,7 +267,10 @@ It covers only the installation's account user, the Owner:
   no Assignee, or are verification stages. A running one counts only on an Owner's host.
   Another user's job is never counted or listed, also in a repository both registered.
 - `jobs` lists each busy job slot, in arrival order, with its job's `provider`.
-  `title` is absent when the Worker has none. It is untrusted text: a reader escapes it.
+  `title` is absent when the Worker has none: the wake came through a nibfin-host or an
+  image that sends no title, the job was queued before the Worker read titles from
+  `POST /jobs`, or the title is blank or over 256 characters. It is untrusted text: a
+  reader escapes it.
 
 No host, slot, job or user id or name is in it, and nothing of another installation.
 Answering starts and takes back no job. The account is read from GitHub once for each
@@ -1517,9 +1521,10 @@ wake nothing. `installation` (`deleted`, `suspend`, `unsuspend`) and
 `installation_repositories` (`removed`) wake nothing either: they remove or stop what is
 described in "Removal", and their other actions are ignored. `github_app_authorization`
 (`revoked`), which GitHub always sends and which names no installation, deletes every MCP
-grant of its sender and is answered `200 {state: "revoked"}`. A job woken by a delivery
-about its Issue keeps that Issue's title, the latest one winning; hosts and `/status`
-never get it. For a wake, the repository must be registered. The
+grant of its sender and is answered `200 {state: "revoked"}`. A job keeps its Issue's
+title from a delivery about that Issue or from Core's `POST /jobs` wake, which sends it
+with every agent stage; the latest one wins, and a wake without one keeps it. Hosts and
+`/status` never get it. For a wake, the repository must be registered. The
 payload rules are `wakeTargetOf`'s (`src/route/wake-target.ts`): an Issue, the
 Issue of a `nibfin/issue-<n>[-cd-<k>]` branch, a commit, or the repository's
 verification line (a `workflow_run` of a `workflow_dispatch` on the default branch).

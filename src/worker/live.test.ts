@@ -2,6 +2,10 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
+import { fakeGitHub } from "../github/fake-github.test.ts";
+import { wakeOf } from "../host/job-socket.ts";
+import { dispatchStage, type WorkerScope } from "../route/dispatch.ts";
+import { workerRoute } from "../stages/fake-worker.test.ts";
 import {
   addJob,
   call,
@@ -23,6 +27,7 @@ import {
   request,
 } from "./fake-worker.test.ts";
 import { failure } from "./http.ts";
+import { wakeOfBody } from "./job-body.ts";
 import { type Job, jobUser, ownersJob } from "./queue.ts";
 import { route } from "./routes.ts";
 
@@ -178,21 +183,66 @@ describe("/live", () => {
     assert.deepEqual(all.providers, { claude: { busy: 1 }, codex: { busy: 1 } });
   });
 
-  it("shows a busy slot's title", async () => {
+  const busy = (title?: string) => [{
+    provider: "claude",
+    repo: "acme/app",
+    issue: 1,
+    ...(title === undefined ? {} : { title }),
+    stage: "shape",
+  }];
+
+  /** A Worker whose Owner registered `acme/app` and has one host, not yet online. */
+  async function ownersWorker() {
     const w = worker();
     await registerRepo(w);
-    const key = await checkIn(w);
-    await webhook(w, "issues", assigned(1, "Titled"));
-    const [job] = [...(await w.state.storage.list<Job>({ prefix: "job:" })).values()];
-    await w.storage.put(`job:${job.id}`, { ...job, stage: "shape" });
+    return { w, key: await checkIn(w) };
+  }
+
+  it("shows a busy slot's title, which a wake without one keeps", async () => {
+    const { w, key } = await ownersWorker();
+    await addJob(w, key, { ...agent(1, ownerId), title: "Titled" });
+    await addJob(w, key, agent(1, ownerId));
     await connect(w, key);
-    assert.deepEqual((await live(w)).jobs, [{
-      provider: "claude",
-      repo: "acme/app",
-      issue: 1,
-      title: "Titled",
-      stage: "shape",
-    }]);
+    assert.deepEqual((await live(w)).jobs, busy("Titled"));
+  });
+
+  it("runs a wake without a usable title, showing none", async () => {
+    for (const title of [undefined, "", "  ", "x".repeat(257), 7, null]) {
+      const { w, key } = await ownersWorker();
+      const added = await addJob(w, key, { ...agent(1, ownerId), title });
+      assert.equal(added.status, 202);
+      await connect(w, key);
+      const { jobs } = await live(w);
+      assert.deepEqual(jobs, busy());
+    }
+  });
+
+  it("keeps no title for a verify wake", () => {
+    const wake = wakeOfBody({ repo: "acme/app", stage: "verify", title: "Titled" });
+    assert.equal(wake.title, undefined);
+  });
+
+  it("shows the title Core sends through the host's job socket", async () => {
+    const { w, key } = await ownersWorker();
+    const { job } = workerRoute();
+    const scope: WorkerScope = {
+      kind: "worker",
+      client: fakeGitHub().client,
+      socket: "/nibfin/out/host.sock",
+      job,
+      log: () => undefined,
+      post: (_socket, _path, body) =>
+        addJob(w, key, wakeOf(JSON.stringify(body), job)),
+    };
+    const route = {
+      stage: "shape" as const,
+      reason: null,
+      assignees: [{ id: ownerId, login: "ann" }],
+    };
+    const repo = { owner: "acme", repo: "app" };
+    assert.equal(await dispatchStage(scope, repo, 1, route, "Titled"), true);
+    await connect(w, key);
+    assert.deepEqual((await live(w)).jobs, busy("Titled"));
   });
 
   it("counts the Owner's queued job while their hosts are offline", async () => {

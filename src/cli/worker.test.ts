@@ -281,9 +281,13 @@ describe("rerouteAfterRepair under the Worker route", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(dir, { recursive: true, force: true });
     }
-    assert.deepEqual(bodies, [
-      { repo: "acme/app", issue: 1, stage: "shape", assignee: 5 },
-    ]);
+    assert.deepEqual(bodies, [{
+      repo: "acme/app",
+      issue: 1,
+      stage: "shape",
+      assignee: 5,
+      title: "Add the widget",
+    }]);
     assert.notEqual(socket, socketPath);
   });
 });

@@ -4,6 +4,7 @@ import { WorkerError } from "./http.ts";
 import { isStage, type Wake } from "./queue.ts";
 import { repoName } from "./registry.ts";
 import { verifyStageOf } from "../verify/line.ts";
+import { usableTitle } from "../route/issue-title.ts";
 
 /** Reasons and results: short codes in a safe character set. */
 const codePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -25,8 +26,9 @@ export function jobResult(result: unknown): string {
 }
 
 /**
- * The wake a `POST /jobs` body asks for. Whether the Worker serves its repository and
- * first Assignee is for the caller to check.
+ * The wake a `POST /jobs` body asks for, with the Issue's title when it names an Issue
+ * and carries one a job keeps; any other title is ignored. Whether the Worker serves its
+ * repository and first Assignee is for the caller to check.
  */
 export function wakeOfBody(body: Record<string, unknown>): Wake {
   const parts = typeof body.repo === "string" ? body.repo.split("/") : [];
@@ -76,6 +78,10 @@ export function wakeOfBody(body: Record<string, unknown>): Wake {
   }
   if (verifyStage !== undefined) {
     wake.verifyStage = verifyStage;
+  }
+  const title = verify ? undefined : usableTitle(body.title);
+  if (title !== undefined) {
+    wake.title = title;
   }
   return wake;
 }

@@ -14,6 +14,7 @@ import {
   StageError,
 } from "../stages/index.ts";
 import { fakeBranches } from "../route/fake-branches.test.ts";
+import { readRoute } from "../route/route.ts";
 import {
   fakeHost,
   fakeTokens,
@@ -55,6 +56,10 @@ const wake = (issue: number, stage: string, assignee?: number) => ({
   ...(assignee === undefined ? {} : { assignee }),
 });
 
+/** A stage wake of `fakeIssue`, which carries its title. */
+const staged = (issue: number, stage: string, assignee: number) =>
+  ({ ...wake(issue, stage, assignee), title: "Add the widget" });
+
 function routeDeps(overrides: Partial<FakeIssue> = {}, blockers: FakeIssue[] = []) {
   const issues = fakeIssues(fakeIssue(overrides), blockers);
   /** What the job socket answers; a test may replace it. */
@@ -93,7 +98,7 @@ describe("nibfin route --issue", () => {
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
     assert.deepEqual(t.tokens, [fakeToken]);
-    assert.deepEqual(t.host.wakes, [wake(1, "shape", 5)]);
+    assert.deepEqual(t.host.wakes, [staged(1, "shape", 5)]);
     assert.equal(
       result.stdout,
       "Sent acme/app#1 · shape to the Worker: queued as job j-1\n",
@@ -104,7 +109,7 @@ describe("nibfin route --issue", () => {
     const t = routeDeps({ labels: ["request"] });
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
-    assert.deepEqual(t.host.wakes, [wake(1, "scope", 5)]);
+    assert.deepEqual(t.host.wakes, [staged(1, "scope", 5)]);
   });
 
   for (const labels of [
@@ -148,7 +153,7 @@ describe("nibfin route --issue", () => {
     const t = routeDeps({ labels: ["scope", "shaped"], assignees });
     const result = await capture([...route, "--issue", "1"], t.deps);
     assert.equal(result.code, 0);
-    assert.deepEqual(t.host.wakes, [wake(1, "deliver", 6)]);
+    assert.deepEqual(t.host.wakes, [staged(1, "deliver", 6)]);
     assert.deepEqual(t.issues.github.writes(), []);
   });
 
@@ -242,7 +247,7 @@ describe("nibfin route --issue deletes a closed Issue's branches", () => {
     assert.equal(result.code, 0);
     assert.deepEqual(t.branches.deleted, branches);
     assert.deepEqual(t.host.wakes, [
-      wake(1, "finish", 5),
+      staged(1, "finish", 5),
     ]);
     const writes = t.issues.github.writes().map((call) => call.method);
     assert.deepEqual(writes, ["DELETE", "DELETE"]);
@@ -509,7 +514,7 @@ describe("nibfin route --issue runs the repair stage", () => {
     assert.equal(result.code, 0);
     assert.ok(!t.issues.main.labels.includes("pending"));
     assert.deepEqual(t.host.wakes, [
-      wake(1, "shape", 5),
+      staged(1, "shape", 5),
     ]);
     const lines = result.stdout.split("\n");
     assert.equal(lines[0], "acme/app#1: repair (new)");
@@ -580,6 +585,14 @@ describe("nibfin route --issue with an invalid .nibfin/settings.json", () => {
 
   const invalid = () =>
     new ConfigError("CONFIG_INVALID", `${configFileName} is invalid: x`);
+
+  it("still reads the title a repair wake carries", async () => {
+    const t = await stoppedInvalid(invalid());
+    const repo = { owner: "acme", repo: "app" };
+    const state = await readRoute(t.issues.github.client, repo, 1, () => undefined);
+    assert.equal(state.title, "Add the widget");
+    assert.notEqual(state.repair, null);
+  });
 
   it("writes the CONFIG_INVALID record and keeps pending, then stays quiet", async () => {
     const t = await stoppedInvalid(invalid());
@@ -674,7 +687,7 @@ describe("nibfin route --issue hands undecided stops to the repair agent (#778)"
     const t = await stopped();
     const result = await route(t);
     assert.equal(result.code, 0);
-    assert.deepEqual(t.host.wakes, [wake(1, "repair", 5)]);
+    assert.deepEqual(t.host.wakes, [staged(1, "repair", 5)]);
     assert.deepEqual(result.stdout.split("\n"), [
       "acme/app#1: repair (new)",
       "acme/app#1: repair: being classified, agent",

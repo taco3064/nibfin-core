@@ -18,6 +18,6 @@ export async function rerouteIssue(
     const name = `${repo.owner}/${repo.repo}#${issue}`;
     scope.log(`${name}: nothing to run (${describeStage(state.stage)})`);
   } else {
-    await dispatchStage(scope, repo, issue, state.route);
+    await dispatchStage(scope, repo, issue, state.route, state.title);
   }
 }

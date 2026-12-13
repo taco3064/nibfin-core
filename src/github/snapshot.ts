@@ -37,6 +37,8 @@ export interface IssueSnapshot {
   issue: IssueRef & {
     state: "open" | "closed";
     stateReason: string | null;
+    /** Untrusted text. */
+    title: string;
     labels: string[];
     /** In GitHub's order. */
     assignees: Actor[];
@@ -111,6 +113,7 @@ export async function readIssueSnapshot(
       ...record.issue,
       state: record.state,
       stateReason: record.stateReason,
+      title: record.title,
       labels: record.labels,
       assignees: record.assignees,
       url: record.url,

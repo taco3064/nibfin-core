@@ -72,5 +72,5 @@ export async function continueAfterStage(
   if (same && !record.progressed) {
     throw noProgress(finished);
   }
-  await dispatchStage(scope, repo, issue, route);
+  await dispatchStage(scope, repo, issue, route, state.title);
 }

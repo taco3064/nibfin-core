@@ -418,7 +418,13 @@ describe("run --stage", () => {
     assert.equal(result.code, 0);
     assert.deepEqual(t.host.wakes, [
       { repo: "acme/lib", issue: 2, stage: "route" },
-      { repo: "acme/app", issue: 1, stage: "shape", assignee: 5 },
+      {
+        repo: "acme/app",
+        issue: 1,
+        stage: "shape",
+        assignee: 5,
+        title: "Add the widget",
+      },
     ]);
     assert.match(result.stdout, /Sent acme\/lib#2 · route to the Worker/);
     assert.match(result.stdout, /Sent acme\/app#1 · shape to the Worker/);
