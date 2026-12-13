@@ -137,6 +137,25 @@ describe("wakeOf", () => {
     assert.deepEqual(wakeOf('{"repo":"OCTO/app","issue":1,"stage":"shape"}', job),
       { repo: "OCTO/app", issue: 1, stage: "shape" });
   });
+
+  const titled = (body: Record<string, unknown>) =>
+    wakeOf(JSON.stringify({ issue: 1, stage: "shape", title: "Add it", ...body }), job);
+
+  it("relays the title of an Issue of the job's own repository", () => {
+    assert.deepEqual(titled({ repo: "OCTO/app" }),
+      { repo: "OCTO/app", issue: 1, stage: "shape", title: "Add it" });
+  });
+
+  it("leaves out every other title, never refusing the wake for it", () => {
+    for (const title of ["", "  ", "x".repeat(257), 7, null, ["Add it"]]) {
+      assert.deepEqual(titled({ repo: "octo/app", title }),
+        { repo: "octo/app", issue: 1, stage: "shape" });
+    }
+    assert.deepEqual(titled({ repo: "octo/lib", stage: "route" }),
+      { repo: "octo/lib", issue: 1, stage: "route" });
+    assert.deepEqual(titled({ repo: "octo/app", issue: undefined, stage: "verify" }),
+      { repo: "octo/app", stage: "verify" });
+  });
 });
 
 describe("wakeOf a verify wake", () => {

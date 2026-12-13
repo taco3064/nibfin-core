@@ -103,7 +103,7 @@ A payload without a field its event always has is `STAGE_INPUT_INVALID`.
 ## Dispatch
 
 Every dispatch is a wake of the Nibfin Worker through the job socket's
-`POST /jobs {repo, issue, stage, reason?, assignee?}` (Proposal R4.32). A
+`POST /jobs {repo, issue, stage, reason?, assignee?, title?}` (Proposal R4.32). A
 `WorkerScope` carries the client, the socket, the running job and the log.
 
 - `202` (queued or merged) is a dispatch. `200 ignored` (`ASSIGNEE_NOT_SERVED`: this
@@ -121,7 +121,10 @@ Every dispatch is a wake of the Nibfin Worker through the job socket's
   `stage: repair` with the Issue's Assignees.
 - `dispatchStage` plans the route's stage and sends it to the planned Assignee, with
   the route's reason; `finish` of the job's own Issue passes on the job's
-  `commit:<sha>` signal. It returns whether the Worker queued the job.
+  `commit:<sha>` signal. It and `repairDispatcher` send the Issue's title that
+  `readRoute` read (`RouteState.title`), so `/live` shows it whichever event started the
+  chain; a blank one or one over 256 characters is left out. Route and verify wakes
+  send none. It returns whether the Worker queued the job.
 - Consent (`askForConsent`): when the Issue's job starts on its first Assignee's host,
   it asks about that Assignee only (R4.26, `askWorkerConsent` in `src/cli`). An
   Assignee other than the repository's owner who has no Nibfin comment `consent-<user id>` on the Issue (`findMarkedComment`; other authors

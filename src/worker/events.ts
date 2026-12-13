@@ -3,6 +3,7 @@
 // `wakeTargetOf`, and only when the Issue's first Assignee registered the repository
 // (R4.20, R4.22).
 import { issueOfBranch } from "../github/branches.ts";
+import { usableTitle } from "../route/issue-title.ts";
 import {
   type EventTarget,
   wakeTargetOf,
@@ -88,17 +89,11 @@ function firstAssignee(
   return typeof id === "number" ? id : undefined;
 }
 
-/** The longest Issue title a job keeps; GitHub allows no longer one. */
-const maxTitle = 256;
-
 /** The Issue's title, when the payload is about that very Issue and has one. */
 function issueTitle(payload: DeliveryPayload, subject: Subject): string | undefined {
   const issue = payload.issue as { number?: unknown; title?: unknown } | undefined;
-  const title = issue?.title;
   const own = "issue" in subject && issue?.number === subject.issue;
-  const usable = typeof title === "string" && title.trim() !== "" &&
-    title.length <= maxTitle;
-  return own && usable ? title : undefined;
+  return own ? usableTitle(issue?.title) : undefined;
 }
 
 function wakeTarget(eventName: string, payload: DeliveryPayload, repo: string) {

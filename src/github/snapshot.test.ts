@@ -115,6 +115,7 @@ describe("readIssueSnapshot", () => {
       number: 1,
       state: "open",
       stateReason: "reopened",
+      title: "",
       labels: ["scope", "shaped"],
       assignees: [assignee],
       url: "https://github.com/acme/app/issues/1",

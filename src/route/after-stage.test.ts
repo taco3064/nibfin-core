@@ -29,6 +29,7 @@ import { freshReads } from "../github/index.ts";
 import { continueAfterStage, type FinishedStage } from "./after-stage.ts";
 
 const repo = { owner: "acme", repo: "app" };
+const title = "Add the widget";
 
 function finished(
   stage: FinishedStage["stage"],
@@ -58,7 +59,7 @@ describe("continueAfterStage", () => {
     assert.deepEqual(runner.wakes, [
       { repo: "acme/lib", issue: 3, stage: "route" },
       { repo: "acme/app", issue: 4, stage: "route" },
-      { repo: "acme/app", issue: 1, stage: "deliver", assignee: 5 },
+      { repo: "acme/app", issue: 1, stage: "deliver", assignee: 5, title },
     ]);
   });
 
@@ -113,7 +114,7 @@ describe("continueAfterStage", () => {
     const { issues, runner } = plainRunner({ labels: ["scope", "shaped"], assignees });
     await continueAfterStage(runner.scope, finished("deliver"), record(true));
     assert.deepEqual(runner.wakes, [
-      { repo: "acme/app", issue: 1, stage: "deliver", assignee: 6 },
+      { repo: "acme/app", issue: 1, stage: "deliver", assignee: 6, title },
     ]);
     assert.deepEqual(issues.github.writes(), []);
   });
@@ -212,7 +213,7 @@ describe("continueAfterStage after a Shape run that applied a choice (#779)", ()
     const runner = fakeWorker(world.issues.github.client);
     await continueAfterStage(runner.scope, finished("shape"), record(true));
     assert.deepEqual(runner.wakes, [
-      { repo: "acme/app", issue: 1, stage: "review", assignee: 5 },
+      { repo: "acme/app", issue: 1, stage: "review", assignee: 5, title },
     ]);
   });
 
@@ -230,6 +231,7 @@ describe("continueAfterStage after a Shape run that applied a choice (#779)", ()
         stage: "deliver",
         reason: "ci-failure",
         assignee: 5,
+        title,
       },
     ]);
   });
@@ -240,7 +242,7 @@ describe("continueAfterStage after a Shape run that applied a choice (#779)", ()
     const runner = fakeWorker(world.issues.github.client);
     await continueAfterStage(runner.scope, finished("shape"), record(true));
     assert.deepEqual(runner.wakes, [
-      { repo: "acme/app", issue: 1, stage: "shape", assignee: 5 },
+      { repo: "acme/app", issue: 1, stage: "shape", assignee: 5, title },
     ]);
   });
 });

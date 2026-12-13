@@ -12,8 +12,10 @@
 //   job's token already writes, and only `route` without a reason for another
 //   repository, which wakes an Issue Core blocks there. A `verify` wake names no
 //   Issue and is only for the job's own repository; with `verifyStage` it asks for the
-//   job that runs one stage in a verification slot. A route reads GitHub and does
-//   only what its state calls for (R1.11, R4.35), and repeated wakes merge (R4.36).
+//   job that runs one stage in a verification slot. An Issue's title, which `/live`
+//   shows, passes only with a wake of the job's own repository. A route reads GitHub
+//   and does only what its state calls for (R1.11, R4.35), and repeated wakes merge
+//   (R4.36).
 //
 // Every request is logged as `{code, path, status}`, never with its body.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -27,6 +29,7 @@ import {
   isRepo,
   isStage,
 } from "./job.ts";
+import { usableTitle } from "../route/issue-title.ts";
 import { verifyStageOf } from "../verify/line.ts";
 import type { WorkerAnswer } from "./worker-api.ts";
 
@@ -72,7 +75,11 @@ async function readLimited(request: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** The wake in a `POST /jobs` body, with only its known fields, or a refusal. */
+/**
+ * The wake in a `POST /jobs` body, with only its known fields, or a refusal. A title
+ * that a job does not keep, or that comes with no Issue of the job's own repository, is
+ * left out and never refuses the wake.
+ */
 export function wakeOf(text: string, job: HostJob): Record<string, unknown> {
   let body: unknown;
   try {
@@ -103,12 +110,14 @@ export function wakeOf(text: string, job: HostJob): Record<string, unknown> {
       "Another repository may only be woken with a route and no reason",
     );
   }
+  const title = own && stage !== "verify" ? usableTitle(fields.title) : undefined;
   return {
     repo,
     ...(issue === undefined ? {} : { issue }),
     stage,
     ...(reason === undefined ? {} : { reason }),
     ...(assignee === undefined ? {} : { assignee }),
+    ...(title === undefined ? {} : { title }),
     ...(verifyStage === undefined ? {} : { verifyStage }),
   };
 }

@@ -17,6 +17,7 @@ const repo = { owner: "acme", repo: "app" };
 type UndeliveredState = Parameters<typeof stopUndelivered>[2];
 const ann = { id: 7, login: "ann" };
 const bob = { id: 8, login: "bob" };
+const title = "Add the widget";
 
 function scopeOf(
   job: Record<string, unknown> = {},
@@ -44,18 +45,41 @@ describe("dispatchStage under the Worker route", () => {
       reason: "ci-failure" as const,
       assignees: [ann, bob],
     };
-    assert.equal(await dispatchStage(t.scope, repo, 1, route), true);
+    assert.equal(await dispatchStage(t.scope, repo, 1, route, title), true);
     assert.deepEqual(t.host.wakes, [
-      { repo: "acme/app", issue: 1, stage: "deliver", reason: "ci-failure", assignee: 7 },
+      {
+        repo: "acme/app",
+        issue: 1,
+        stage: "deliver",
+        reason: "ci-failure",
+        assignee: 7,
+        title,
+      },
     ]);
     assert.deepEqual(t.github.calls, []);
+  });
+
+  it("leaves out a title no job keeps, and dispatches all the same", async () => {
+    const route = { stage: "shape" as const, reason: null, assignees: [ann] };
+    for (const unusable of ["", "  ", "x".repeat(257)]) {
+      const t = scopeOf();
+      assert.equal(await dispatchStage(t.scope, repo, 1, route, unusable), true);
+      await repairDispatcher(t.scope, repo, 1, [ann], unusable).dispatch(7);
+      assert.deepEqual(t.host.wakes, [
+        { repo: "acme/app", issue: 1, stage: "shape", assignee: 7 },
+        { repo: "acme/app", issue: 1, stage: "repair", assignee: 7 },
+      ]);
+    }
+    const longest = scopeOf();
+    await dispatchStage(longest.scope, repo, 1, route, "x".repeat(256));
+    assert.equal(longest.host.wakes[0].title, "x".repeat(256));
   });
 
   it("dispatches nothing without an Assignee", async () => {
     const t = scopeOf();
     const route = { stage: "shape" as const, reason: null, assignees: [] };
     assert.deepEqual(planDispatch(t.scope, repo, 1, route), { kind: "none" });
-    assert.equal(await dispatchStage(t.scope, repo, 1, route), false);
+    assert.equal(await dispatchStage(t.scope, repo, 1, route, title), false);
     assert.deepEqual(t.host.wakes, []);
     assert.deepEqual(t.logs, [
       "acme/app#1: no Assignee; nothing dispatched",
@@ -69,7 +93,7 @@ describe("dispatchStage under the Worker route", () => {
       body: { state: "ignored", code: "ASSIGNEE_NOT_SERVED" },
     }));
     const route = { stage: "shape" as const, reason: null, assignees: [ann] };
-    assert.equal(await dispatchStage(t.scope, repo, 1, route), false);
+    assert.equal(await dispatchStage(t.scope, repo, 1, route, title), false);
     assert.match(t.logs[0], /does not serve this Assignee \(ASSIGNEE_NOT_SERVED\)/);
     assert.deepEqual(t.github.writes(), []);
   });
@@ -77,7 +101,7 @@ describe("dispatchStage under the Worker route", () => {
   it("is true for a merged job", async () => {
     const t = scopeOf({}, () => ({ status: 202, body: { state: "merged", id: "j-9" } }));
     const route = { stage: "review" as const, reason: null, assignees: [ann] };
-    assert.equal(await dispatchStage(t.scope, repo, 1, route), true);
+    assert.equal(await dispatchStage(t.scope, repo, 1, route, title), true);
     assert.deepEqual(t.logs, [
       "Sent acme/app#1 · review to the Worker: merged as job j-9",
     ]);
@@ -96,7 +120,7 @@ describe("dispatchStage under the Worker route", () => {
     for (const [answer, code] of answers) {
       const t = scopeOf({}, () => answer);
       const route = { stage: "shape" as const, reason: null, assignees: [ann] };
-      const error = await rejection(dispatchStage(t.scope, repo, 1, route));
+      const error = await rejection(dispatchStage(t.scope, repo, 1, route, title));
       assert.equal((error as { code: string }).code, code);
     }
   });
@@ -105,16 +129,16 @@ describe("dispatchStage under the Worker route", () => {
     const finish = { stage: "finish" as const, reason: null, assignees: [ann] };
     const signal = `commit:${mergeSha}`;
     const own = scopeOf({ reason: signal });
-    await dispatchStage(own.scope, repo, 1, finish);
-    await dispatchStage(own.scope, repo, 2, finish);
-    await dispatchStage(own.scope, { owner: "acme", repo: "lib" }, 1, finish);
-    await dispatchStage(own.scope, repo, 1, { ...finish, stage: "review" });
+    await dispatchStage(own.scope, repo, 1, finish, title);
+    await dispatchStage(own.scope, repo, 2, finish, title);
+    await dispatchStage(own.scope, { owner: "acme", repo: "lib" }, 1, finish, title);
+    await dispatchStage(own.scope, repo, 1, { ...finish, stage: "review" }, title);
     assert.deepEqual(
       own.host.wakes.map((wake) => wake.reason),
       [signal, undefined, undefined, undefined],
     );
     const plain = scopeOf({ reason: "ci-failure" });
-    await dispatchStage(plain.scope, repo, 1, finish);
+    await dispatchStage(plain.scope, repo, 1, finish, title);
     assert.equal(plain.host.wakes[0].reason, undefined);
   });
 });
@@ -142,11 +166,11 @@ describe("dispatchRoute under the Worker route", () => {
 describe("repairDispatcher under the Worker route", () => {
   it("plans and dispatches through the Worker, reading nothing", async () => {
     const t = scopeOf();
-    const dispatcher = repairDispatcher(t.scope, repo, 1, [ann, bob]);
+    const dispatcher = repairDispatcher(t.scope, repo, 1, [ann, bob], title);
     assert.deepEqual(dispatcher.plan(), { kind: "ready", assignee: 7 });
     await dispatcher.dispatch(7);
     assert.deepEqual(t.host.wakes, [
-      { repo: "acme/app", issue: 1, stage: "repair", assignee: 7 },
+      { repo: "acme/app", issue: 1, stage: "repair", assignee: 7, title },
     ]);
     assert.deepEqual(t.github.calls, []);
   });

@@ -14,6 +14,7 @@ import { type RedMain, redMain } from "./fake-red-main.test.ts";
 
 const merge2 = "b".repeat(40);
 const other = "c".repeat(40);
+const title = "Add the widget";
 const noStage = () => Promise.reject(new Error("no stage runs in a route run"));
 
 /** Drops every push run of `head`, as before GitHub created them or with no CD. */
@@ -127,6 +128,7 @@ describe("nibfin route under the Worker route", () => {
         stage: "finish",
         reason: `commit:${merge2}`,
         assignee: 5,
+        title,
       },
     ]);
   });
@@ -151,7 +153,7 @@ describe("nibfin route under the Worker route", () => {
     red.complete(merge2, { CI: "success" });
     const done = await workerRoute(red, { issue: 2 }, ["--issue", "2"]);
     assert.deepEqual(done.wakes, [
-      { repo: "acme/app", issue: 2, stage: "finish", assignee: 5 },
+      { repo: "acme/app", issue: 2, stage: "finish", assignee: 5, title },
     ]);
   });
 
@@ -181,7 +183,7 @@ describe("nibfin route under the Worker route", () => {
     );
     assert.equal(result.code, 0, result.out);
     assert.deepEqual(result.wakes, [
-      { repo: "acme/app", issue: 2, stage: "finish", assignee: 5 },
+      { repo: "acme/app", issue: 2, stage: "finish", assignee: 5, title },
     ]);
   });
 

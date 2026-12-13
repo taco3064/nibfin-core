@@ -107,6 +107,7 @@ function snapshot(options: SnapshotOptions = {}): IssueSnapshot {
       number: 1,
       state: options.state ?? "open",
       stateReason: null,
+      title: "Add the widget",
       labels: options.labels ?? ["scope", "shaped"],
       assignees: Array.from({ length: options.assignees ?? 1 }, (_, id) => ({
         id,

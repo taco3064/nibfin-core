@@ -305,7 +305,7 @@ answers with a redirect to the log, which Octokit's fetch follows, and a 404 is
 `readIssueComment(client, repo, id)` reads one Issue comment by REST with its
 `updated_at`. The repair stage uses both (#777, `src/stages`).
 
-The snapshot carries no Issue text. `readIssueText(client, issue)` gives an Issue's
+The snapshot carries the Issue's title, not its body. `readIssueText(client, issue)` gives an Issue's
 current `{ title, body }` (an empty description is `""`) from its record, from any
 repository the credential covers (#671).
 

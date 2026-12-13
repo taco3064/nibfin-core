@@ -599,13 +599,16 @@ open while the job's container runs.
 | Request | Answer |
 | --- | --- |
 | `POST /token` | This job's `POST /jobs/{id}/token` answer, passed through: `{token, expires_at, bot}` |
-| `POST /jobs` `{repo, issue, stage, reason?, assignee?}` or `{repo, stage: "verify", verifyStage?}`, at most 4 KiB | Relayed to the Worker's `POST /jobs`; its status and body |
+| `POST /jobs` `{repo, issue, stage, reason?, assignee?, title?}` or `{repo, stage: "verify", verifyStage?}`, at most 4 KiB | Relayed to the Worker's `POST /jobs`; its status and body |
 | Anything else | `404 NOT_FOUND` |
 
 `POST /jobs` takes any stage for the job's own repository (compared without case),
 whose Issues the job's token already writes, and only `route` without a `reason` for
 another repository, which wakes an Issue Core blocks there (Core's after-stage
-continuation, R4.32). A `verify` wake names only the job's own repository. Anything else is `403 HOST_WAKE_OUT_OF_SCOPE` and is not
+continuation, R4.32). A `verify` wake names only the job's own repository. A `title`, the Issue's title that
+`/live` shows, is relayed only with an Issue wake of the job's own repository, and only
+when it is a string that is not blank and at most 256 characters; any other is left out
+and never refuses the wake. Other unknown fields are dropped. Anything else is `403 HOST_WAKE_OUT_OF_SCOPE` and is not
 forwarded. A malformed body is `400 BODY_INVALID`, a larger one `413 BODY_TOO_LARGE`,
 and a Worker that cannot be reached `502 HOST_WORKER_UNREACHABLE`. Each request is
 logged in the job log as `{code, path, status}`, never with its body.

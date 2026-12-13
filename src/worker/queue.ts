@@ -57,7 +57,10 @@ export interface Wake {
    * Issue has none, and absent when it does not know.
    */
   assignee?: number | null;
-  /** The Issue's title, when the delivery that woke it carried one; untrusted text. */
+  /**
+   * The Issue's title, when the delivery or the `POST /jobs` wake that queued it
+   * carried one; untrusted text.
+   */
   title?: string;
   /** Event senders whose write permission the route checks (R3.56). */
   writers: string[];
