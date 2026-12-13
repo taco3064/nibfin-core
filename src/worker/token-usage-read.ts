@@ -407,7 +407,10 @@ function commit(
 }
 
 /** Whether `issue` comes after the last one `position` has passed. */
-function isPast(issue: Record<string, unknown>, { created, number }: Position): boolean {
+export function isPast(
+  issue: Record<string, unknown>,
+  { created, number }: Pick<Position, "created" | "number">,
+): boolean {
   if (created === null) {
     return true;
   }

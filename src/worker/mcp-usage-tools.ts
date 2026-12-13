@@ -9,6 +9,7 @@ import { WorkerError } from "./http.ts";
 import { inputs, type Tool, type ToolContext, toolResult } from "./mcp-tools.ts";
 import { repository } from "./repo-name.ts";
 import { counted } from "./subrequests.ts";
+import { cursorFields, cursorOf, isAfter, isTime } from "./tool-cursor.ts";
 import {
   type IssuePosition,
   type Period,
@@ -23,9 +24,6 @@ type Property = NonNullable<Parameters<typeof inputs>[0]>[string];
 
 const day = 24 * 60 * 60_000;
 const maxPeriod = 7 * day;
-const maxCursor = 1024;
-/** A GraphQL end cursor. */
-const afterPattern = /^[A-Za-z0-9+/=_-]{1,256}$/;
 
 const guidance = "Token usage recorded by Nibfin on Issues (token counts only, never " +
   "money). When you suggest how to save, suggest only Nibfin's existing settings and " +
@@ -119,38 +117,19 @@ const badCursor = () => new WorkerError(
     "`repo` as the call that answered it",
 );
 
-const cursorOf = (data: object) =>
-  btoa(JSON.stringify({ v: 1, ...data }))
-    .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-
 /** The fields of a cursor of this server for the repository `repoName`. */
 function read(value: string, repoName: string): Record<string, unknown> {
-  let data: unknown;
-  try {
-    if (value.length <= maxCursor && /^[A-Za-z0-9_-]+$/.test(value)) {
-      data = JSON.parse(atob(value.replaceAll("-", "+").replaceAll("_", "/")));
-    }
-  } catch {
-    // Refused below.
-  }
-  if (typeof data !== "object" || data === null) {
-    throw badCursor();
-  }
-  const fields = data as Record<string, unknown>;
+  const fields = cursorFields(value);
   if (
-    fields.v !== 1 ||
+    fields === undefined ||
     typeof fields.repo !== "string" ||
     fields.repo.toLowerCase() !== repoName.toLowerCase() ||
-    !(fields.after === null ||
-      (typeof fields.after === "string" && afterPattern.test(fields.after)))
+    !isAfter(fields.after)
   ) {
     throw badCursor();
   }
   return fields;
 }
-
-const isTime = (value: unknown): value is string =>
-  typeof value === "string" && value.length <= 64 && !Number.isNaN(Date.parse(value));
 
 /** The period and place a summary's cursor holds. */
 function summaryCursor(value: string, repoName: string) {
