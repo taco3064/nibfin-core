@@ -467,7 +467,8 @@ describe("/mcp messages", () => {
   });
 
   it("refuses other origins, methods and tokens", async () => {
-    const h = harness();
+    // GitHub's check does not know the user access token sent below.
+    const h = harness({ "POST /applications/Iv1.client/token": { status: 404 } });
     const { access, refresh: other } = await signedIn(h);
     assert.equal(
       (await rpc(h, access, whoami, { origin: "https://evil.example" })).status, 403);
