@@ -8,7 +8,6 @@ import {
   hostKey,
   jobKey,
   jobPrefix,
-  recordKey,
   seqKey,
   stopKey,
 } from "./keys.ts";
@@ -21,6 +20,7 @@ import {
   recordOf,
   type Wake,
 } from "./queue.ts";
+import { appendRecords } from "./record-chunks.ts";
 import { isRegistered } from "./registry.ts";
 import { addDays, dayOf } from "./usage-days.ts";
 
@@ -88,10 +88,11 @@ export async function removeDone(
     ? undefined
     : await continuationPass(storage, jobs, job.repo, now);
   const counting = await countingStart(storage, record.endedAt);
+  const recording = await appendRecords(storage, [{ id: job.id, record }]);
   // Issued without an `await` between them, so storage applies all or none.
   await Promise.all([
     storage.delete(jobKey(job.id)),
-    storage.put(recordKey(record, job.id), record),
+    ...recording(),
     ...counting(),
     ...(pass?.writes() ?? []),
   ]);
@@ -139,15 +140,18 @@ export async function stopVerification(
   const counting = stopped.length > 0
     ? await countingStart(storage, now)
     : () => [];
+  const ended = stopped.map((job) => ({
+    id: job.id,
+    record: recordOf(job, hosts.get(job.host!)!, "JOB_STOPPED", now),
+  }));
+  const recording = await appendRecords(storage, ended);
   // Issued without an `await` between them, so storage applies all or none.
-  const writes = [...pass.writes(), ...counting()];
+  const writes = [...pass.writes(), ...counting(), ...recording()];
   for (const job of stopped) {
     const host = job.host!;
-    const record = recordOf(job, hosts.get(host)!, "JOB_STOPPED", now);
     writes.push(
       storage.delete(jobKey(job.id)),
       storage.put(stopKey(host, job.id), job.id),
-      storage.put(recordKey(record, job.id), record),
     );
   }
   writes.push(...dropped.map((job) => storage.delete(jobKey(job.id))));

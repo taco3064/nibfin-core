@@ -18,6 +18,14 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.recordKey(record, "x"), "rec:000000000000042:x");
   assert.equal(keys.commandPrefix, "cmd:");
   assert.equal(keys.commandKey("x"), "cmd:x");
+  assert.equal(keys.commandHostPrefix("7:box"), "cmdhost:7:box:");
+  assert.equal(keys.commandHostKey("7:box", "x"), "cmdhost:7:box:x");
+  assert.equal(keys.commandTimePrefix, "cmdtime:");
+  assert.equal(keys.commandTimeKey(42, "x"), "cmdtime:000000000000042:x");
+  assert.deepEqual(keys.commandTimesUntil(42),
+    { start: "cmdtime:", end: "cmdtime:000000000000043" });
+  assert.equal(keys.commandOfTimeKey("cmdtime:000000000000042:x-y"), "x-y");
+  assert.equal(keys.commandsIndexedKey, "meta:commands-indexed");
   assert.equal(keys.hostPrefix, "host:");
   assert.equal(keys.hostKey("7:box"), "host:7:box");
   assert.equal(keys.keyIndex("ab"), "key:ab");
@@ -30,8 +38,6 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.userRepoKey(7, "Own/Repo"), "reg:7:own/repo");
   assert.equal(keys.limitPrefix, "limit:");
   assert.equal(keys.limitKey("Own/Repo"), "limit:own/repo");
-  assert.deepEqual(keys.recordRange(42),
-    { start: "rec:000000000000042", end: "rec;" });
   assert.equal(keys.duePrefix, "due:");
   assert.equal(keys.dueKey(42, "Own/Repo"), "due:000000000000042:own/repo");
   assert.deepEqual(keys.dueRange(42),
@@ -75,7 +81,7 @@ test("no prefix or fixed key starts another", () => {
     [keys.suspendedKey, ["suspendedKey"]],
     [upToColon(keys.stopPrefix("h")), ["stopPrefix", "stopKey"]],
     [upToColon(keys.recordKey(record, "x")),
-      ["recordPrefix", "recordKey", "recordRange", "recordsBetween"]],
+      ["recordPrefix", "recordKey", "recordsBetween"]],
     [keys.countedKey, ["countedKey"]],
     [keys.projectPrefix, ["projectPrefix", "projectKey"]],
     [upToColon(keys.projectRepoKey(1)), ["projectRepoKey"]],
@@ -89,6 +95,11 @@ test("no prefix or fixed key starts another", () => {
     [upToColon(keys.totalKey("d")), ["totalKey", "totalRange"]],
     [keys.hostPrefix, ["hostPrefix", "hostKey"]],
     [keys.commandPrefix, ["commandPrefix", "commandKey"]],
+    [upToColon(keys.commandHostPrefix("h")),
+      ["commandHostPrefix", "commandHostKey"]],
+    [keys.commandTimePrefix,
+      ["commandTimePrefix", "commandTimeKey", "commandTimesUntil", "commandOfTimeKey"]],
+    [keys.commandsIndexedKey, ["commandsIndexedKey"]],
     [keys.keyIndex(""), ["keyIndex"]],
     [keys.codePrefix, ["codePrefix", "codeKey"]],
     [keys.repoPrefix, ["repoPrefix", "repoKey", "repoRegistrants"]],

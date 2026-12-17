@@ -20,7 +20,7 @@ import {
   request,
 } from "./fake-worker.test.ts";
 import { failure } from "./http.ts";
-import { commandPrefix } from "./keys.ts";
+import { commandPrefix, commandTimeKey } from "./keys.ts";
 import { ObjectQuota } from "./mcp-ask.ts";
 import { hostTools } from "./mcp-host-tools.ts";
 import { badArgument } from "./mcp-tools.ts";
@@ -247,8 +247,10 @@ describe("a command for the user's own host", () => {
     const w = worker();
     await runnerHost(w);
     const { id } = (await issue(w, "upgrade", null)).body;
-    const record = (await stored(w))[0] as object;
+    const record = (await stored(w))[0] as { createdAt: number };
     await w.storage.put(`cmd:${unknownId}`, { ...record, userId: 2 });
+    // Another user's command, entered by when it was issued like every record.
+    await w.storage.put(commandTimeKey(record.createdAt, unknownId), "100:laptop");
     assert.equal((await read(w, unknownId)).body.code, "COMMAND_NOT_FOUND");
     w.deps.clock.now += day - 1;
     assert.equal((await read(w, id)).status, 200);

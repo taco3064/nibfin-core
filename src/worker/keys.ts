@@ -21,10 +21,6 @@ export const recordPrefix = "rec:";
 const timeKey = (at: number) => String(Math.max(0, at)).padStart(15, "0");
 export const recordKey = (record: JobRecord, id: string) =>
   `${recordPrefix}${timeKey(record.endedAt)}:${id}`;
-/** The range of the records of the jobs that ended at `since` or later. */
-export const recordRange = (since: number) =>
-  // `;` follows `:`, so this end is just past every record.
-  ({ start: `${recordPrefix}${timeKey(since)}`, end: "rec;" });
 /** The range of the records of the jobs that ended from `since` to before `until`. */
 export const recordsBetween = (since: number, until?: number) => ({
   start: `${recordPrefix}${timeKey(since)}`,
@@ -43,6 +39,22 @@ export const codeKey = (hash: string) => `${codePrefix}${hash}`;
 /** The record of a host command, kept 24 hours. */
 export const commandPrefix = "cmd:";
 export const commandKey = (id: string) => `${commandPrefix}${id}`;
+/** The prefix of a host's pending commands, one entry for each; the value is empty. */
+export const commandHostPrefix = (hostId: string) => `cmdhost:${hostId}:`;
+export const commandHostKey = (hostId: string, id: string) =>
+  `${commandHostPrefix(hostId)}${id}`;
+/** A command by when it was issued; the value is the id of its host. */
+export const commandTimePrefix = "cmdtime:";
+export const commandTimeKey = (createdAt: number, id: string) =>
+  `${commandTimePrefix}${timeKey(createdAt)}:${id}`;
+/** The range of the entries of the commands issued at `until` or earlier. */
+export const commandTimesUntil = (until: number) =>
+  // The end is the next time, so that every entry of `until` itself is inside.
+  ({ start: commandTimePrefix, end: `${commandTimePrefix}${timeKey(until + 1)}` });
+/** The id of the command that a time entry's key names. */
+export const commandOfTimeKey = (key: string) => key.slice(key.lastIndexOf(":") + 1);
+/** Set once the command records of an older build have their entries above. */
+export const commandsIndexedKey = "meta:commands-indexed";
 export const repoPrefix = "repo:";
 /**
  * The prefix of a repository's registrations, one for each user; the name is matched

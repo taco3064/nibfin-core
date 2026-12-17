@@ -52,15 +52,18 @@ export class FakeStorage implements DurableObjectStorage {
   }
 
   list<T>(
-    { prefix = "", start = "", end, limit = Infinity }: Parameters<
+    { prefix = "", start = "", end, limit = Infinity, reverse = false }: Parameters<
       DurableObjectStorage["list"]
     >[0],
   ): Promise<Map<string, T>> {
     const keys = [...this.data.keys()]
       .filter((key) => key.startsWith(prefix) && key >= start &&
         (end === undefined || key < end))
-      .sort()
-      .slice(0, limit);
+      .sort();
+    if (reverse) {
+      keys.reverse();
+    }
+    keys.splice(limit);
     this.reads(keys.length);
     return Promise.resolve(
       new Map(keys.map((key) => [key, structuredClone(this.data.get(key)) as T])),
