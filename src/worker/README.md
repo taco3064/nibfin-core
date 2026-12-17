@@ -934,7 +934,7 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 
 | Request or event | Most rows read |
 | --- | --- |
-| `POST /webhook` (every handled event), `POST /jobs`, `hosts/connect`, a socket's close or error, an invalid message, `POST /hosts`, `PUT` and `DELETE /repos` | `Q` |
+| `POST /webhook` (every handled event), `POST /jobs`, `hosts/connect`, a socket's close or error, an invalid message, `POST /hosts`, `PUT` and `DELETE /repos` | `Q`; 1 more (the newest chunk) when the event ends jobs with a record, such as a default-branch push that stops verification stages |
 | `done` | `Q + 1`: the newest chunk, which the job's record is added to |
 | `hello` | `Q + L`: the host's stop notices |
 | `DELETE /hosts/self`, `DELETE /hosts/{user_id}/{name}` | `Q + L + E + 1`: `L` is the host's stop notices and 2 for each of its pending commands, 1 for the marker of indexed commands |
