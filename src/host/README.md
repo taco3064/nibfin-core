@@ -53,7 +53,7 @@ Podman are valid on the host.
   "name": "<host name>",
   "image": "ghcr.io/taco3064/nibfin@sha256:… or a tag",
   "slots": 4,
-  "providers": { "claude": { "model": "optional" }, "codex": {} },
+  "providers": { "claude": { "model": "optional" } },
   "verificationSlots": 1,
   "cgroupSlice": "nibfin.slice",
   "cgroupPath": "/user.slice/user-1000.slice/user@1000.service/nibfin.slice",
@@ -93,12 +93,16 @@ Podman are valid on the host.
   started keep their label. It grants nothing and is not sent to the Worker.
 - `slots` is the station's number of concurrent jobs, 1 to 64: how many agent jobs run
   at once, all providers together (R5.79).
-- `providers` names at least one of `claude`, `codex` or `scripted` (R8.26); only these
+- `providers` names at least one of `claude` or `scripted` (R8.26); only these
   settings choose a provider (R4.17). An optional `model` applies to every stage of that
   provider's jobs, before any model the repository's `.nibfin/settings.json` names;
   without it that file or Core's default decides (R6.26, R6.27, R7.11). The providers'
-  order is the order `hello` sends (R4.19). A provider's old `slots` (0 to 64) may stay,
+  order is the order `hello` sends. A provider's old `slots` (0 to 64) may stay,
   so that an earlier nibfin-host still reads the file; it is ignored here.
+  A leftover `codex` entry, which Nibfin no longer supports, is skipped without being
+  read, with one log line, and the station keeps serving its other providers (R5.107);
+  in the old form its `slots` do not count. When none is left, the station has no
+  provider: 0 concurrent jobs, and the log says to run `gh nibfin station add claude`.
 - `verificationSlots` is optional: how many verification stages (`verify` commands,
   R7.15) this station runs at once, 0 to 64, 1 when absent. They are apart from the
   concurrent jobs (R5.94). Any other value is `HOST_SETTINGS_INVALID`.
@@ -159,7 +163,7 @@ label does not depend on the kind. Project images it built as a hosting connecti
 until the official image changes.
 
 **Shared places.** An agent job takes one of the concurrent jobs, whatever its
-provider, which the Worker chose (R4.19), and a verification stage job a verification
+provider, which the Worker chose, and a verification stage job a verification
 place; light jobs take none. A job starts at once when a place of its kind is free and
 its connection is under its `slotLimit`. Otherwise it **waits** on the station, in
 arrival order across connections, and starts when a place frees; one held back only by
@@ -568,10 +572,10 @@ container of the official image, with both images mounted read-only and no netwo
 runs `nibfin image-check`, which executes nothing of the project image. It runs in the
 slice too. It requires:
 
-- Core, the Claude and Codex CLIs, rulesync, `node`, the entrypoint script and the
+- Core, the Claude CLI, rulesync, `node`, the entrypoint script and the
   `#!` interpreters of these to be identical in content, type, mode and owner, and so
   their ancestors;
-- `nibfin`, `node`, `claude`, `codex`, `rulesync` and `docker-entrypoint.sh` to be
+- `nibfin`, `node`, `claude`, `rulesync` and `docker-entrypoint.sh` to be
   found on the image's `PATH` as the official files;
 - every official `PATH` directory, mount destination and the working directory, with
   their ancestors, to have the official type, mode, owner and link target, or to be
@@ -626,8 +630,8 @@ logged in the job log as `{code, path, status}`, never with its body.
     { "id": "acme", "slotLimit": 1, "worker": { "state": "connected", "since": "…" } }
   ],
   "shared": { "total": 4, "busy": 1 },
-  "providers": { "claude": { "busy": 1 }, "codex": { "busy": 0 } },
-  "slots": { "claude": { "total": 4, "busy": 1 }, "codex": { "total": 4, "busy": 0 } },
+  "providers": { "claude": { "busy": 1 }, "scripted": { "busy": 0 } },
+  "slots": { "claude": { "total": 4, "busy": 1 }, "scripted": { "total": 4, "busy": 0 } },
   "verification": { "total": 1, "busy": 0 },
   "jobs": [
     { "id": "…", "repo": "o/r", "issue": 7, "stage": "deliver", "provider": "claude",

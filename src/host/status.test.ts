@@ -18,13 +18,13 @@ describe("the status feed", () => {
       settings,
       { state: "connected", since: "s" },
       [job("deliver", "claude"), job("route"), job("finish", "claude"),
-        job("shape", "codex")],
+        job("shape", "scripted")],
       Date.parse("2026-11-30T12:00:00Z"),
     );
     assert.deepEqual(status.shared, { total: 3, busy: 2 });
-    assert.deepEqual(status.providers, { codex: { busy: 1 }, claude: { busy: 1 } });
+    assert.deepEqual(status.providers, { scripted: { busy: 1 }, claude: { busy: 1 } });
     assert.deepEqual(status.slots, {
-      codex: { total: 3, busy: 1 },
+      scripted: { total: 3, busy: 1 },
       claude: { total: 3, busy: 1 },
     });
     assert.equal(status.updatedAt, "2026-11-30T12:00:00.000Z");

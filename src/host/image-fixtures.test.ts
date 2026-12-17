@@ -7,7 +7,7 @@ import { makeTempDir } from "../agent/fake-cli.test.ts";
 export const path =
   ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/bin"];
 export const modules = "/usr/local/lib/node_modules";
-export const native = `${modules}/@openai/codex/node_modules/native/codex`;
+export const native = `${modules}/@anthropic-ai/claude-code/vendor/native/claude`;
 
 export async function write(root: string, file: string, text = file, mode = 0o755) {
   const full = join(root, file);
@@ -32,10 +32,7 @@ async function official(root: string) {
   await write(root, `${modules}/@anthropic-ai/claude-code/bin/claude.exe`, "claude");
   await link(root, "/usr/local/bin/claude",
     "../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe");
-  await write(root, `${modules}/@openai/codex/bin/codex.js`, env);
   await write(root, native, "native");
-  await link(root, "/usr/local/bin/codex",
-    "../lib/node_modules/@openai/codex/bin/codex.js");
   await write(root, `${modules}/rulesync/dist/cli/index.js`, env);
   await link(root, "/usr/local/bin/rulesync",
     "../lib/node_modules/rulesync/dist/cli/index.js");

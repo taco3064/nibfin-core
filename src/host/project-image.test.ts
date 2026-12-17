@@ -520,7 +520,7 @@ describe("Host: a project image", () => {
     first.host.handle(agentJob);
     await gate.entered;
     // The same repository joins the build; another one queues behind it.
-    const joiner = { ...agentJob, id: otherJobId, issue: 8, provider: "codex" };
+    const joiner = { ...agentJob, id: otherJobId, issue: 8, provider: "scripted" };
     first.host.handle(joiner);
     const later = await setup({ images: first.images, dir: first.dir });
     later.world.override = first.world.override;

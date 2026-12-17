@@ -6,12 +6,10 @@
 export const fixedPaths = [
   "/opt/nibfin",
   "/usr/local/lib/node_modules/@anthropic-ai/claude-code",
-  "/usr/local/lib/node_modules/@openai/codex",
   "/usr/local/lib/node_modules/rulesync",
   "/usr/local/bin/node",
   "/usr/local/bin/nibfin",
   "/usr/local/bin/claude",
-  "/usr/local/bin/codex",
   "/usr/local/bin/rulesync",
 ] as const;
 
@@ -20,7 +18,6 @@ export const guardedCommands = [
   "nibfin",
   "node",
   "claude",
-  "codex",
   "rulesync",
   "docker-entrypoint.sh",
 ] as const;

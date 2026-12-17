@@ -62,7 +62,7 @@ export async function checkHostMemory(
       `The station has ${found} of memory available; a job needs ${required} bytes, ` +
       "the station's estimate for one job (NIBFIN_MEMORY_REQUIRED). Free memory on " +
       "the station or lower its concurrent jobs with " +
-      "`gh nibfin station add <claude|codex> --jobs N`.";
+      "`gh nibfin station add claude --jobs N`.";
     throw new StageError("STAGE_HOST_MEMORY_LOW", message);
   }
 }

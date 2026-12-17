@@ -16,9 +16,8 @@ export const settingsJson = {
   name: "desk",
   image: digestImage,
   providers: {
-    codex: { slots: 1 },
+    scripted: { slots: 1 },
     claude: { slots: 2, model: "claude-opus-5-5" },
-    scripted: { slots: 0 },
   },
 };
 

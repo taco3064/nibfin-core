@@ -70,9 +70,9 @@ is needed.
 
 Pass only the options the user asked for:
 
-- `station add <claude|codex>`: `--jobs N|auto`, `--memory SIZE|auto` or `--dedicated`,
+- `station add claude`: `--jobs N|auto`, `--memory SIZE|auto` or `--dedicated`,
   `--verification-jobs N`, `--code CODE`
-- `station remove <claude|codex>`: `--delete-login`
+- `station remove claude`: `--delete-login`
 - `upgrade` and `status`: `-R OWNER/REPO`
 
 Quote every value for the shell. Never invent a `--code` value. Put the code only on the
