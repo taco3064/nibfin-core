@@ -10,6 +10,7 @@ import { liveInstallationOf, readConfig, type WorkerEnv } from "./config.ts";
 import { exclusionAnswer, exclusionRead } from "./exclusion.ts";
 import { realDeps } from "./github.ts";
 import { failure, json, log, WorkerError } from "./http.ts";
+import { forwardBounded } from "./bounded-forward.ts";
 import { queueOf } from "./installation-object.ts";
 import { installed } from "./installed.ts";
 import { askGrants, GrantRefused } from "./mcp-ask.ts";
@@ -146,7 +147,11 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
     return exclusionAnswer(realDeps, config, request);
   }
   if (request.method === "GET" && pathname === "/installations") {
-    return myInstallations(realDeps, request, (id, mine) => queueOf(env, id).fetch(mine));
+    return myInstallations(
+      realDeps,
+      request,
+      (id, mine) => forwardBounded(queueOf(env, id), mine),
+    );
   }
   if (request.method === "GET" && pathname === "/usage") {
     return usageRead(realDeps, config, request, (read) =>
@@ -167,7 +172,7 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   // whatever the caller sent.
   const forwarded = new Request(request);
   forwarded.headers.set(usedHeader, "1");
-  return queueOf(env, target.installation).fetch(forwarded);
+  return forwardBounded(queueOf(env, target.installation), forwarded);
 }
 
 export default {

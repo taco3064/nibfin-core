@@ -57,10 +57,31 @@ export function isQuotaError(error: unknown): boolean {
     error.message.includes(" in Durable Objects free tier");
 }
 
+/**
+ * The latest reset time (epoch milliseconds) of a quota answer this isolate produced or
+ * passed on. Only a time, never persisted: the quota is Worker-wide, so it holds for
+ * every installation until then.
+ */
+let quotaResetAt = 0;
+
+/**
+ * Remembers that the quota is used up until `reset` (epoch milliseconds). An earlier
+ * time replaces a later one only with `replace`, which tests use to start afresh.
+ */
+export function rememberQuota(reset: number, replace = false): void {
+  quotaResetAt = replace ? reset : Math.max(quotaResetAt, reset);
+}
+
+/** Whether this isolate has seen a quota answer whose reset time is still ahead. */
+export function quotaKnown(now: number): boolean {
+  return quotaResetAt > now;
+}
+
 /** The free plan's daily limits start anew at 00:00 UTC. */
-function quotaAnswer(now: number): Response {
+export function quotaAnswer(now: number): Response {
   const day = new Date(now);
   const reset = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1);
+  rememberQuota(reset);
   const reset_at = new Date(reset).toISOString();
   const message =
     `Cloudflare's daily free limit is used up; it starts anew at ${reset_at}`;

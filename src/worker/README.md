@@ -908,6 +908,7 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 503 | `GUIDE_NOT_BUNDLED` | `scope_guide` on a bundle without the guide texts |
 | 502 | `GITHUB_UNAVAILABLE` | GitHub failed after 3 retries (R4.37) |
 | 503 | `CLOUDFLARE_QUOTA_EXCEEDED` | A Cloudflare daily limit is used up (see "Cloudflare quota") |
+| 503 | `INSTALLATION_NO_ANSWER` | The installation's object gave no answer within 45 s (see "Cloudflare quota") |
 
 Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
 `REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`. The
@@ -1577,7 +1578,10 @@ seconds until the reset:
 }
 ```
 
-with status `503`. `reset_at` is the next 00:00 UTC, when Cloudflare documents that the
+with status `503`. The entry bounds its wait for an installation's object (45 s, under
+`gh nibfin`'s 60 s timeout). An object that gives no answer in time is answered with this
+quota answer when this Worker instance has seen it and its `reset_at` is still ahead, and
+otherwise with `503 INSTALLATION_NO_ANSWER`. `reset_at` is the next 00:00 UTC, when Cloudflare documents that the
 daily free limits reset. Hosts and `gh nibfin` get this code on every endpoint,
 `/installations` included; `/live` still answers `{build}`. The MCP and OAuth routes say it
 in their own forms, with the same message: `/mcp` as a JSON-RPC error whose `data` has

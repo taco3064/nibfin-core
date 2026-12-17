@@ -4,6 +4,7 @@
 // asked, each only about that user (R2.13), and nothing is stored.
 import { type UserInstallation, userInstallations, userOf } from "./github-user.ts";
 import type { GitHubDeps } from "./github.ts";
+import { noAnswerCode } from "./bounded-forward.ts";
 import { json, quotaCode, WorkerError } from "./http.ts";
 import { userToken } from "./identify.ts";
 
@@ -52,10 +53,10 @@ export async function registrationsIn(
     }
     const answer = await ask(id, new Request(url, { headers }));
     if (!answer.ok) {
-      // A used up quota is told as the object told it, with when it recovers.
+      // A used up quota, or an object that gave no answer in time, is told as it was.
       const body = await answer.clone().json().catch(() => undefined) as
         { code?: unknown } | undefined;
-      if (body?.code === quotaCode) {
+      if (body?.code === quotaCode || body?.code === noAnswerCode) {
         return answer;
       }
       const message = "An installation could not be read";
