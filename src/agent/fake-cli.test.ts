@@ -25,10 +25,8 @@ export interface FakeScenario {
   stdout?: string;
   stderr?: string;
   exit?: number;
-  /** Exit code of `auth status` / `login status`. */
+  /** Exit code of `auth status`. */
   statusExit?: number;
-  /** Written to the path after `-o`. */
-  lastMessage?: string;
   /** Files written relative to the working directory. */
   files?: Record<string, string>;
   /** The environment variable whose value is recorded as `home`. */
@@ -40,8 +38,6 @@ export interface FakeCall {
   cwd: string;
   home: string | null;
   stdin: string;
-  /** The contents of the file after `--output-schema` at call time, if any. */
-  schema?: string | null;
 }
 
 // Each run (any call but a login-status one) takes the next scenario of the list, the
@@ -66,10 +62,6 @@ if (!isStatus) {
 }
 const home = process.env[scenario.homeVariable ?? ""] ?? null;
 const call = { args, cwd: process.cwd(), home, stdin };
-const s = args.indexOf("--output-schema");
-if (s !== -1) {
-  call.schema = existsSync(args[s + 1]) ? readFileSync(args[s + 1], "utf8") : null;
-}
 appendFileSync(join(here, "calls.jsonl"), JSON.stringify(call) + "\\n");
 appendFileSync(join(here, "envs.jsonl"), JSON.stringify(process.env) + "\\n");
 if (isStatus) process.exit(scenario.statusExit ?? 0);
@@ -77,8 +69,6 @@ for (const [path, text] of Object.entries(scenario.files ?? {})) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 }
-const o = args.indexOf("-o");
-if (scenario.lastMessage !== undefined) writeFileSync(args[o + 1], scenario.lastMessage);
 process.stdout.write(scenario.stdout ?? "");
 process.stderr.write(scenario.stderr ?? "");
 process.exitCode = scenario.exit ?? 0;

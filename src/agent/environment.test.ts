@@ -27,7 +27,7 @@ describe("childEnvironment", () => {
       GITHUB_TOKEN: "fake-github-token",
       GH_TOKEN: "fake-gh-token",
       ACTIONS_RUNTIME_TOKEN: "fake-runtime-token",
-      CODEX_HOME: "/parent/codex",
+      OTHER_CLI_HOME: "/parent/other",
       NODE_OPTIONS: "--require x",
     };
     const extra = { CLAUDE_CONFIG_DIR: "/login/claude" };

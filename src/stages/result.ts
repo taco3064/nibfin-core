@@ -1,5 +1,5 @@
 // Role results. Each role has one result definition; the same definition gives the
-// JSON Schema both CLIs receive for their structured output, the prompt's Result
+// JSON Schema the Claude CLI receives for its structured output, the prompt's Result
 // format text and Core's own structural check of the value the CLI returns.
 import { isRecord, type JsonRecord } from "../agent/json.ts";
 
@@ -167,7 +167,7 @@ function outcomeField(definition: ResultDefinition): Field {
 }
 
 /**
- * The JSON Schema of a role's result for both CLIs: an object whose every field is
+ * The JSON Schema of a role's result for the Claude CLI: an object whose every field is
  * required and which allows no other key, at every level. A field an outcome does
  * not use is written empty (`""`, `[]`, or `null` where the schema allows it).
  */

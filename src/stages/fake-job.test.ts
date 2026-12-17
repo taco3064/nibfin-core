@@ -276,7 +276,7 @@ export function editShape(issues: FakeIssues, text: string): void {
 
 /**
  * A final message that is the JSON of `value`; the fake `runAgent` returns it as the
- * structured result too, as Codex does with `--output-schema`.
+ * structured result too, as a CLI's structured output does.
  */
 export function agentResult(value: unknown): string {
   return JSON.stringify(value, null, 2);

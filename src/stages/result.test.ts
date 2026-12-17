@@ -180,7 +180,7 @@ describe("resultSchema", () => {
   });
 
   for (const role of roles) {
-    it(`keeps the ${role.name} schema within both providers' strict rules`, () => {
+    it(`keeps the ${role.name} schema within the CLI's strict rules`, () => {
       const schema = resultSchema(role.result);
       assert.equal(schema.type, "object");
       assert.equal("anyOf" in schema, false);

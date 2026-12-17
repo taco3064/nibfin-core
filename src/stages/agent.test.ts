@@ -618,7 +618,6 @@ describe("prepareStageJob", () => {
 describe("the model of a role's run", () => {
   const models = {
     claude: { accept: "sonnet", review: "haiku" },
-    codex: { accept: "gpt-6.2-sol" },
   };
 
   /** The `model` each run got, with `"model" in run` false shown as `undefined`. */
@@ -651,14 +650,6 @@ describe("the model of a role's run", () => {
     assert.deepEqual(await modelsOf(jobContext(workspace), models, roles), [
       "sonnet",
       "haiku",
-      undefined,
-    ]);
-  });
-
-  it("uses only the entries of the Nibfin host's provider", async () => {
-    const context = jobContext(workspace, undefined, "codex");
-    assert.deepEqual(await modelsOf(context, models, [reader, reviewer]), [
-      "gpt-6.2-sol",
       undefined,
     ]);
   });

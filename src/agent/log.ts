@@ -4,7 +4,6 @@ import { type AgentEvent, claudeUsageLimit } from "./stream.ts";
 import {
   addCounts,
   claudeUsageCollector,
-  codexUsageCollector,
   type RunUsage,
   type TokenCounts,
   tokenColumns,
@@ -198,90 +197,6 @@ export function claudeLogLines(event: AgentEvent, state: LogState): string[] {
       return claudeRateLimit(event);
     case "result":
       return claudeEnd(event, state);
-    default:
-      return [];
-  }
-}
-
-/**
- * Codex's tool item types and the statuses each documents (`exec_events.rs`). A
- * completed item without one of these statuses is logged as `done`.
- */
-const codexToolStatuses = new Map<unknown, readonly string[]>([
-  ["command_execution", ["in_progress", "completed", "failed", "declined"]],
-  ["file_change", ["in_progress", "completed", "failed"]],
-  ["mcp_tool_call", ["in_progress", "completed", "failed"]],
-  ["collab_tool_call", ["in_progress", "completed", "failed"]],
-  ["web_search", []],
-]);
-
-function codexToolName(item: JsonRecord): string {
-  switch (item.type) {
-    case "command_execution":
-      return "command";
-    case "file_change":
-      return "file change";
-    case "mcp_tool_call": {
-      const server = stringField(item, "server") ?? "(unknown)";
-      return `${server}.${stringField(item, "tool") ?? "(unknown)"}`;
-    }
-    case "collab_tool_call":
-      return `collab ${stringField(item, "tool") ?? "(unknown)"}`;
-    default:
-      return "web search";
-  }
-}
-
-function codexToolEnd(item: JsonRecord, statuses: readonly string[]): string {
-  const status = stringField(item, "status");
-  let outcome = status !== undefined && statuses.includes(status) ? status : "done";
-  if (outcome === "completed") {
-    outcome = "ok";
-  }
-  const exitCode = item.type === "command_execution"
-    ? numberField(item, "exit_code")
-    : undefined;
-  const exit = exitCode === undefined ? "" : ` (exit code ${exitCode})`;
-  return `tool ${codexToolName(item)}: ${outcome}${exit}`;
-}
-
-function codexItem(event: AgentEvent): string[] {
-  if (!isRecord(event.item)) {
-    return [];
-  }
-  const item = event.item;
-  const statuses = codexToolStatuses.get(item.type);
-  if (event.type === "item.started") {
-    return statuses === undefined ? [] : [`tool ${codexToolName(item)}`];
-  }
-  if (statuses !== undefined) {
-    return [codexToolEnd(item, statuses)];
-  }
-  if (item.type === "agent_message") {
-    return [stringField(item, "text") ?? ""];
-  }
-  return item.type === "error" ? [`error: ${stringField(item, "message") ?? ""}`] : [];
-}
-
-/** The summary lines of one Codex `exec --json` event. */
-export function codexLogLines(event: AgentEvent): string[] {
-  switch (event.type) {
-    case "thread.started":
-      return [`session started: ${stringField(event, "thread_id") ?? "(no id)"}`];
-    case "item.started":
-    case "item.completed":
-      return codexItem(event);
-    case "error":
-      return [`error: ${stringField(event, "message") ?? ""}`];
-    case "turn.failed": {
-      const error = isRecord(event.error) ? stringField(event.error, "message") : "";
-      return [`turn failed: ${error ?? ""}`];
-    }
-    case "turn.completed": {
-      const collector = codexUsageCollector(undefined);
-      collector.add(event);
-      return [`turn completed, ${tokensText(collector.usage())}`];
-    }
     default:
       return [];
   }

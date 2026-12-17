@@ -18,7 +18,6 @@ test("the agent module exports its public API", () => {
   ]);
   assert.deepEqual(defaultExecutables, {
     claude: { command: "claude", args: [] },
-    codex: { command: "codex", args: [] },
     rulesync: { command: "rulesync", args: [] },
   });
 });

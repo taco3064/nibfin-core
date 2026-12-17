@@ -52,7 +52,7 @@ async function stageJob(
   issues: FakeIssues,
   id = jobA,
   stage = "deliver",
-  provider: "claude" | "codex" | "scripted" = "claude",
+  provider: "claude" | "scripted" = "claude",
 ) {
   const fake = fakeDeps([]);
   const context = {
@@ -113,16 +113,20 @@ describe("the usage comment", () => {
     assert.match(row(issues, "**Total**")!, /^\| \*\*Total\*\* \| 2 \| 20 \| 40 \|/);
   });
 
-  it("counts a job run again as a retry, and splits stages", async () => {
+  it("counts a job run again as a retry, and keeps earlier codex rows", async () => {
     const issues = fakeIssues(fakeIssue());
-    for (const [id, stage, provider, session] of [
-      [jobA, "deliver", "claude", "s-1"],
-      [jobA, "deliver", "claude", "s-2"],
-      [jobB, "review", "codex", "t-1"],
-    ] as const) {
-      const { job } = await stageJob(issues, id, stage, provider);
-      const usage = usageOf("m", 1, provider === "codex");
-      replies(job, [{ usage, structured: finished, session }]);
+    // A run of an earlier Codex-era Job is in the comment already; it stays as it is.
+    const earlier = await stageJob(issues, jobB, "review");
+    await recordRunUsage(earlier.job, {
+      role: "review-writer",
+      session: "t-1",
+      turn: 1,
+      provider: "codex",
+      usage: usageOf("m", 1, true),
+    });
+    for (const session of ["s-1", "s-2"]) {
+      const { job } = await stageJob(issues, jobA, "deliver");
+      replies(job, [{ usage: usageOf("m", 1), structured: finished, session }]);
       await run(job);
     }
     assert.match(row(issues, "Deliver")!, /^\| Deliver \| 2 \| 20 .*\| 10 \| 20 \| —/);
@@ -130,7 +134,7 @@ describe("the usage comment", () => {
       row(issues, "Review")!,
       /^\| Review \(incomplete\) \| 1 \| 10 \| 20 \| — \| 1 \| 0 \| 0 \| 0 \| 0 \|/,
     );
-    assert.match(row(issues, "**Total**")!, /\| `claude` `m`, `codex` `m` \|$/);
+    assert.match(row(issues, "**Total**")!, /\| `codex` `m`, `claude` `m` \|$/);
     assert.match(body(issues), /\(incomplete\): a run ended without a final report/);
   });
 

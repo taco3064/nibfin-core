@@ -64,7 +64,7 @@ describe("generateAgentConfig", () => {
     const fake = await createFakeCli(root, { stdout: planDocument(writes), files });
     const paths = await generateAgentConfig({
       workspace,
-      target: "codexcli",
+      target: "claudecode",
       rulesync: fake.command,
     });
     assert.deepEqual(paths, generated);
@@ -73,7 +73,7 @@ describe("generateAgentConfig", () => {
       "--json",
       "generate",
       "--targets",
-      "codexcli",
+      "claudecode",
       "--features",
       "rules,mcp,skills",
     ]);

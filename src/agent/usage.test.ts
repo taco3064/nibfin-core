@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import type { AgentEvent } from "./stream.ts";
 import {
   claudeUsageCollector,
-  codexUsageCollector,
   type RunUsage,
   type UsageCollector,
 } from "./usage.ts";
@@ -147,48 +146,5 @@ describe("claudeUsageCollector", () => {
       models: [{ model: "unknown" }],
       partial: true,
     });
-  });
-});
-
-describe("codexUsageCollector", () => {
-  const started = { type: "turn.started" };
-  const completed = (usage: unknown) => ({ type: "turn.completed", usage });
-  const full = {
-    input_tokens: 100,
-    cached_input_tokens: 80,
-    output_tokens: 9,
-    reasoning_output_tokens: 5,
-  };
-
-  it("sums the turns, with the cached input taken out of the input", () => {
-    const events = [
-      { type: "thread.started", thread_id: "t" },
-      started,
-      completed(full),
-      started,
-      completed({ ...full, cache_write_input_tokens: 2 }),
-    ];
-    assert.deepEqual(collect(codexUsageCollector("gpt-x"), events), {
-      models: [{ model: "gpt-x", ...counts(40, 160, 2, 18) }],
-      partial: false,
-    });
-  });
-
-  it("reports no cache write the event does not carry", () => {
-    const usage = collect(codexUsageCollector(undefined), [completed(full)]);
-    assert.deepEqual(usage.models, [
-      { model: "default", uncachedInput: 20, cacheRead: 80, output: 9 },
-    ]);
-  });
-
-  it("is partial for an unfinished turn or no turn at all", () => {
-    const events = [started, completed(full), started, { type: "turn.failed" }];
-    assert.equal(collect(codexUsageCollector("gpt-x"), events).partial, true);
-    assert.deepEqual(collect(codexUsageCollector("gpt-x"), []), {
-      models: [{ model: "gpt-x" }],
-      partial: true,
-    });
-    const odd = collect(codexUsageCollector("gpt-x"), [completed(null)]);
-    assert.deepEqual(odd.models, [{ model: "gpt-x" }]);
   });
 });

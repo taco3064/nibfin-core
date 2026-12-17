@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import { captureSink } from "./fake-cli.test.ts";
 import {
   claudeLogLines,
-  codexLogLines,
   logPrefix,
   logText,
   newLogState,
@@ -224,120 +223,6 @@ describe("claudeLogLines", () => {
   });
 });
 
-describe("codexLogLines", () => {
-  const log = (...events: AgentEvent[]) => events.flatMap((e) => codexLogLines(e));
-  const completed = (item: Record<string, unknown>) => ({
-    type: "item.completed",
-    item: { id: "i", ...item },
-  });
-
-  it("reports the session, messages, turns and errors", () => {
-    const lines = log(
-      { type: "thread.started", thread_id: "t-1" },
-      { type: "thread.started" },
-      { type: "turn.started" },
-      completed({ type: "reasoning", text: marker }),
-      completed({ type: "todo_list", items: [{ text: marker }] }),
-      completed({ type: "agent_message", text: "Working on it." }),
-      completed({ type: "agent_message" }),
-      completed({ type: "error", message: "bad thing" }),
-      completed({ type: "error" }),
-      { type: "item.updated", item: { id: "i", type: "agent_message", text: marker } },
-      { type: "error", message: "stream error" },
-      { type: "error" },
-      { type: "turn.failed", error: { message: "You've hit your usage limit." } },
-      { type: "turn.failed", error: {} },
-      { type: "turn.failed" },
-      { type: "turn.completed", usage: { input_tokens: 1 } },
-      { type: "item.completed" },
-      { type: "item.started", item: { type: "agent_message", text: marker } },
-      { type: "mystery", text: marker },
-    );
-    assertNoMarker(lines);
-    assert.deepEqual(lines, [
-      "session started: t-1",
-      "session started: (no id)",
-      "Working on it.",
-      "",
-      "error: bad thing",
-      "error: ",
-      "error: stream error",
-      "error: ",
-      "turn failed: You've hit your usage limit.",
-      "turn failed: ",
-      "turn failed: ",
-      `turn completed, tokens: 1 uncached input, — cache read, — cache write, — output`,
-    ]);
-  });
-
-  it("names tool calls and outcomes without their content", () => {
-    const command = {
-      type: "command_execution",
-      command: `curl ${marker}`,
-      aggregated_output: marker,
-    };
-    const mcp = {
-      type: "mcp_tool_call",
-      server: "notion",
-      tool: "fetch",
-      arguments: { url: marker },
-      result: { content: [marker] },
-      error: { message: marker },
-    };
-    const lines = log(
-      { type: "item.started", item: { ...command, status: "in_progress" } },
-      completed({ ...command, status: "completed", exit_code: 0 }),
-      completed({ ...command, status: "failed", exit_code: 1 }),
-      completed({ ...command, status: "declined" }),
-      completed({ ...command, status: "in_progress" }),
-      completed({ type: "file_change", changes: [marker], status: "completed" }),
-      completed({ type: "file_change", changes: [], status: "failed" }),
-      { type: "item.started", item: { ...mcp, status: "in_progress" } },
-      completed({ ...mcp, status: "completed" }),
-      completed({ ...mcp, status: "failed" }),
-      completed({ type: "mcp_tool_call" }),
-      completed({ type: "collab_tool_call", tool: "spawn", status: "completed" }),
-      completed({ type: "collab_tool_call", status: "failed" }),
-      { type: "item.started", item: { type: "web_search", query: marker } },
-      completed({ type: "web_search", query: marker, action: marker, results: marker }),
-      completed({ ...command, status: marker }),
-      completed({ ...command }),
-      completed({ type: "file_change", status: "declined" }),
-      completed({ type: "mcp_tool_call", server: "s", tool: "t", status: 3 }),
-      completed({ type: "web_search", status: "failed" }),
-    );
-    assertNoMarker(lines);
-    assert.deepEqual(lines, [
-      "tool command",
-      "tool command: ok (exit code 0)",
-      "tool command: failed (exit code 1)",
-      "tool command: declined",
-      "tool command: in_progress",
-      "tool file change: ok",
-      "tool file change: failed",
-      "tool notion.fetch",
-      "tool notion.fetch: ok",
-      "tool notion.fetch: failed",
-      "tool (unknown).(unknown): done",
-      "tool collab spawn: ok",
-      "tool collab (unknown): failed",
-      "tool web search",
-      "tool web search: done",
-      "tool command: done",
-      "tool command: done",
-      "tool file change: done",
-      "tool s.t: done",
-      "tool web search: done",
-    ]);
-  });
-
-  it("adds the exit code only for commands", () => {
-    const item = { type: "file_change", status: "completed", exit_code: 2 };
-    const lines = log(completed(item));
-    assert.deepEqual(lines, ["tool file change: ok"]);
-  });
-});
-
 describe("every printed field goes through logText", () => {
   const injected = "text\r::error::injected";
   const state = newLogState();
@@ -355,14 +240,6 @@ describe("every printed field goes through logText", () => {
       "structured output",
       claudeLogLines({ type: "result", structured_output: { text: injected } }, state),
     ],
-    [
-      "Codex message",
-      codexLogLines({
-        type: "item.completed",
-        item: { type: "agent_message", text: injected },
-      }),
-    ],
-    ["Codex error", codexLogLines({ type: "error", message: injected })],
   ];
   for (const [name, lines] of cases) {
     it(`keeps an embedded \\r:: in the ${name} from starting a line`, () => {

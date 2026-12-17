@@ -158,38 +158,3 @@ export function claudeUsageCollector(requested: string | undefined): UsageCollec
   };
   return { add, usage };
 }
-
-/**
- * Codex's usage: the sum of each `turn.completed` report, which covers that turn.
- * `input_tokens` includes the cached ones. No event names the model, so it is the one
- * Core passed, or `default`. A turn that started and never completed, or a run with no
- * completed turn, is partial.
- */
-export function codexUsageCollector(requested: string | undefined): UsageCollector {
-  const model = requested === undefined ? "default" : modelName(requested);
-  const turns: ModelUsage[] = [];
-  let open = false;
-  const add = (event: AgentEvent) => {
-    if (event.type === "turn.started") {
-      open = true;
-    } else if (event.type === "turn.completed") {
-      open = false;
-      const usage = isRecord(event.usage) ? event.usage : {};
-      const counts = countsOf(usage, {
-        uncachedInput: "input_tokens",
-        cacheRead: "cached_input_tokens",
-        cacheWrite: "cache_write_input_tokens",
-        output: "output_tokens",
-      });
-      if (counts.uncachedInput !== undefined) {
-        const cached = counts.cacheRead ?? 0;
-        counts.uncachedInput = Math.max(0, counts.uncachedInput - cached);
-      }
-      turns.push({ model, ...counts });
-    }
-  };
-  return {
-    add,
-    usage: () => runUsage(turns, model, open || turns.length === 0),
-  };
-}
