@@ -8,7 +8,7 @@ import { modelPattern } from "../agent/provider.ts";
 import { HostError } from "./errors.ts";
 
 /** The providers a slot may run (R8.26); only these settings choose one (R4.17). */
-export const providers = ["claude", "codex", "scripted"] as const;
+export const providers = ["claude", "scripted"] as const;
 export type Provider = (typeof providers)[number];
 
 export interface ProviderSettings {
@@ -65,12 +65,18 @@ export interface HostSettings {
   /** The Nibfin image, by digest or by tag. */
   image: string;
   /**
-   * How many agent jobs run here at once, one count for all providers (R5.79). Only
-   * the old form of the file can give 0.
+   * How many agent jobs run here at once, one count for all providers (R5.79). 0 comes
+   * from the old form of the file, or from a new-form file whose only provider was
+   * the unsupported `codex`.
    */
   slots: number;
-  /** In the file's order, which is the order `hello` sends (R4.19). */
+  /** In the file's order, which is the order `hello` sends. */
   providers: ProviderSettings[];
+  /**
+   * Set when the file still had a `codex` entry, which is skipped without being read
+   * (R5.107); the service logs it once.
+   */
+  skippedCodex?: true;
   /** Absent where the platform has no resource budget to put containers in (R6.3). */
   cgroup?: Cgroup;
   /** Whether per-container process limits and CPU weights may be set. */
@@ -235,13 +241,19 @@ type ProviderEntry = ProviderSettings & { slots: number };
 
 /**
  * The providers in the file's order. The old form needs each one's `slots`; the new
- * form ignores it, but a value that is there must still be valid.
+ * form ignores it, but a value that is there must still be valid. A `codex` entry
+ * is left out unread and reported in `skippedCodex` (R5.107).
  */
-function providerList(value: unknown, oldForm: boolean): ProviderEntry[] {
+function providerList(
+  value: unknown,
+  oldForm: boolean,
+): { list: ProviderEntry[]; skippedCodex: boolean } {
   if (!isObject(value)) {
     throw invalid("providers", "is not an object");
   }
-  return Object.entries(value).map(([name, entry]) => {
+  const entries = Object.entries(value);
+  const kept = entries.filter(([name]) => name !== "codex");
+  const list = kept.map(([name, entry]) => {
     const field = `providers.${name}`;
     if (!(providers as readonly string[]).includes(name)) {
       throw invalid("providers", `names a provider other than ${providers.join(", ")}`);
@@ -260,6 +272,7 @@ function providerList(value: unknown, oldForm: boolean): ProviderEntry[] {
     }
     return settings;
   });
+  return { list, skippedCodex: kept.length !== entries.length };
 }
 
 const withoutSlots = ({ name, model }: ProviderEntry): ProviderSettings =>
@@ -268,7 +281,7 @@ const withoutSlots = ({ name, model }: ProviderEntry): ProviderSettings =>
 /** The fields of `HostSettings` that the two forms of the file write differently. */
 type Resources = Pick<
   HostSettings,
-  "slots" | "providers" | "cgroup" | "containerLimits" | "jobMemory"
+  "slots" | "providers" | "cgroup" | "containerLimits" | "jobMemory" | "skippedCodex"
 >;
 
 /**
@@ -309,11 +322,12 @@ function oldLimits(value: unknown): Pick<Resources, "containerLimits" | "jobMemo
  * left out and there is no resource budget.
  */
 function oldResources(value: Record<string, unknown>): Resources {
-  const list = providerList(value.providers, true);
+  const { list, skippedCodex } = providerList(value.providers, true);
   const sum = list.reduce((total, { slots }) => total + slots, 0);
   return {
     slots: Math.min(maxSlots, sum),
     providers: list.filter(({ slots }) => slots > 0).map(withoutSlots),
+    ...(skippedCodex ? { skippedCodex: true as const } : {}),
     ...oldLimits(value.limits),
   };
 }
@@ -340,16 +354,17 @@ function sharedResources(value: Record<string, unknown>): Resources {
     (slots as number) > maxSlots) {
     throw invalid("slots", `is not an integer from 1 to ${maxSlots}`);
   }
-  const list = providerList(value.providers, false);
-  if (list.length === 0) {
+  const { list, skippedCodex } = providerList(value.providers, false);
+  if (list.length === 0 && !skippedCodex) {
     throw invalid("providers", "names no provider");
   }
   if (typeof containerLimits !== "boolean") {
     throw invalid("containerLimits", "is not a boolean");
   }
   return {
-    slots: slots as number,
+    slots: list.length === 0 ? 0 : (slots as number),
     providers: list.map(withoutSlots),
+    ...(skippedCodex ? { skippedCodex: true as const } : {}),
     ...cgroupOf(value),
     containerLimits,
     jobMemory: jobMemory === undefined
@@ -417,7 +432,7 @@ export async function readSettings(dir: string): Promise<HostSettings> {
     throw new HostError(
       "HOST_SETTINGS_INVALID",
       "settings.json cannot be read; set the station up again with " +
-        "gh nibfin station add <claude|codex>",
+        "gh nibfin station add claude",
       error,
     );
   }
@@ -458,7 +473,7 @@ export async function readHostKey(dir: string, id?: string): Promise<string> {
     throw new HostError(
       "HOST_KEY_INVALID",
       `${file} is missing or malformed; register the station again with ` +
-        "gh nibfin station add <claude|codex>",
+        "gh nibfin station add claude",
     );
   }
   return key;

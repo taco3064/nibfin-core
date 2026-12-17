@@ -89,7 +89,7 @@ describe("the slots two connections share", () => {
   it("keeps nothing for a kind the host has no slot of", () => {
     const p = pool({}, { [verification]: 0 });
     assert.equal(p.ask("", "1"), true);
-    assert.equal(p.ask("", "2", "codex"), true);
+    assert.equal(p.ask("", "2", "scripted"), true);
     p.slots.claim("", "3", verification);
     assert.equal(p.changes(), 0);
     assert.equal(p.slots.declared("", verification), 0);

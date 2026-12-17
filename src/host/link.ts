@@ -122,7 +122,7 @@ export interface Declared {
 
 /**
  * The `hello` message: `station` with the shared job count and the providers in the
- * settings' order (R4.19, R5.79), the number of verification places (R5.94), that this
+ * settings' order (R5.79), the number of verification places (R5.94), that this
  * host can send signs of life and, for a connection that takes only verification
  * stages, `verifyOnly` (R5.102), and the host's runner when it has one. `slots` says the
  * same to a Worker that does not read `station`: it adds up the providers' counts, so
@@ -217,7 +217,7 @@ export class WorkerLink {
     }
     this.#deps.log(
       "HOST_KEY_INVALID: the Worker refused the host key; it was revoked or replaced. " +
-        "Register the station again with gh nibfin station add <claude|codex>",
+        "Register the station again with gh nibfin station add claude",
     );
     this.stop();
     this.#setState("key-refused");

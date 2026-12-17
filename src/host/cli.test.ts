@@ -171,13 +171,13 @@ describe("nibfin host run", () => {
     assert.equal((await status()).worker.state, "connecting");
     events!.open();
     assert.deepEqual(sent, [
-      '{"type":"hello","station":{"jobs":3,"providers":["codex","claude"]},' +
-        '"slots":{"codex":3,"claude":0},' +
+      '{"type":"hello","station":{"jobs":3,"providers":["scripted","claude"]},' +
+        '"slots":{"scripted":3,"claude":0},' +
         '"verification":1,"alive":true}',
     ]);
     assert.equal((await status()).worker.state, "connected");
     assert.deepEqual((await status()).slots, {
-      codex: { total: 3, busy: 0 },
+      scripted: { total: 3, busy: 0 },
       claude: { total: 3, busy: 0 },
     });
     // An invalid job is acked; a job whose token the Worker refuses stops the link.
@@ -257,7 +257,7 @@ describe("nibfin host run restarted over a running job container", () => {
 
   for (const [name, providers] of [
     ["no providers left", { providers: {} }],
-    ["no provider of the job's own", { providers: { codex: { slots: 1 } } }],
+    ["no provider of the job's own", { providers: { scripted: { slots: 1 } } }],
   ] as const) {
     it(`lists the job as running in the first status.json with ${name}`, async () => {
       const dir = await hostDirWith({
@@ -410,8 +410,8 @@ describe("nibfin host run with a named connection", () => {
     own.events.open();
     acme.events.open();
     const hello = (extra: string) => `{"type":"hello",${extra},"alive":true`;
-    const station = '"station":{"jobs":3,"providers":["codex","claude"]},' +
-      '"slots":{"codex":3,"claude":0}';
+    const station = '"station":{"jobs":3,"providers":["scripted","claude"]},' +
+      '"slots":{"scripted":3,"claude":0}';
     assert.deepEqual(own.sent, [`${hello(`${station},"verification":1`)}}`]);
     assert.deepEqual(acme.sent,
       [`${hello('"slots":{},"verification":1')},"verifyOnly":true}`]);
@@ -519,8 +519,8 @@ describe("nibfin host run with a named connection", () => {
     const hello = (said: string) =>
       `{"type":"hello",${said},"verification":1,"alive":true`;
     const owned = [`${hello(
-      '"station":{"jobs":3,"providers":["codex","claude"]},' +
-      '"slots":{"codex":3,"claude":0}')}}`];
+      '"station":{"jobs":3,"providers":["scripted","claude"]},' +
+      '"slots":{"scripted":3,"claude":0}')}}`];
     for (const key of ["key-own", "key-org", "key-team"]) {
       assert.deepEqual(links.get(key)!.sent, owned);
     }
@@ -656,5 +656,56 @@ describe("defaultHostCliDeps", () => {
       Object.defineProperty(process, "exit", exit);
     }
     assert.deepEqual(codes, [3]);
+  });
+});
+
+describe("nibfin host run with a leftover codex entry (R5.107)", () => {
+  const start = async (providers: object, slots?: number) => {
+    const dir = await hostDirWith({
+      "settings.json": JSON.stringify({ ...settingsJson, slots, providers }),
+      "host-key": "key-1\n",
+    });
+    let events: ConnectionEvents | undefined;
+    const sent: string[] = [];
+    let stop: (() => void) | undefined;
+    const h = io();
+    const running = runHost(["run"], h.io, deps(dir, {
+      fetch: fakeFetch().fetch,
+      dial: (_url, _key, connectionEvents) => {
+        events = connectionEvents;
+        return { send: (text) => sent.push(text), ping: () => {}, terminate: () => {} };
+      },
+      after: manualTimers().after,
+      podman: fakePodman((args) =>
+        args[0] === "ps"
+          ? { exitCode: 125, stderr: "no service\n" }
+          : { exitCode: args[1] === "exists" ? 1 : 0 }).run,
+      wait: () => Promise.resolve(),
+      onSignal: (resolve) => {
+        stop = resolve;
+      },
+      exit: () => {},
+    }));
+    for (let i = 0; i < 100 && events === undefined; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    events!.open();
+    stop!();
+    await running;
+    return { out: h.out(), sent };
+  };
+
+  it("logs the skip once and serves the other providers", async () => {
+    const { out, sent } = await start({ codex: {}, claude: {} }, 2);
+    assert.equal(out.match(/skipped the codex provider/g)?.length, 1);
+    assert.doesNotMatch(out, /station add claude/);
+    assert.match(sent[0], /"station":\{"jobs":2,"providers":\["claude"\]\}/);
+  });
+
+  it("runs without a provider when codex was the only one", async () => {
+    const { out, sent } = await start({ codex: {} }, 2);
+    assert.match(out, /skipped the codex provider.*run gh nibfin station add claude/);
+    assert.equal(sent.length, 1);
+    assert.doesNotMatch(sent[0], /"station"/);
   });
 });

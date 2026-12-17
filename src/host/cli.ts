@@ -260,6 +260,15 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
     }
   };
   log(`nibfin-host ${settings.name} for user ${settings.user} starting`);
+  if (settings.skippedCodex) {
+    log(
+      "settings.json: skipped the codex provider, which Nibfin no longer supports" +
+        (settings.providers.length === 0
+          ? "; this station has no provider and runs no jobs — run " +
+            "gh nibfin station add claude"
+          : ""),
+    );
+  }
   for (const { host } of served) {
     try {
       await host.sweep();

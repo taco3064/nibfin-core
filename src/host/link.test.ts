@@ -38,7 +38,7 @@ function harness() {
     key: "k1",
     verificationSlots: 1,
     jobs: 2,
-    providers: ["codex", "claude"],
+    providers: ["scripted", "claude"],
     dial: (url, key, connectionEvents) => {
       const connection: FakeConnection = {
         url, key, events: connectionEvents, sent: [], pings: 0, terminated: false,
@@ -86,8 +86,8 @@ describe("WorkerLink", () => {
     assert.equal(h.link.state, "connecting");
     h.last().events.open();
     assert.deepEqual(h.last().sent, [
-      '{"type":"hello","station":{"jobs":2,"providers":["codex","claude"]},' +
-        '"slots":{"codex":2,"claude":0},"verification":1,"alive":true}',
+      '{"type":"hello","station":{"jobs":2,"providers":["scripted","claude"]},' +
+        '"slots":{"scripted":2,"claude":0},"verification":1,"alive":true}',
     ]);
     assert.equal(h.link.state, "connected");
     assert.deepEqual(h.states, ["connecting", "connected"]);

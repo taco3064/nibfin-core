@@ -24,7 +24,7 @@ import { WorkerCallError } from "./worker-api.ts";
 
 const sliced = {
   slots: 2,
-  providers: { codex: {}, claude: {} },
+  providers: { scripted: {}, claude: {} },
   cgroupSlice: "nibfin.slice",
   cgroupPath: "/user.slice/user-1000.slice/user@1000.service/nibfin.slice",
 };
@@ -148,14 +148,14 @@ describe("Host: running a job", () => {
   it("leaves the limits out when they are off and still checks memory", async () => {
     const h = await harness({ settings: {
       limits: { enabled: false, memory: "6g" },
-      providers: { codex: { slots: 1 } },
+      providers: { scripted: { slots: 1 } },
     } });
-    h.host.handle({ ...agentJob, provider: "codex", reason: undefined });
+    h.host.handle({ ...agentJob, provider: "scripted", reason: undefined });
     await h.host.idle();
     const args = h.runs()[0].args;
     assert.doesNotMatch(args.join(" "), /--pids-limit|--memory |--cpus|--cgroup/);
     assert.ok(args.includes("NIBFIN_MEMORY_REQUIRED=6g"));
-    assert.deepEqual(args.slice(-2), ["--provider", "codex"]);
+    assert.deepEqual(args.slice(-2), ["--provider", "scripted"]);
   });
 
   it("puts every container into the slice, with no memory or CPU limit", async () => {
@@ -185,13 +185,13 @@ describe("Host: running a job", () => {
     const gate = h.gate("podman wait");
     h.host.handle(agentJob);
     await gate.entered;
-    h.host.handle({ ...agentJob, id: otherJobId, provider: "codex" });
+    h.host.handle({ ...agentJob, id: otherJobId, provider: "scripted" });
     assert.deepEqual(h.host.jobs().map(({ state }) => state), ["running", "waiting"]);
     gate.release();
     await h.host.idle();
     assert.deepEqual(
       h.runs().map(({ args }) => args[args.indexOf("--provider") + 1]),
-      ["claude", "codex"]);
+      ["claude", "scripted"]);
   });
 
   it("reports exit 137 as the memory budget running out", async () => {
@@ -735,7 +735,7 @@ describe("Host: ack and recovery", () => {
 
   for (const [name, settings] of [
     ["no providers left", { providers: {} }],
-    ["no provider of the job's own", { providers: { codex: { slots: 1 } } }],
+    ["no provider of the job's own", { providers: { scripted: { slots: 1 } } }],
   ] as const) {
     it(`re-attaches a running container on start with ${name}`, async () => {
       const h = await harness({ settings });

@@ -118,8 +118,8 @@ COPY --from=downloads /podman /usr/local/bin/podman
 # uv from Astral's official image, outside HOME so a login volume cannot shadow it.
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /uvx /usr/local/bin/
 
-# Agent CLIs installed unmodified, as published, under /usr/local.
-RUN npm install --global @openai/codex @anthropic-ai/claude-code rulesync \
+# The Claude CLI and rulesync installed unmodified, as published, under /usr/local.
+RUN npm install --global @anthropic-ai/claude-code rulesync \
   && npm cache clean --force
 
 COPY --from=build /src/package.json /opt/nibfin/package.json

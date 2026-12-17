@@ -102,7 +102,7 @@ export const hostTools: readonly Tool[] = [
     "host_remove_provider",
     "remove_provider",
     "Removes a provider from your own host; removing the last one stops nibfin-host.",
-    { name: "provider", schema: { type: "string", description: "claude or codex" } },
+    { name: "provider", schema: { type: "string", description: "claude" } },
   ),
   commandTool(
     "host_serve_installation",

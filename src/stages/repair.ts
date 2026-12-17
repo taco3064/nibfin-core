@@ -480,7 +480,7 @@ const noHost = (handled: readonly string[]) =>
     "No Nibfin station of an Assignee can run the repair agent.",
     "Read the latest Nibfin comment on this Issue, fix what it names, then remove " +
       "the `pending` label; or add a provider on an Assignee's Nibfin station " +
-      "with `gh nibfin station add <claude|codex>`, then remove `pending` to have " +
+      "with `gh nibfin station add claude`, then remove `pending` to have " +
       "the repair agent look at the next stop.",
   );
 

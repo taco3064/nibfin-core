@@ -12,7 +12,7 @@ image="$1"
 docker run --rm "$image" sh -euc '
   echo "uid=$(id -u) gid=$(id -g)"
   test "$(id -u)" -eq 1000
-  for tool in nibfin codex claude rulesync gh git uv podman; do
+  for tool in nibfin claude rulesync gh git uv podman; do
     version=$("$tool" --version)
     echo "$tool: $version"
   done

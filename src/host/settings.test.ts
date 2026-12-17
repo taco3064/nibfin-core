@@ -122,7 +122,7 @@ describe("parseSettings", () => {
       image: digestImage,
       slots: 3,
       providers: [
-        { name: "codex" },
+        { name: "scripted" },
         { name: "claude", model: "claude-opus-5-5" },
       ],
       containerLimits: true,
@@ -162,7 +162,7 @@ describe("parseSettings", () => {
   it("sums the old form's slots, at most 64, leaving out empty providers", () => {
     const parse = (providers: object) =>
       parseSettings("/h", JSON.stringify({ ...settingsJson, providers }));
-    const many = parse({ claude: { slots: 64 }, codex: { slots: 64 } });
+    const many = parse({ claude: { slots: 64 }, scripted: { slots: 64 } });
     assert.equal(many.slots, 64);
     refused({ ...settingsJson, providers: { claude: {} } }, ".slots");
     const none = parse({ claude: { slots: 0 } });
@@ -173,7 +173,7 @@ describe("parseSettings", () => {
   const shared = {
     ...settingsJson,
     slots: 4,
-    providers: { claude: { slots: 4, model: "m" }, codex: {} },
+    providers: { claude: { slots: 4, model: "m" }, scripted: {} },
     limits: "ignored",
   };
 
@@ -182,7 +182,7 @@ describe("parseSettings", () => {
       parseSettings("/h", JSON.stringify({ ...shared, ...extra }));
     const plain = parse({});
     assert.deepEqual(plain.providers,
-      [{ name: "claude", model: "m" }, { name: "codex" }]);
+      [{ name: "claude", model: "m" }, { name: "scripted" }]);
     assert.deepEqual(
       [plain.slots, plain.containerLimits, plain.jobMemory, plain.cgroup],
       [4, true, "2g", undefined]);
@@ -192,6 +192,30 @@ describe("parseSettings", () => {
     });
     assert.deepEqual(full.cgroup, { slice: "nibfin.slice", path });
     assert.deepEqual([full.containerLimits, full.jobMemory], [false, "512m"]);
+  });
+
+  it("skips a leftover codex entry unread, in either form (R5.107)", () => {
+    const parse = (extra: object) =>
+      parseSettings("/h", JSON.stringify({ ...settingsJson, ...extra }));
+    const old = parse({ providers: { codex: { slots: 5 }, claude: { slots: 2 } } });
+    assert.deepEqual(
+      [old.slots, old.providers, old.skippedCodex], [2, [{ name: "claude" }], true]);
+    const both = parse({ ...shared, providers: { codex: {}, claude: { model: "m" } } });
+    assert.deepEqual(
+      [both.slots, both.providers, both.skippedCodex],
+      [4, [{ name: "claude", model: "m" }], true]);
+    const malformed = parse({ ...shared, providers: { codex: 7, claude: {} } });
+    assert.deepEqual([malformed.slots, malformed.skippedCodex], [4, true]);
+    const alone = parse({ ...shared, providers: { codex: {} } });
+    assert.deepEqual(
+      [alone.slots, alone.providers, alone.skippedCodex], [0, [], true]);
+    const oldAlone = parse({ providers: { codex: { slots: 3 } } });
+    assert.deepEqual(
+      [oldAlone.slots, oldAlone.providers, oldAlone.skippedCodex], [0, [], true]);
+    assert.equal(parse({}).skippedCodex, undefined);
+    refused({ ...shared, providers: { codex: {}, gemini: {} } }, "providers");
+    refused({ ...shared, slots: 0, providers: { codex: {} } }, "slots");
+    refused({ ...shared, providers: {} }, "names no provider");
   });
 
   it("refuses a malformed field of the new form", () => {

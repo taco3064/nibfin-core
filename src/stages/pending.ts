@@ -516,7 +516,7 @@ export class MemoryExhaustedError extends Error {
     super(
       "The station's memory budget ran out and the system ended a process of this " +
         "Job. Lower the station's concurrent jobs (`--jobs`) or raise its memory " +
-        "budget (`--memory`) with `gh nibfin station add <claude|codex>`" +
+        "budget (`--memory`) with `gh nibfin station add claude`" +
         `${exited ? "" : ", then remove the \`pending\` label"}. ${seen}`,
       exited || named ? undefined : { cause: failure },
     );
