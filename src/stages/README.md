@@ -582,7 +582,7 @@ decision and the route does not send the Issue to Shape for it.
     Only values without an empty form are unions with `null`: a nullable enum
     (`["string", "null"]` with `null` in `enum`, the Plan's `deduplication`) and a
     nullable object (`anyOf` of the object and `{"type": "null"}`, the repair
-    `bugReport`). Every role schema stays within both providers' documented limits
+    `bugReport`). Every role schema stays within the CLI's documented limits
     (no optional parameter, at most one union, a few nesting levels); a test keeps it
     so.
   - `resultInstructions` builds the prompt's Result format: return the result through
