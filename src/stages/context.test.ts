@@ -19,7 +19,7 @@ const env = {
   NIBFIN_TOOL_CACHE: resolve("/cache"),
 };
 const args = ["--stage", "shape", "--repo", "acme/app.js", "--issue", "7"];
-const withProvider = [...args, "--provider", "codex"];
+const withProvider = [...args, "--provider", "claude"];
 
 function inputError(run: () => unknown, message: string) {
   assert.throws(run, (error: unknown) => {
@@ -36,7 +36,7 @@ describe("readJobContext", () => {
     assert.deepEqual(readJobContext(withProvider, env), {
       repo: { owner: "acme", repo: "app.js" },
       issue: 7,
-      provider: "codex",
+      provider: "claude",
       token: fakeToken,
       agentHome: env.NIBFIN_AGENT_HOME,
       workspace,
@@ -142,7 +142,12 @@ describe("readJobContext", () => {
     [
       "an unknown provider",
       ["--repo", "a/b", "--issue", "1", "--provider", "gpt"],
-      "--provider must be one of codex, claude",
+      "--provider must be one of claude",
+    ],
+    [
+      "a provider that is no longer supported",
+      ["--repo", "a/b", "--issue", "1", "--provider", "codex"],
+      "--provider must be one of claude",
     ],
     [
       "a blank model",

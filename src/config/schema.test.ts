@@ -41,7 +41,6 @@ describe("parseNibfinConfig", () => {
       },
       models: {
         claude: { scope: "sonnet", deliver: "claude-opus-5-5[1m]" },
-        codex: { scope: "gpt-6.2-sol" },
       },
     });
     assert.deepEqual(parseNibfinConfig(text, skillNames), {
@@ -53,7 +52,6 @@ describe("parseNibfinConfig", () => {
       },
       models: {
         claude: { scope: "sonnet", deliver: "claude-opus-5-5[1m]" },
-        codex: { scope: "gpt-6.2-sol" },
       },
     });
   });
@@ -107,7 +105,7 @@ describe("parseNibfinConfig", () => {
 
   it("rejects unknown and removed top-level keys", () => {
     assert.deepEqual(
-      problemsOf({ allowedDomains: [], writerBackend: "codex", extra: 1, "a-b": 2 }),
+      problemsOf({ allowedDomains: [], writerBackend: "other", extra: 1, "a-b": 2 }),
       [
         "$.allowedDomains: unknown key (removed from Nibfin)",
         "$.writerBackend: unknown key (removed from Nibfin)",
@@ -198,8 +196,8 @@ describe("parseNibfinConfig", () => {
     );
   });
 
-  it("accepts a model for every kind of work and empty provider entries", () => {
-    const codex = {
+  it("accepts a model for every kind of work", () => {
+    const claude = {
       scope: "a",
       shape: "b",
       deliver: "c",
@@ -207,7 +205,7 @@ describe("parseNibfinConfig", () => {
       review: "e",
       repair: "f",
     };
-    const models = { claude: {}, codex };
+    const models = { claude };
     const text = JSON.stringify({ models });
     assert.deepEqual(parseNibfinConfig(text, skillNames).models, models);
   });
@@ -218,34 +216,47 @@ describe("parseNibfinConfig", () => {
     ]);
     assert.deepEqual(
       problemsOf({
-        models: { scripted: {}, claude: "opus", codex: { plan: "x", "a-b": "y" } },
+        models: { scripted: {}, claude: "opus" },
       }),
       [
         "$.models.scripted: unknown key",
-        "$.models.codex.plan: unknown key",
-        '$.models.codex["a-b"]: unknown key',
         "$.models.claude: expected an object, got a string",
       ],
     );
+    assert.deepEqual(
+      problemsOf({ models: { claude: { plan: "x", "a-b": "y" } } }),
+      ["$.models.claude.plan: unknown key", '$.models.claude["a-b"]: unknown key'],
+    );
   });
 
-  it("rejects values that are not usable model names, for either provider", () => {
+  it("rejects a provider that is not supported, without reading its entry", () => {
+    // Claude is the only provider; any other key is an unknown provider (R7.13).
+    assert.deepEqual(
+      problemsOf({ models: { claude: { scope: "opus" }, codex: { plan: 5 } } }),
+      ["$.models.codex: unknown key"],
+    );
+  });
+
+  it("rejects values that are not usable model names", () => {
     const long = "a".repeat(101);
     assert.deepEqual(
       problemsOf({
         models: {
-          claude: { scope: "", shape: " opus", deliver: "--resume", accept: null },
-          codex: { review: "gpt\n", repair: long, scope: 5 },
+          claude: {
+            scope: "",
+            shape: " opus",
+            deliver: "--resume",
+            accept: null,
+            repair: long,
+          },
         },
       }),
       [
-        "$.models.codex.scope: expected a model name, got 5",
-        '$.models.codex.review: expected a model name, got "gpt\\n"',
-        `$.models.codex.repair: expected a model name, got "${long}"`,
         '$.models.claude.scope: expected a model name, got ""',
         '$.models.claude.shape: expected a model name, got " opus"',
         '$.models.claude.deliver: expected a model name, got "--resume"',
         "$.models.claude.accept: expected a model name, got null",
+        `$.models.claude.repair: expected a model name, got "${long}"`,
       ],
     );
   });
@@ -294,7 +305,7 @@ describe("readNibfinConfig", () => {
       skills: {},
       models: {},
     });
-    await writeFile(join(dir, configFileName), '{"writerBackend":"codex"}');
+    await writeFile(join(dir, configFileName), '{"writerBackend":"other"}');
     assert.equal((await rejection(dir)).code, "CONFIG_INVALID");
   });
 

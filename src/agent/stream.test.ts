@@ -5,10 +5,7 @@ import {
   claudeSession,
   claudeStructured,
   claudeUsageLimit,
-  codexSession,
-  codexUsageLimit,
   isClaudeLoginSignal,
-  isCodexLoginSignal,
 } from "./stream.ts";
 
 describe("isClaudeLoginSignal", () => {
@@ -49,33 +46,6 @@ describe("claudeResult", () => {
     );
     assert.equal(claudeResult({ type: "assistant", result: "x" }), undefined);
     assert.equal(claudeResult({ type: "result" }), undefined);
-  });
-});
-
-describe("isCodexLoginSignal", () => {
-  const expired =
-    "Your access token could not be refreshed because your refresh token has " +
-    "expired. Please log out and sign in again.";
-  const mismatch =
-    "Your access token could not be refreshed because you have since logged out " +
-    "or signed in to another account. Please sign in again.";
-
-  it("detects auth-refresh failures on error events", () => {
-    assert.equal(isCodexLoginSignal({ type: "error", message: expired }), true);
-    assert.equal(isCodexLoginSignal({ type: "error", message: mismatch }), true);
-  });
-
-  it("detects auth-refresh failures on turn.failed events", () => {
-    const event = { type: "turn.failed", error: { message: expired } };
-    assert.equal(isCodexLoginSignal(event), true);
-  });
-
-  it("ignores other failures and events", () => {
-    assert.equal(isCodexLoginSignal({ type: "error", message: "boom" }), false);
-    assert.equal(isCodexLoginSignal({ type: "error" }), false);
-    assert.equal(isCodexLoginSignal({ type: "turn.failed", error: "x" }), false);
-    const done = { type: "turn.completed", message: expired };
-    assert.equal(isCodexLoginSignal(done), false);
   });
 });
 
@@ -122,42 +92,6 @@ describe("claudeUsageLimit", () => {
   });
 });
 
-describe("codexUsageLimit", () => {
-  const limit = "You’ve hit your usage limit. Upgrade to Pro for more.";
-
-  it("detects the usage-limit message with either apostrophe", () => {
-    assert.deepEqual(codexUsageLimit({ type: "error", message: limit }), {
-      rejected: true,
-    });
-    const plain = { type: "error", message: "You've hit your usage limit." };
-    assert.deepEqual(codexUsageLimit(plain), { rejected: true });
-  });
-
-  it("takes the time of the Try again at clause", () => {
-    const message = `${limit} Try again at Nov 24th, 2026 6:00 PM.`;
-    const event = { type: "turn.failed", error: { message } };
-    assert.deepEqual(codexUsageLimit(event), {
-      rejected: true,
-      reset: "Nov 24th, 2026 6:00 PM",
-    });
-    const mid = { type: "error", message: `${limit} Try again at 18:00. Thanks` };
-    assert.deepEqual(codexUsageLimit(mid), { rejected: true, reset: "18:00" });
-  });
-
-  it("drops a Try again at clause that is too long or not plain", () => {
-    for (const time of ["x".repeat(65), "`now` @owner", "soon"]) {
-      const suffix = time === "soon" ? `Try again at ${time}` : `Try again at ${time}.`;
-      const event = { type: "error", message: `${limit} ${suffix}` };
-      assert.deepEqual(codexUsageLimit(event), { rejected: true });
-    }
-  });
-
-  it("ignores other failures and events", () => {
-    assert.equal(codexUsageLimit({ type: "error", message: "boom" }), undefined);
-    assert.equal(codexUsageLimit({ type: "turn.completed", message: limit }), undefined);
-  });
-});
-
 describe("claudeStructured", () => {
   it("reads the structured output of a successful result", () => {
     const event = { type: "result", is_error: false, structured_output: { a: 1 } };
@@ -192,10 +126,5 @@ describe("session ids", () => {
     const other = { type: "system", subtype: "api_retry", session_id: "x" };
     assert.equal(claudeSession(other), undefined);
     assert.equal(claudeSession({ type: "assistant", session_id: "x" }), undefined);
-  });
-
-  it("reads Codex's thread id from thread.started", () => {
-    assert.equal(codexSession({ type: "thread.started", thread_id: "t-1" }), "t-1");
-    assert.equal(codexSession({ type: "turn.completed", thread_id: "x" }), undefined);
   });
 });

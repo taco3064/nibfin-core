@@ -3,12 +3,6 @@ import { isRecord, type JsonRecord, stringField } from "./json.ts";
 /** One JSON line of a CLI's headless output stream. */
 export type AgentEvent = JsonRecord;
 
-/** Codex's auth-refresh failures end with one of these sentences. */
-const codexReloginSentences = [
-  "Please log out and sign in again.",
-  "Please sign in again.",
-];
-
 /**
  * Claude Code marks a rejected login with `error: "authentication_failed"` on an
  * assistant message or on a `system/api_retry` message.
@@ -61,30 +55,6 @@ export function claudeSession(event: AgentEvent): string | undefined {
   return reports ? stringField(event, "session_id") : undefined;
 }
 
-/** The thread id of Codex's `thread.started` event, which `exec resume` takes. */
-export function codexSession(event: AgentEvent): string | undefined {
-  return event.type === "thread.started" ? stringField(event, "thread_id") : undefined;
-}
-
-function codexErrorMessage(event: AgentEvent): string | undefined {
-  if (event.type === "error") {
-    return stringField(event, "message");
-  }
-  if (event.type === "turn.failed" && isRecord(event.error)) {
-    return stringField(event.error, "message");
-  }
-  return undefined;
-}
-
-/** A Codex `error` or `turn.failed` event caused by a login that cannot refresh. */
-export function isCodexLoginSignal(event: AgentEvent): boolean {
-  const message = codexErrorMessage(event);
-  return (
-    message !== undefined &&
-    codexReloginSentences.some((sentence) => message.includes(sentence))
-  );
-}
-
 /**
  * The latest usage-limit report of a CLI. Only `type` (a plain identifier) and
  * `reset` (a reformatted or length-bounded time) come from the stream, so no free
@@ -130,20 +100,4 @@ export function claudeUsageLimit(event: AgentEvent): UsageLimitReport | undefine
     report.reset = reset;
   }
   return report;
-}
-
-/** The time of Codex's " Try again at <time>." clause: plain characters, bounded. */
-const codexResetPattern = /Try again at ([\w :,/+-]{1,64}?)\.(?:\s|$)/;
-
-/**
- * A Codex `error` or `turn.failed` event whose message says "You've hit your usage
- * limit", with the time of its "Try again at" clause when present.
- */
-export function codexUsageLimit(event: AgentEvent): UsageLimitReport | undefined {
-  const message = codexErrorMessage(event);
-  if (message === undefined || !message.includes("hit your usage limit")) {
-    return undefined;
-  }
-  const reset = codexResetPattern.exec(message)?.[1];
-  return reset === undefined ? { rejected: true } : { rejected: true, reset };
 }

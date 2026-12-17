@@ -42,8 +42,7 @@ telling to move it to `.nibfin/settings.json`.
   "tools": { "node": "22.15.0", "python": "3.13.7", "go": "1.24.2" },
   "skills": { "deliver": { "mode": "extend", "path": "docs/deliver.md" } },
   "models": {
-    "claude": { "scope": "sonnet", "deliver": "sonnet" },
-    "codex": { "scope": "gpt-6.2-sol" }
+    "claude": { "scope": "sonnet", "deliver": "sonnet" }
   }
 }
 ```
@@ -87,8 +86,8 @@ telling to move it to `.nibfin/settings.json`.
   `shape`; Proposal R7.5), each exactly `{ mode, path }` with `mode` `extend` or
   `override` and `path` a string. Any other name is rejected as an unknown skill, with
   the list of the built-in skills.
-- `models` (Proposal R7.11–R7.13): only the providers `claude` and `codex`, each an
-  object with the optional keys `scope`, `shape`, `deliver`, `accept`, `review` and
+- `models` (Proposal R7.11–R7.13): only the provider `claude` (any other key, such as `codex`, is an unknown
+  provider and makes the file invalid), an object with the optional keys `scope`, `shape`, `deliver`, `accept`, `review` and
   `repair`. These kinds of work are a fixed list, separate from the skill names. A value
   is a model name that matches `modelPattern` in `src/agent/provider.ts`, the pattern
   nibfin-host uses for its own model setting: 1 to 100 letters, digits and `._:/[]-`,

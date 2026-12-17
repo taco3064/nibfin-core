@@ -1,8 +1,6 @@
-import { rm, writeFile } from "node:fs/promises";
 import { delimiter } from "node:path";
 import { childEnvironment } from "./environment.ts";
 import { AgentError } from "./errors.ts";
-import { gitPath } from "./git-path.ts";
 import { type JsonRecord, parseJsonRecord } from "./json.ts";
 import { type LogState, logText, newLogState } from "./log.ts";
 import {
@@ -88,7 +86,6 @@ export interface AgentResult {
 
 export const defaultExecutables: AgentExecutables = {
   claude: { command: providerSpecs.claude.executable, args: [] },
-  codex: { command: providerSpecs.codex.executable, args: [] },
   rulesync: { command: "rulesync", args: [] },
 };
 
@@ -148,22 +145,6 @@ function structuredExhausted(observation: Observation): boolean {
     !observation.loginSignal &&
     observation.usageLimit?.rejected !== true
   );
-}
-
-/**
- * Writes the schema file afresh: whatever is at `path` (an agent may have planted a
- * file or a symlink there, since it can write the Git dir) is removed first, and the
- * file is created exclusively, so Core never writes through a link.
- */
-async function writeSchemaFile(path: string, schema: string): Promise<void> {
-  try {
-    await rm(path, { force: true });
-    await writeFile(path, schema, { flag: "wx" });
-  } catch (error) {
-    const reason = (error as Error).message;
-    const message = `Core could not create the result schema file ${path}: ${reason}`;
-    throw new AgentError("AGENT_RUN_FAILED", message, { cause: error });
-  }
 }
 
 async function loginStatusFails(spec: ProviderSpec, base: ProcessRequest) {
@@ -294,57 +275,42 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
     options.pathEntries ?? [],
     options.environment ?? {},
   );
-  const lastMessageFile = await gitPath(workspace, "nibfin-last-message");
-  const schemaFile = await gitPath(workspace, "nibfin-result-schema.json");
-  await rm(lastMessageFile, { force: true });
   if (resume === undefined) {
     await options.beforeStart?.();
   }
-  try {
-    const schema = JSON.stringify(options.schema);
-    if (spec.schemaInFile) {
-      await writeSchemaFile(schemaFile, schema);
-    }
-    const model = options.model ?? spec.defaultModel;
-    const observation: Observation = {
-      loginSignal: false,
-      usageLimit: undefined,
-      result: undefined,
-      session: undefined,
-      structured: undefined,
-      usage: spec.usageCollector(model),
-    };
-    const runUsage = () => observation.usage.usage(options.previousUsage);
-    const log = { sink: output.stdout, state: { ...newLogState(), runUsage } };
-    // The raw stdout is not forwarded: it holds tool results, which can carry
-    // credentials. The log gets the summary written per line instead.
-    const status = await runStreaming({
-      ...agent,
-      args: spec.headlessArgs({ model, lastMessageFile, schema, schemaFile, resume }),
-      stdin: options.prompt,
-      stdout: { write: () => true },
-      stderr: output.stderr,
-      onLine: (line) => onStdoutLine(spec, observation, log, line),
-    });
-    const usage = runUsage();
-    const exhausted = structuredExhausted(observation);
-    if (status.exitCode !== 0 && !exhausted) {
-      throw await failure(provider, status, observation, base, usage);
-    }
-    const finalMessage = await spec.readFinalMessage(observation.result, lastMessageFile);
-    const structured = exhausted
-      ? undefined
-      : spec.readStructured(observation.structured?.value, finalMessage);
-    return {
-      exitCode: status.exitCode,
-      finalMessage: finalMessage ?? "",
-      structured,
-      session: observation.session,
-      usage,
-    };
-  } finally {
-    await rm(lastMessageFile, { force: true });
-    // Recursive, so whatever stands at the path then (even a directory) is gone.
-    await rm(schemaFile, { force: true, recursive: true });
+  const schema = JSON.stringify(options.schema);
+  const model = options.model ?? spec.defaultModel;
+  const observation: Observation = {
+    loginSignal: false,
+    usageLimit: undefined,
+    result: undefined,
+    session: undefined,
+    structured: undefined,
+    usage: spec.usageCollector(model),
+  };
+  const runUsage = () => observation.usage.usage(options.previousUsage);
+  const log = { sink: output.stdout, state: { ...newLogState(), runUsage } };
+  // The raw stdout is not forwarded: it holds tool results, which can carry
+  // credentials. The log gets the summary written per line instead.
+  const status = await runStreaming({
+    ...agent,
+    args: spec.headlessArgs({ model, schema, resume }),
+    stdin: options.prompt,
+    stdout: { write: () => true },
+    stderr: output.stderr,
+    onLine: (line) => onStdoutLine(spec, observation, log, line),
+  });
+  const usage = runUsage();
+  const exhausted = structuredExhausted(observation);
+  if (status.exitCode !== 0 && !exhausted) {
+    throw await failure(provider, status, observation, base, usage);
   }
+  const structured = exhausted ? undefined : observation.structured?.value;
+  return {
+    exitCode: status.exitCode,
+    finalMessage: observation.result ?? "",
+    structured,
+    session: observation.session,
+    usage,
+  };
 }

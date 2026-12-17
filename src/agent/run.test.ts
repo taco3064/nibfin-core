@@ -1,13 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  mkdir,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
@@ -29,7 +21,7 @@ before(async () => {
 });
 after(() => rm(root, { recursive: true, force: true }));
 
-const homeVariables = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" };
+const homeVariables = { claude: "CLAUDE_CONFIG_DIR" };
 
 const schema = { type: "object", required: ["outcome"] };
 const schemaText = JSON.stringify(schema);
@@ -62,11 +54,6 @@ async function setup(
     });
   return { workspace, home, fake, stdout, stderr, run };
 }
-
-const lastMessageFile = (workspace: string) =>
-  join(workspace, ".git", "nibfin-last-message");
-const schemaFile = (workspace: string) =>
-  join(workspace, ".git", "nibfin-result-schema.json");
 
 const structured = { outcome: "done" };
 /** A run whose CLI reported no counts, by the model Core asked for. */
@@ -136,9 +123,6 @@ describe("runAgent with Claude Code", () => {
       await readFile(join(t.home, "settings.json"), "utf8"),
     );
     assert.deepEqual(settings, { enableAllProjectMcpServers: true });
-    await assert.rejects(stat(lastMessageFile(t.workspace)), { code: "ENOENT" });
-    // Claude Code gets the schema inline; no schema file is written.
-    await assert.rejects(stat(schemaFile(t.workspace)), { code: "ENOENT" });
   });
 
   it("passes a requested model", async () => {
@@ -338,171 +322,6 @@ describe("runAgent with Claude Code", () => {
   });
 });
 
-describe("runAgent with Codex", () => {
-  const events = jsonLines(
-    { type: "thread.started", thread_id: "t-1" },
-    { type: "turn.completed" },
-  );
-  const codexArgs = (workspace: string) => [
-    "exec",
-    "--json",
-    "--trust",
-    "--dangerously-bypass-approvals-and-sandbox",
-    "-c",
-    "features.memories=false",
-    "-o",
-    lastMessageFile(workspace),
-    "--output-schema",
-    schemaFile(workspace),
-  ];
-
-  it("runs exec headless with the schema file and reads the last message", async () => {
-    const lastMessage = JSON.stringify(structured);
-    const t = await setup("codex", { stdout: events, lastMessage });
-    assert.deepEqual(await t.run(), {
-      exitCode: 0,
-      finalMessage: lastMessage,
-      structured,
-      session: "t-1",
-      usage: noCounts("default", false),
-    });
-    assert.deepEqual(await t.fake.calls(), [
-      {
-        args: [...codexArgs(t.workspace), "-"],
-        cwd: t.workspace,
-        home: t.home,
-        stdin: "Do the work.\nSecond line.",
-        schema: schemaText,
-      },
-    ]);
-    assert.equal(
-      t.stdout.text(),
-      "[agent] session started: t-1\n[agent] turn completed, " + noTokens + "\n",
-    );
-    await assert.rejects(stat(lastMessageFile(t.workspace)), { code: "ENOENT" });
-    await assert.rejects(stat(schemaFile(t.workspace)), { code: "ENOENT" });
-    await assert.rejects(stat(t.home), { code: "ENOENT" });
-  });
-
-  it("reads a last message that is not JSON as no structured result", async () => {
-    const t = await setup("codex", { stdout: events, lastMessage: "Codex done." });
-    const result = await t.run();
-    assert.equal(result.finalMessage, "Codex done.");
-    assert.equal(result.structured, undefined);
-  });
-
-  it("resumes the thread with the schema written again", async () => {
-    const t = await setup("codex", [{ lastMessage: "{}" }, { lastMessage: "{}" }]);
-    await t.run();
-    await t.run({ resume: "t-1", prompt: "Retry." });
-    const calls = await t.fake.calls();
-    assert.deepEqual(calls[1]?.args, [...codexArgs(t.workspace), "resume", "t-1", "-"]);
-    assert.equal(calls[1]?.stdin, "Retry.");
-    assert.equal(calls[1]?.schema, schemaText);
-    await assert.rejects(stat(schemaFile(t.workspace)), { code: "ENOENT" });
-  });
-
-  for (const resume of [undefined, "t-1"]) {
-    const run = resume === undefined ? "a first run" : "a resumed run";
-    it(`replaces, never follows, a symlink at the schema path on ${run}`, async () => {
-      const t = await setup("codex", { lastMessage: "{}" });
-      const target = join(t.workspace, "..", `target-${Math.random()}.txt`);
-      await writeFile(target, "untouched");
-      await symlink(target, schemaFile(t.workspace));
-      await t.run(resume === undefined ? {} : { resume });
-      assert.equal(await readFile(target, "utf8"), "untouched");
-      const [call] = await t.fake.calls();
-      assert.equal(call?.schema, schemaText);
-      await assert.rejects(stat(schemaFile(t.workspace)), { code: "ENOENT" });
-    });
-  }
-
-  it("replaces a planted file at the schema path", async () => {
-    const t = await setup("codex", { lastMessage: "{}" });
-    await writeFile(schemaFile(t.workspace), "planted");
-    await t.run();
-    const [call] = await t.fake.calls();
-    assert.equal(call?.schema, schemaText);
-  });
-
-  it("fails before the CLI starts when the schema file cannot be created", async () => {
-    const t = await setup("codex", { lastMessage: "{}" });
-    await mkdir(join(schemaFile(t.workspace), "inside"), { recursive: true });
-    await assert.rejects(t.run(), (error: Error & { code?: string }) => {
-      assert.equal(error.code, "AGENT_RUN_FAILED");
-      assert.match(
-        error.message,
-        /^Core could not create the result schema file .*nibfin-result-schema\.json: /,
-      );
-      return true;
-    });
-    assert.deepEqual(await t.fake.calls(), []);
-  });
-
-  it("passes a requested model", async () => {
-    const t = await setup("codex", { lastMessage: "ok" }, "gpt-5");
-    await t.run();
-    const [call] = await t.fake.calls();
-    assert.deepEqual(call?.args.slice(-3), ["-m", "gpt-5", "-"]);
-  });
-
-  it("asks for a new login after an auth-refresh turn failure", async () => {
-    const message =
-      "Your access token could not be refreshed. Please log out and sign in again.";
-    const stdout = jsonLines({ type: "turn.failed", error: { message } });
-    const t = await setup("codex", { stdout, exit: 1 });
-    await assert.rejects(t.run(), {
-      code: "AGENT_LOGIN_REQUIRED",
-      exitCode: 1,
-      loginCommand: "gh nibfin login codex",
-    });
-  });
-
-  it("stops at a usage limit reported by a turn failure", async () => {
-    const message =
-      "You’ve hit your usage limit. Upgrade to Pro for more. Try again at 6:00 PM.";
-    const stdout = jsonLines({ type: "turn.failed", error: { message } });
-    const t = await setup("codex", { stdout, exit: 1 });
-    await assert.rejects(t.run(), {
-      code: "AGENT_USAGE_LIMIT",
-      exitCode: 1,
-      usageLimitReset: "6:00 PM",
-      message:
-        "Codex stopped at its usage limit (exit code 1); it resets at 6:00 PM. " +
-        "Remove the pending label after that time to continue.",
-    });
-  });
-
-  it("asks for a new login when login status reports no login", async () => {
-    const t = await setup("codex", { exit: 1, statusExit: 1 });
-    await assert.rejects(t.run(), { code: "AGENT_LOGIN_REQUIRED" });
-    const calls = await t.fake.calls();
-    assert.deepEqual(calls[1]?.args, ["login", "status"]);
-    assert.equal(calls[1]?.home, t.home);
-  });
-
-  it("keeps the exit code of other failures", async () => {
-    const t = await setup("codex", { exit: 2 });
-    await assert.rejects(t.run(), {
-      code: "AGENT_RUN_FAILED",
-      exitCode: 2,
-      message: "Codex failed with exit code 2; its output is in the log above",
-    });
-  });
-
-  it("never returns a stale last message", async () => {
-    const t = await setup("codex", {});
-    await writeFile(lastMessageFile(t.workspace), "stale");
-    assert.deepEqual(await t.run(), {
-      exitCode: 0,
-      finalMessage: "",
-      structured: undefined,
-      session: undefined,
-      usage: noCounts("default", true),
-    });
-  });
-});
-
 describe("runAgent token usage", () => {
   const counted = {
     uncachedInput: 5,
@@ -576,45 +395,45 @@ describe("runAgent token usage", () => {
 
 describe("runAgent agent config", () => {
   it("generates rulesync files for the provider before the run", async () => {
-    const t = await setup("codex", { lastMessage: "ok" });
+    const t = await setup("claude", { stdout: claudeSuccess });
     await mkdir(join(t.workspace, ".rulesync"));
-    const plan = { operations: [{ action: "write", kind: "file", path: "AGENTS.md" }] };
+    const plan = { operations: [{ action: "write", kind: "file", path: "CLAUDE.md" }] };
     const rulesync = await createFakeCli(root, {
       stdout: JSON.stringify({ success: true, data: { plan } }),
-      files: { "AGENTS.md": "rules" },
+      files: { "CLAUDE.md": "rules" },
     });
     const seenBeforeStart: string[][] = [];
     await runAgent({
-      provider: "codex",
+      provider: "claude",
       workspace: t.workspace,
       home: t.home,
       prompt: "x",
       schema,
-      executables: { codex: t.fake.command, rulesync: rulesync.command },
+      executables: { claude: t.fake.command, rulesync: rulesync.command },
       output: { stdout: captureSink(), stderr: captureSink() },
       beforeStart: async () => {
         const calls = await t.fake.calls();
         seenBeforeStart.push([...(await readdir(t.workspace)), `${calls.length} calls`]);
       },
     });
-    // The hook runs after rulesync generated AGENTS.md and before the CLI starts.
+    // The hook runs after rulesync generated CLAUDE.md and before the CLI starts.
     assert.deepEqual(
       seenBeforeStart.map((seen) => seen.toSorted()),
-      [[".git", ".rulesync", "0 calls", "AGENTS.md"]],
+      [[".git", ".rulesync", "0 calls", "CLAUDE.md"]],
     );
     const [call] = await rulesync.calls();
     assert.deepEqual(call?.args.slice(0, 4), [
       "--json",
       "generate",
       "--targets",
-      "codexcli",
+      "claudecode",
     ]);
     const exclude = await readFile(join(t.workspace, ".git", "info", "exclude"), "utf8");
-    assert.match(exclude, /^\/AGENTS\.md$/m);
+    assert.match(exclude, /^\/CLAUDE\.md$/m);
     assert.deepEqual((await readdir(t.workspace)).toSorted(), [
       ".git",
       ".rulesync",
-      "AGENTS.md",
+      "CLAUDE.md",
     ]);
   });
 });
@@ -660,27 +479,6 @@ describe("runAgent child environment", () => {
     assertAllowlisted(env, "CLAUDE_CONFIG_DIR");
     assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
     assert.equal(env.FORCE_PROMPT_CACHING_5M, "1");
-  });
-
-  it("keeps GitHub tokens from the Codex run and login status", async () => {
-    const t = await setup("codex", { exit: 1, statusExit: 1 });
-    await assert.rejects(t.run(), { code: "AGENT_LOGIN_REQUIRED" });
-    const environments = await t.fake.environments();
-    assert.equal(environments.length, 2);
-    for (const env of environments) {
-      assertAllowlisted(env, "CODEX_HOME");
-      assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, undefined);
-      assert.equal(env.FORCE_PROMPT_CACHING_5M, undefined);
-    }
-  });
-
-  it("gives a resumed Codex run no Claude Code variable", async () => {
-    const t = await setup("codex", {});
-    await t.run({ resume: "t-1" });
-    const [env] = await t.fake.environments();
-    assertAllowlisted(env, "CODEX_HOME");
-    assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, undefined);
-    assert.equal(env.FORCE_PROMPT_CACHING_5M, undefined);
   });
 });
 
@@ -740,38 +538,6 @@ describe("runAgent Job log", () => {
       ].join("\n"),
     );
     assert.equal(t.stderr.text(), "raw stderr\r\n");
-  });
-
-  it("logs Codex's summary, never command output, and still observes", async () => {
-    const command = { type: "command_execution", command: `cat ${secret}` };
-    const stdout = jsonLines(
-      { type: "thread.started", thread_id: "t-9" },
-      { type: "item.started", item: { ...command, status: "in_progress" } },
-      {
-        type: "item.completed",
-        item: {
-          ...command,
-          aggregated_output: secret,
-          exit_code: 0,
-          status: "completed",
-        },
-      },
-      { type: "turn.failed", error: { message: "Please sign in again." } },
-    );
-    const t = await setup("codex", { stdout, exit: 1 });
-    await assert.rejects(t.run(), { code: "AGENT_LOGIN_REQUIRED" });
-    const log = t.stdout.text();
-    assert.ok(!log.includes("SECRET-MARKER"), log);
-    assert.equal(
-      log,
-      [
-        "[agent] session started: t-9",
-        "[agent] tool command",
-        "[agent] tool command: ok (exit code 0)",
-        "[agent] turn failed: Please sign in again.",
-        "",
-      ].join("\n"),
-    );
   });
 });
 

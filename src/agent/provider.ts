@@ -1,6 +1,5 @@
 import { enableProjectMcpServers } from "./claude-settings.ts";
-import { readOptionalFile } from "./fs.ts";
-import { claudeLogLines, codexLogLines, type LogState } from "./log.ts";
+import { claudeLogLines, type LogState } from "./log.ts";
 import { modelPattern } from "./model-pattern.ts";
 import {
   type AgentEvent,
@@ -8,21 +7,14 @@ import {
   claudeSession,
   claudeStructured,
   claudeUsageLimit,
-  codexSession,
-  codexUsageLimit,
   isClaudeLoginSignal,
-  isCodexLoginSignal,
   type StructuredReport,
   type UsageLimitReport,
 } from "./stream.ts";
-import {
-  claudeUsageCollector,
-  codexUsageCollector,
-  type UsageCollector,
-} from "./usage.ts";
+import { claudeUsageCollector, type UsageCollector } from "./usage.ts";
 
 /** A provider whose agent runs through its own CLI. */
-export type CliProvider = "codex" | "claude";
+export type CliProvider = "claude";
 
 /**
  * Every provider a Job can run with: the CLI providers and `scripted`, a test
@@ -31,7 +23,7 @@ export type CliProvider = "codex" | "claude";
 export type Provider = CliProvider | "scripted";
 
 /** The providers users are offered: messages and help name only these. */
-export const providers: readonly CliProvider[] = ["codex", "claude"];
+export const providers: readonly CliProvider[] = ["claude"];
 
 /**
  * The providers a Job accepts from the Nibfin host's own setting, `scripted` included.
@@ -42,11 +34,8 @@ export const jobProviders: readonly Provider[] = [...providers, "scripted"];
 /** What one headless CLI run is given. */
 export interface HeadlessRun {
   model: string | undefined;
-  lastMessageFile: string;
   /** The role's result JSON Schema, as JSON text. */
   schema: string;
-  /** Where Core writes `schema` for a CLI that reads it from a file. */
-  schemaFile: string;
   /** The session this run continues, when it resumes one. */
   resume: string | undefined;
 }
@@ -65,8 +54,6 @@ export interface ProviderSpec {
   readonly rulesyncTarget: string;
   readonly defaultModel: string | undefined;
   readonly loginStatusArgs: readonly string[];
-  /** The CLI reads the result schema from `schemaFile`, not from its arguments. */
-  readonly schemaInFile: boolean;
   headlessArgs(run: HeadlessRun): string[];
   isLoginSignal(event: AgentEvent): boolean;
   /** The usage-limit report an event carries; the latest report counts. */
@@ -83,15 +70,6 @@ export interface ProviderSpec {
    * results. A line may hold line breaks; the caller splits and prefixes it.
    */
   logLines(event: AgentEvent, state: LogState): string[];
-  readFinalMessage(
-    streamResult: string | undefined,
-    lastMessageFile: string,
-  ): Promise<string | undefined>;
-  /**
-   * The run's structured result from the stream's report and the final message;
-   * `undefined` when the CLI returned none.
-   */
-  readStructured(streamValue: unknown, finalMessage: string | undefined): unknown;
   /** Trusts project configuration in the config home before a run. */
   prepareHome(home: string): Promise<void>;
 }
@@ -100,18 +78,6 @@ export { modelPattern };
 
 function modelArgs(flag: string, model: string | undefined): string[] {
   return model === undefined ? [] : [flag, model];
-}
-
-/** `text` parsed as JSON, or `undefined` when it is missing or not JSON. */
-function parseJson(text: string | undefined): unknown {
-  if (text === undefined) {
-    return undefined;
-  }
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
 }
 
 const claude: ProviderSpec = {
@@ -128,7 +94,6 @@ const claude: ProviderSpec = {
   rulesyncTarget: "claudecode",
   defaultModel: "opus",
   loginStatusArgs: ["auth", "status"],
-  schemaInFile: false,
   headlessArgs: (run) => [
     "-p",
     "--output-format",
@@ -149,55 +114,11 @@ const claude: ProviderSpec = {
   structuredFromEvent: claudeStructured,
   usageCollector: claudeUsageCollector,
   logLines: claudeLogLines,
-  readFinalMessage: (streamResult) => Promise.resolve(streamResult),
-  readStructured: (streamValue) => streamValue,
   prepareHome: enableProjectMcpServers,
-};
-
-const codex: ProviderSpec = {
-  displayName: "Codex",
-  executable: "codex",
-  configHomeVariable: "CODEX_HOME",
-  runEnvironment: {},
-  rulesyncTarget: "codexcli",
-  defaultModel: undefined,
-  loginStatusArgs: ["login", "status"],
-  schemaInFile: true,
-  // Every option comes before the subcommand, so `codex exec` itself parses it for a
-  // new run and for `resume` alike.
-  headlessArgs: (run) => [
-    "exec",
-    "--json",
-    "--trust",
-    "--dangerously-bypass-approvals-and-sandbox",
-    // Auto memory off for this run only; the shared `config.toml` stays untouched.
-    "-c",
-    "features.memories=false",
-    "-o",
-    run.lastMessageFile,
-    "--output-schema",
-    run.schemaFile,
-    ...modelArgs("-m", run.model),
-    ...(run.resume === undefined ? [] : ["resume", run.resume]),
-    "-",
-  ],
-  isLoginSignal: isCodexLoginSignal,
-  usageLimitFromEvent: codexUsageLimit,
-  resultFromEvent: () => undefined,
-  sessionFromEvent: codexSession,
-  structuredFromEvent: () => undefined,
-  usageCollector: codexUsageCollector,
-  logLines: codexLogLines,
-  readFinalMessage: (_streamResult, lastMessageFile) => readOptionalFile(lastMessageFile),
-  // With `--output-schema` the last message is the JSON result itself.
-  readStructured: (_streamValue, finalMessage) => parseJson(finalMessage),
-  // `--trust` saves project trust through Codex's own config editor.
-  prepareHome: () => Promise.resolve(),
 };
 
 export const providerSpecs: Readonly<Record<CliProvider, ProviderSpec>> = {
   claude,
-  codex,
 };
 
 /** The re-login command shown when a provider login is missing or expired. */

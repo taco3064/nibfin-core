@@ -11,7 +11,7 @@ export const rulesyncFeatures = "rules,mcp,skills";
 
 export interface GenerateAgentConfigOptions {
   workspace: string;
-  /** The rulesync target, such as `claudecode` or `codexcli`. */
+  /** The rulesync target, such as `claudecode`. */
   target: string;
   rulesync: Command;
 }

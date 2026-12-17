@@ -21,7 +21,7 @@ naming the field, never its value.
 | ------------------------ | ----------------------------------------------------------- |
 | `--repo`                 | The repository, `<owner>/<repo>`                            |
 | `--issue`                | The Issue number                                            |
-| `--provider`             | `codex` or `claude`, from nibfin-host's settings, which may |
+| `--provider`             | `claude`, from nibfin-host's settings, which may |
 |                          | also give `scripted`, the e2e test provider (see Scripted   |
 |                          | provider)                                                   |
 | `--model`                | Optional: the host's own model, for every role of the job   |
@@ -278,7 +278,7 @@ A new stop is decided in this order:
    and reset + 1 minute is at most `jobLimitMinutes` (330) after the Job's process
    started: `wait`, category `external temporary problem (provider usage limit)`;
    otherwise advice with the reset as reported, or that none was reported (R4.43,
-   R4.46). Codex's free-text resets are not exact times and get advice;
+   R4.46). A reset that is not an exact time gets advice;
 6. the temporary sentence, for a code with fewer than 3 (`maxAutomaticReruns`, the
    count of R4.37) entries in `handled` → `retry`, category `external temporary
    problem` (R4.42). The failed step of such a stop is Nibfin's own stage Job, so the
@@ -575,9 +575,9 @@ decision and the route does not send the Issue to Shape for it.
   of texts, enum, boolean, list of objects, nullable object) and a one-line
   description, the fields each outcome requires and those it may leave empty, and the
   role's note (its disclosure text). Three functions read that one definition:
-  - `resultSchema` builds the JSON Schema both CLIs get. Its root is an object with
+  - `resultSchema` builds the JSON Schema the CLI gets. Its root is an object with
     an `outcome` enum; every object allows no other key and lists every field in
-    `required`, as Codex's strict mode needs. Text and list fields are plain
+    `required`. Text and list fields are plain
     `string` / `array`; a field an outcome does not use is written `""` or `[]`.
     Only values without an empty form are unions with `null`: a nullable enum
     (`["string", "null"]` with `null` in `enum`, the Plan's `deduplication`) and a
@@ -608,8 +608,8 @@ decision and the route does not send the Issue to Shape for it.
   its reason only.
 
   `runStageAgent` treats a missing structured result ("the CLI returned no structured
-  result": a refusal, `error_max_structured_output_retries`, a Codex last message
-  that is missing or not JSON) like a failed check. It logs the reason and resumes
+  result": a refusal, or `error_max_structured_output_retries`) like a failed
+  check. It logs the reason and resumes
   the same session once (`runAgent`'s `resume`, with the session id the CLI
   reported) with one Core text that states the reason and asks only for a valid
   result for the same role, with no other work and no file changes. The optional
@@ -650,10 +650,10 @@ whose job or Core dies before the write is not counted.
 role without an AI CLI, so an e2e run checks Nibfin's flow without spending a model quota
 or depending on model output. Only nibfin-host's settings select it: a `scripted`
 provider there, passed as `--provider` (R4.17, R4.18). Nothing in `.nibfin/settings.json`
-selects a provider (its `models` only name models for `claude` and `codex`, and
-`scripted` is an unknown key there), and no Issue text does. Under `claude` or `codex` a
+selects a provider (its `models` only name models for `claude`, and
+`scripted` is an unknown key there), and no Issue text does. Under `claude` a
 script block is ordinary Issue text. The `--provider` error and `nibfin --help` name only
-`codex` and `claude`; the root README and the public docs do not mention `scripted`.
+`claude`; the root README and the public docs do not mention `scripted`.
 
 Only the agent call is replaced. `runStageAgent` still checks the skill, composes the
 prompt (not sent), reads GitHub fresh before and after the run, holds a read-only role
