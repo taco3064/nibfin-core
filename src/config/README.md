@@ -92,8 +92,8 @@ telling to move it to `.nibfin/settings.json`.
   is a model name that matches `modelPattern` in `src/agent/provider.ts`, the pattern
   nibfin-host uses for its own model setting: 1 to 100 letters, digits and `._:/[]-`,
   starting with a letter or digit. It goes to the CLI unchanged; Core keeps no list of
-  models. Both providers' entries are validated, and only those of the provider that runs the Job
-  are used (see Harness in `src/stages/README.md`). `models` never selects a provider.
+  models. The `claude` entries are validated and used when the Job runs `claude` (see Harness in
+  `src/stages/README.md`). `models` never selects a provider.
 - Any other key at any level is invalid, including the removed `allowedDomains` and
   `writerBackend`.
 
