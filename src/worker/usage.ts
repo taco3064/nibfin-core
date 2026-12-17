@@ -7,8 +7,9 @@
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { isQuotaError, log, quotaCode } from "./http.ts";
 import { outcomeOf } from "./job-outcome.ts";
-import { countedKey, recordsBetween } from "./keys.ts";
+import { countedKey } from "./keys.ts";
 import type { JobRecord } from "./queue.ts";
+import { firstEnd, readRecords } from "./record-chunks.ts";
 import { addDays, dayLength, dayOf, dayStart, type UsageCount } from "./usage-days.ts";
 
 /** Sends one day's count of an installation to the usage object. */
@@ -57,11 +58,9 @@ async function firstDay(
   since: string,
   until?: string,
 ): Promise<string | undefined> {
-  const range = recordsBetween(
-    dayStart(since), until === undefined ? undefined : dayStart(until));
-  const found = await storage.list<JobRecord>({ ...range, limit: 1 });
-  const [record] = found.values();
-  return record === undefined ? undefined : dayOf(record.endedAt);
+  const first = await firstEnd(
+    storage, dayStart(since), until === undefined ? undefined : dayStart(until));
+  return first === undefined ? undefined : dayOf(first);
 }
 
 const errorCode = (error: unknown) =>
@@ -125,15 +124,15 @@ export class Usage {
     installation: number,
     day: string,
   ): Promise<boolean> {
-    const range = recordsBetween(dayStart(day), dayStart(addDays(day, 1)));
-    const records = await storage.list<JobRecord>(range);
+    const records = await readRecords(
+      storage, dayStart(day), dayStart(addDays(day, 1)));
     // Removed meanwhile: an empty count would replace the one already sent.
-    if (records.size === 0) {
+    if (records.length === 0) {
       return false;
     }
     let error: string;
     try {
-      const answer = await this.send(installation, day, dayCount(records.values()));
+      const answer = await this.send(installation, day, dayCount(records));
       if (answer.ok) {
         return true;
       }

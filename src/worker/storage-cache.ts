@@ -15,6 +15,7 @@ interface ListOptions {
   limit?: number;
   start?: string;
   end?: string;
+  reverse?: boolean;
 }
 
 /** The longest text both `a` and `b` start with. */
@@ -67,12 +68,15 @@ export function cachedStorage(storage: DurableObjectStorage): DurableObjectStora
   }
 
   function fromEntries<T>(options: ListOptions): Map<string, T> {
-    const { prefix = "", start = "", end, limit = Infinity } = options;
+    const { prefix = "", start = "", end, limit = Infinity, reverse = false } = options;
     const keys = [...entries.keys()]
       .filter((key) => key.startsWith(prefix) && key >= start &&
         (end === undefined || key < end) && entries.get(key) !== undefined)
-      .sort()
-      .slice(0, limit);
+      .sort();
+    if (reverse) {
+      keys.reverse();
+    }
+    keys.splice(limit);
     return new Map(keys.map((key) => [key, structuredClone(entries.get(key)) as T]));
   }
 
@@ -85,10 +89,11 @@ export function cachedStorage(storage: DurableObjectStorage): DurableObjectStora
     if (covered(within)) {
       return fromEntries<T>(options);
     }
-    const { limit, start, end } = options;
+    const { limit, start, end, reverse } = options;
     const before = writes;
     const found = await storage.list<T>(options);
-    const whole = limit === undefined && start === undefined && end === undefined;
+    const whole = limit === undefined && start === undefined && end === undefined &&
+      reverse !== true;
     if (whole && writes === before) {
       for (const [key, value] of found) {
         entries.set(key, structuredClone(value));

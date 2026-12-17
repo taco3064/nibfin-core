@@ -10,6 +10,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import type { WorkerEnv } from "./config.ts";
 import { fileReply } from "./drive-worker.test.ts";
+import { FakeGitHub, token as initToken } from "./fake-init.test.ts";
 import "./fake-cloudflare.test.ts";
 import {
   appConfig,
@@ -26,6 +27,10 @@ import {
 import { hashKey } from "./hosts.ts";
 import {
   codeKey,
+  commandHostKey,
+  commandKey,
+  commandsIndexedKey,
+  commandTimeKey,
   countedKey,
   countKey,
   diagKey,
@@ -42,7 +47,9 @@ import {
   totalKey,
   userRepoKey,
 } from "./keys.ts";
+import type { CommandRecord } from "./host-commands.ts";
 import type { Job, JobRecord } from "./queue.ts";
+import { chunkSize } from "./record-chunks.ts";
 import { installationState } from "./removal.ts";
 import { route } from "./routes.ts";
 import { Service } from "./service.ts";
@@ -112,6 +119,48 @@ function record(endedAt: number, user: number, id: string): [string, JobRecord] 
   return [recordKey(value, id), value];
 }
 
+/** Records of one day as a chunk holds them, under the key of the first. */
+function chunk(records: Array<[string, JobRecord]>): [string, unknown] {
+  return [records[0][0], { records: records.map(([, value]) => value) }];
+}
+
+/** The records of a longer time, stored in chunks as the Worker stores them. */
+function chunked(from: number, count: number, user: (i: number) => number): Data {
+  const made = Array.from({ length: count },
+    (_, i) => record(from - 10 * i, user(i), `chunked${i}`));
+  made.sort(([a], [b]) => (a < b ? -1 : 1));
+  const data: Data = [];
+  for (let i = 0; i < made.length; i += chunkSize) {
+    data.push(chunk(made.slice(i, i + chunkSize)));
+  }
+  return data;
+}
+
+const commandIds = { [admin.id]: "10000000-0000-4000-8000-000000000001",
+  [member.id]: "10000000-0000-4000-8000-000000000002" } as Record<number, string>;
+
+/** A command record with its entries, as issuing one leaves them. */
+function command(
+  id: string,
+  host: string,
+  state: "pending" | "done",
+  createdAt: number,
+): Data {
+  const [userId, name] = host.split(":");
+  const value: CommandRecord = {
+    id, host, name, userId: Number(userId), command: "upgrade", value: null,
+    mode: "plan", lastProvider: false, createdAt, state,
+    ...(state === "done" ? { doneAt: createdAt, result: { state: "done" } } : {}),
+  };
+  return [
+    [commandKey(id), value],
+    [commandTimeKey(createdAt, id), host],
+    ...(state === "pending"
+      ? [[commandHostKey(host, id), true] as [string, unknown]]
+      : []),
+  ];
+}
+
 /**
  * A registered repository due to be read since `dueAt`, as a registration leaves it.
  */
@@ -146,6 +195,9 @@ async function live(): Promise<Data> {
     [seqKey, 4],
     [stopKey(admin.host, "old"), "old"],
     ["meta:bot", { slug: "nibfin-acme", login: "nibfin-acme[bot]", id: 7 }],
+    [commandsIndexedKey, true],
+    ...command(commandIds[admin.id], admin.host, "pending", now - hour),
+    ...command(commandIds[member.id], member.host, "pending", now - hour),
   ];
   // As many records and codes as one request looks at to remove old ones.
   for (let i = 0; i < 8; i += 1) {
@@ -176,6 +228,17 @@ async function history(): Promise<Data> {
   for (let i = 0; i < 100; i += 1) {
     const value = { userId: admin.id, login: admin.login, expiresAt: 1 };
     data.push([codeKey(`z${i}`), value]);
+  }
+  // Many jobs ended within the last 24 hours, whose records are chunks, for both users.
+  data.push(...chunked(now - 2000, recentJobs,
+    (i) => (i % 2 === 0 ? admin.id : member.id)));
+  // Many live commands of several hosts, pending and done.
+  const hosts = [admin.host, member.host, ...Array.from({ length: 40 },
+    (_, i) => `${[admin, member, { id: 3 }][i % 3].id}:spare${i}`)];
+  for (let i = 0; i < 300; i += 1) {
+    const id = `20000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    data.push(...command(id, hosts[i % hosts.length], i % 2 === 0 ? "pending" : "done",
+      now - hour - i));
   }
   return data;
 }
@@ -353,13 +416,30 @@ interface Listed {
   allRegistrations: number;
   /** Diagnostics shown: for the admin 2 rows each, for a member 1. */
   diagnostics: number;
+  /**
+   * The rows the job records of the last 24 hours take beyond the single records that
+   * older builds stored: the chunks of them, and one more for a day boundary; and the
+   * one entry before the window.
+   */
+  chunks: number;
+  /** The caller's host's pending commands. */
+  pending: number;
 }
 
 function listedIn(data: Data, caller: Caller): Listed {
   const keys = data.map(([key]) => key);
   const count = (prefix: string) => keys.filter((key) => key.startsWith(prefix)).length;
   const isAdmin = caller === admin;
+  const chunkRecords = data.filter(([key, value]) => key.startsWith("rec:") &&
+    "records" in (value as object)).flatMap(([, value]) =>
+    (value as { records: JobRecord[] }).records);
+  const older = data.some(([key]) => key.startsWith("rec:") &&
+    Number(key.slice(4, 19)) < now - 24 * hour);
   return {
+    chunks: (chunkRecords.length > 0
+      ? Math.ceil(chunkRecords.length / chunkSize) + 2
+      : 0) + (older ? 1 : 0),
+    pending: count(`cmdhost:${caller.host}:`),
     hosts: count(isAdmin ? "host:" : `host:${caller.id}:`),
     ownHosts: count(`host:${caller.id}:`),
     registrations: count(`reg:${caller.id}:`),
@@ -373,11 +453,16 @@ const jobs = 4;
 const connected = 2;
 const registrantsOfJobs = 3;
 const recentRecords = 8;
+/** The job records of the last 24 hours that only the large world has, in chunks. */
+const recentJobs = 300;
 /** The stop notices of the asking host. */
 const stops = 1;
 
 /** The last counted day (`meta:counted`), which every request reads on top. */
 const marker = 1;
+
+/** `meta:commands-indexed`, which every command request and revoke reads. */
+const commandsMarker = 1;
 
 /** The README's ceiling of an event that moves the queue on, `Q`. */
 const queue = 3 * jobs + 2 * connected + 2 * registrantsOfJobs + 40;
@@ -428,9 +513,14 @@ const cases: Case[] = [
   }), [admin]),
   moving("POST /jobs",
     asHost("POST", "/jobs", { repo: "acme/app", issue: 9, stage: "finish" })),
-  moving("done", (run) => asHost("POST",
-    `/jobs/${run.caller === admin ? runningId : stageId}/done`,
-    { result: "done" })(run)),
+  {
+    // The queue part, and the newest chunk, which the job's record is added to.
+    name: "done",
+    event: (run) => asHost("POST",
+      `/jobs/${run.caller === admin ? runningId : stageId}/done`,
+      { result: "done" })(run),
+    ceiling: () => queue + 1,
+  },
   {
     name: "token",
     event: (run) => asHost("POST",
@@ -448,29 +538,61 @@ const cases: Case[] = [
   moving("close", (run) => run.service.closed(socketOf(run))),
   moving("connect", asHost("GET", "/hosts/connect")),
   {
+    // Only the revoked host's pending commands are read, 2 rows each, and the marker.
     name: "revoke self",
     event: asHost("DELETE", "/hosts/self"),
-    ceiling: () => queue + stops,
+    lists: ({ pending }) => 2 * pending,
+    ceiling: ({ pending }) => queue + stops + 2 * pending + commandsMarker,
   },
   {
     name: "revoke by user",
     event: (run) => asUser("DELETE",
       `/hosts/${run.caller.id}/${run.caller === admin ? "laptop" : "desk"}`)(run),
-    ceiling: () => queue + stops,
+    lists: ({ pending }) => 2 * pending,
+    ceiling: ({ pending }) => queue + stops + 2 * pending + commandsMarker,
   },
+  {
+    // The marker and the one record, whatever number of commands is stored.
+    name: "GET /commands/{id}",
+    event: (run) => asUser("GET", `/commands/${commandIds[run.caller.id]}`)(run),
+    ceiling: () => commandsMarker + 1,
+  },
+  {
+    // The host's key and record, the marker and the one record.
+    name: "command done",
+    event: (run) => asHost("POST", `/hosts/commands/${commandIds[run.caller.id]}/done`,
+      { result: { state: "done" } })(run),
+    ceiling: () => 2 + commandsMarker + 1,
+  },
+  {
+    name: "POST /hosts/{user_id}/{name}/commands",
+    event: (run) => {
+      // A runner is what takes commands, and the sockets of these worlds declare none.
+      const socket = socketOf(run);
+      socket.serializeAttachment({
+        ...(socket.deserializeAttachment() as object),
+        runner: { version: "1.0.0" }, station: { jobs: 1, providers: ["claude"] },
+      });
+      return asUser("POST",
+        `/hosts/${run.caller.id}/${run.caller === admin ? "laptop" : "desk"}/commands`,
+        { command: "upgrade", value: null, mode: "plan" })(run);
+    },
+    ceiling: () => queue + commandsMarker + 1,
+  },
+
   {
     name: "status",
     event: asHost("GET", "/status"),
-    lists: ({ hosts, diagnostics }) => hosts + diagnostics,
-    ceiling: ({ hosts, diagnostics }) =>
-      queue + recentRecords + 8 + hosts + diagnostics,
+    lists: ({ hosts, diagnostics, chunks }) => hosts + diagnostics + chunks,
+    ceiling: ({ hosts, diagnostics, chunks }) =>
+      queue + recentRecords + 8 + hosts + diagnostics + chunks,
   },
   {
     name: "status with a user token",
     event: asUser("GET", "/status"),
-    lists: ({ hosts, diagnostics }) => hosts + diagnostics,
-    ceiling: ({ hosts, diagnostics }) =>
-      queue + recentRecords + 8 + hosts + diagnostics,
+    lists: ({ hosts, diagnostics, chunks }) => hosts + diagnostics + chunks,
+    ceiling: ({ hosts, diagnostics, chunks }) =>
+      queue + recentRecords + 8 + hosts + diagnostics + chunks,
   },
   {
     name: "live",
@@ -593,6 +715,108 @@ describe("the rows a request reads", () => {
   });
 });
 
+describe("the rows of expired commands", () => {
+  const expired = 30;
+
+  /** The commands that expired since the last command request, in several states. */
+  async function withExpired(): Promise<World> {
+    const { small } = await worlds();
+    const hosts = [admin.host, member.host, "3:spare0"];
+    const old = Array.from({ length: expired }, (_, i) => command(
+      `40000000-0000-4000-8000-${String(i).padStart(12, "0")}`, hosts[i % hosts.length],
+      i % 2 === 0 ? "pending" : "done", now - 25 * hour - i));
+    return { data: [...small.data, ...old.flat()], others: [] };
+  }
+
+  const get: Event = (run) =>
+    asUser("GET", `/commands/${commandIds[run.caller.id]}`)(run);
+  const requests: Array<[string, Event, Event]> = [
+    ["GET /commands/{id}", get, get],
+    ["revoke self", asHost("DELETE", "/hosts/self"), get],
+  ];
+
+  for (const [name, event, followUp] of requests) {
+    it(`are read once each by ${name}, and not again by the next request`, async () => {
+      const world = await withExpired();
+      const caller = admin;
+      const deps = fakeDeps(routes(caller), now, otherwise);
+      const first = namespace(world, deps);
+      await event({
+        fetch: (sent) => enter(first.env, deps, sent),
+        service: first.service, state: first.state, caller,
+      });
+      await first.idle();
+      const once = first.read.get(measured) ?? 0;
+      const next: World = { data: [...first.state.storage.data], others: [] };
+      const again = await rowsRead(next, followUp, caller);
+      const { small } = await worlds();
+      const plain = await rowsRead(small, event, caller);
+      const plainAgain = await rowsRead(small, followUp, caller);
+      // The expired ones are read once, on top of what the request reads anyway.
+      assert.ok(once <= plain + expired, `read ${once}, then ${again}, beside ${plain}`);
+      assert.ok(once >= plain + expired - 2, `read ${once} beside ${plain}`);
+      assert.ok(again <= plainAgain, `read ${once}, then ${again}, beside ${plainAgain}`);
+      assert.deepEqual([...first.state.storage.data.keys()].filter((key) =>
+        key.startsWith("cmdtime:") && Number(key.slice(8, 23)) < now - 24 * hour), []);
+    });
+  }
+});
+
+describe("the rows the init routes read", () => {
+  // A repository nobody registered yet, so that apply registers it.
+  const repo = "acme/fresh";
+
+  async function init(world: World, caller: Caller, steps: string[]) {
+    const github = new FakeGitHub();
+    github.repo = repo;
+    github.login = caller.login;
+    const base = fakeDeps(routes(caller), now, otherwise);
+    const deps = { ...base, fetch: github.fetch };
+    const found = namespace(world, deps);
+    const rows: number[] = [];
+    let hash: unknown;
+    for (const step of steps) {
+      found.read.clear();
+      const answer = await enter(found.env, deps, request(
+        path(`/repos/${repo}/init/${step}`),
+        { method: "POST", token: initToken, json: { hash } },
+      ));
+      const body = await answer.json() as { hash?: unknown; state?: string };
+      assert.equal(answer.status, 200, JSON.stringify(body));
+      hash = body.hash;
+      await found.idle();
+      assert.deepEqual([...found.read.keys()].filter((id) => id !== measured), []);
+      assert.deepEqual(found.asked.filter((id) => id !== measured), []);
+      rows.push(found.read.get(measured) ?? 0);
+    }
+    return rows;
+  }
+
+  for (const caller of callers) {
+    it(`stay with the caller's registration and hosts (${caller.login})`, async () => {
+      const { small, large } = await worlds();
+      const [plan, apply] = await init(small, caller, ["plan", "apply"]);
+      const [planBig, applyBig] = await init(large, caller, ["plan", "apply"]);
+      const listed = [small, large].map(({ data }) => listedIn(data, caller));
+      for (const [i, rows] of [[plan, listed[0]], [planBig, listed[1]]] as const) {
+        assert.ok(i <= 1 + rows.ownHosts + rows.registrations + marker,
+          `plan read ${i}`);
+      }
+      assert.ok(planBig - plan <= listed[1].ownHosts - listed[0].ownHosts +
+        listed[1].registrations - listed[0].registrations,
+      `plan grew ${plan}, ${planBig}`);
+      // Apply registers the repository: the queue part and the caller's hosts.
+      const most = (rows: Listed) =>
+        queue + rows.ownHosts + rows.registrations + 1 + marker;
+      assert.ok(apply <= most(listed[0]), `apply read ${apply}`);
+      assert.ok(applyBig <= most(listed[1]), `apply read ${applyBig}`);
+      assert.ok(applyBig - apply <= listed[1].ownHosts - listed[0].ownHosts +
+        listed[1].registrations - listed[0].registrations,
+      `apply grew ${apply}, ${applyBig}`);
+    });
+  }
+});
+
 describe("the rows counting usage reads", () => {
   const day = 24 * hour;
   const at = Date.parse("2026-12-10T10:00:00Z");
@@ -601,24 +825,33 @@ describe("the rows counting usage reads", () => {
     jobs: 1, stages: { route: 1 }, succeeded: 1, failed: 0, repos: 1, hosts: 1,
   };
 
-  it("are the marker and the records of the uncounted day", async () => {
+  it("are the marker and the chunks of the uncounted day", async () => {
     const { large } = await worlds();
-    const yesterday = [0, 1, 2].map((i) => record(at - day - i, admin.id, `y${i}`));
+    // 300 records of yesterday, in chunks, and 300 single ones of days before.
+    const yesterday = chunked(at - day, 300, () => admin.id);
     const older = Array.from({ length: 300 },
       (_, i) => record(at - 3 * day - i, admin.id, `older${i}`));
     const state = stateOf(
       [...large.data, ...yesterday, ...older, [countedKey, date(2)]]);
     const sent: string[] = [];
+    let failing = 2;
     const usage = new Usage((_, on) => {
       sent.push(on);
-      return Promise.resolve(new Response());
+      return Promise.resolve(new Response("", { status: failing-- > 0 ? 503 : 200 }));
     });
     const { storage } = installationState(state);
-    await usage.later(storage, measured, at);
-    await usage.later(storage, measured, at);
-    assert.deepEqual(sent, [date(1)]);
-    assert.ok(state.storage.rows.read <= 2 + yesterday.length,
-      `read ${state.storage.rows.read}`);
+    const reads: number[] = [];
+    // The send fails twice; each request counts the day again, from its chunks.
+    for (let i = 0; i < 4; i += 1) {
+      state.storage.rows.read = 0;
+      await usage.later(storage, measured, at);
+      reads.push(state.storage.rows.read);
+    }
+    assert.deepEqual(sent, [date(1), date(1), date(1)]);
+    const chunks = yesterday.length;
+    // The marker, the day's first entry and its chunks, in the first of the attempts.
+    assert.ok(Math.max(...reads) <= 2 + chunks + 1, `read ${reads.join(", ")}`);
+    assert.ok(chunks < 10, `${chunks} chunks`);
   });
 
   it("are a few for each day stored, and those of the range read", async () => {

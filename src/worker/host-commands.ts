@@ -13,10 +13,18 @@ import { attachmentOf } from "./host-messages.ts";
 import type { HostSockets } from "./host-sockets.ts";
 import { hostName, type HostRecord } from "./hosts.ts";
 import { json, log, readBody, WorkerError } from "./http.ts";
-import { commandKey, commandPrefix, hostKey } from "./keys.ts";
-
-/** How long a record is kept. */
-const retentionMs = 24 * 60 * 60 * 1000;
+import {
+  commandById,
+  indexCommands,
+  pendingOf,
+  pruneCommands,
+} from "./command-index.ts";
+import {
+  commandHostKey,
+  commandKey,
+  commandTimeKey,
+  hostKey,
+} from "./keys.ts";
 
 export interface CommandRecord extends Command {
   id: string;
@@ -33,21 +41,12 @@ export interface CommandRecord extends Command {
 }
 
 /**
- * The records of the last 24 hours by their keys. Older ones are deleted here, as no
- * timer does it (R1.15).
+ * Before a command request or a revoke: gives older records their entries, then deletes
+ * every record that is 24 hours old, as no timer does it (R1.15).
  */
-async function currentCommands(
-  storage: DurableObjectStorage,
-  now: number,
-): Promise<Map<string, CommandRecord>> {
-  const records = await storage.list<CommandRecord>({ prefix: commandPrefix });
-  for (const [key, record] of records) {
-    if (record.createdAt + retentionMs <= now) {
-      records.delete(key);
-      await storage.delete(key);
-    }
-  }
-  return records;
+async function prepare(storage: DurableObjectStorage, now: number): Promise<void> {
+  await indexCommands(storage, now);
+  await pruneCommands(storage, now);
 }
 
 function notFound(): WorkerError {
@@ -105,7 +104,7 @@ export async function issueCommand(
   request: Request,
 ): Promise<Response> {
   const body = await readBody(request);
-  await currentCommands(storage, now);
+  await prepare(storage, now);
   const command = commandOf(body.command, body.value, body.mode);
   if (command === undefined) {
     throw invalid();
@@ -140,6 +139,11 @@ export async function issueCommand(
     createdAt: now,
     state: "pending",
   };
+  // The entries first: one without its record is skipped, a record without them is not.
+  await Promise.all([
+    storage.put(commandHostKey(record.id, id), true),
+    storage.put(commandTimeKey(now, id), record.id),
+  ]);
   await storage.put(commandKey(id), stored);
   for (const { socket } of sockets) {
     try {
@@ -165,7 +169,8 @@ export async function commandAnswer(
   user: { id: number },
   id: string,
 ): Promise<Response> {
-  const record = (await currentCommands(storage, now)).get(commandKey(id));
+  await prepare(storage, now);
+  const record = await commandById(storage, now, id);
   if (record?.userId !== user.id) {
     throw notFound();
   }
@@ -198,7 +203,7 @@ export async function finishCommand(
     const message = "A host registered with a code may not use this endpoint";
     throw new WorkerError(403, "HOST_NOT_ALLOWED", message);
   }
-  const records = await currentCommands(storage, now);
+  await prepare(storage, now);
   // Room for the largest result and the object around it.
   const body = await readBody(request, 2 * maxResultBytes).catch(() => undefined);
   const result = commandResultOf(body?.result);
@@ -206,13 +211,16 @@ export async function finishCommand(
     const message = "A result is a JSON object of at most 64 KiB with a state";
     throw new WorkerError(400, "COMMAND_RESULT_INVALID", message);
   }
-  const record = records.get(commandKey(id));
+  const record = await commandById(storage, now, id);
   if (record?.host !== host.id) {
     throw notFound();
   }
   if (record.state === "pending") {
     const done: CommandRecord = { ...record, state: "done", doneAt: now, result };
-    await storage.put(commandKey(id), done);
+    await Promise.all([
+      storage.put(commandKey(id), done),
+      storage.delete(commandHostKey(host.id, id)),
+    ]);
     log("COMMAND_DONE", { id });
   }
   return json(200, { state: "done" });
@@ -229,10 +237,8 @@ export async function settleCommands(
   hostId: string,
   bySelf: boolean,
 ): Promise<void> {
-  for (const [key, record] of await currentCommands(storage, now)) {
-    if (record.host !== hostId || record.state !== "pending") {
-      continue;
-    }
+  await prepare(storage, now);
+  for (const record of await pendingOf(storage, hostId)) {
     const removed = bySelf && record.lastProvider && record.mode === "apply";
     const settled: CommandRecord = {
       ...record,
@@ -241,6 +247,9 @@ export async function settleCommands(
         ? { state: "done", result: { state: "host_revoked" } }
         : { state: "failed", result: { state: "failed", code: "HOST_REVOKED" } }),
     };
-    await storage.put(key, settled);
+    await Promise.all([
+      storage.put(commandKey(record.id), settled),
+      storage.delete(commandHostKey(hostId, record.id)),
+    ]);
   }
 }

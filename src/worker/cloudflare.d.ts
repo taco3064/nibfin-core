@@ -39,9 +39,15 @@ declare module "cloudflare:workers" {
     delete(key: string): Promise<boolean>;
     /** Atomically removes everything the object stored. */
     deleteAll(): Promise<void>;
-    /** In key order; `start` is inclusive and `end` exclusive. */
+    /** In key order, or the reverse of it; `start` is inclusive and `end` exclusive. */
     list<T>(
-      options: { prefix?: string; limit?: number; start?: string; end?: string },
+      options: {
+        prefix?: string;
+        limit?: number;
+        start?: string;
+        end?: string;
+        reverse?: boolean;
+      },
     ): Promise<Map<string, T>>;
   }
 

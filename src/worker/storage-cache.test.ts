@@ -90,6 +90,22 @@ describe("the storage cache", () => {
     });
   }
 
+  it("answers a reversed list as storage does, from storage for records", async () => {
+    const { storage, cache } = seeded();
+    assert.deepEqual(await keys(cache.list({ prefix: "job:" })), ["job:a", "job:b"]);
+    assert.deepEqual(await keys(cache.list({ prefix: "job:", reverse: true, limit: 1 })),
+      ["job:b"]);
+    assert.equal(storage.rows.read, 2);
+    // A reversed list is no whole prefix, so it is not kept as one.
+    const other = seeded();
+    assert.deepEqual(await keys(other.cache.list({ prefix: "job:", reverse: true })),
+      ["job:b", "job:a"]);
+    await keys(other.cache.list({ prefix: "job:" }));
+    assert.equal(other.storage.rows.read, 4);
+    assert.deepEqual(await keys(cache.list({ prefix: "rec:", reverse: true, limit: 1 })),
+      ["rec:000000000000001:a"]);
+  });
+
   it("reads a range of records from storage also after deleteAll", async () => {
     const { storage, cache } = seeded();
     await cache.deleteAll();

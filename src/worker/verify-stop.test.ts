@@ -44,7 +44,9 @@ const values = <T>(w: Worker, prefix: string) =>
 
 const jobs = (w: Worker) => values<Job>(w, "job:").sort((a, b) => a.seq - b.seq);
 const notices = (w: Worker) => values<string>(w, "stop:");
-const records = (w: Worker) => values<JobRecord>(w, "rec:");
+const records = (w: Worker) =>
+  values<JobRecord | { records: JobRecord[] }>(w, "rec:")
+    .flatMap((value) => ("records" in value ? value.records : [value]));
 
 const stops = (socket: FakeSocket) =>
   socket.messages().flatMap(({ type, id }) => (type === "stop" ? [id] : []));

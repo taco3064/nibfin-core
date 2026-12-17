@@ -923,32 +923,34 @@ reads, its background reads included, in these variables:
 - `J`: the installation's queued and running jobs;
 - `C`: the hosts with an attached socket;
 - `G`: the registrations of the jobs' repositories;
-- `K`: the job records of the last 24 hours;
+- `K`: the chunks holding the job records of the last 24 hours (up to 64 records of one
+  UTC day a chunk), and 1 for the chunk that starts before that window;
 - `L`: only what the answer lists or is built from, as named for each row;
-- `M`: the installation's command records of the last 24 hours (and older ones not yet
-  removed).
+- `E`: the command records that expired since the last command request or revoke, each
+  read once, as its time entry, when it is removed.
 
 `Q = 3J + 2C + 2G + 40` is what an event that moves the queue on may read. The constant
 covers the single keys and the 4 due repositories a round takes from the due index.
 
 | Request or event | Most rows read |
 | --- | --- |
-| `POST /webhook` (every handled event), `POST /jobs`, `done`, `hosts/connect`, a socket's close or error, an invalid message, `POST /hosts`, `PUT` and `DELETE /repos` | `Q` |
+| `POST /webhook` (every handled event), `POST /jobs`, `hosts/connect`, a socket's close or error, an invalid message, `POST /hosts`, `PUT` and `DELETE /repos` | `Q` |
+| `done` | `Q + 1`: the newest chunk, which the job's record is added to |
 | `hello` | `Q + L`: the host's stop notices |
-| `DELETE /hosts/self`, `DELETE /hosts/{user_id}/{name}` | `Q + M + L`: the host's stop notices |
-| `POST /hosts/{user_id}/{name}/commands` | `Q + M` |
-| `GET /commands/{id}` | `M` |
-| `POST /hosts/commands/{id}/done` | `M + 2`: the host's key and record |
+| `DELETE /hosts/self`, `DELETE /hosts/{user_id}/{name}` | `Q + L + E + 1`: `L` is the host's stop notices and 2 for each of its pending commands, 1 for the marker of indexed commands |
+| `POST /hosts/{user_id}/{name}/commands` | `Q + E + 2`: the marker and the host |
+| `GET /commands/{id}` | `E + 2`: the marker and the record |
+| `POST /hosts/commands/{id}/done` | `E + 4`: the host's key and record, the marker and the command |
 | `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories, 1 for each of them for its project, that project, and its staged import's record when it loses its last repository before a version |
 | `installation` `deleted` | 0 |
 | `POST /jobs/{id}/token` | `Q + L`: the job user's registrations, which the token covers |
 | `GET /jobs/{id}/proposal` | `L`: the job, and what "Projects and Proposals" lists for it |
-| `GET /status` | `Q + K + 8 + L`: the hosts listed, and 2 for each diagnostic of the admin's or 1 of a member's; 8 records looked at to remove old ones. The same for a host key and a user token |
+| `GET /status` | `Q + K + 8 + L`: the hosts listed, and 2 for each diagnostic of the admin's or 1 of a member's; 8 entries looked at to remove old records. The same for a host key and a user token |
 | `GET /live` | `Q + L`: the Owner's hosts, which it counts |
 | `GET /hosts` | `C + L`: the hosts listed |
 | `GET /repos` | `L`: the caller's registrations |
 | `POST /repos` | `L`: the caller's registrations; and the installation's projects, each asked repository's project version and its sections |
-| the `init` routes | `L`: the caller's registration of the repository and hosts; `Q + L` when `apply` registers |
+| the `init` routes | `L`: the caller's registration of the repository and hosts; `Q + L` when `apply` registers (measured for `plan` and `apply` in `rows.test.ts`) |
 | `GET /installations` | in each installation the caller reaches, `L`: the caller's registrations and hosts |
 | `GET /mine` for `stations` and the MCP views | in each installation asked, `L`: the caller's registrations and hosts; for its admin, every registration of it and the caller's hosts |
 | `POST /hosts/codes` | 16, the codes it looks at to remove expired ones |
@@ -956,8 +958,9 @@ covers the single keys and the 4 due repositories a round takes from the due ind
 **Usage counts** add to these:
 
 - every request of an installation but `init`'s: 1 row, `meta:counted`, once for each instance;
-- the first request after a day with jobs: 1 row to find that day, and its job records,
-  for each day not yet counted;
+- the first request after a day with jobs: 1 row to find that day, and its chunks of job
+  records, for each day not yet counted; a day that cannot be sent reads its chunks again
+  on each later request until it is sent or given up;
 - `installation` `deleted`: the same for each day not yet counted, today included;
 - the `usage` object, for each count: 2 rows (the count and the total) and the expiry
   marker, plus the rows of a day that expires;
@@ -1622,8 +1625,9 @@ operator's, R5.99), an offline one and one without a runner are answered
 
 **The record** holds the command, the value, the mode, the host and its user, when it
 was issued and ended, its state (`pending`, `done` or `failed`) and the result. It is
-kept 24 hours (R2.12): each command request and revoke first removes older ones, and
-removing the installation removes all. Only its issuer reads it. A command that did not
+kept 24 hours (R2.12): each command request and revoke first removes older ones, which
+it finds by when they were issued (`command-index.ts`), and removing the installation
+removes all. Only its issuer reads it. A command that did not
 reach the host stays `pending` and is not sent again.
 
 **The result** the host posts is a JSON object of at most 64 KiB with a string `state`,
@@ -1851,8 +1855,12 @@ over-counts. It is answered until the Nibfin release after the switch to the sha
   result) for 24 hours (R4.58). An older record is never answered. It is kept only until
   its day is counted or dropped (see "Usage counts"): at the installation's first request
   after the day ends, or, when the count cannot be written, at the first request more than
-  48 hours after the day started. After that each `done` and `/status` removes up to 8
-  old records.
+  48 hours after the day started. After that each `done` and `/status` looks at the
+  oldest 8 entries and removes their old records. Records are stored in chunks of up to 64
+  records of one UTC day (`record-chunks.ts`), so that a read costs a row for each chunk;
+  each record is still removed on its own once it is past 24 hours and its day is
+  counted, and a chunk that loses some is written again without them. A record that an
+  earlier build stored on its own is read and removed the same way.
 
 ## Stopped verification stages
 

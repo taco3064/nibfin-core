@@ -150,7 +150,9 @@ const values = <T>(w: Worker, prefix: string) =>
     .filter(([key]) => key.startsWith(prefix))
     .map(([, value]) => value as T);
 const jobs = (w: Worker) => values<Job>(w, "job:").sort((a, b) => a.seq - b.seq);
-const records = (w: Worker) => values<JobRecord>(w, "rec:");
+const records = (w: Worker) =>
+  values<JobRecord | { records: JobRecord[] }>(w, "rec:")
+    .flatMap((value) => ("records" in value ? value.records : [value]));
 
 const stageWake = (w: Worker, key: string, at = target, stage = "test") =>
   addJob(w, key, {

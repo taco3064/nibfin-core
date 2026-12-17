@@ -2,7 +2,7 @@
 // records and the answer of `/status`.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { listHosts } from "./hosts.ts";
-import { countedKey, recordPrefix, recordRange, suspendedKey } from "./keys.ts";
+import { suspendedKey } from "./keys.ts";
 import { jobItems } from "./job-items.ts";
 import { limitDiagnostics } from "./offline-limit.ts";
 import {
@@ -12,9 +12,9 @@ import {
   recordAge,
   stagesOnly,
 } from "./queue.ts";
+import { pruneOld, readRecords } from "./record-chunks.ts";
 import { registrantsOf } from "./registry.ts";
 import { slotCounts } from "./slot-counts.ts";
-import { dayOf } from "./usage-days.ts";
 
 /** Where an answer reads the Worker's state from. */
 export interface Sources {
@@ -24,40 +24,19 @@ export interface Sources {
   connected: () => Promise<HostView[]>;
 }
 
-/** The most records one request looks at to remove the old ones. */
-const pruned = 8;
-
 /** The records of the last 24 hours; no older record is read. */
 export async function recentRecords(
   storage: DurableObjectStorage,
   now: number,
 ): Promise<JobRecord[]> {
-  const found = await storage.list<JobRecord>(recordRange(now - recordAge));
-  return [...found.values()];
+  return readRecords(storage, now - recordAge);
 }
 
 /**
  * Removes some of the records older than 24 hours (no timer does it), but none of a
  * day whose usage is not yet counted or given up (`usage.ts`).
  */
-export async function pruneRecords(
-  storage: DurableObjectStorage,
-  now: number,
-): Promise<void> {
-  const oldest = await storage.list<JobRecord>({ prefix: recordPrefix, limit: pruned });
-  const old = [...oldest].filter(([, record]) => record.endedAt < now - recordAge);
-  // Read whenever there are records, so that history adds no row of its own.
-  const counted = oldest.size > 0
-    ? await storage.get<string>(countedKey)
-    : undefined;
-  for (const [key, record] of old) {
-    // Records sort by their end, so every later one is of an uncounted day too.
-    if (counted !== undefined && dayOf(record.endedAt) > counted) {
-      return;
-    }
-    await storage.delete(key);
-  }
-}
+export const pruneRecords = pruneOld;
 
 /** Who reads `/status`: the user of the asking host, and whether they are the admin. */
 export interface Viewer {
