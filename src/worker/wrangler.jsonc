@@ -1,7 +1,8 @@
 // The shared Nibfin Worker. The Owner's release flow deploys this file, as the Nibfin
 // image ships it beside the bundled entry, with .github/scripts/deploy-worker.sh, to
-// the environment `staging` or `production`, each in its own Cloudflare account
-// (CLOUDFLARE_ACCOUNT_ID names it, so no account is written here). README.md lists the
+// the environment `staging` or `production`: two Workers with different names in the
+// Owner's one Cloudflare account (CLOUDFLARE_ACCOUNT_ID names it, so no account is
+// written here). README.md lists the
 // three App settings a deployment needs and the two more of the MCP sign-in.
 {
   "name": "nibfin-worker",

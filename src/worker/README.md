@@ -86,12 +86,13 @@ those of the installation's other users. An organization's installation gives no
 
 ## Deploying
 
-There are two deployments, environments of `wrangler.jsonc`, in different Cloudflare
-accounts, so end-to-end tests use none of the released service's quota (R8.39):
+There are two deployments, environments of `wrangler.jsonc`, deployed as two Workers
+with different names in the Owner's Cloudflare account, each with its own Durable Object
+data (R8.39):
 
 | Target | Worker name | Account |
 | --- | --- | --- |
-| `staging` | `nibfin-worker-staging` | The test account |
+| `staging` | `nibfin-worker-staging` | The Owner's account |
 | `production` | `nibfin-worker` | The Owner's account |
 
 The release flow deploys to staging first and to production after the end-to-end gate. It
@@ -113,8 +114,8 @@ writes every setting the Environment holds to the Worker with `wrangler secret b
 does not hold is left as it is on the Worker.
 
 The script (`.github/scripts/deploy-worker.sh`) needs Docker and reads
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` of the target's account from the
-environment. It deploys the image's bundle and config unchanged, and nothing unless the
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` of the Owner's account from the
+environment (each Environment still holds both values). It deploys the image's bundle and config unchanged, and nothing unless the
 image's `org.opencontainers.image.revision` label, `build.json` and the bundle name the
 same commit. `build` on the deployed Worker's `/live` is therefore that revision.
 
