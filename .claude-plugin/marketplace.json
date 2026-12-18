@@ -9,7 +9,12 @@
     {
       "name": "nibfin",
       "source": "./plugin",
-      "description": "Draft, import and edit a Nibfin Proposal, plan work and publish it as Issues, and set up and upgrade the station."
+      "description": "Draft, import and edit a Nibfin Proposal, plan work and publish it as Issues."
+    },
+    {
+      "name": "nibfin-station",
+      "source": "./plugin-station",
+      "description": "Set up, change, upgrade and check your Nibfin station on your own machine with local gh nibfin commands."
     }
   ]
 }
