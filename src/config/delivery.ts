@@ -17,12 +17,15 @@ import { type NibfinConfig, parseNibfinConfig } from "./schema.ts";
 import { readBuiltInSkillNames } from "./skills.ts";
 
 /** One verification stage: an existing workflow, or a command for a Nibfin host. */
-export type VerifyStep = { workflow: string } | { run: string };
+export type VerifyStep = ({ workflow: string } | { run: string }) & {
+  /** How long the stage may run before it is cancelled and counted as failed. */
+  timeoutMinutes?: number;
+};
 
 export interface VerifyStages {
   test?: VerifyStep;
   /** Only a workflow, so the deployment credentials stay on GitHub. */
-  deploy?: { workflow: string };
+  deploy?: { workflow: string; timeoutMinutes?: number };
   e2e?: VerifyStep;
 }
 
@@ -34,6 +37,15 @@ export type Delivery =
 
 const stageNames = ["test", "deploy", "e2e"] as const;
 const stepForms = ["workflow", "run"] as const;
+const stepKeys = [...stepForms, "timeoutMinutes"] as const;
+
+/** The wait limit of a stage that sets none (Proposal R3.79). */
+export const defaultTimeoutMinutes = 15;
+
+/** How long `step` may run, in minutes. */
+export function timeoutMinutesOf(step: { timeoutMinutes?: number }): number {
+  return step.timeoutMinutes ?? defaultTimeoutMinutes;
+}
 /** A file name without a directory part, with an extension GitHub takes workflows by. */
 const workflowFileName = /^[^/\\\0]*\.ya?ml$/;
 
@@ -65,7 +77,7 @@ function readStep(
     return undefined;
   }
   const before = problems.length;
-  checkKeys(object, path, stepForms, problems);
+  checkKeys(object, path, stepKeys, problems);
   const forms = stepForms.filter((name) => Object.hasOwn(object, name));
   if (forms.length !== 1) {
     problems.push(`${path}: expected exactly one of workflow or run`);
@@ -76,6 +88,12 @@ function readStep(
     } else {
       readValue(object[form], form, `${path}.${form}`, problems);
     }
+  }
+  const { timeoutMinutes } = object;
+  if (Object.hasOwn(object, "timeoutMinutes") &&
+    !(Number.isSafeInteger(timeoutMinutes) && (timeoutMinutes as number) >= 1)) {
+    const expected = "a whole number of minutes, 1 or more";
+    problems.push(`${path}.timeoutMinutes: expected ${expected}`);
   }
   return problems.length === before ? (object as VerifyStep) : undefined;
 }

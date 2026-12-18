@@ -5,7 +5,12 @@ import { after, before, describe, it } from "node:test";
 import type { GitHubClient } from "../github/client.ts";
 import { GitHubError } from "../github/errors.ts";
 import { fakeGitHub, verifyAfterMerge } from "../github/fake-github.test.ts";
-import { deliveryOf, readDeliveryAt, readDeliveryMode } from "./delivery.ts";
+import {
+  deliveryOf,
+  readDeliveryAt,
+  readDeliveryMode,
+  timeoutMinutesOf,
+} from "./delivery.ts";
 import { ConfigError } from "./errors.ts";
 import { makeTempDir } from "./fixtures.test.ts";
 import { parseNibfinConfig, readNibfinConfig } from "./schema.ts";
@@ -57,6 +62,36 @@ describe("checks", () => {
       "$.checks[1]: expected a non-empty string",
       "$.checks[2]: expected a non-empty string",
     ]);
+  });
+});
+
+describe("timeoutMinutes", () => {
+  it("is taken by every stage, and is 15 where none is set", () => {
+    const verify = {
+      test: { run: "x", timeoutMinutes: 1 },
+      deploy: { workflow: "d.yml", timeoutMinutes: 90 },
+      e2e: { workflow: "e.yml" },
+    };
+    assert.deepEqual(parse({ verify }).verify, verify);
+    assert.equal(timeoutMinutesOf(verify.deploy), 90);
+    assert.equal(timeoutMinutesOf({}), 15);
+  });
+
+  it("must be a whole number of minutes, 1 or more", () => {
+    for (const timeoutMinutes of [0, -1, 1.5, "15", null, 2 ** 53]) {
+      for (const stage of ["test", "deploy", "e2e"]) {
+        const step = { workflow: "a.yml", timeoutMinutes };
+        assert.deepEqual(problemsOf({ verify: { [stage]: step } }), [
+          `$.verify.${stage}.timeoutMinutes: expected a whole number of minutes, ` +
+          "1 or more",
+        ]);
+      }
+    }
+  });
+
+  it("is not a form of its own", () => {
+    assert.deepEqual(problemsOf({ verify: { test: { timeoutMinutes: 5 } } }),
+      ["$.verify.test: expected exactly one of workflow or run"]);
   });
 });
 
