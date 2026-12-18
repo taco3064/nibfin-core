@@ -110,7 +110,8 @@ a repository without events is checked late and GitHub's own job limit remains.
 - **`run` stage.** The job carries `timeoutMinutes` and counts from its start. The Worker
   stops it and queues a pass whose reason is
   `timed-out:<stage>:<short sha>:<job id>`. When the status is still `queued`, that pass
-  records `job <id> failed JOB_TIMED_OUT`; a result the host wrote first wins.
+  records `job <id> failed JOB_TIMED_OUT`; a result the host wrote first wins. A job
+  whose result is already recorded is ignored, so a redone pass records no second failure.
 
 ## `run` stages
 
