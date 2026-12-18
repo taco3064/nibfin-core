@@ -1,6 +1,6 @@
 ---
 name: import-proposal
-description: Convert an existing Proposal, from a file or a Notion page, into Nibfin's import format and import it into an empty project. Use when the user already has numbered product rules and wants them stored in Nibfin.
+description: Bring an existing spec (Proposal) from a file or a Notion page into an empty Nibfin project, keeping its rules and numbering. Use when the user already has numbered product rules and wants them stored in Nibfin.
 ---
 
 # Import an existing Proposal

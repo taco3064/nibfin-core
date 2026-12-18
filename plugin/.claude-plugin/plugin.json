@@ -1,8 +1,8 @@
 {
   "name": "nibfin",
   "displayName": "Nibfin",
-  "version": "0.4.2",
-  "description": "Nibfin runs your project on GitHub from a spec. This plugin drafts, imports and edits that spec (the Proposal), plans work from a chat and publishes it as ordered Issues, through the Nibfin MCP server.",
+  "version": "0.4.3",
+  "description": "Run your whole project from Claude: write the spec, plan and publish ordered GitHub Issues, follow progress and answer Nibfin's questions, while the work is built and verified on your own machines.",
   "author": {
     "name": "taco3064",
     "url": "https://github.com/taco3064"
