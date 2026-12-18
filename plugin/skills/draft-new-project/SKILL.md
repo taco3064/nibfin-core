@@ -1,6 +1,6 @@
 ---
 name: draft-new-project
-description: Draft the first Nibfin Proposal of a new project by asking the user questions. Use when the product has no code yet and the user wants a Proposal (numbered product rules) to start delivery from.
+description: Turn an idea into a first Nibfin spec (Proposal) through a short conversation, as numbered rules you confirm before anything is saved. Use when the product has no code yet and the user wants a Proposal (numbered product rules) to start delivery from.
 ---
 
 # Draft a Proposal for a new project

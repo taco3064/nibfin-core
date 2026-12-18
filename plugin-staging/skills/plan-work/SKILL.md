@@ -1,6 +1,6 @@
 ---
 name: plan-work
-description: Turn a discussion about what to build into Scope-planned Issues and publish them. Use after the user has talked through new work and wants it planned against their Proposal and repositories, and opened as GitHub Issues.
+description: Plan work from the conversation against your Nibfin spec (Proposal) and publish it as ordered GitHub Issues after you approve the plan. Use after the user has talked through new work and wants it planned against their Proposal and repositories, and opened as GitHub Issues.
 ---
 
 # Plan work and publish it as Issues

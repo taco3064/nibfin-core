@@ -1,6 +1,6 @@
 ---
 name: draft-from-code
-description: Draft the first Nibfin Proposal of an existing project by reading its local code. Use when the user wants a Proposal (numbered product rules) written from a repository that already has code.
+description: Read this repository and draft a Nibfin spec (Proposal) of how it behaves today, as numbered rules you confirm before anything is saved. Use when the user wants a Proposal (numbered product rules) written from a repository that already has code.
 ---
 
 # Draft a Proposal from the local code

@@ -1,6 +1,6 @@
 ---
 name: edit-proposal
-description: Edit a Nibfin Proposal stored in the Worker (add, change or delete rules and records). Use when the user wants to change product rules, or to see the versions, differences or markdown export of their Proposal.
+description: Change your Nibfin spec (Proposal) through edits you review and confirm, with every version and difference kept. Use when the user wants to change product rules, or to see the versions, differences or markdown export of their Proposal.
 ---
 
 # Edit a Proposal
