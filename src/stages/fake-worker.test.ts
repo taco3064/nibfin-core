@@ -10,7 +10,9 @@ import type { TokenSource } from "./job-token.ts";
 
 export const jobId = "0f0e0d0c-0b0a-4908-8706-050403020100";
 export const mergeSha = "a".repeat(40);
-export const socketPath = "/nibfin/out/host.sock";
+// Must never exist: a test that keeps the default `post` would otherwise reach the live
+// host when the tests run inside a Nibfin Job.
+export const socketPath = "/nonexistent/host.sock";
 
 /** A Worker-route environment for `job` (fields override an Issue route job). */
 export function workerEnv(job: Record<string, unknown> = {}): NodeJS.ProcessEnv {

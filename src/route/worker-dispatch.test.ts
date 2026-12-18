@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fakeGitHub, rejection } from "../github/fake-github.test.ts";
 import { fakeIssue, fakeIssues } from "../stages/fake-job.test.ts";
-import { fakeHost, mergeSha, workerRoute } from "../stages/fake-worker.test.ts";
+import {
+  fakeHost,
+  mergeSha,
+  socketPath,
+  workerRoute,
+} from "../stages/fake-worker.test.ts";
 import type { HostAnswer } from "../stages/host-socket.ts";
 import {
   dispatchRoute,
@@ -29,7 +34,7 @@ function scopeOf(
   const scope: WorkerScope = {
     kind: "worker",
     client: github.client,
-    socket: "/nibfin/out/host.sock",
+    socket: socketPath,
     job: workerRoute(job).job,
     log: (line) => logs.push(line),
     post: host.post,

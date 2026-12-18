@@ -51,6 +51,37 @@ describe("nibfin verify", () => {
     assert.deepEqual(t.status(), ["pending", "test run: queued"]);
   });
 
+  it("sends the Worker a workflow stage's limit", async () => {
+    const t = deps(
+      '{ "verify": { "test": { "workflow": "test.yml", "timeoutMinutes": 30 } } }',
+    );
+    const posted: unknown[] = [];
+    const result = await capture(verify, {
+      ...t.run,
+      post: (_socket, path, body) => {
+        posted.push([path, body]);
+        return Promise.resolve({ status: 200, body: { state: "limit" } });
+      },
+    });
+    assert.equal(result.code, 0);
+    assert.deepEqual(posted, [["/limit", { minutes: 30 }]]);
+    assert.doesNotMatch(result.stdout, /did not take/);
+    assert.deepEqual(t.world.dispatched, ["test.yml"]);
+  });
+
+  it("logs a refused limit and goes on with the pass", async () => {
+    const t = deps();
+    const result = await capture(verify, {
+      ...t.run,
+      post: () =>
+        Promise.resolve({ status: 403, body: { code: "HOST_LIMIT_OUT_OF_SCOPE" } }),
+    });
+    assert.equal(result.code, 0);
+    const refusal = "HOST_LIMIT_OUT_OF_SCOPE: POST /limit on the job socket answered 403";
+    assert.ok(result.stdout.includes(`did not take the stage's limit: ${refusal}\n`));
+    assert.deepEqual(t.world.dispatched, ["test.yml"]);
+  });
+
   it("exits 1 with the code of a failure it cannot report", async () => {
     const t = deps('{ "verify": 5 }');
     const result = await capture(verify, t.run);
