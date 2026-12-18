@@ -113,12 +113,12 @@ change nothing in the project before it.
 3. Send the parts in order: `import_proposal` with the part as `markdown`, `part` (from 1)
    and `of` (the number of parts), without `yes`.
 4. After each part, compare the returned `bytes` and `lines` with those of your part
-   (`wc -c` and `wc -l`). On a mismatch, start again from part 1.
+   (its size in bytes and its line count). On a mismatch, start again from part 1.
 5. If a part's answer was lost, or a part is refused as out of order or as not staged,
    start again from part 1. If another user is sending an import into the project, ask
    the user before you send part 1, which replaces that one.
 6. The last part answers the preview and the `sha256` of the whole file. With a shell,
-   compare it with the local file's (`sha256sum`); if they differ, do not import, and
+   compare it with the SHA-256 of the local file; if they differ, do not import, and
    start again from part 1. Without a shell, tell the user that only the byte and line
    counts were checked.
 7. On `IMPORT_STAGING_CHANGED` or `IMPORT_NOT_STAGED` at the import, send the parts
