@@ -403,7 +403,9 @@ const timedOut = /^timed-out:(test|e2e):([0-9a-f]{7}):([0-9a-f-]{36})$/;
 
 /**
  * Records the job the Worker stopped for its limit as failed, while the round still
- * waits for it: a result the host wrote before wins.
+ * waits for it: a result the host wrote before wins. A job whose result is already
+ * recorded is ignored, also when `queued` is the newest status again: a redone pass
+ * carries the same reason after it asked for the second job.
  */
 async function recordTimeout(
   base: Base,
@@ -414,6 +416,15 @@ async function recordTimeout(
   const progress = parseProgress(newest.description);
   if (progress?.kind !== "queued" || progress.stage !== stage ||
     !target.startsWith(sha)) {
+    return newest;
+  }
+  const statuses = await readOwnVerifyStatuses(base.client, base.repo, target);
+  const recorded = statuses.some(({ description }) => {
+    const earlier = parseProgress(description);
+    return (earlier?.kind === "passed" || earlier?.kind === "failed") &&
+      earlier.jobId === jobId;
+  });
+  if (recorded) {
     return newest;
   }
   const code = "JOB_TIMED_OUT";

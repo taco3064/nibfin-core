@@ -684,6 +684,19 @@ describe("a run stage", () => {
     assert.equal(t.description(), "test run (rerun): queued");
   });
 
+  it("records a timeout once when its pass is redone", async () => {
+    const t = world(runLine);
+    await t.run();
+    const reason = `timed-out:test:${head.slice(0, 7)}:${jobId}`;
+    await t.run({ reason });
+    await t.run({ reason });
+    assert.equal(t.description(), "test run (rerun): queued");
+    assert.deepEqual(t.world.issues, []);
+    t.result(otherJob);
+    await t.run({ reason });
+    assert.equal(t.status()![0], "success");
+  });
+
   it("reports two jobs, and the limit that stopped one", async () => {
     const t = world(runLine);
     await t.run();
