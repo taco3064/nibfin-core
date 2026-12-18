@@ -135,6 +135,7 @@ export {
   dispatchWorkflow,
   findDispatchedRun,
   listCommits,
+  rerunWorkflowRun,
   listOpenIssuesTitled,
   readOwnVerifyStatuses,
   readWorkflowRun,

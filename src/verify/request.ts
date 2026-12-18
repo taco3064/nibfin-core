@@ -25,14 +25,27 @@ import { describeFailure } from "../stages/index.ts";
 import { codeOf, temporaryCodes } from "../stages/pending.ts";
 import type { LineStep } from "./line.ts";
 
+/** An execution of a stage that has no run or job to link, and why. */
+export interface Unstarted {
+  text: string;
+  errors?: readonly unknown[];
+}
+
 /**
  * Why a stage failed: its run's conclusion, how its host job ended, or what stopped
  * the verification job.
  */
-export type Failure =
-  | { kind: "run"; conclusion: string | null }
+export type Failure = (
+  | { kind: "run"; conclusion: string | null; attempt?: number }
   | { kind: "job"; jobId: string; code: string; exit?: number }
-  | { kind: "error"; error: unknown };
+  | { kind: "error"; error: unknown; lead?: string }
+) & {
+  /** What the request says of an execution that has nothing to link. */
+  first?: Unstarted;
+  second?: Unstarted;
+  /** Set for an error that is not one of the stage's two executions. */
+  outsideStage?: true;
+};
 
 /** One stage run of the round; `headSha` is absent when the run could not be read. */
 export interface StageRun {
@@ -49,6 +62,8 @@ export interface FailureReport {
   /** The failed stage's run page, when it has a run. */
   runUrl: string | undefined;
   runs: readonly StageRun[];
+  /** The section on the stage's two executions. */
+  executions: readonly string[];
 }
 
 /** The commits a round covers and what was merged in them. */
@@ -124,6 +139,10 @@ function quoted(text: string): string {
   return `${fence}text\n${text.slice(0, messageLimit)}\n${fence}`;
 }
 
+/** The errors of an execution that could not be started, quoted. */
+export const noteLines = ({ errors = [] }: Unstarted): string[] =>
+  errors.map((error) => quoted(describeFailure(error)));
+
 const errorLeads: Readonly<Record<string, string>> = {
   GITHUB_WRITE_REJECTED: "GitHub refused to start the workflow.",
   GITHUB_WRITE_UNCONFIRMED:
@@ -156,7 +175,8 @@ function happened({ failure, runUrl }: FailureReport): string[] {
     return [...run, `The run concluded \`${failure.conclusion ?? "unknown"}\`.`];
   }
   const code = String(codeOf(failure.error));
-  const lead = errorLeads[code] ?? "The verification job could not continue.";
+  const lead = failure.lead ?? errorLeads[code] ??
+    "The verification job could not continue.";
   const temporary = temporaryCodes.has(code)
     ? ["This looks temporary (network or GitHub)."]
     : [];
@@ -217,6 +237,7 @@ function bodyOf(
     `Verification failed at the \`${step.stage}\` stage (${form}).`,
     "",
     ...happened(report),
+    ...report.executions,
     "",
     "Stage runs of this round:",
     ...(runs.length === 0 ? ["- None"] : runs.map(runLine)),

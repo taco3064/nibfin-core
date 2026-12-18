@@ -2,28 +2,53 @@
 // without waiting, then ends. A completed run's event or a new merge wakes the next job
 // (Proposal R1.15). A round whose commit is no longer the head gives way to a round on
 // the head (R3.64, R3.65). A stage is a workflow GitHub runs, or a command the Worker
-// queues for a host, whose result the host writes on the target (R7.15).
+// queues for a host, whose result the host writes on the target (R7.15). A stage that
+// fails is run once more before its round fails (R3.78).
 import { readDeliveryAt } from "../config/delivery.ts";
 import {
   type ActingClient,
-  cancelWorkflowRun,
-  dispatchWorkflow,
   findDispatchedRun,
-  GitHubError,
   readBranchHead,
   readDefaultBranch,
   readOwnVerifyStatuses,
   readWorkflowRun,
   type Repo,
   type VerifyStatus,
-  writeVerifyStatus,
 } from "../github/index.ts";
 import { describeFailure } from "../stages/index.ts";
-import { type LineStep, verificationLine, type VerifyStage } from "./line.ts";
+import { executionLines } from "./executions.ts";
+import { verificationLine } from "./line.ts";
+import { cancel, pastLimit } from "./limit.ts";
+import {
+  type Base,
+  mark,
+  type Pass,
+  type RequestLimit,
+  type RequestStage,
+  StatusUnwritten,
+} from "./pass.ts";
 import { type Failure, fileFailure, type StageRun } from "./request.ts";
 import {
+  enqueue,
+  followAttempt,
+  followRun,
+  isSecond,
+  judgeRun,
+  launch,
+  lookUpStart,
+  neverStarted,
+  readRecorded,
+  recordRun,
+  rerunJob,
+  rerunPending,
+  rerunUnread,
+  resumeStart,
+  secondJobUsed,
+  startTimes,
+} from "./rerun.ts";
+import {
   describeProgress,
-  describeQueued,
+  describeResult,
   describeSuperseded,
   findRound,
   parseProgress,
@@ -32,105 +57,18 @@ import {
   stepName,
 } from "./round.ts";
 
-type Log = (line: string) => void;
-
-/**
- * A status write that failed. It cannot be reported through the round itself, so the
- * job fails with its cause and the target keeps the status it has.
- */
-class StatusUnwritten extends Error {
-  constructor(cause: unknown) {
-    super("The verification status could not be written", { cause });
-  }
-}
-
-/** What every round of a pass shares. */
-interface Base {
-  client: ActingClient;
-  repo: Repo;
-  branch: string;
-  steps: readonly LineStep[];
-  /** Asks the Worker to queue the job of a `run` stage. */
-  requestStage: RequestStage;
-  log: Log;
-}
-
-/** The wake of one `run` stage's job, sent through the Worker. */
-export type RequestStage = (stage: VerifyStage) => Promise<void>;
-
-/** The round being moved: where, on what, and the stage it is at. */
-interface Pass extends Base {
-  target: string;
-  step: LineStep;
-  /** The page of the current stage's run, once it has one. */
-  runUrl: string | undefined;
-}
-
-async function mark(
-  pass: Pass,
-  status: Parameters<typeof writeVerifyStatus>[3],
-) {
-  try {
-    return await writeVerifyStatus(pass.client, pass.repo, pass.target, status);
-  } catch (error) {
-    throw new StatusUnwritten(error);
-  }
-}
-
-/**
- * Starts the current stage, whose `dispatching` status was written at `since`: a run
- * dispatched since then is adopted, so a redo does not dispatch twice (R1.12).
- */
-async function launch(pass: Pass, since: string): Promise<void> {
-  const { client, repo, branch, step } = pass;
-  const workflow = step.workflow!;
-  const find = () => findDispatchedRun(client, repo, workflow, branch, since);
-  let run: { runId: number | undefined; htmlUrl: string | undefined } | undefined =
-    await find();
-  if (run === undefined) {
-    run = await dispatchWorkflow(client, repo, workflow, branch, since);
-    if (run.runId === undefined) {
-      run = await find();
-    }
-  }
-  if (run?.runId === undefined) {
-    const cause = new Error("GitHub gave no run id and lists no run of the dispatch");
-    const operation = `dispatch ${workflow}`;
-    throw new GitHubError("GITHUB_WRITE_UNCONFIRMED", operation, cause);
-  }
-  pass.runUrl = run.htmlUrl;
-  await mark(pass, {
-    state: "pending",
-    description: describeProgress(step, run.runId),
-    targetUrl: run.htmlUrl,
-  });
-  pass.log(`${step.stage}: waiting for run ${run.runId} of ${workflow}`);
-}
-
-/**
- * Asks for the job of the current `run` stage, then records it as queued. The wake
- * comes first: the stage job cannot start before this pass ends, and a pass that stops
- * between the two still gets the job's result. A repeated wake merges into the queued
- * job (R1.12).
- */
-async function enqueue(pass: Pass): Promise<void> {
-  const stage = pass.step.stage as VerifyStage["stage"];
-  await pass.requestStage({ stage, target: pass.target });
-  await mark(pass, { state: "pending", description: describeQueued(stage) });
-  pass.log(`${stage}: waiting for a free verification place`);
-}
+export type { RequestStage } from "./pass.ts";
 
 /** Starts the current stage: a command is queued, a workflow is dispatched. */
-async function begin(pass: Pass): Promise<void> {
+async function begin(pass: Pass): Promise<Failure | undefined> {
   pass.runUrl = undefined;
   if (pass.step.run !== undefined) {
-    await enqueue(pass);
-    return;
+    return enqueue(pass);
   }
   // Recorded before the dispatch, so that a redone pass looks for its run first.
   const description = describeProgress(pass.step);
   const status = await mark(pass, { state: "pending", description });
-  await launch(pass, status.createdAt);
+  return launch(pass, status.createdAt);
 }
 
 /**
@@ -172,38 +110,43 @@ async function succeed(pass: Pass): Promise<void> {
   pass.log(`Verified ${pass.target}`);
 }
 
+/** The failure a host job's `failed` result is. */
+const jobFailure = (
+  { jobId, code, exit }: Extract<Progress, { kind: "failed" }>,
+): Failure => ({ kind: "job", jobId, code, exit });
+
 /**
- * Moves the round from its recorded progress. Returns the failure of a stage whose run
- * did not succeed.
+ * Moves the round from its recorded progress. Returns the failure of a stage that
+ * failed twice.
  */
 async function advance(
   pass: Pass,
   progress: Progress | undefined,
-  since: string | undefined,
+  newest: VerifyStatus | undefined,
 ): Promise<Failure | undefined> {
   if (progress?.kind === "failed") {
-    const { jobId, code, exit } = progress;
-    return { kind: "job", jobId, code, exit };
+    const failure = jobFailure(progress);
+    return await secondJobUsed(pass) ? failure : rerunJob(pass, failure);
   }
   if (progress?.kind === "dispatching") {
-    await launch(pass, since!);
-    return undefined;
+    const since = newest!.createdAt;
+    return progress.again === undefined
+      ? launch(pass, since)
+      : resumeStart(pass, since);
   }
   if (progress?.kind === "run") {
-    const run = await readWorkflowRun(pass.client, pass.repo, progress.runId);
-    pass.runUrl = run.htmlUrl;
-    if (run.status !== "completed") {
-      pass.log(`${pass.step.stage}: run ${progress.runId} is not completed yet`);
-      return undefined;
+    pass.runUrl = newest!.targetUrl;
+    const recorded = { ...progress, since: newest!.createdAt };
+    const judged = await followRun(pass, recorded);
+    if (judged !== "passed") {
+      return judged;
     }
-    if (run.conclusion !== "success") {
-      return { kind: "run", conclusion: run.conclusion };
-    }
+  } else if (progress?.kind === "queued") {
+    // Its job left no result, as when the Worker stopped or dropped it, so it is
+    // asked for again.
+    return enqueue(pass, progress.again === undefined ? undefined : "rerun");
   } else if (progress?.kind !== "passed") {
-    // Also a `queued` stage: its job left no result, as when the Worker stopped or
-    // dropped it, so it is asked for again.
-    await begin(pass);
-    return undefined;
+    return begin(pass);
   }
   const next = pass.steps.at(pass.steps.indexOf(pass.step) + 1);
   if (next === undefined) {
@@ -211,15 +154,16 @@ async function advance(
     return undefined;
   }
   pass.step = next;
-  await begin(pass);
-  return undefined;
+  return begin(pass);
 }
 
 /** Files the request, then marks the target failed, so a redo never loses it. */
 async function end(pass: Pass, failure: Failure): Promise<void> {
-  const { client, repo, target, step, runUrl, log } = pass;
+  const { client, repo, target, step, log } = pass;
   const runs = await stageRuns(pass, true).catch(() => []);
-  const report = { target, step, failure, runUrl, runs };
+  const executions = await executionLines(pass, failure);
+  const { runUrl } = pass;
+  const report = { target, step, failure, runUrl, runs, executions };
   const request = await fileFailure(client, repo, report, log);
   await mark(pass, {
     state: "failure",
@@ -227,19 +171,6 @@ async function end(pass: Pass, failure: Failure): Promise<void> {
     targetUrl: runUrl ?? request,
   });
   log(`Verification of ${target} failed at ${step.stage}`);
-}
-
-/**
- * Cancels run `runId` of a superseded round. A cancel that fails is only logged: the
- * run's result no longer counts, so the round on the head starts anyway.
- */
-async function cancel(base: Base, runId: number): Promise<void> {
-  try {
-    await cancelWorkflowRun(base.client, base.repo, runId);
-    base.log(`Cancelled run ${runId}, or it had already completed`);
-  } catch (error) {
-    base.log(`Run ${runId} was not cancelled: ${describeFailure(error)}`);
-  }
 }
 
 /**
@@ -265,63 +196,136 @@ async function cancelSuperseded(
   }
 }
 
+/** The run a `dispatching` stage behind the head turns out to have. */
+async function startedRun(
+  pass: Pass,
+  progress: Extract<Progress, { kind: "dispatching" }>,
+  since: string,
+) {
+  if (progress.again === undefined) {
+    const { client, repo, branch, step } = pass;
+    const run = await findDispatchedRun(client, repo, step.workflow!, branch, since);
+    return run === undefined ? undefined : { run, again: undefined };
+  }
+  const { t1, t2 } = await startTimes(pass, since);
+  return lookUpStart(pass, t1, t2);
+}
+
+/** What leaving a round finds: its end, or that it still is waited for. */
+type Left = Failure | "left" | "deploying";
+
+/** Where a round behind the head stands: it ended, or is left with `running` going. */
+type Standing = Left | { running: number | undefined };
+
+/**
+ * What the recorded run of a declared stage says behind the head. A deployment goes on
+ * like on the head; a `test` or `e2e` is not run a second time, as the merge would
+ * interrupt it at once (R3.64).
+ */
+async function behind(
+  pass: Pass,
+  progress: Extract<Progress, { kind: "run" }>,
+  since: string,
+): Promise<Standing> {
+  const deploy = pass.step.stage === "deploy";
+  const last = pass.step === pass.steps.at(-1);
+  const recorded = { ...progress, since };
+  const read = await readRecorded(pass, progress.runId);
+  if ("error" in read) {
+    if (!deploy && progress.again === undefined) {
+      return { running: progress.runId };
+    }
+    return await rerunUnread(pass, recorded, read.error) ?? "deploying";
+  }
+  const { run } = read;
+  const current = await followAttempt(pass, run, recorded);
+  if (deploy) {
+    const judged = await judgeRun(pass, run, current);
+    if (judged === undefined) {
+      pass.log(`deploy: run ${progress.runId} finishes before the next round starts`);
+      return "deploying";
+    }
+    if (judged !== "passed") {
+      return judged;
+    }
+  } else if (rerunPending(run, current)) {
+    return pastLimit(pass, current.since)
+      ? neverStarted(run)
+      : { running: progress.runId };
+  } else if (run.status !== "completed") {
+    return { running: progress.runId };
+  } else if (run.conclusion !== "success") {
+    return isSecond(run, current)
+      ? { kind: "run", conclusion: run.conclusion, attempt: run.attempt }
+      : { running: undefined };
+  }
+  if (last) {
+    await succeed(pass);
+    return "left";
+  }
+  return { running: undefined };
+}
+
+/** What the run of a stage the line no longer declares says behind the head. */
+async function undeclared(
+  pass: Pass,
+  stage: string,
+  runId: number,
+): Promise<Standing> {
+  const run = await readWorkflowRun(pass.client, pass.repo, runId);
+  pass.runUrl = run.htmlUrl;
+  if (run.status === "completed") {
+    return { running: undefined };
+  }
+  if (stage === "deploy") {
+    pass.log(`deploy: run ${runId} finishes before the next round starts`);
+    return "deploying";
+  }
+  return { running: runId };
+}
+
 /**
  * Leaves the round of a target that is behind `head` (R3.64). A running `test` or
  * `e2e` is cancelled and a running `deploy` is waited for; no further stage starts.
- * A run or host job that had already ended still counts: a failure fails the round, and
- * the last stage's success verifies the target. Otherwise the round is recorded as
- * superseded, which is neither a success nor a failure (R3.66, R3.68).
+ * A run or host job that had already ended still counts: a second failure fails the
+ * round, and the last stage's success verifies the target. Otherwise the round is
+ * recorded as superseded, which is neither a success nor a failure (R3.66, R3.68).
  */
 async function leave(
   pass: Pass,
   newest: VerifyStatus,
   head: string,
-): Promise<Failure | "left" | "deploying"> {
-  const { client, repo, branch, steps } = pass;
-  const progress = parseProgress(newest.description);
+): Promise<Left> {
+  const { steps } = pass;
+  let progress = parseProgress(newest.description);
   // A stage the line no longer declares has no step to judge or look a run up with.
   const declared = pass.step.stage === progress?.stage;
   const stage = progress?.stage ?? pass.step.stage;
-  let runId = progress?.kind === "run" ? progress.runId : undefined;
-  if (declared && progress?.kind === "failed") {
-    const { jobId, code, exit } = progress;
-    return { kind: "job", jobId, code, exit };
+  if (declared && progress?.kind === "failed" && await secondJobUsed(pass)) {
+    return jobFailure(progress);
   }
   if (declared && progress?.kind === "passed" && pass.step === steps.at(-1)) {
     await succeed(pass);
     return "left";
   }
-  const { workflow } = pass.step;
-  if (progress?.kind === "dispatching" && declared && workflow !== undefined) {
-    const since = newest.createdAt;
-    const found = await findDispatchedRun(client, repo, workflow, branch, since);
+  let since = newest.createdAt;
+  if (progress?.kind === "dispatching" && declared && pass.step.workflow !== undefined) {
+    const found = await startedRun(pass, progress, since);
     if (found !== undefined) {
-      runId = found.runId;
-      pass.runUrl = found.htmlUrl;
       // Recorded first, so that a redone pass knows which run to cancel.
-      await mark(pass, {
-        state: "pending",
-        description: describeProgress(pass.step, runId),
-        targetUrl: found.htmlUrl,
-      });
+      const { run, again } = found;
+      since = (await recordRun(pass, run, again)).createdAt;
+      progress = { stage: progress.stage, kind: "run", runId: run.runId, again };
     }
   }
-  let running: number | undefined;
-  if (runId !== undefined) {
-    const run = await readWorkflowRun(client, repo, runId);
-    pass.runUrl = run.htmlUrl;
-    if (run.status !== "completed") {
-      if (stage === "deploy") {
-        pass.log(`deploy: run ${runId} finishes before the round on ${head} starts`);
-        return "deploying";
-      }
-      running = runId;
-    } else if (declared && run.conclusion !== "success") {
-      return { kind: "run", conclusion: run.conclusion };
-    } else if (declared && pass.step === steps.at(-1)) {
-      await succeed(pass);
-      return "left";
-    }
+  let standing: Standing = { running: undefined };
+  if (progress?.kind === "run") {
+    standing = declared
+      ? await behind(pass, progress, since)
+      : await undeclared(pass, stage, progress.runId);
+  }
+  if (typeof standing === "string" || "kind" in standing) {
+    return standing;
   }
   // Written before the cancel, so that the cancelled run is never taken for a failure.
   await mark(pass, {
@@ -330,40 +334,10 @@ async function leave(
     targetUrl: pass.runUrl,
   });
   pass.log(`${pass.target} is superseded by ${head}`);
-  if (running !== undefined) {
-    await cancel(pass, running);
+  if (standing.running !== undefined) {
+    await cancel(pass, standing.running);
   }
   return "left";
-}
-
-/**
- * Runs `work` on the round of `pass`. A failed stage, or an error on the way, ends
- * that round with a request.
- */
-async function settle<T extends string | undefined>(
-  pass: Pass,
-  work: () => Promise<T | Failure>,
-): Promise<T | Failure> {
-  let outcome: T | Failure;
-  try {
-    try {
-      outcome = await work();
-    } catch (error) {
-      if (error instanceof StatusUnwritten) {
-        throw error;
-      }
-      // The round has a target, so it ends with a request instead of stopping
-      // silently (Proposal R4.6).
-      pass.log(describeFailure(error));
-      outcome = { kind: "error", error };
-    }
-    if (typeof outcome === "object") {
-      await end(pass, outcome);
-    }
-  } catch (error) {
-    throw error instanceof StatusUnwritten ? error.cause : error;
-  }
-  return outcome;
 }
 
 /** The pass on `target`, at the stage `newest` names, else the first. */
@@ -380,6 +354,78 @@ function passAt(base: Base, target: string, newest?: VerifyStatus): Pass {
 }
 
 /**
+ * Runs `work` on the round of `target` at `newest`, and ends it with a request when a
+ * stage failed twice. An error on the way is looked at once more from the statuses as
+ * they are then; a second one ends the round (Proposal R4.6).
+ */
+async function settle<T extends string | undefined>(
+  base: Base,
+  target: string,
+  newest: VerifyStatus | undefined,
+  work: (pass: Pass, newest: VerifyStatus | undefined) => Promise<T | Failure>,
+): Promise<T | Failure> {
+  let pass = passAt(base, target, newest);
+  let outcome: T | Failure;
+  try {
+    try {
+      outcome = await work(pass, newest);
+    } catch (error) {
+      if (error instanceof StatusUnwritten) {
+        throw error;
+      }
+      base.log(describeFailure(error));
+      try {
+        const { client, repo } = base;
+        const latest = (await readOwnVerifyStatuses(client, repo, target)).at(0);
+        pass = passAt(base, target, latest);
+        outcome = await work(pass, latest);
+      } catch (again) {
+        if (again instanceof StatusUnwritten) {
+          throw again;
+        }
+        // The round has a target, so it ends with a request instead of stopping
+        // silently.
+        base.log(describeFailure(again));
+        outcome = { kind: "error", error: again, outsideStage: true };
+      }
+    }
+    if (typeof outcome === "object") {
+      await end(pass, outcome);
+    }
+  } catch (error) {
+    throw error instanceof StatusUnwritten ? error.cause : error;
+  }
+  return outcome;
+}
+
+/** The reason of the pass the Worker queues after it stopped a job past its limit. */
+const timedOut = /^timed-out:(test|e2e):([0-9a-f]{7}):([0-9a-f-]{36})$/;
+
+/**
+ * Records the job the Worker stopped for its limit as failed, while the round still
+ * waits for it: a result the host wrote before wins.
+ */
+async function recordTimeout(
+  base: Base,
+  { target, newest }: { target: string; newest: VerifyStatus },
+  reason: string | undefined,
+): Promise<VerifyStatus> {
+  const [, stage, sha, jobId] = timedOut.exec(reason ?? "") ?? [];
+  const progress = parseProgress(newest.description);
+  if (progress?.kind !== "queued" || progress.stage !== stage ||
+    !target.startsWith(sha)) {
+    return newest;
+  }
+  const code = "JOB_TIMED_OUT";
+  const description = describeResult(progress.stage, { jobId, code });
+  try {
+    return await mark(passAt(base, target, newest), { state: "pending", description });
+  } catch (error) {
+    throw (error as StatusUnwritten).cause;
+  }
+}
+
+/**
  * Moves `round` on. A round behind `head` is left or ends first, and then the round
  * on the head starts in the same pass (R3.65), unless a deployment is still running.
  */
@@ -387,24 +433,37 @@ async function move(
   base: Base,
   round: Exclude<Round, { kind: "done" }>,
   head: string,
+  reason: string | undefined,
 ): Promise<void> {
-  let newest = round.kind === "continue" ? round.newest : undefined;
+  let newest = round.kind === "continue"
+    ? await recordTimeout(base, round, reason)
+    : undefined;
   if (round.kind === "new" && round.superseded !== undefined) {
     await cancelSuperseded(base, round.superseded);
   }
   if (round.kind === "continue" && round.behind) {
-    const old = passAt(base, round.target, round.newest);
-    const left = await settle(old, () => leave(old, round.newest, head));
+    const left = await settle(base, round.target, newest,
+      (pass, latest) => leave(pass, latest!, head));
     if (left === "deploying") {
       return;
     }
     newest = undefined;
     base.log(`Verifying ${head}`);
   }
-  const pass = passAt(base, head, newest);
-  const parsed = parseProgress(newest?.description ?? "");
-  const progress = parsed?.stage === pass.step.stage ? parsed : undefined;
-  await settle(pass, () => advance(pass, progress, newest?.createdAt));
+  await settle(base, head, newest, (pass, latest) => {
+    const parsed = parseProgress(latest?.description ?? "");
+    const progress = parsed?.stage === pass.step.stage ? parsed : undefined;
+    return advance(pass, progress, latest);
+  });
+}
+
+/** What a pass takes besides its repository; each has a default. */
+export interface PassOptions {
+  requestLimit?: RequestLimit;
+  /** The reason of the job this pass runs for. */
+  reason?: string;
+  /** The time in epoch milliseconds. */
+  now?: () => number;
 }
 
 /**
@@ -417,7 +476,8 @@ export async function runVerification(
   client: ActingClient,
   repo: Repo,
   requestStage: RequestStage,
-  log: Log,
+  log: (line: string) => void,
+  { requestLimit = () => Promise.resolve(), reason, now = Date.now }: PassOptions = {},
 ): Promise<void> {
   const name = `${repo.owner}/${repo.repo}`;
   const branch = await readDefaultBranch(client, repo);
@@ -433,6 +493,9 @@ export async function runVerification(
     return;
   }
   log(`${name}: verifying ${round.target}`);
-  const base = { client, repo, branch, steps: line.steps, requestStage, log };
-  await move(base, round, head);
+  const { steps } = line;
+  const base = {
+    client, repo, branch, steps, requestStage, requestLimit, now, log,
+  };
+  await move(base, round, head, reason);
 }

@@ -10,14 +10,26 @@ import {
 import { type LineStep, stageOrder, type VerifyStageName } from "./line.ts";
 
 /**
+ * What a status says about a stage's second execution and its limit: `again` marks the
+ * second execution, a rerun of the same run or a second dispatch (`restart`), and
+ * `timeout` that the execution passed its limit and is being cancelled.
+ */
+export interface Marks {
+  again?: "rerun" | "restart";
+  timeout?: true;
+}
+
+/**
  * What a pending status says: the stage, and where it stands. A workflow stage's run is
  * not known yet or is known; a `run` stage was requested from the Worker (`queued`) or
  * a host job `passed` or `failed` it. Either kind of round may have been left
  * unfinished because the default branch moved on (`superseded`).
  */
 export type Progress =
-  | { stage: VerifyStageName; kind: "dispatching" | "superseded" | "queued" }
-  | { stage: VerifyStageName; kind: "run"; runId: number }
+  | { stage: VerifyStageName; kind: "superseded" }
+  | ({ stage: VerifyStageName; kind: "dispatching" } & Marks)
+  | ({ stage: VerifyStageName; kind: "queued" } & Marks)
+  | ({ stage: VerifyStageName; kind: "run"; runId: number } & Marks)
   | { stage: VerifyStageName; kind: "passed"; jobId: string }
   | {
     stage: VerifyStageName;
@@ -43,15 +55,29 @@ export function stepName(step: LineStep): string {
   return step.workflow === undefined ? "run" : shortFile(step.workflow);
 }
 
-/** The pending description: `<stage> <file>: dispatching` or `…: run <id>`. */
-export function describeProgress(step: LineStep, runId?: number): string {
+/** The marks as a description holds them, directly before its colon. */
+function markText({ again, timeout }: Marks): string {
+  const marks = [again, timeout ? "timeout" : undefined].filter(Boolean);
+  return marks.length === 0 ? "" : ` (${marks.join(", ")})`;
+}
+
+/**
+ * The pending description: `<stage> <file>: dispatching` or `…: run <id>`, with the
+ * marks before the colon. An image that does not know the marks still reads the stage
+ * and the run id.
+ */
+export function describeProgress(
+  step: LineStep,
+  runId?: number,
+  marks: Marks = {},
+): string {
   const state = runId === undefined ? "dispatching" : `run ${runId}`;
-  return `${step.stage} ${stepName(step)}: ${state}`;
+  return `${step.stage} ${stepName(step)}${markText(marks)}: ${state}`;
 }
 
 /** The pending description of a `run` stage requested from the Worker. */
-export function describeQueued(stage: VerifyStageName): string {
-  return `${stage} run: queued`;
+export function describeQueued(stage: VerifyStageName, again?: "rerun"): string {
+  return `${stage} run${markText({ again })}: queued`;
 }
 
 /** How a host job ended a `run` stage: no `code` means its command passed. */
@@ -84,14 +110,17 @@ export function describeSuperseded(step: LineStep, head: string): string {
 /** The progress of a `run` stage; `undefined` for any other text. */
 function parseRunStage(description: string): Progress | undefined {
   const ended = "job ([0-9a-f-]{36}) (?:passed|failed (\\S+)(?: \\(exit (\\d+)\\))?)";
-  const match = new RegExp(`^(\\S+) run: (?:queued|${ended})$`).exec(description);
+  const match = new RegExp(`^(\\S+) run(?:( \\(rerun\\))?: queued|: ${ended})$`)
+    .exec(description);
   const stage = stageOrder.find((name) => name === match?.[1]);
   if (match === null || stage === undefined) {
     return undefined;
   }
-  const [, , jobId, code, exit] = match;
+  const [, , rerun, jobId, code, exit] = match;
   if (jobId === undefined) {
-    return { stage, kind: "queued" };
+    return rerun === undefined
+      ? { stage, kind: "queued" }
+      : { stage, kind: "queued", again: "rerun" };
   }
   if (code === undefined) {
     return { stage, kind: "passed", jobId };
@@ -106,16 +135,25 @@ export function parseProgress(description: string): Progress | undefined {
   if (hostStage !== undefined) {
     return hostStage;
   }
-  const match = /^(\S+) .+: (?:dispatching|run ([1-9]\d*)|(superseded) by \S+)$/
-    .exec(description);
+  const marked = "(?: \\((rerun|restart|timeout|rerun, timeout|restart, timeout)\\))?";
+  const state = "(?:dispatching|run ([1-9]\\d*)|(superseded) by \\S+)";
+  const match = new RegExp(`^(\\S+) .+?${marked}: ${state}$`).exec(description);
   const stage = stageOrder.find((name) => name === match?.[1]);
   if (match === null || stage === undefined) {
     return undefined;
   }
-  if (match[2] !== undefined) {
-    return { stage, kind: "run", runId: Number(match[2]) };
+  const [, , text = "", runId, superseded] = match;
+  if (superseded !== undefined) {
+    return { stage, kind: "superseded" };
   }
-  return { stage, kind: match[3] === undefined ? "dispatching" : "superseded" };
+  const again = (["rerun", "restart"] as const).find((name) => text.startsWith(name));
+  const marks: Marks = {
+    ...(again === undefined ? {} : { again }),
+    ...(text.endsWith("timeout") ? { timeout: true } : {}),
+  };
+  return runId === undefined
+    ? { stage, kind: "dispatching", ...marks }
+    : { stage, kind: "run", runId: Number(runId), ...marks };
 }
 
 export type Round =

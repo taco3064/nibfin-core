@@ -16,8 +16,8 @@ waits. It is woken by:
   (`src/route/README.md`), as after a new merge;
 - a completed `workflow_dispatch` run on the default branch (`src/worker/README.md`);
 - the Worker, when a host's job of a `run` stage is done (`src/worker/README.md`);
-- the Worker, when it stops a host job of the line for a new merge
-  (`src/worker/README.md`).
+- the Worker, when it stops a host job of the line for a new merge or a passed limit, and
+  when the time a pass asked it to wait for is over (`src/worker/README.md`).
 
 ## Which repositories have a line
 
@@ -42,18 +42,75 @@ no status.
 | `success` | `verified: <stages>`, plus `(<stage> ran on <sha>)` for each stage that ran on another commit |
 | `failure` | `<stage> <file> failed` |
 
+Marks of a second execution and of a passed limit go directly before the colon, so an
+image that does not know them still reads the stage and run id. Every description fits in
+140 characters.
+
+| Description | Meaning |
+| --- | --- |
+| `<stage> <file> (rerun): run <id>` | Run `<id>` was rerun; attempt 2 or later is expected |
+| `<stage> <file> (restart): dispatching` | The first start failed and the stage is dispatched a second time |
+| `<stage> <file> (restart): run <id>` | Run `<id>` was started by the second dispatch |
+| `<stage> <file> (timeout): run <id>` | The first execution passed its limit and is being cancelled |
+| `<stage> <file> (rerun, timeout): run <id>`, `(restart, timeout)` | The same for the second execution |
+| `<stage> run (rerun): queued` | The `run` stage was asked for a second time |
+
 - A stage writes `dispatching`, adopts the oldest `workflow_dispatch` run of its
   workflow on the default branch created since that status, else dispatches
   (`return_run_details`), then records the run id. So a redone pass does not dispatch
   twice.
 - The next stage starts only after the run concluded `success`. A description that is
   not understood starts again at the first stage.
-- A stage fails when its run concludes anything else, or when the pass cannot start,
-  confirm or read it. The request is filed first, then the `failure` status.
+- An execution fails when its run concludes anything else, or when the pass cannot start,
+  confirm or read it. The stage fails when its second execution does (see "A second
+  execution"). The request is filed first, then the `failure` status.
 - A status write that fails, or a request that cannot be written, fails the job with
   that code. The target keeps its status, so the next wake continues the same round.
   A round belongs to no Issue, so the Worker's job record and the job log are then the
   only report. An invalid `.nibfin/settings.json` fails the job with `CONFIG_INVALID`.
+
+## A second execution
+
+A stage that fails, cannot start or passes its limit is run once more (R3.66, R3.78).
+There is no test of whether a failure looks temporary.
+
+- **Attempt first.** Whenever a pass reads the recorded run, a status without `rerun` and
+  an attempt of 2 or more writes `(rerun)` before anything else, so nothing of an older
+  status is applied to the newer attempt. A rerun a person started counts as the second
+  execution. A `(rerun)` status with attempt 1 is waited for; past the limit the rerun
+  never started and the stage has failed twice.
+- **Failed run.** The failed jobs of the same run are rerun. When GitHub refuses that and
+  the run is still the completed first attempt, all its jobs are rerun once. An
+  unconfirmed request is recorded as `(rerun)`.
+- **Failed start.** The runs since the first `dispatching` status are looked up once
+  more: one found is the first execution. Otherwise `(restart): dispatching` is written and
+  the stage is dispatched again. A run created since that status is the second
+  execution; an earlier one is the first. A run of the first dispatch that GitHub creates
+  only after the second status, after a crash, cannot be told apart. When the runs cannot
+  be listed, nothing is dispatched.
+- **Unreadable run.** It is read once more, then rerun. An error after a stage passed is
+  looked at once more; a second one ends the round.
+- **`run` stage.** A failed job, or a refused request for the first one, leads to one more
+  request. The stage has failed twice with two failed job ids, or when its newest `queued`
+  status says `(rerun)` and a job or request fails.
+
+## The limit of a stage
+
+Each stage has a limit, 15 minutes unless `verify.<stage>.timeoutMinutes` says otherwise
+(R3.79). No timer exists (R1.15): the Worker checks it while it handles another event, so
+a repository without events is checked late and GitHub's own job limit remains.
+
+- **Workflow stage.** The limit counts from the status that recorded the execution, so
+  waiting for a GitHub runner counts. Before a dispatch or rerun, and whenever a pass
+  leaves a run unfinished, the pass sends the minutes left to `POST /limit` on the job
+  socket; a refusal is only logged. A run past its limit gets the `timeout` status and is
+  cancelled, then cancelled by force when it still goes on 5 minutes later. A run that
+  still ends with `success` counts as passed. `deploy` is limited too, also behind the
+  head.
+- **`run` stage.** The job carries `timeoutMinutes` and counts from its start. The Worker
+  stops it and queues a pass whose reason is
+  `timed-out:<stage>:<short sha>:<job id>`. When the status is still `queued`, that pass
+  records `job <id> failed JOB_TIMED_OUT`; a result the host wrote first wins.
 
 ## `run` stages
 
@@ -70,8 +127,8 @@ host writes the result on the target (`src/host/README.md`, "Verification stage 
 | `failure` | `<stage> run failed` |
 
 - `passed` starts the next stage, or verifies the target after the last one.
-- `failed` fails the round; the request names `job <id>`, whose log on the host holds
-  the command's output (R4.59).
+- A second `failed` fails the round; the request names each `job <id>`, whose log on the
+  host holds the command's output (R4.59).
 - `queued` on the head means the job left no result, as when the Worker stopped or
   dropped it, so the pass asks for it again. An interruption is never a failure.
 
@@ -94,8 +151,10 @@ round behind the head leaves it, and in the same pass starts the round on the he
   an ended run below.
 - A running `deploy` is never cancelled: the pass ends, and the run's completion wakes
   the one that goes on. No `e2e` follows it.
-- A run that had ended: a failure fails that round as usual; the success of the last
-  stage verifies it; the success of an earlier stage writes `superseded`.
+- A run that had ended: a second failure fails that round as usual; the success of the
+  last stage verifies it; the success of an earlier stage writes `superseded`.
+- A first failure of `test` or `e2e` is not rerun, as the merge would interrupt it: the
+  round is `superseded`. A first failure of `deploy` is rerun and waited for.
 - A round that ended behind the head, passed or failed, is followed by the new one.
 
 An interruption files no request and writes no failure status (R3.66). A `superseded`
@@ -108,7 +167,9 @@ recorded are cancelled, never a workflow's own `push` runs.
 ## The request
 
 Titled `Verification failed: <stage> (<file>)`, or `(run)` for a command, it names the
-stage, what happened, each stage run with its commit, the range since the previous
+stage, what happened, both executions of the stage (the run or job of each one that
+exists, why one could not be started, and the limit that stopped one), each stage run
+with its commit, the range since the previous
 verified commit and the pull requests and Issues merged in it. It carries the hidden
 marker
 `<!-- nibfin:verify-<target sha> -->`.

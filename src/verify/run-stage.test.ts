@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { freshReads } from "../github/index.ts";
 import { commit, fakeLine } from "./fake-line.test.ts";
-import type { VerifyStage } from "./line.ts";
+import { type VerifyStage, verifyStageOf } from "./line.ts";
 import { describeResult, parseProgress } from "./round.ts";
 import { runVerification } from "./run.ts";
 
@@ -83,12 +83,26 @@ describe("the descriptions of a run stage", () => {
   });
 });
 
+describe("the stage a host is asked to run", () => {
+  it("keeps only a time limit that is a whole number of minutes", () => {
+    const stage = { stage: "test", target: head } as const;
+    assert.deepEqual(verifyStageOf({ ...stage, timeoutMinutes: 5, extra: 1 }),
+      { ...stage, timeoutMinutes: 5 });
+    for (const timeoutMinutes of [0, 1.5, "5"]) {
+      assert.deepEqual(verifyStageOf({ ...stage, timeoutMinutes }), stage);
+    }
+    for (const value of [null, "x", { stage: "deploy", target: head }]) {
+      assert.equal(verifyStageOf(value), undefined);
+    }
+  });
+});
+
 describe("a verification line with run stages", () => {
   it("asks for the stage job, then records it as queued", async () => {
     const t = world();
     await t.run();
     assert.deepEqual(t.requested,
-      [{ stage: "test", target: head, before: undefined }]);
+      [{ stage: "test", target: head, timeoutMinutes: 15, before: undefined }]);
     assert.deepEqual(t.status(), ["pending", "test run: queued"]);
     assert.deepEqual(t.world.dispatched, []);
   });
@@ -130,6 +144,9 @@ describe("a verification line with run stages", () => {
     await t.run();
     t.result("test", "JOB_FAILED", 2);
     await t.run();
+    assert.deepEqual(t.status(), ["pending", "test run (rerun): queued"]);
+    t.result("test", "JOB_FAILED", 2);
+    await t.run();
     assert.deepEqual(t.status(), ["failure", "test run failed"]);
     const [issue] = t.world.issues;
     assert.equal(issue.title, title);
@@ -145,6 +162,8 @@ describe("a verification line with run stages", () => {
     await t.run();
     t.result("test", "JOB_MEMORY_EXHAUSTED", 137);
     await t.run();
+    t.result("test", "JOB_MEMORY_EXHAUSTED", 137);
+    await t.run();
     const [issue] = t.world.issues;
     assert.match(issue.body, /ended `JOB_MEMORY_EXHAUSTED` with exit code 137\./);
     assert.match(issue.body, /memory budget ran out.*\(`--jobs`\).*\(`--memory`\)/);
@@ -152,6 +171,8 @@ describe("a verification line with run stages", () => {
 
   it("files a request for a stage that could not start", async () => {
     const t = world();
+    await t.run();
+    t.result("test", "STAGE_GIT_FAILED");
     await t.run();
     t.result("test", "STAGE_GIT_FAILED");
     await t.run();
@@ -194,8 +215,10 @@ describe("a verification line with run stages", () => {
     assert.deepEqual(t.status(newer), ["pending", "test run: queued"]);
   });
 
-  it("fails the old target when its stage failed, then goes on", async () => {
+  it("fails the old target when its stage failed twice, then goes on", async () => {
     const t = world();
+    await t.run();
+    t.result("test", "JOB_FAILED", 1);
     await t.run();
     t.result("test", "JOB_FAILED", 1);
     t.merge();
