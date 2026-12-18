@@ -8,7 +8,13 @@ import {
   runReference,
   seenCommitOf,
 } from "./job-route.ts";
-import { jobId, mergeSha, workerEnv, workerRoute } from "./fake-worker.test.ts";
+import {
+  jobId,
+  mergeSha,
+  socketPath,
+  workerEnv,
+  workerRoute,
+} from "./fake-worker.test.ts";
 
 const repo = { owner: "acme", repo: "app" };
 
@@ -28,7 +34,7 @@ describe("readJobRoute", () => {
     const route = workerRoute({ reason: "ci-failure", writers: ["ann"] });
     assert.equal(route.kind, "worker");
     assert.equal(route.bot, "nibfin-app[bot]");
-    assert.equal(route.socket, "/nibfin/out/host.sock");
+    assert.equal(route.socket, socketPath);
     assert.deepEqual(route.job, {
       id: jobId,
       repo: "acme/app",
