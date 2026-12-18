@@ -1,7 +1,8 @@
 {
   "name": "nibfin",
-  "version": "0.4.1",
-  "description": "Draft, import and edit the Proposal that Nibfin delivers software from, plan work from a discussion and publish it as Issues, through the Nibfin MCP server.",
+  "displayName": "Nibfin",
+  "version": "0.4.2",
+  "description": "Nibfin runs your project on GitHub from a spec. This plugin drafts, imports and edits that spec (the Proposal), plans work from a chat and publishes it as ordered Issues, through the Nibfin MCP server.",
   "author": {
     "name": "taco3064",
     "url": "https://github.com/taco3064"
@@ -9,5 +10,17 @@
   "license": "FSL-1.1-ALv2",
   "homepage": "https://taco3064.github.io/gh-nibfin/",
   "repository": "https://github.com/taco3064/nibfin-core",
+  "keywords": [
+    "github",
+    "issues",
+    "spec",
+    "planning",
+    "proposal",
+    "project-management",
+    "automation",
+    "mcp"
+  ],
+  "documentationUrl": "https://taco3064.github.io/gh-nibfin/mcp/connect/",
+  "supportUrl": "https://taco3064.github.io/gh-nibfin/support/",
   "privacyPolicyUrl": "https://taco3064.github.io/gh-nibfin/privacy/"
 }
