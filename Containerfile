@@ -17,7 +17,13 @@ RUN commit="$(git -c safe.directory=/src rev-parse --verify HEAD)" \
 FROM node:24-bookworm-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json .npmrc ./
-RUN npm ci
+# npm's own fetch timeout does not bound the whole command, so each step that downloads
+# from the npm registry runs through retry-step.sh, mounted for that step only: 4
+# attempts of at most 300 s each, waiting 1, 2 and 4 s, and a final error that names the
+# step. An attempt at the limit is ended with KILL, so no process that ignores TERM keeps
+# running. npm ci needs no cleanup before a retry: it removes node_modules itself.
+RUN --mount=type=bind,source=.github/scripts/retry-step.sh,target=/tmp/retry-step.sh \
+  sh /tmp/retry-step.sh 300 "npm ci" npm ci
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 COPY skills ./skills
@@ -106,8 +112,22 @@ RUN apt-get update \
 # installer at its current release. They need root, which Jobs do not have; a project's
 # lockfile still decides the Playwright version and `npx playwright install chromium`
 # downloads the browser into the tool cache. The playwright package is not kept.
-RUN npm exec --yes --package=playwright@latest -- playwright --version \
-  && npm exec --yes --package=playwright@latest -- playwright install-deps chromium \
+# Both npm exec calls are one attempt under one limit (see the build stage: 4 attempts of
+# 300 s, ended with KILL). A killed attempt cannot clean up, so a retry first empties
+# /tmp of its temporary files (all but the mounted script), removes npx's install
+# directory, whose leftover lock would delay npm exec, and repairs packages that an
+# interrupted apt-get left half installed. dpkg --configure may fail on packages whose
+# dependencies are still missing, which apt-get --fix-broken then installs.
+RUN --mount=type=bind,source=.github/scripts/retry-step.sh,target=/tmp/retry-step.sh \
+  sh /tmp/retry-step.sh 300 "Playwright system libraries" sh -euc ' \
+    if [ "$ATTEMPT" -gt 1 ]; then \
+      find /tmp -mindepth 1 ! -path /tmp/retry-step.sh -delete; \
+      rm -rf /root/.npm/_npx; \
+      dpkg --configure -a || true; \
+      apt-get install -y --no-install-recommends --fix-broken; \
+    fi; \
+    npm exec --yes --package=playwright@latest -- playwright --version; \
+    npm exec --yes --package=playwright@latest -- playwright install-deps chromium' \
   && rm -rf /var/lib/apt/lists/* /root/.npm
 
 # The static podman-remote client, installed as podman: nibfin-host drives the user's
@@ -118,8 +138,19 @@ COPY --from=downloads /podman /usr/local/bin/podman
 # uv from Astral's official image, outside HOME so a login volume cannot shadow it.
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /uvx /usr/local/bin/
 
-# The Claude CLI and rulesync installed unmodified, as published, under /usr/local.
-RUN npm install --global @anthropic-ai/claude-code rulesync \
+# The Claude CLI and rulesync installed unmodified, as published, under /usr/local. The
+# install is limited and retried (see the build stage: 4 attempts of 300 s, ended with
+# KILL). A retry first removes what an interrupted install can leave, none of which the
+# image holds before this step; the base image's npm and corepack stay.
+RUN --mount=type=bind,source=.github/scripts/retry-step.sh,target=/tmp/retry-step.sh \
+  sh /tmp/retry-step.sh 300 "claude-code and rulesync install" sh -euc ' \
+    if [ "$ATTEMPT" -gt 1 ]; then \
+      rm -rf /usr/local/lib/node_modules/@anthropic-ai \
+        /usr/local/lib/node_modules/rulesync \
+        /usr/local/lib/node_modules/.rulesync-* \
+        /usr/local/bin/claude /usr/local/bin/rulesync /root/.npm; \
+    fi; \
+    npm install --global @anthropic-ai/claude-code rulesync' \
   && npm cache clean --force
 
 COPY --from=build /src/package.json /opt/nibfin/package.json

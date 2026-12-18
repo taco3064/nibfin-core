@@ -57,8 +57,8 @@ Nibfin jobs run in one container image, built in the cloud by the `Image` workfl
 (`.github/workflows/image.yml`). Hosts never build it.
 
 - **When:** on every push to `main` that changes an image input (`Containerfile`,
-  `.dockerignore`, `.npmrc`, the package manifests, `tsconfig*.json`, `src/`, `skills/`
-  or the workflow itself), and on manual dispatch.
+  `.dockerignore`, `.npmrc`, the package manifests, `tsconfig*.json`, `src/`, `skills/`,
+  `.github/scripts/retry-step.sh` or the workflow itself), and on manual dispatch.
 - **What:** `node:24-bookworm-slim` with `git`, `gh`, `uv`, the Claude CLI and
   `rulesync`, installed unmodified at their current release, plus the built `nibfin` CLI
   with its role skills.
@@ -68,6 +68,10 @@ Nibfin jobs run in one container image, built in the cloud by the `Image` workfl
   holds no credentials.
   The podman client and the gh apt repository's keyring are downloaded with up to 3
   retries and are still checked against the release's checksum and the signing key.
+  The steps that download from the npm registry (`npm ci`, Playwright's system
+  libraries, and the Claude CLI and `rulesync`) run with a 300 s limit per attempt and
+  up to 3 retries, and fail the build with a message that names the step
+  (`.github/scripts/retry-step.sh`).
 - **Where:** `ghcr.io/taco3064/nibfin`, one multi-arch (amd64, arm64) image per run,
   tagged with the commit SHA and carrying a GitHub artifact attestation. Each
   architecture is smoke-tested before it is pushed. The run summary reports the digest.
