@@ -36,6 +36,8 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.repoKey("Own/Repo", 7), "repo:own/repo:7");
   assert.equal(keys.userRepoPrefix(7), "reg:7:");
   assert.equal(keys.userRepoKey(7, "Own/Repo"), "reg:7:own/repo");
+  assert.equal(keys.lineLimitPrefix, "linelimit:");
+  assert.equal(keys.lineLimitKey("Own/Repo"), "linelimit:own/repo");
   assert.equal(keys.limitPrefix, "limit:");
   assert.equal(keys.limitKey("Own/Repo"), "limit:own/repo");
   assert.equal(keys.duePrefix, "due:");
@@ -104,6 +106,7 @@ test("no prefix or fixed key starts another", () => {
     [keys.codePrefix, ["codePrefix", "codeKey"]],
     [keys.repoPrefix, ["repoPrefix", "repoKey", "repoRegistrants"]],
     [upToColon(keys.userRepoPrefix(7)), ["userRepoPrefix", "userRepoKey"]],
+    [keys.lineLimitPrefix, ["lineLimitPrefix", "lineLimitKey"]],
     [keys.limitPrefix, ["limitPrefix", "limitKey"]],
     [keys.duePrefix, ["duePrefix", "dueKey", "dueRange"]],
     [keys.diagPrefix, ["diagPrefix", "diagKey"]],

@@ -226,6 +226,7 @@ root; every other path below comes after
 | `GET /hosts/connect` | host key | WebSocket upgrade |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?, title?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job. `title` is the Issue's title for `/live`; one that is not a string, is blank or is over 256 characters is ignored, as is one on a `verify` wake, and never refuses the wake |
 | `POST /jobs/{id}/done` `{result}` | host key | `{state: "done"}`, also for an id already done or taken back (see "Offline hosts") |
+| `POST /jobs/{id}/limit` `{minutes}` | host key | `{state: "limit"}`, for a verification pass running on that host (see "Stage limits"); else `JOB_NOT_YOURS` or `JOB_INVALID` |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
 | `GET /jobs/{id}/proposal` | host key | `{proposal: null}` or `{proposal: {project: {id, name}, version, markdown}}`, see "Projects and Proposals" |
 | `GET /status` | host key or user token | `{hosts: [{name, login, online, slots, verification, shared, busy}], slots, shared, providers, verification, queued, running, jobs, records, diagnostics}`, see "Job counts", "Status jobs", "Status with a user token" and "Offline limit" |
@@ -927,10 +928,13 @@ reads, its background reads included, in these variables:
   UTC day a chunk), and 1 for the chunk that starts before that window;
 - `L`: only what the answer lists or is built from, as named for each row;
 - `E`: the command records that expired since the last command request or revoke, each
-  read once, as its time entry, when it is removed.
+  read once, as its time entry, when it is removed;
+- `W`: the repositories with a kept limit of a workflow stage.
 
 `Q = 3J + 2C + 2G + 40` is what an event that moves the queue on may read. The constant
 covers the single keys and the 4 due repositories a round takes from the due index.
+An event that checks the stage limits ("Stage limits") also reads `W` rows, and for each
+entry whose time has come its repository's registrations.
 
 | Request or event | Most rows read |
 | --- | --- |
@@ -1888,6 +1892,23 @@ they get no record or stop notice; each is logged as `JOB_DROPPED`.
 The Worker cannot order pushes, so an older push that arrives late can stop a stage of
 the newest head. `route --sha` wakes nothing for that older commit; the pass queued
 with the stop reads the head from GitHub and goes on from there.
+
+## Stage limits
+
+Each stage of the verification line has a limit (R3.79, `src/verify/README.md`). No timer,
+alarm or poll exists (R1.15): the Worker checks while it handles a webhook (after the
+stops of a push), `POST /jobs`, `done` or a host's `hello`, before the take-back. Token
+requests and `/status` do not check.
+
+- **Stage job.** A started job whose `verifyStage.timeoutMinutes` have passed since its
+  start is stopped like an interrupted one, with the result `JOB_TIMED_OUT`, and the
+  queued pass has the reason `timed-out:<stage>:<short sha>:<job id>`. `done` leaves out
+  the job it reports. A job without the field, from an older Core or host, has no limit.
+- **Workflow stage.** The Worker keeps one entry per repository with what the last
+  `POST /jobs/{id}/limit` said. Once its time has passed, one write queues or merges a
+  `verify` pass and moves the time on by the same minutes, so a pass that fails is
+  repeated by a later event. A pass job that ends with `success` without having set the
+  entry removes it, and so does a check for a repository that is no longer registered.
 
 ## Offline hosts
 

@@ -604,6 +604,7 @@ open while the job's container runs.
 | --- | --- |
 | `POST /token` | This job's `POST /jobs/{id}/token` answer, passed through: `{token, expires_at, bot}` |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?, title?}` or `{repo, stage: "verify", verifyStage?}`, at most 4 KiB | Relayed to the Worker's `POST /jobs`; its status and body |
+| `POST /limit` `{minutes}` | Relayed to the Worker's `POST /jobs/{id}/limit` for this job; its status and body. Only for a verification pass, else `403 HOST_LIMIT_OUT_OF_SCOPE` |
 | Anything else | `404 NOT_FOUND` |
 
 `POST /jobs` takes any stage for the job's own repository (compared without case),

@@ -71,7 +71,7 @@ export interface Wake {
    * stage and the commit it verifies, which a newer merge may stop (R3.64). Absent on
    * a pass over the line, which is never stopped.
    */
-  verifyStage?: { stage: VerifyStageName; target: string };
+  verifyStage?: { stage: VerifyStageName; target: string; timeoutMinutes?: number };
 }
 
 export interface Job extends Wake {

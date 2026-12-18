@@ -51,13 +51,16 @@ function jobRoute(
   path: string,
 ): (() => Promise<Response>) | undefined {
   const { method } = request;
-  const job = /^\/jobs\/([0-9a-f-]{36})\/(done|token)$/.exec(path);
+  const job = /^\/jobs\/([0-9a-f-]{36})\/(done|token|limit)$/.exec(path);
   const read = /^\/jobs\/([0-9a-f-]{36})\/proposal$/.exec(path);
   if (method === "POST" && path === "/jobs") {
     return () => service.addJob(request);
   }
   if (method === "GET" && path === "/status") {
     return () => service.status(installation, host);
+  }
+  if (method === "POST" && job?.[2] === "limit") {
+    return () => service.limit(request, host, job[1]);
   }
   if (method === "POST" && job !== null) {
     return job[2] === "done"
