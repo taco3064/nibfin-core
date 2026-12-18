@@ -1,4 +1,5 @@
 import { dispatchVerify } from "../route/index.ts";
+import { postHost, refusalOf } from "../stages/host-socket.ts";
 import { readRepo, required, StageError } from "../stages/index.ts";
 import { checkJobSubject, readJobRoute } from "../stages/job-route.ts";
 import { runVerification } from "../verify/run.ts";
@@ -45,6 +46,16 @@ export async function runVerify(
       repo,
       (stage) => dispatchVerify(scope, repo, stage),
       log,
+      {
+        reason: route.job.reason,
+        requestLimit: async (minutes) => {
+          const post = worker.post ?? postHost;
+          const answer = await post(route.socket, "/limit", { minutes });
+          if (answer.status !== 200) {
+            throw refusalOf("/limit", answer);
+          }
+        },
+      },
     );
     return 0;
   } catch (error) {

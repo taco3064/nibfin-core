@@ -31,6 +31,7 @@ export interface FakeRun {
   head_sha: string;
   created_at: string;
   html_url: string;
+  run_attempt: number;
 }
 
 export interface FakeIssueItem {
@@ -56,7 +57,9 @@ export const line = (stages: readonly string[] = ["test"]) =>
 const base = "/repos/acme/app";
 
 export function fakeLine(config = line()) {
-  let clock = Date.parse("2026-12-08T00:00:00Z");
+  // GitHub's clock starts now, so that a pass finds no stage past its limit unless a
+  // test moves the pass's own time on.
+  let clock = Date.now();
   const tick = () => new Date((clock += 1000)).toISOString();
   const world = {
     /** Newest first; the first one is the default branch head. */
@@ -111,6 +114,7 @@ export function fakeLine(config = line()) {
       head_sha: sha,
       created_at: tick(),
       html_url: `https://github.com/acme/app/actions/runs/${id}`,
+      run_attempt: 1,
     };
     world.runs.push(run);
     route(`GET ${base}/actions/runs/${id}`, () => ({ data: run }));
@@ -119,6 +123,14 @@ export function fakeLine(config = line()) {
       Object.assign(run, { status: "completed", conclusion: "cancelled" });
       return { status: 202, data: {} };
     });
+    const again = () => {
+      Object.assign(run, {
+        status: "in_progress", conclusion: null, run_attempt: run.run_attempt + 1,
+      });
+      return { status: 201, data: {} };
+    };
+    route(`POST ${base}/actions/runs/${id}/rerun-failed-jobs`, again);
+    route(`POST ${base}/actions/runs/${id}/rerun`, again);
     return run;
   };
 

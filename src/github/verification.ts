@@ -4,7 +4,7 @@
 import type { ActingClient, GitHubClient } from "./client.ts";
 import { absentProbe, read, readOptional } from "./errors.ts";
 import type { Repo } from "./repo.ts";
-import { write } from "./write.ts";
+import { write, writeOnce } from "./write.ts";
 
 /** The commit status context of the verification line (R3.68). */
 const verifyContext = "Nibfin · verify";
@@ -189,7 +189,10 @@ export async function dispatchWorkflow(
   );
 }
 
-/** One workflow run: whether it is `completed`, how, where, and on which commit. */
+/**
+ * One workflow run: whether it is `completed`, how, where, on which commit and at
+ * which attempt.
+ */
 export async function readWorkflowRun(
   client: GitHubClient,
   repo: Repo,
@@ -206,18 +209,44 @@ export async function readWorkflowRun(
     conclusion: data.conclusion,
     htmlUrl: data.html_url,
     headSha: data.head_sha,
+    attempt: data.run_attempt ?? 1,
   };
+}
+
+/**
+ * Reruns every job of workflow run `id` with one request. After an answer that does not
+ * say it was accepted, `started` reads whether the rerun runs anyway.
+ */
+export async function rerunWorkflowRun(
+  client: ActingClient,
+  repo: Repo,
+  id: number,
+  started: () => Promise<true | undefined>,
+): Promise<void> {
+  await writeOnce<true>(
+    `re-run run ${id} of ${nameOf(repo)}`,
+    async () => {
+      await client.request("POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun", {
+        ...repo,
+        run_id: id,
+      });
+      return true;
+    },
+    { confirm: started, recover: started },
+  );
 }
 
 /**
  * Cancels workflow run `id`. A run that has completed is left alone, also when it
  * completes while the cancel is being sent. GitHub accepting the cancel is enough:
- * the run ends later.
+ * the run ends later. With `force` the cancel also ends jobs whose condition still
+ * holds, such as `always()`.
  */
 export async function cancelWorkflowRun(
   client: ActingClient,
   repo: Repo,
   id: number,
+  { force = false }: { force?: boolean } = {},
 ): Promise<void> {
   const completed = async () =>
     (await readWorkflowRun(client, repo, id)).status === "completed" || undefined;
@@ -229,7 +258,8 @@ export async function cancelWorkflowRun(
     `cancel run ${id} of ${nameOf(repo)}`,
     async () => {
       await client.request(
-        "POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel",
+        `POST /repos/{owner}/{repo}/actions/runs/{run_id}/${
+          force ? "force-cancel" : "cancel"}`,
         { ...repo, run_id: id },
       );
       return true;

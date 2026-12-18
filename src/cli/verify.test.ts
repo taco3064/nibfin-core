@@ -46,7 +46,7 @@ describe("nibfin verify", () => {
     assert.deepEqual(posted, [["/jobs", {
       repo: "acme/app",
       stage: "verify",
-      verifyStage: { stage: "test", target: "c".repeat(40) },
+      verifyStage: { stage: "test", target: "c".repeat(40), timeoutMinutes: 15 },
     }]]);
     assert.deepEqual(t.status(), ["pending", "test run: queued"]);
   });

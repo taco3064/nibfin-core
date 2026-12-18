@@ -28,9 +28,16 @@ function world(stages: readonly string[] = ["test"]) {
 
 type World = ReturnType<typeof world>;
 
-/** Starts a round, completes its first run with `conclusion` and runs again. */
+/** Starts a round and fails both executions of its first stage with `conclusion`. */
 async function failedRound(t: World, conclusion = "failure") {
   await t.run();
+  await failOnce(t, conclusion);
+  t.finish(conclusion);
+  await t.run();
+}
+
+/** Fails the newest run for the first time, so that the next pass reruns it. */
+async function failOnce(t: World, conclusion = "failure") {
   t.finish(conclusion);
   await t.run();
 }
@@ -146,6 +153,7 @@ describe("a failed verification round", () => {
           t.finish();
           await t.run();
         }
+        await failOnce(t, "cancelled");
         t.finish("cancelled");
         await t.run();
         assert.equal(t.world.dispatched.length, index + 1);
@@ -294,6 +302,7 @@ describe("a failed verification round", () => {
     delivered(t, 7, "previous");
     t.github.routes.set(`GET ${base}/issues/9`, failure(500));
     await t.run();
+    await failOnce(t);
     t.finish("failure");
     await assert.rejects(t.run(), { code: "GITHUB_READ_FAILED" });
     assert.equal(t.world.issues.length, 1);
@@ -307,6 +316,7 @@ describe("a failed verification round", () => {
     delivered(t, 9, "early");
     delivered(t, 7, "collaborator");
     await t.run();
+    await failOnce(t);
     t.finish("failure");
     const half = t.addIssue({ number: 1, title, body: `${marker}\nfailed` });
     await t.run();
@@ -397,11 +407,12 @@ describe("a failed verification round", () => {
       assert.equal(t.status()![0], "failure");
     });
 
-  it("ends the round when the run cannot be read", async () => {
+  it("ends the round when the run cannot be read or rerun", async () => {
     const t = world();
     await t.run();
     const id = runId(t);
     t.github.routes.set(`GET ${base}/actions/runs/${id}`, failure(500));
+    t.refuse(`POST ${base}/actions/runs/${id}/rerun-failed-jobs`);
     await t.run();
     const [request] = t.world.issues;
     assert.match(request.body, /The verification job could not continue/);
@@ -413,6 +424,7 @@ describe("a failed verification round", () => {
   it("still files the request when the range cannot be read", async () => {
     const t = world();
     await t.run();
+    await failOnce(t);
     t.finish("failure");
     failClosedPulls(t);
     await t.run();
@@ -428,6 +440,7 @@ describe("a failed verification round", () => {
       async () => {
         const t = world();
         await t.run();
+        await failOnce(t);
         t.finish("failure");
         t.refuse(key);
         await assert.rejects(t.run(), { code: "GITHUB_WRITE_REJECTED" });
@@ -502,6 +515,7 @@ describe("a redone verification job", () => {
   /** A round whose failed run is read, up to the failure status write. */
   async function crashBeforeStatus(t: World) {
     await t.run();
+    await failOnce(t);
     t.finish("failure");
     const key = `POST ${base}/statuses/${head}`;
     const write = t.github.routes.get(key)!;
@@ -530,6 +544,7 @@ describe("a redone verification job", () => {
   it("completes a request left without its Assignee and label", async () => {
     const t = world();
     await t.run();
+    await failOnce(t);
     t.finish("failure");
     const half = t.addIssue({ number: 1, title, body: `${marker}\nfailed` });
     await t.run();
@@ -581,6 +596,8 @@ describe("the answers GitHub may leave empty", () => {
       });
       await t.run();
       Object.assign(t.world.runs.at(-1)!, { status: "completed", conclusion: null });
+      await t.run();
+      Object.assign(t.world.runs.at(-1)!, { status: "completed", conclusion: null });
       t.github.routes.set(`GET ${base}/commits`, {
         data: [{ sha: head, commit: { committer: null } }],
       });
@@ -628,6 +645,7 @@ describe("what a request does without some facts", () => {
       const unread = world();
       unread.world.owner = { login: "acme", type: "Organization" };
       await unread.run();
+      await failOnce(unread);
       unread.finish("failure");
       failClosedPulls(unread);
       await unread.run();
@@ -806,8 +824,9 @@ describe("a merge during a round", () => {
   });
 
   for (const stage of ["test", "deploy"]) {
-    it(`still fails the round when ${stage} had failed, then goes on`, async () => {
+    it(`still fails the round when ${stage} failed twice, then goes on`, async () => {
       const t = await roundAt(stage);
+      await failOnce(t);
       t.finish("failure");
       merge(t);
       await t.run();
@@ -820,13 +839,40 @@ describe("a merge during a round", () => {
     });
   }
 
-  it("ends the old round when its run cannot be read, then goes on", async () => {
+  for (const stage of ["test", "e2e"]) {
+    it(`does not rerun a ${stage} that failed only once`, async () => {
+      const t = await roundAt(stage);
+      t.finish("failure");
+      merge(t);
+      await t.run();
+      assert.deepEqual(t.status(head), ["pending", superseded(stage)]);
+      assert.equal(t.world.runs.find((run) => run.id === t.old)!.run_attempt, 1);
+      assertRestarted(t);
+    });
+  }
+
+  it("reruns a deployment that failed behind the head, without e2e", async () => {
+    const t = await roundAt("deploy");
+    t.finish("failure");
+    merge(t);
+    await t.run();
+    assert.deepEqual(t.status(head),
+      ["pending", `deploy deploy.yml (rerun): run ${t.old}`]);
+    assert.equal(t.status(next), undefined);
+    t.finish();
+    await t.run();
+    assert.deepEqual(t.status(head), ["pending", superseded("deploy")]);
+    assert.ok(!t.world.dispatched.includes("e2e.yml"));
+    assertRestarted(t);
+  });
+
+  it("leaves an unreadable first test behind the head as superseded", async () => {
     const t = await roundAt("test");
     t.github.routes.set(`GET ${base}/actions/runs/${t.old}`, failure(500));
     merge(t);
     await t.run();
-    assert.equal(t.status(head)![0], "failure");
-    assert.equal(t.status(next)![0], "pending");
+    assert.deepEqual(t.status(head), ["pending", superseded("test")]);
+    assertRestarted(t);
   });
 
   it("starts nothing when the superseded status is refused", async () => {
