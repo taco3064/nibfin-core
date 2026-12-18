@@ -1,7 +1,6 @@
 {
   "name": "nibfin",
-  "displayName": "Nibfin",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Run your whole project from Claude: write the spec, plan and publish ordered GitHub Issues, follow progress and answer Nibfin's questions, while the work is built and verified on your own machines.",
   "author": {
     "name": "taco3064",
