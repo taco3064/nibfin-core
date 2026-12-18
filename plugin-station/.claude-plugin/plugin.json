@@ -1,0 +1,13 @@
+{
+  "name": "nibfin-station",
+  "version": "0.1.0",
+  "description": "Set up, change, upgrade and check your Nibfin station on your own machine with local gh nibfin commands.",
+  "author": {
+    "name": "taco3064",
+    "url": "https://github.com/taco3064"
+  },
+  "license": "FSL-1.1-ALv2",
+  "homepage": "https://taco3064.github.io/gh-nibfin/",
+  "repository": "https://github.com/taco3064/nibfin-core",
+  "privacyPolicyUrl": "https://taco3064.github.io/gh-nibfin/privacy/"
+}

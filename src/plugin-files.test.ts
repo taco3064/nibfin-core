@@ -1,5 +1,7 @@
-// The Claude Code plugin in `plugin/` and its test-only staging copy are plain files
-// that no code loads, so these checks keep what installing and submitting them needs.
+// The Claude Code plugins (`plugin/`, submitted to the plugin directory, its test-only
+// staging copy, and `plugin-station/`, listed only in this repository's marketplace) are
+// plain files that no code loads, so these checks keep what installing and submitting
+// them needs.
 import assert from "node:assert/strict";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -41,10 +43,19 @@ test("the submitted plugin's manifest has what the directory asks", () => {
   }
 });
 
-test("users' marketplace lists only the plugin, and the test one only its own", () => {
+test("the station plugin's manifest names and describes it", () => {
+  const manifest = json("plugin-station/.claude-plugin/plugin.json");
+  assert.equal(manifest.name, "nibfin-station");
+  for (const field of ["description", "author", "version", "license"]) {
+    assert.ok(manifest[field], `plugin.json needs ${field}`);
+  }
+});
+
+test("users' marketplace lists both plugins, and the test one only its own", () => {
   const sources = (path: string) =>
     (json(path).plugins as Array<{ source: string }>).map(({ source }) => source);
-  assert.deepEqual(sources(".claude-plugin/marketplace.json"), ["./plugin"]);
+  assert.deepEqual(
+    sources(".claude-plugin/marketplace.json"), ["./plugin", "./plugin-station"]);
   assert.deepEqual(sources("plugin-staging/.claude-plugin/marketplace.json"), ["./"]);
 });
 
@@ -57,8 +68,29 @@ test("the staging copy has the same skills as the plugin", () => {
   }
 });
 
-test("neither plugin folder holds a symlink", () => {
+test("the station skill exists only in the station plugin", () => {
+  const skill = "skills/station/SKILL.md";
+  assert.ok(entries("plugin-station").includes(skill));
   for (const folder of ["plugin", "plugin-staging"]) {
+    assert.ok(!entries(folder).includes(skill), folder);
+  }
+});
+
+// The plugin directory refuses a plugin that installs or runs its publisher's own tool,
+// or that steers users to another plugin that does.
+test("the submitted plugin runs no gh command and does not mention the station", () => {
+  const files = entries("plugin").filter((name) =>
+    !name.endsWith(".png") && lstatSync(join(root, "plugin", name)).isFile());
+  for (const file of files) {
+    const text = read(join("plugin", file));
+    assert.doesNotMatch(text, /\bgh\s+(extension|nibfin)\b/, file);
+    // Also covers the station plugin's name and folder.
+    assert.doesNotMatch(text, /station/i, file);
+  }
+});
+
+test("no plugin folder holds a symlink", () => {
+  for (const folder of ["plugin", "plugin-staging", "plugin-station"]) {
     for (const entry of entries(folder)) {
       assert.ok(!lstatSync(join(root, folder, entry)).isSymbolicLink(), entry);
     }
