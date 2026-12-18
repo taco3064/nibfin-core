@@ -1,6 +1,6 @@
 {
   "name": "nibfin",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Draft, import and edit the Proposal that Nibfin delivers software from, plan work from a discussion and publish it as Issues, through the Nibfin MCP server.",
   "author": {
     "name": "taco3064",

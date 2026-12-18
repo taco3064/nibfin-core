@@ -5,22 +5,10 @@ numbered product rules. This plugin helps you write the first one and keep it cu
 and plans work from a discussion and publishes it as Issues, through the Nibfin MCP
 server.
 
-## Install
+## Sign in
 
-In Claude Code:
-
-```
-/plugin marketplace add taco3064/nibfin-core
-/plugin install nibfin@nibfin
-```
-
-Or in one step from your terminal:
-
-```sh
-claude plugin install nibfin --marketplace taco3064/nibfin-core
-```
-
-Then run `/mcp`, choose the `nibfin` server and sign in.
+After you install the plugin, open Claude Code's MCP menu, choose the `nibfin` server
+and sign in.
 
 ## Skills
 
