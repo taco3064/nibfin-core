@@ -1,5 +1,6 @@
-// What a push to the default branch does to the verification stages that hosts run, and
-// the pass over the line the Worker queues itself when such a job leaves the queue.
+// What a push to the default branch or a passed limit does to the verification stages
+// that hosts run, and the pass over the line the Worker queues itself when such a job
+// leaves the queue.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { HostRecord } from "./hosts.ts";
 import { log } from "./http.ts";
@@ -34,6 +35,7 @@ async function continuationPass(
   jobs: readonly Job[],
   repo: string,
   now: number,
+  reason?: string,
 ) {
   const wake: Wake = {
     repo,
@@ -41,6 +43,7 @@ async function continuationPass(
     stage: "verify",
     writers: [],
     unconditional: true,
+    ...(reason === undefined ? {} : { reason }),
   };
   const queued = mergeTarget(jobs, wake);
   const seq = ((await storage.get<number>(seqKey)) ?? 0) + 1;
@@ -58,6 +61,19 @@ async function continuationPass(
       id: pass.id,
     });
   return { writes, logQueued };
+}
+
+/** Queues one pass over `repo`'s line in the same write as the caller's `writes`. */
+export async function queuePass(
+  storage: DurableObjectStorage,
+  repo: string,
+  now: number,
+  writes: ReadonlyArray<Promise<unknown>>,
+): Promise<void> {
+  const jobs = [...(await storage.list<Job>({ prefix: jobPrefix })).values()];
+  const pass = await continuationPass(storage, jobs, repo, now);
+  await Promise.all([...writes, ...pass.writes()]);
+  pass.logQueued();
 }
 
 /**
@@ -130,19 +146,58 @@ export async function stopVerification(
   if (stale.length === 0) {
     return false;
   }
-  const stopped = stale.filter(isStarted);
-  const dropped = stale.filter((job) => !isStarted(job));
+  const push = { repo: stale[0].repo, result: "JOB_STOPPED", now };
+  await removeStages(storage, jobs, stale, push, send);
+  return true;
+}
+
+/**
+ * Stops the stage job that ran past its limit (R3.79), in the same way as a push does.
+ * The queued pass is told which job it was, to record it as failed.
+ */
+export async function stopTimedOut(
+  storage: DurableObjectStorage,
+  job: Job,
+  now: number,
+  send: (host: string, id: string) => void,
+): Promise<void> {
+  const jobs = [...(await storage.list<Job>({ prefix: jobPrefix })).values()];
+  const { stage, target } = job.verifyStage!;
+  const reason = `timed-out:${stage}:${target.slice(0, 7)}:${job.id}`;
+  const end = { repo: job.repo, result: "JOB_TIMED_OUT", reason, now };
+  await removeStages(storage, jobs, [job], end, send);
+}
+
+/**
+ * Takes the stage jobs `ending` of `repo` out of the queue: a started one with a record
+ * of `result` and a stop notice for its host. One pass over the line is queued with
+ * them, all in one write.
+ */
+async function removeStages(
+  storage: DurableObjectStorage,
+  jobs: readonly Job[],
+  ending: readonly Job[],
+  { repo, result, reason, now }: {
+    repo: string;
+    result: string;
+    reason?: string;
+    now: number;
+  },
+  send: (host: string, id: string) => void,
+): Promise<void> {
+  const stopped = ending.filter(isStarted);
+  const dropped = ending.filter((job) => !isStarted(job));
   // A started job names its host, and revoking a host queues its jobs again.
   const hosts = new Map(await Promise.all(stopped.map(async ({ host }) =>
     [host!, (await storage.get<HostRecord>(hostKey(host!)))!] as const)));
-  const pass = await continuationPass(storage, jobs, stale[0].repo, now);
+  const pass = await continuationPass(storage, jobs, repo, now, reason);
   // Only a stopped job gets a record.
   const counting = stopped.length > 0
     ? await countingStart(storage, now)
     : () => [];
   const ended = stopped.map((job) => ({
     id: job.id,
-    record: recordOf(job, hosts.get(job.host!)!, "JOB_STOPPED", now),
+    record: recordOf(job, hosts.get(job.host!)!, result, now),
   }));
   const recording = await appendRecords(storage, ended);
   // Issued without an `await` between them, so storage applies all or none.
@@ -162,9 +217,8 @@ export async function stopVerification(
   }
   for (const job of stopped) {
     const { stage } = job.verifyStage!;
-    log("JOB_STOPPED", { id: job.id, repo: job.repo, stage });
+    log(result, { id: job.id, repo: job.repo, stage });
     send(job.host!, job.id);
   }
   pass.logQueued();
-  return true;
 }

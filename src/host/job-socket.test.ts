@@ -42,6 +42,7 @@ export function ask(
 async function serve(
   t: TestContext,
   answer: (method: string, path: string, body?: unknown) => Promise<WorkerAnswer>,
+  served: HostJob = job,
 ) {
   const dir = await makeTempDir("host-socket-");
   // A deep directory: the absolute socket path is over 108 bytes.
@@ -52,7 +53,7 @@ async function serve(
   const calls: unknown[][] = [];
   const lines: string[] = [];
   const socket = await openJobSocket(path, {
-    job,
+    job: served,
     call: (...args) => {
       calls.push(args);
       return answer(...args);
@@ -132,6 +133,35 @@ describe("the job socket", () => {
   });
 });
 
+describe("POST /limit", () => {
+  const set = (path: string, body: string) => ask(path, "POST", "/limit", body);
+
+  it("relays the minutes of a verification pass for its own job", async (t) => {
+    const calls = await serve(t,
+      () => Promise.resolve({ status: 200, body: { state: "limit" } }),
+      { ...job, stage: "verify", issue: undefined });
+    assert.equal((await set(calls.path, '{"minutes":5,"job":"x"}')).status, 200);
+    for (const body of ["{", "null", '{"minutes":0}', '{"minutes":"5"}']) {
+      assert.equal((await set(calls.path, body)).status, 400);
+    }
+    assert.deepEqual(calls.calls,
+      [["POST", `/jobs/${jobId}/limit`, { minutes: 5 }]]);
+  });
+
+  it("is refused for any other job", async (t) => {
+    const target = "a".repeat(40);
+    for (const other of [
+      job,
+      { ...job, stage: "verify" as const, verifyStage: { stage: "test" as const,
+        target } },
+    ]) {
+      const h = await serve(t, () => assert.fail(), other);
+      assert.equal((await set(h.path, '{"minutes":5}')).status, 403);
+      await h.socket.close();
+    }
+  });
+});
+
 describe("wakeOf", () => {
   it("compares repositories without case", () => {
     assert.deepEqual(wakeOf('{"repo":"OCTO/app","issue":1,"stage":"shape"}', job),
@@ -161,6 +191,14 @@ describe("wakeOf", () => {
 describe("wakeOf a verify wake", () => {
   const wake = (body: Record<string, unknown>) =>
     wakeOf(JSON.stringify({ stage: "verify", ...body }), job);
+
+  it("keeps the stage a host is to run, and refuses any other", () => {
+    const verifyStage = { stage: "test", target: "a".repeat(40), timeoutMinutes: 5 };
+    assert.deepEqual(wake({ repo: "octo/app", verifyStage }),
+      { repo: "octo/app", stage: "verify", verifyStage });
+    assert.throws(() => wake({ repo: "octo/app", verifyStage: {} }),
+      { code: "BODY_INVALID" });
+  });
 
   it("takes only the job's own repository and nothing else", () => {
     assert.deepEqual(wake({ repo: "octo/app" }),

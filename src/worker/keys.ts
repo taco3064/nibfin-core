@@ -67,6 +67,10 @@ export const repoKey = (repo: string, userId: number) =>
 export const userRepoPrefix = (userId: number) => `reg:${userId}:`;
 export const userRepoKey = (userId: number, repo: string) =>
   `${userRepoPrefix(userId)}${repo.toLowerCase()}`;
+/** The limit of the workflow stage that a repository's verification line waits for. */
+export const lineLimitPrefix = "linelimit:";
+export const lineLimitKey = (repo: string) =>
+  `${lineLimitPrefix}${repo.toLowerCase()}`;
 export const limitPrefix = "limit:";
 /** What is kept of the reads of a repository's offline limit. */
 export const limitKey = (repo: string) => `${limitPrefix}${repo.toLowerCase()}`;

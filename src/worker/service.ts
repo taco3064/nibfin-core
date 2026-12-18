@@ -95,6 +95,7 @@ import { repoIdOf } from "./repo-id.ts";
 import type { InstallationState } from "./removal.ts";
 import type { SocketPlatform } from "./socket.ts";
 import type { Usage } from "./usage.ts";
+import { checkStageLimits, dropLineLimit, setLineLimit } from "./verify-limit.ts";
 import { removeDone, stopVerification } from "./verify-stop.ts";
 
 export class Service {
@@ -160,6 +161,18 @@ export class Service {
   /** Starts what the queue allows on the connected hosts. */
   pump(): Promise<void> {
     return this.dispatch.pump();
+  }
+
+  /**
+   * Checks the wait limits of the verification stages (R3.79), before the take-back,
+   * and moves the queue on for what that queued. `reported` is the job whose end the
+   * event reports.
+   */
+  private async checkLimits(reported?: string): Promise<void> {
+    const send = (host: string, id: string) => this.hostSockets.stop(host, id);
+    if (await checkStageLimits(this.storage, this.deps.now(), send, reported)) {
+      await this.pump();
+    }
   }
 
   /**
@@ -234,6 +247,8 @@ export class Service {
       stopped = await stopVerification(this.storage, push, (host, id) =>
         this.hostSockets.stop(host, id));
     }
+    // After the push's stops, so that an interrupted stage is never called timed out.
+    await this.checkLimits();
     await this.dispatch.takeBack();
     // For a push that wakes nothing itself, so the pass queued with a stop starts.
     if (stopped) {
@@ -405,6 +420,7 @@ export class Service {
    */
   async addJob(request: Request): Promise<Response> {
     const body = await readBody(request);
+    await this.checkLimits();
     await this.dispatch.takeBack();
     try {
       return await this.wakeIssue(body);
@@ -437,6 +453,7 @@ export class Service {
    */
   async done(request: Request, host: HostRecord, id: string): Promise<Response> {
     const { result } = await readBody(request);
+    await this.checkLimits(id);
     await this.dispatch.takeBack();
     try {
       return await this.finish(host, id, result);
@@ -455,10 +472,31 @@ export class Service {
     const now = this.deps.now();
     const record = recordOf(job, host, result, now);
     await removeDone(this.storage, job, record, now);
+    if (job.stage === "verify" && job.verifyStage === undefined && result === "success") {
+      await dropLineLimit(this.storage, job);
+    }
     await pruneRecords(this.storage, now);
     log("JOB_DONE", { id, stage: job.stage, result });
     await this.pump();
     return json(200, { state: "done" });
+  }
+
+  /**
+   * `POST /jobs/{id}/limit`: in how many minutes the verification pass that runs on
+   * this host wants the line of its repository looked at again (R3.79).
+   */
+  async limit(request: Request, host: HostRecord, id: string): Promise<Response> {
+    const { minutes } = await readBody(request);
+    if (!(Number.isSafeInteger(minutes) && (minutes as number) >= 1)) {
+      throw new WorkerError(400, "JOB_INVALID", "minutes is not a positive integer");
+    }
+    const job = await ownJob(this.storage, host, id);
+    if (job.stage !== "verify" || job.verifyStage !== undefined) {
+      const message = "Only a pass over a verification line sets its limit";
+      throw new WorkerError(400, "JOB_INVALID", message);
+    }
+    await setLineLimit(this.storage, job, minutes as number, this.deps.now());
+    return json(200, { state: "limit" });
   }
 
   /**
@@ -738,6 +776,7 @@ export class Service {
       closeQuietly(socket, 1008, "HOST_MESSAGE_INVALID");
       return;
     }
+    await this.checkLimits();
     await this.dispatch.takeBack();
     const { hostId } = attachment;
     await this.dispatch.hostBack(hostId);

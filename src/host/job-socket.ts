@@ -1,6 +1,6 @@
 // The per-job channel between Core in a job container and nibfin-host: an HTTP server
 // on a Unix socket in the job's `out` directory, mounted at `/nibfin/out/host.sock`.
-// It is a socket file, never a port (Proposal R6.33), and answers two requests:
+// It is a socket file, never a port (Proposal R6.33), and answers three requests:
 //
 // - `POST /token`: this job's installation token from the Worker, so Core can renew
 //   it during a long stage. It only ever yields this job's token, which covers the
@@ -16,6 +16,8 @@
 //   shows, passes only with a wake of the job's own repository. A route reads GitHub
 //   and does only what its state calls for (R1.11, R4.35), and repeated wakes merge
 //   (R4.36).
+// - `POST /limit`: in how many minutes a verification pass wants its repository's line
+//   looked at again, relayed for this job only, and only when it is such a pass.
 //
 // Every request is logged as `{code, path, status}`, never with its body.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -122,6 +124,24 @@ export function wakeOf(text: string, job: HostJob): Record<string, unknown> {
   };
 }
 
+/** The minutes of a `POST /limit` body of a verification pass, or a refusal. */
+function limitOf(text: string, job: HostJob): { minutes: number } {
+  if (job.stage !== "verify" || job.verifyStage !== undefined) {
+    const message = "Only a verification pass sets a limit";
+    throw new Refusal(403, "HOST_LIMIT_OUT_OF_SCOPE", message);
+  }
+  let minutes: unknown;
+  try {
+    minutes = (JSON.parse(text) as { minutes?: unknown } | null)?.minutes;
+  } catch {
+    minutes = undefined;
+  }
+  if (!(Number.isSafeInteger(minutes) && (minutes as number) >= 1)) {
+    throw new Refusal(400, "BODY_INVALID", "The body is not {minutes}");
+  }
+  return { minutes: minutes as number };
+}
+
 function send(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { "content-type": "application/json" });
   response.end(JSON.stringify(body));
@@ -137,7 +157,12 @@ async function answer(request: IncomingMessage, deps: JobSocketDeps) {
     const wake = wakeOf(await readLimited(request), deps.job);
     return deps.call("POST", "/jobs", wake);
   }
-  throw new Refusal(404, "NOT_FOUND", "Only POST /token and POST /jobs are served");
+  if (request.method === "POST" && path === "/limit") {
+    const limit = limitOf(await readLimited(request), deps.job);
+    return deps.call("POST", `/jobs/${deps.job.id}/limit`, limit);
+  }
+  const served = "Only POST /token, POST /jobs and POST /limit are served";
+  throw new Refusal(404, "NOT_FOUND", served);
 }
 
 /**
