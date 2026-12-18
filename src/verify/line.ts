@@ -11,7 +11,7 @@ export type VerifyStageName = (typeof stageOrder)[number];
  * One stage of the line: the workflow file GitHub runs for it, or the command a
  * Nibfin station runs for it in a verification place (R7.15).
  */
-export type LineStep = { stage: VerifyStageName } & (
+export type LineStep = { stage: VerifyStageName; timeoutMinutes?: number } & (
   | { workflow: string; run?: never }
   | { run: string; workflow?: never }
 );
@@ -20,21 +20,27 @@ export type LineStep = { stage: VerifyStageName } & (
 export interface VerifyStage {
   stage: Exclude<VerifyStageName, "deploy">;
   target: string;
+  /** How long its job may run; a job without it has no limit. */
+  timeoutMinutes?: number;
 }
 
 /**
- * The `{stage, target}` of a wake or job that runs one stage on a host, with only
- * those two fields; `undefined` when `value` is no such pair. `deploy` is never run on
- * a host.
+ * The `{stage, target}` of a wake or job that runs one stage on a host, with its
+ * `timeoutMinutes` when that is a positive integer, and no other field; `undefined`
+ * when `value` is no such pair. `deploy` is never run on a host.
  */
 export function verifyStageOf(value: unknown): VerifyStage | undefined {
-  const { stage, target } = (typeof value === "object" && value !== null
+  const { stage, target, timeoutMinutes } = (typeof value === "object" &&
+    value !== null
     ? value
-    : {}) as { stage?: unknown; target?: unknown };
-  return (stage === "test" || stage === "e2e") &&
-    typeof target === "string" && /^[0-9a-f]{40}$/.test(target)
-    ? { stage, target }
-    : undefined;
+    : {}) as { stage?: unknown; target?: unknown; timeoutMinutes?: unknown };
+  if (!((stage === "test" || stage === "e2e") &&
+    typeof target === "string" && /^[0-9a-f]{40}$/.test(target))) {
+    return undefined;
+  }
+  return Number.isSafeInteger(timeoutMinutes) && (timeoutMinutes as number) >= 1
+    ? { stage, target, timeoutMinutes: timeoutMinutes as number }
+    : { stage, target };
 }
 
 /**

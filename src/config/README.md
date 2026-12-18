@@ -60,7 +60,11 @@ telling to move it to `.nibfin/settings.json`.
   where the file may name commands and workflows (Proposal R7.1). The verification line
   dispatches a `workflow` stage on GitHub, and runs a `test` or `e2e` command in a host's
   verification place (`src/verify/README.md`, "`run` stages"); `deploy` stays
-  workflow-only. Whether the workflow exists is not checked here.
+  workflow-only. Whether the workflow exists is not checked here. Each stage also takes
+  an optional `timeoutMinutes` (Proposal R3.79), a whole number of 1 or more, 15 when
+  absent: how long it may run before it is cancelled and counted as failed
+  (`src/verify/README.md`, "The limit of a stage"). A Nibfin image from before it rejects
+  the key, so upgrade the hosts before a repository uses it.
 - `checks` (Proposal R7.23, R3.59): a non-empty array of non-empty strings, the
   repository's lint, type-check and other fast-check commands, in any language. Under
   verify-after-merge the Writer and Acceptor are told to run them, and the Review stage
