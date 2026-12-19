@@ -4,7 +4,7 @@ name: Worker
 # image.yml calls it for staging after every image of main, so the e2e gate always runs
 # against the staging Worker of the newest main. Production is deployed with the digest a
 # passed e2e gate verified: the release workflow of nibfin-e2e publishes this repository's
-# Release `vX.Y.Z` with that digest in its body, and the `release` job below starts the
+# Release `vX.Y.Z` with that digest in its body, and release-worker.yml starts the
 # production deploy from it. It can still be run by hand, for example for the gate of a switch.
 # Each target is a GitHub Environment of this repository holding that Cloudflare account's
 # token and the Worker's settings; after the deploy those settings are written to the
@@ -19,8 +19,6 @@ on:
       digest:
         type: string
         required: true
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       target:
@@ -36,46 +34,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: worker-${{ inputs.target || 'release' }}
+  group: worker-${{ inputs.target }}
   queue: max
 
 jobs:
-  # Only a Release of the release flow counts: a version tag (R8.37), not a pre-release, written
-  # by the nibfin-release App. It starts this workflow for production on main, so the
-  # Environment's branch rule applies as for a run by hand, with the digest from the body.
-  release:
-    if: github.event_name == 'release'
-    name: start the production deploy
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - name: Read the digest and start the deploy
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
-          AUTHOR: ${{ github.event.release.author.login }}
-          BODY: ${{ github.event.release.body }}
-        run: |
-          if ! printf '%s' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || [ "$PRERELEASE" = true ] \
-            || [ "$AUTHOR" != 'nibfin-release[bot]' ]; then
-            echo "Release $TAG by $AUTHOR is not a release of the release flow; nothing to deploy."
-            exit 0
-          fi
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nibfin@"
-          digest=$(printf '%s\n' "$BODY" | grep -oE "${image}sha256:[0-9a-f]{64}" | head -n 1 | sed "s|^${image}||")
-          [ -n "$digest" ] || { echo "::error::Release $TAG names no image digest"; exit 1; }
-          gh workflow run worker.yml --repo "$GITHUB_REPOSITORY" --ref main -f target=production -f digest="$digest"
-          {
-            echo "### Production deploy started for $TAG"
-            echo
-            echo "- Image: \`${image}${digest}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
   deploy:
-    if: github.event_name != 'release'
     name: deploy (${{ inputs.target }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
