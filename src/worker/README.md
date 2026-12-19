@@ -105,8 +105,9 @@ npm run deploy:worker -- <staging|production> <image>@sha256:<digest>
 ```
 
 In this repository the workflow `worker.yml` runs it: `image.yml` calls it for `staging`
-after every image of `main`, and the Owner runs it for `production` by hand with the digest
-an e2e gate verified (the evidence run of a release). Each target is a GitHub Environment of
+after every image of `main`, and a Release `vX.Y.Z` of the release flow starts it for
+`production` with the digest an e2e gate verified (the evidence run of that release), which
+the Release body names. The Owner can also run it for `production` by hand. Each target is a GitHub Environment of
 the same name, holding `CLOUDFLARE_API_TOKEN` and the secret settings below as secrets, and
 `CLOUDFLARE_ACCOUNT_ID`, `NIBFIN_APP_CLIENT_ID`, `NIBFIN_LIVE_INSTALLATION`,
 `NIBFIN_MCP_APP_URL` and `NIBFIN_DOCS_URL` as variables. After each deploy the workflow
