@@ -1,8 +1,10 @@
-name: Release Worker
+name: Release
 
-# Starts the production deploy of worker.yml when the release flow of nibfin-e2e publishes
-# this repository's Release (Proposal R8.36, R8.39). It is its own workflow because image.yml
-# calls worker.yml with read-only permissions, and a called workflow cannot ask for more.
+# Runs when the release flow of nibfin-e2e publishes this repository's Release `vX.Y.Z`
+# (Proposal R8.36, R8.39): it starts the production deploy of worker.yml with the image digest
+# the Release body names, and publishes that version of src/worker/server.json to the official
+# MCP Registry (io.github.taco3064/nibfin). It is its own workflow because image.yml calls
+# worker.yml with read-only permissions, and a called workflow cannot ask for more.
 
 on:
   release:
@@ -13,18 +15,18 @@ permissions:
 
 jobs:
   # Only a Release of the release flow counts: a version tag (R8.37), not a pre-release, written
-  # by the nibfin-release App. It starts this workflow for production on main, so the
-  # Environment's branch rule applies as for a run by hand, with the digest from the body.
-  release:
-    name: start the production deploy
+  # by the nibfin-release App.
+  check:
+    name: check the Release
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      actions: write
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      digest: ${{ steps.read.outputs.digest }}
     steps:
-      - name: Read the digest and start the deploy
+      - id: read
+        name: Read the version and the digest
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
           PRERELEASE: ${{ github.event.release.prerelease }}
           AUTHOR: ${{ github.event.release.author.login }}
@@ -32,15 +34,66 @@ jobs:
         run: |
           if ! printf '%s' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || [ "$PRERELEASE" = true ] \
             || [ "$AUTHOR" != 'nibfin-release[bot]' ]; then
-            echo "Release $TAG by $AUTHOR is not a release of the release flow; nothing to deploy."
+            echo "Release $TAG by $AUTHOR is not a release of the release flow; nothing to do."
             exit 0
           fi
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nibfin@"
           digest=$(printf '%s\n' "$BODY" | grep -oE "${image}sha256:[0-9a-f]{64}" | head -n 1 | sed "s|^${image}||")
           [ -n "$digest" ] || { echo "::error::Release $TAG names no image digest"; exit 1; }
-          gh workflow run worker.yml --repo "$GITHUB_REPOSITORY" --ref main -f target=production -f digest="$digest"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  # Starts worker.yml for production on main, so the Environment's branch rule applies as for
+  # a run by hand.
+  worker:
+    needs: check
+    if: needs.check.outputs.version != ''
+    name: start the production deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.check.outputs.digest }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh workflow run worker.yml --repo "$GITHUB_REPOSITORY" --ref main -f target=production -f digest="$DIGEST"
           {
             echo "### Production deploy started for $TAG"
             echo
-            echo "- Image: \`${image}${digest}\`"
+            echo "- Image: \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nibfin@$DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Signs in with this workflow's GitHub OIDC token, which proves the io.github.taco3064 namespace.
+  registry:
+    needs: check
+    if: needs.check.outputs.version != ''
+    name: publish to the MCP Registry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+      - name: Install mcp-publisher
+        env:
+          MCP_PUBLISHER_VERSION: v1.8.41
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP" mcp-publisher
+      - name: Publish
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          file="$RUNNER_TEMP/server.json"
+          jq --arg v "$VERSION" '.version = $v' src/worker/server.json > "$file"
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish --skip-existing "$file"
+          echo "### MCP Registry: io.github.taco3064/nibfin $VERSION" >> "$GITHUB_STEP_SUMMARY"
