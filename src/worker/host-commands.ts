@@ -6,9 +6,11 @@ import type { DurableObjectStorage } from "cloudflare:workers";
 import {
   type Command,
   commandOf,
+  type CommandResult,
   commandResultOf,
   maxResultBytes,
 } from "./command.ts";
+import { commandOutcome } from "./command-outcome.ts";
 import { attachmentOf } from "./host-messages.ts";
 import type { HostSockets } from "./host-sockets.ts";
 import { hostName, type HostRecord } from "./hosts.ts";
@@ -162,7 +164,10 @@ export async function issueCommand(
   });
 }
 
-/** `GET /commands/{id}`: the record, for the user who issued it only. */
+/**
+ * `GET /commands/{id}`: the record, for the user who issued it only. Its `state` says
+ * only whether the command has finished; a finished one also says how it ended.
+ */
 export async function commandAnswer(
   storage: DurableObjectStorage,
   now: number,
@@ -175,16 +180,19 @@ export async function commandAnswer(
     throw notFound();
   }
   const { name, command, value, mode, state, createdAt, doneAt, result } = record;
+  const ended = state === "pending"
+    ? { state }
+    // Every record that is no longer pending was stored with the runner's result.
+    : { state: "finished", ...commandOutcome(record, result as CommandResult) };
   return json(200, {
     id,
     host: name,
     command,
     value,
     mode,
-    state,
+    ...ended,
     created_at: new Date(createdAt).toISOString(),
     done_at: doneAt === undefined ? undefined : new Date(doneAt).toISOString(),
-    result,
   });
 }
 

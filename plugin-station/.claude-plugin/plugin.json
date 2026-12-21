@@ -1,6 +1,6 @@
 {
   "name": "nibfin-station",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Set up, change, upgrade and check your Nibfin station on your own machine with local gh nibfin commands.",
   "author": {
     "name": "taco3064",

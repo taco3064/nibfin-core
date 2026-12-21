@@ -210,7 +210,8 @@ describe("the commands of a request, whatever number is stored", () => {
     assert.deepEqual(keys(w, "cmdhost:"),
       live.slice(1).map((id) => commandHostKey(hostId, id)).sort());
     assert.equal(keys(w, "cmdtime:").length, 3);
-    assert.equal((await read(w, live[0])).body.state, "done");
+    const { body } = await read(w, live[0]);
+    assert.deepEqual([body.state, body.outcome], ["finished", "failed"]);
     // A repeated post changes nothing.
     assert.equal((await finish(w, key, live[0])).status, 200);
   });
@@ -225,8 +226,8 @@ describe("the commands of a request, whatever number is stored", () => {
     assert.equal(keys(w, "cmdtime:").length, 3);
     for (const id of live) {
       const { body } = await read(w, id);
-      assert.deepEqual([body.state, body.result],
-        ["failed", { state: "failed", code: "HOST_REVOKED" }]);
+      assert.deepEqual([body.state, body.outcome, body.result],
+        ["finished", "failed", { state: "failed", code: "HOST_REVOKED" }]);
     }
   });
 
@@ -260,7 +261,7 @@ describe("the commands of a request, whatever number is stored", () => {
     // A pending one is still settled by its host's revoke, and another is removed
     // once it is 24 hours old.
     await call(w, "/hosts/self", { method: "DELETE", token: key });
-    assert.equal((await read(w, uuid(2))).body.state, "failed");
+    assert.equal((await read(w, uuid(2))).body.outcome, "failed");
     w.deps.clock.now += day;
     assert.equal((await read(w, uuid(3))).body.code, "COMMAND_NOT_FOUND");
     assert.deepEqual(keys(w, "cmd"), []);
@@ -277,6 +278,6 @@ describe("the commands of a request, whatever number is stored", () => {
     const answer = await call(w, "/hosts/self", { method: "DELETE", token: key });
     assert.equal(answer.status, 200);
     assert.deepEqual(keys(w, "cmdhost:"), []);
-    assert.equal((await read(w, uuid(1))).body.state, "done");
+    assert.equal((await read(w, uuid(1))).body.state, "finished");
   });
 });
