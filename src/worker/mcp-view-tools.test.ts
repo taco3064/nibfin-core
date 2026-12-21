@@ -435,7 +435,7 @@ describe("view_person", () => {
     assert.ok(issues.every((issue) => !("runsError" in issue)));
     assert.deepEqual(person.summary, {
       open: 4,
-      stages: { shape: 2, deliver: 1, done: 1 },
+      stages: { scope: 0, shape: 2, deliver: 1, done: 1, none: 0 },
       needs_you: 2,
       repairing: 1,
       runs: {
@@ -461,7 +461,7 @@ describe("view_person", () => {
       ],
     });
     assert.equal(text, [
-      "4 open Issues: shape 2, deliver 1, done 1.",
+      "4 open Issues: scope 0, shape 2, deliver 1, done 1, no stage 0.",
       "Needs you: 2; repairing: 1.",
       "Latest Nibfin runs: 1 running, 1 succeeded, 1 failed, 0 stopped " +
         "(Issue closed) (not all read).",
@@ -755,17 +755,18 @@ describe("view_repo", () => {
     });
     assert.deepEqual(repo.summary.issues, [
       {
-        number: 1, stage: null, state: null, latestRun: "succeeded", openBlockers: 0,
+        number: 1, stage: null, state: null, latestRun: "succeeded", nextJob: null,
+        openBlockers: 0,
       },
       {
         number: 2, stage: "scope", state: null, latestRun: "running",
-        blockedByComplete: false, openBlockers: 1,
+        nextJob: "running", blockedByComplete: false, openBlockers: 1,
       },
     ]);
     assert.doesNotMatch(JSON.stringify(data), /image|memory/i);
     assert.equal(text, [
       "ann/app.",
-      "2 open Issues: shape 0, deliver 0, done 0.",
+      "2 open Issues: scope 1, shape 0, deliver 0, done 0, no stage 1.",
       "Needs you: 0; repairing: 0.",
       "Latest Nibfin runs: 1 running, 1 succeeded, 0 failed, " +
         "0 stopped (Issue closed).",
