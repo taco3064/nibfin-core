@@ -1,14 +1,16 @@
 // The MCP server at `/mcp` (Streamable HTTP, one JSON message per POST, no session) and
-// the root paths of its sign-in (`oauth.ts`). Every message needs an access token the
-// Worker issued, or a user access token of the Nibfin App, which GitHub is asked about
-// for that request alone (`mcp-user-token.ts`, Proposal R14.27). A tool
+// the root paths of its sign-in (`oauth.ts`). A request with no Authorization header
+// gets discovery and the docs tools only; anything else it asks is challenged to sign in
+// (Proposal R14.32). Signing in gives an access token the Worker issued; a user access
+// token of the Nibfin App also serves, which GitHub is asked about for that request
+// alone (`mcp-user-token.ts`, R14.27). A tool
 // (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`, `mcp-view-tools.ts`,
 // `mcp-delivered-tool.ts`, `mcp-quality-tools.ts`, `mcp-host-tools.ts`,
 // `mcp-request.ts`, `mcp-answer.ts`, `mcp-pause.ts`, `mcp-usage-tools.ts`) then acts
 // with that user's own GitHub token, so it can do no more than the user may (Proposal
 // R14.1). The docs tools (`mcp-docs-tools.ts`) only read the public docs site and use no
-// token. The in-chat view (`mcp-app.ts`) is a `ui://` resource the Worker forwards from
-// gh-nibfin's published file (R9.37).
+// token or user. The in-chat view (`mcp-app.ts`) is a `ui://` resource the Worker sends on
+// from gh-nibfin's published file (R9.37).
 import { type Config, mcpAppUrlOf, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
@@ -36,6 +38,11 @@ import { counted, type Subrequests } from "./subrequests.ts";
 
 /** The protocol revisions answered, the latest first. */
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
+/**
+ * The methods answered without a sign-in, besides calls of the docs tools. Any method
+ * not listed needs one.
+ */
+const openMethods: unknown[] = ["initialize", "ping", "tools/list"];
 const maxMessage = 64 * 1024;
 /**
  * The longest message of `import_proposal`, which must carry a Proposal of the largest
@@ -151,10 +158,16 @@ async function serve(context: Context): Promise<Response> {
     const body = { code: "METHOD_NOT_ALLOWED", message: "POST an MCP message" };
     return json(405, body, { allow: "POST" });
   }
+  // Only a request with no Authorization header at all is anonymous: one with a header
+  // that holds no usable token is refused before its body is read.
+  const anonymous = !request.headers.has("authorization");
   const token = bearer(request);
   const parsed = parseToken(token ?? "");
   const grant = parsed?.kind === "nbf_access" ? parsed : undefined;
-  if (token === undefined || (grant === undefined && !hasUserToken(request))) {
+  if (
+    !anonymous &&
+    (token === undefined || (grant === undefined && !hasUserToken(request)))
+  ) {
     return unauthorized(url, token !== undefined);
   }
   const text = await request.text();
@@ -164,6 +177,10 @@ async function serve(context: Context): Promise<Response> {
   // The subrequests of this request, which `init` keeps within Cloudflare's limit.
   const count = { used: 0 };
   try {
+    // Past the check above, there is no token only when there is no header.
+    if (token === undefined) {
+      return await answer(context, received, count);
+    }
     return grant === undefined
       ? await answerUserToken(context, received, count, token)
       : await answerGrant(context, received, count, grant.userId, token);
@@ -213,7 +230,8 @@ async function answerGrant(
   };
   const signOut = () => askGrants(context.env, userId, "revoke", { token });
   const github = await githubToken();
-  return answer(context, received, count, userId, github, githubToken, signOut);
+  const caller = { userId, github, refresh: githubToken, signOut };
+  return answer(context, received, count, caller);
 }
 
 /**
@@ -230,17 +248,24 @@ async function answerUserToken(
   const refresh = () => Promise.reject(
     new WorkerError(401, "USER_TOKEN_INVALID", "GitHub did not accept the token"));
   const signOut = () => Promise.resolve();
-  return answer(context, received, count, user.id, token, refresh, signOut);
+  const caller = { userId: user.id, github: token, refresh, signOut };
+  return answer(context, received, count, caller);
+}
+
+/** The signed-in user a message is answered for. */
+interface Caller {
+  userId: number;
+  /** The user's GitHub token. */
+  github: string;
+  refresh: (refused: string) => Promise<string>;
+  signOut: () => Promise<unknown>;
 }
 
 async function answer(
   context: Context,
   { message, oversized }: Received,
   count: Subrequests,
-  userId: number,
-  github: string,
-  refresh: (refused: string) => Promise<string>,
-  signOut: () => Promise<unknown>,
+  caller?: Caller,
 ): Promise<Response> {
   const version = context.request.headers.get("mcp-protocol-version");
   if (version !== null && !versions.includes(version)) {
@@ -257,6 +282,14 @@ async function answer(
   // A notification and a client's response need no answer.
   if (id === undefined || method === undefined) {
     return new Response(null, { status: 202 });
+  }
+  // The docs tool called, if the message calls one.
+  const docs = method === "tools/call"
+    ? docsTools.find(({ definition }) => definition.name === params?.name)
+    : undefined;
+  // Decided before the method is dispatched, so that nothing runs for a refused one.
+  if (caller === undefined && docs === undefined && !openMethods.includes(method)) {
+    return unauthorized(context.url, false);
   }
   switch (method) {
     case "initialize": {
@@ -331,26 +364,35 @@ async function answer(
     return rpcError(id, -32602, `Invalid argument: ${bad}`);
   }
   const { deps, env, app, url } = context;
-  const toolContext = { deps, env, app, origin: url.origin, count, userId };
-  const run = async (token: string) => "checksArguments" in tool
-    ? tool.run(toolContext, token, argumentsOf(args))
-    : tool.run(toolContext, token, args);
-  const refused = (error: unknown) =>
-    error instanceof WorkerError && error.code === "USER_TOKEN_INVALID";
-  try {
+  const docsContext = { deps, env, app, origin: url.origin, count };
+  const run = async (): Promise<object> => {
+    if (docs !== undefined) {
+      return docs.run(docsContext, caller?.github, args);
+    }
+    // Without a caller only a docs tool gets past the sign-in check above.
+    const { userId, github, refresh } = caller!;
+    const toolContext = { ...docsContext, userId };
+    const runWith = async (token: string) => "checksArguments" in tool
+      ? tool.run(toolContext, token, argumentsOf(args))
+      : tool.run(toolContext, token, args);
     try {
-      return result(id, await run(github));
+      return await runWith(github);
     } catch (error) {
       if (!refused(error)) {
         throw error;
       }
-      return result(id, await run(await refresh(github)));
+      return runWith(await refresh(github));
     }
+  };
+  const refused = (error: unknown) =>
+    error instanceof WorkerError && error.code === "USER_TOKEN_INVALID";
+  try {
+    return result(id, await run());
   } catch (error) {
     // Still refused after a refresh, or with no refresh to try: the token is of no use,
     // so the user signs in anew.
     if (refused(error)) {
-      await signOut();
+      await caller!.signOut();
       return unauthorized(context.url, true);
     }
     if (error instanceof WorkerError) {
