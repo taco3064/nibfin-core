@@ -173,8 +173,9 @@ such as one the Shape's `Proposal rules:` line misses.
 When you consider the implementation complete and the checks pass, the result goes to a
 fresh Accept sub agent before any PR exists.
 
-- The Acceptor receives only the Issue, the approved Shape, the branch diff against `main`
-  and the fix reason, if any. It never receives your summary, notes or confidence.
+- The Acceptor receives only the Issue, the approved Shape, the branch diff against `main`,
+  the fix reason, if any, and the thread replies you propose, which it checks before they
+  are posted. It never receives your summary, notes or confidence.
 - Its verdict goes back to the Deliver stage. You do not report, restate or replace it.
 - On defects, fix them within the Shape, commit, and let a new fresh Accept sub agent
   review the new diff. Repeat until it passes; there is no attempt limit.
@@ -193,6 +194,15 @@ only `review` fixes; `ci-failure` and `cd-failure` occur in traditional mode onl
   branch.
 - `cd-failure`: the failed CD run after merge. Work on the branch the stage supplies, cut
   from the latest `main`; the stage opens a new fix PR from it.
+
+A `review` fix may also list unresolved review threads of the pull request, with their
+ids. They are review findings. Fix each one in the code, or, when it does not apply,
+leave the code and give a reply in `replies` (the thread's id and why no change is
+needed). A thread without a reply counts as fixed in the code. When your run leaves the
+branch unchanged, every listed thread needs a reply; for a fix already on the branch,
+say that it is there. The stage posts the replies publicly as written and resolves the
+threads after a pass, so put no credentials and no product-authority rule ids in them.
+Never dismiss a code scanning alert.
 
 Read the cited run or comment before changing code. A fix stays inside the approved Shape.
 The same Accept rule applies: a fresh Acceptor checks the fix before the PR is updated or
