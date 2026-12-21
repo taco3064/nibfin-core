@@ -135,7 +135,7 @@ describe("runRepairStage", () => {
     assert.ok(!prompt.includes("Hidden body"));
     assert.ok(
       prompt.includes(
-        "This cause had 0 automatic step(s) (Proposal R4.42, R4.47): Amend is " +
+        "This cause had 0 automatic step(s): Amend is " +
           "accepted; Rerun is accepted 3 more time(s).",
       ),
     );
@@ -529,7 +529,7 @@ describe("runRepairStage", () => {
     const { prompt } = world.agent.runs[0];
     assert.ok(
       prompt.includes(
-        "This cause had 3 automatic step(s) (Proposal R4.42, R4.47): Amend is not " +
+        "This cause had 3 automatic step(s): Amend is not " +
           "accepted; Rerun is no longer accepted.",
       ),
     );

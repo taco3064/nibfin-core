@@ -397,7 +397,7 @@ async function exclusion(
   if (decision === undefined) {
     const found = await readExclusion(deps, app, token, target);
     return toolResult(found.state === "needs-person"
-      ? { ...found, next: "Follow the steps yourself, then run resume (R9.55)." }
+      ? { ...found, next: "Follow the steps yourself, then run resume." }
       : found);
   }
   if (args.yes !== true) {

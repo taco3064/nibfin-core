@@ -143,23 +143,22 @@ describe("project tools", () => {
     await run(h, access, "project_detach", detach);
   });
 
-  it("names the rule a refusal enforces, in a preview as in a write", async () => {
+  it("refuses with the same code in a preview as in a write", async () => {
     const { h, access, project } = await seeded();
     const taken = { name: "x", repo: app.name };
     for (const args of [taken, { ...taken, yes: true }]) {
       const found = await refused(h, access, "project_create", args);
       assert.equal(found.code, "REPO_IN_PROJECT");
-      assert.equal(found.rule, "R14.5");
     }
     const last = await refused(h, access, "project_detach",
       { project, repo: app.name });
-    assert.equal(last.rule, "R14.5");
+    assert.equal(last.code, "PROJECT_LAST_REPO");
+    assert.equal("rule" in last, false);
     const admin = await refused(h, access, "project_attach",
       { project, repo: web.name });
-    assert.equal(admin.rule, "R14.6");
+    assert.equal(admin.code, "REPO_ADMIN_REQUIRED");
     const unknown = await refused(h, access, "proposal_read", { project: "none" });
     assert.equal(unknown.code, "PROJECT_UNKNOWN");
-    assert.equal(unknown.rule, undefined);
   });
 
   it("reports a change that does not read back", async () => {
@@ -255,14 +254,15 @@ describe("Proposal tools", () => {
     for (const yes of [false, true]) {
       const found = await refused(h, access, "proposal_edit",
         { project, base: 1, edits, yes });
-      assert.equal(found.rule, "R14.7, R14.8");
+      assert.equal(found.code, "PROPOSAL_INVALID");
+      assert.equal("rule" in found, false);
       assert.equal((found.reasons as string[]).length, 2);
       assert.match(found.text,
         /^PROPOSAL_INVALID: .*\nedit 1: an edit is one of .*\nedit 2: the text/);
     }
     const stale = await refused(h, access, "proposal_edit",
       { project, base: 0, edits: [{ kind: "deleteRule", id: "R1.1" }], yes: true });
-    assert.equal(stale.rule, "R14.9");
+    assert.equal(stale.code, "PROPOSAL_VERSION_CONFLICT");
     assert.deepEqual(stored(fake), before);
   });
 

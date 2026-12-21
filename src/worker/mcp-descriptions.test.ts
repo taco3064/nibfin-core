@@ -1,0 +1,47 @@
+// What the MCP tools tell a user cites no rule id of Nibfin's own Proposal: a user
+// cannot look one up, and in their project it collides with their own rule ids.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import "./fake-cloudflare.test.ts";
+import { body, call, harness } from "./fake-mcp.test.ts";
+
+/** A rule id after "Proposal ", or anywhere inside parentheses. */
+const citation = /Proposal R\d+\.\d+|\([^()]*\bR\d+\.\d+[^()]*\)/;
+
+/** Every `description` string of a tool or its input schema, nested ones included. */
+function descriptions(value: unknown): string[] {
+  if (typeof value !== "object" || value === null) {
+    return [];
+  }
+  return Object.entries(value).flatMap(([key, item]) =>
+    key === "description" && typeof item === "string" ? [item] : descriptions(item));
+}
+
+describe("MCP tool descriptions", () => {
+  it("cite no rule id", async () => {
+    const h = harness();
+    const answer = await h.send("/mcp",
+      { method: "POST", body: JSON.stringify(call("tools/list")) });
+    const { result } = await body(answer) as
+      { result: { tools: Array<{ name: string }> } };
+    assert.ok(result.tools.length > 0);
+    for (const tool of result.tools) {
+      for (const text of descriptions(tool)) {
+        assert.doesNotMatch(text, citation, tool.name);
+      }
+    }
+  });
+
+  it("would catch each way of citing one, but not the id format", () => {
+    for (const text of [
+      "see Proposal R7.11",
+      "(`models`, Proposal R7.11)",
+      "(`skills` in the file; R7.6)",
+      "run resume (R9.55).",
+    ]) {
+      assert.match(text, citation);
+    }
+    assert.doesNotMatch("Rule ids, such as R5.12; not together with `sections`",
+      citation);
+  });
+});

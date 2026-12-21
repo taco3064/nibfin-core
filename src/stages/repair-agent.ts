@@ -358,7 +358,7 @@ function stepsLine(steps: number): string {
       : "Rerun is no longer accepted";
   const amend = steps === 0 ? "accepted" : "not accepted";
   return (
-    `This cause had ${steps} automatic step(s) (Proposal R4.42, R4.47): Amend is ` +
+    `This cause had ${steps} automatic step(s): Amend is ` +
     `${amend}; ${rerun}.`
   );
 }
@@ -661,7 +661,7 @@ async function applyResult(
           done: "Nothing; a product decision is needed, so `pending` stays.",
           advice:
             "Reply with an option number or in your own words (or use the " +
-            "Dashboard's decision comment), then remove `pending` (Proposal R4.51).",
+            "Dashboard's decision comment), then remove `pending`.",
           details: formatOptions(result.options),
         },
         evidence,

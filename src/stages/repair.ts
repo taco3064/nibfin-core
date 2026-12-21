@@ -235,7 +235,7 @@ function imageBuildFailed(
   return advice(
     categoryOf("F"),
     handled,
-    "The image of `.nibfin/Containerfile` could not be built (R7.22).",
+    "The image of `.nibfin/Containerfile` could not be built.",
     "Fix `.nibfin/Containerfile` on the default branch, or the cause Core's " +
       "diagnosis below names, then remove `pending` with " +
       `\`gh nibfin resume ${number}\` (or remove the \`pending\` label).`,
@@ -264,7 +264,7 @@ function configInvalid(
     categoryOf("F"),
     handled,
     `\`${settingsFile}\` is invalid, so Core refuses every agent Job of this ` +
-      "repository, the repair agent's included (R7.2).",
+      "repository, the repair agent's included.",
     `Fix \`${settingsFile}\` on the default branch as Core's diagnosis below says, ` +
       `then remove \`pending\` with \`gh nibfin resume ${number}\` ` +
       "(or remove the `pending` label).",

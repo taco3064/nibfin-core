@@ -390,7 +390,7 @@ describe("import_proposal in parts", () => {
       ["imported", true]);
   });
 
-  it("names the Proposal rule of a refusal", async () => {
+  it("refuses parts and staged imports with an import code", async () => {
     const { tool } = await client();
     for (const args of [
       { markdown: "a", part: 1, of: 2 },
@@ -400,7 +400,7 @@ describe("import_proposal in parts", () => {
       const { result } = await tool(args);
       assert.equal(result.isError, true);
       assert.match(result.structuredContent.code as string, /^IMPORT_/);
-      assert.equal(result.structuredContent.rule, "R14.12");
+      assert.equal("rule" in result.structuredContent, false);
     }
   });
 
