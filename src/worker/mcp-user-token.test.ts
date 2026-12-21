@@ -97,7 +97,7 @@ describe("a Nibfin App user token on /mcp", () => {
     );
     await rpc(h, token, call("tools/call", {
       name: "host_upgrade",
-      arguments: { installation: 42, host: "box", mode: "plan" },
+      arguments: { installation: 42, host: "box" },
     }));
     assert.deepEqual(asked, ["/installations/42/hosts/7/box/commands"]);
     keptNothing(h);

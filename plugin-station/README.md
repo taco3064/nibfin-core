@@ -19,8 +19,8 @@ The skill is `/nibfin-station:station`.
 **The `station` skill runs commands on your machine**, through Claude Code's Bash tool,
 each behind Claude Code's permission prompt. They are `gh nibfin status`,
 `gh nibfin station add`, `gh nibfin station remove`, `gh nibfin upgrade` and
-`gh extension upgrade nibfin` (with `--dry-run` first). It previews each change and runs
-it only after you confirm. It never runs `gh auth login`, `gh nibfin login`, `sudo` or a
+`gh extension upgrade nibfin` (with `--dry-run` first). It previews each change on your
+machine and runs it only after you confirm. It never runs `gh auth login`, `gh nibfin login`, `sudo` or a
 device flow: it shows those commands for you to run in your own terminal. When `gh` or
 the extension is missing, it shows you the steps to install them.
 
@@ -38,8 +38,12 @@ Nibfin connector or the `nibfin` plugin. The steps on this machine do not.
 | Tool | What is sent |
 | --- | --- |
 | `whoami` | Nothing |
-| `host_upgrade`, `host_jobs`, `host_remove_provider` | An installation id, a host name, the value (none, the job count, or the provider) and the mode (plan or apply) |
+| `host_upgrade`, `host_jobs` | An installation id, a host name and the value (none, or the job count) |
+| `host_remove_provider` | An installation id, a host name, the provider and the mode (plan or apply) |
 | `host_command` | An installation id and a command id |
+
+`host_upgrade` and `host_jobs` run without a preview, as soon as you ask.
+`host_remove_provider` previews first and runs only after you confirm.
 
 What the server stores, for how long and how to delete it is in the
 [privacy policy](https://taco3064.github.io/gh-nibfin/privacy/).

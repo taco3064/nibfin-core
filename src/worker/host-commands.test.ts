@@ -360,7 +360,8 @@ describe("the host command tools", () => {
     return found as Promise<{ structuredContent: Record<string, unknown> }>;
   }
 
-  const on = { installation: installationId, host: "laptop", mode: "plan" };
+  const on = { installation: installationId, host: "laptop" };
+  const planned = { ...on, mode: "plan" };
 
   it("sends each command to the user's host and reads it back", async () => {
     const w = worker();
@@ -369,16 +370,19 @@ describe("the host command tools", () => {
     for (const [name, args] of [
       ["host_upgrade", on],
       ["host_jobs", { ...on, jobs: "auto" }],
-      ["host_remove_provider", { ...on, provider: "codex" }],
-      ["host_serve_installation", { ...on, target_installation: 9 }],
+      ["host_remove_provider", { ...planned, provider: "codex" }],
+      ["host_remove_provider", { ...on, mode: "apply", provider: "codex" }],
+      ["host_serve_installation", { ...on, mode: "apply", target_installation: 9 }],
+      ["host_serve_installation", { ...planned, target_installation: 9 }],
     ] as const) {
       const answer = await run(w, name, args);
       assert.equal(answer.structuredContent.state, "pending", name);
       id = answer.structuredContent.id;
     }
-    assert.deepEqual(commandsSent(socket).map((m) => [m.command, m.value]), [
-      ["upgrade", null], ["jobs", "auto"], ["remove_provider", "codex"],
-      ["serve_installation", 9],
+    assert.deepEqual(commandsSent(socket).map((m) => [m.command, m.value, m.mode]), [
+      ["upgrade", null, "apply"], ["jobs", "auto", "apply"],
+      ["remove_provider", "codex", "plan"], ["remove_provider", "codex", "apply"],
+      ["serve_installation", 9, "apply"], ["serve_installation", 9, "plan"],
     ]);
     const found = await run(w, "host_command", { installation: installationId, id });
     assert.equal(found.structuredContent.command, "serve_installation");
@@ -401,7 +405,18 @@ describe("the host command tools", () => {
     const bad = (name: string, args: object) =>
       badArgument(tool(name).definition.inputSchema, args);
     assert.equal(bad("host_upgrade", on), undefined);
-    assert.equal(bad("host_upgrade", { ...on, mode: "run" }), undefined);
+    for (const mode of ["plan", "apply"]) {
+      assert.equal(bad("host_upgrade", { ...on, mode }), "mode");
+      assert.equal(bad("host_jobs", { ...on, jobs: 2, mode }), "mode");
+    }
+    for (const [name, value] of [
+      ["host_remove_provider", { provider: "codex" }],
+      ["host_serve_installation", { target_installation: 9 }],
+    ] as const) {
+      assert.equal(bad(name, { ...on, ...value }), "mode");
+      assert.equal(bad(name, { ...planned, ...value }), undefined);
+      assert.equal(bad(name, { ...on, ...value, mode: "run" }), undefined);
+    }
     assert.equal(bad("host_upgrade", { ...on, installation: "42" }), "installation");
     assert.equal(bad("host_upgrade", { ...on, installation: 1.5 }), "installation");
     assert.equal(bad("host_upgrade", { ...on, installation: 0 }), "installation");

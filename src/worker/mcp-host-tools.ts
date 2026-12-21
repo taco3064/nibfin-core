@@ -28,12 +28,20 @@ const installation = {
   description: "The installation's id, as whoami lists it",
 };
 
-const confirm = " Run it with mode plan first and show the user its result; run it " +
-  "with mode apply only after the user confirms. It answers a command id; read the " +
-  "result with host_command. A state of run_on_host means the user must run the " +
-  "given command in a terminal on that host.";
+const direct = " It runs at once, with no preview. Call it once when the user asks " +
+  "for this change.";
 
-/** A tool that sends one command; `argument` names its value, if it takes one. */
+const previewed = " Run it with mode plan first and show the user its result; run it " +
+  "with mode apply only after the user confirms.";
+
+const answered = " It answers a command id; read the result with host_command. A state " +
+  "of run_on_host means the user must run the given command in a terminal on that host.";
+
+/**
+ * A tool that sends one command; `argument` names its value, if it takes one. Upgrading
+ * and setting the job count apply at once and take no mode; the other commands are
+ * previewed and applied only after the user confirms.
+ */
 function commandTool(
   name: string,
   command: CommandName,
@@ -43,27 +51,29 @@ function commandTool(
     schema: Tool["definition"]["inputSchema"]["properties"][string];
   },
 ): Tool {
+  const runsAtOnce = command === "upgrade" || command === "jobs";
+  const mode = {
+    type: "string" as const,
+    enum: ["plan", "apply"],
+    description: "plan previews the command; apply runs it",
+  };
   return {
     definition: {
       name,
-      description: description + confirm,
+      description: description + (runsAtOnce ? direct : previewed) + answered,
       inputSchema: {
         type: "object",
         properties: {
           installation,
           host: { type: "string", description: "The name of your host" },
           ...(argument === undefined ? {} : { [argument.name]: argument.schema }),
-          mode: {
-            type: "string",
-            enum: ["plan", "apply"],
-            description: "plan previews the command; apply runs it",
-          },
+          ...(runsAtOnce ? {} : { mode }),
         },
         required: [
           "installation",
           "host",
           ...(argument === undefined ? [] : [argument.name]),
-          "mode",
+          ...(runsAtOnce ? [] : ["mode"]),
         ],
         additionalProperties: false,
       },
@@ -75,7 +85,8 @@ function commandTool(
     run: async (context, token, args) => {
       const value = argument === undefined ? null : args[argument.name];
       const path = `/hosts/${context.userId}/${hostName(args.host)}/commands`;
-      return ask(context, token, args, path, { command, value, mode: args.mode });
+      const sent = { command, value, mode: runsAtOnce ? "apply" : args.mode };
+      return ask(context, token, args, path, sent);
     },
   };
 }

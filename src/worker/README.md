@@ -1166,8 +1166,8 @@ apply.
 | `quality_guide` | none | `method`, `report_format`; see "Quality review" |
 | `issue_read` | `repo`, `issue`, `cursor?`, `raw?` | `repo`, `number`, `title`, `url`, `state`, `state_reason`, `labels`, `created_at`, `closed_at`, `body` (first page), `comments` (`author`, `created_at`, `url`, `body`), `comments_total`, `complete`, `next_cursor?`; see "Quality review" |
 | `quality_metrics` | `repo?` or `project?`, `org?`, `from?`, `to?`, `time_zone?` (as `view_delivered`), `cursor?` | the last part: `from`, `to`, `time_zone`, `scope`, `period` (a block and `days`), `previous` (`from`, `to`, a block and `days`), `repos?` (of a project: `repo`, `period`, `previous`), `closed` (`repo`, `number`, `title`, `url`, `closed_at`, `delivered`), `complete`; an intermediate part: `from`, `to`, `time_zone`, `scope`, `complete`, `progress`, `stopped`, `closed`, `next_cursor`; see "Quality review" |
-| `host_upgrade` | `installation`, `host`, `mode` | the `upgrade` command (see "Host commands") |
-| `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`), `mode` | the `jobs` command |
+| `host_upgrade` | `installation`, `host` | the `upgrade` command (see "Host commands") |
+| `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`) | the `jobs` command |
 | `host_remove_provider` | `installation`, `host`, `provider`, `mode` | the `remove_provider` command |
 | `host_serve_installation` | `installation`, `host`, `target_installation`, `mode` | the `serve_installation` command |
 | `host_command` | `installation`, `id` | a command's state and result |
@@ -1257,8 +1257,10 @@ may be larger, enough for an export of the largest size.
   from the repository. When the user reaches no installation on it, every tool that
   takes `org` but `setup` answers `NOT_INSTALLED`, pointing to `setup`.
 - **Host tools.** `installation` is the installation's id and `host` the name of one of
-  the signed-in user's own hosts. Their descriptions ask the model to run `mode: "plan"`
-  first and `apply` only after the user has confirmed (R14.3, R5.21).
+  the signed-in user's own hosts. `host_upgrade` and `host_jobs` take no `mode` and always
+  send `apply`, with no preview (R14.15). The descriptions of `host_remove_provider` and
+  `host_serve_installation` ask the model to run `mode: "plan"` first and `apply` only
+  after the user has confirmed.
 - **`yes`.** An account, station or Proposal tool that changes something only previews
   without `yes: true` and changes nothing; its description asks the model to call again
   with it only after the user has confirmed (R5.21). A part of `import_proposal`, which
