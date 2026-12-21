@@ -342,11 +342,12 @@ describe("publishRequestPlan", () => {
       assert.deepEqual(outcome.published, []);
     });
 
-    for (const [name, fields] of [
-      ["an open Issue with another body", { body: "Different." }],
-      ["a closed Issue", { state: "closed", stateReason: "completed" }],
-      ["an Issue of the request reused elsewhere", { body: bodyOf("Add the X parser") }],
-    ] as Array<[string, Partial<WorldIssue>]>) {
+    for (const [name, fields, alsoReused] of [
+      ["an open Issue with another body", { body: "Different." }, false],
+      ["a closed Issue", { state: "closed", stateReason: "completed" }, false],
+      ["an Issue of the request reused elsewhere", { body: bodyOf("Add the X parser") },
+        true],
+    ] as Array<[string, Partial<WorldIssue>, boolean]>) {
       it(`for a title collision with ${name}`, async () => {
         const t = setup();
         const other = t.world.add({
@@ -356,7 +357,7 @@ describe("publishRequestPlan", () => {
           ...fields,
         });
         const issues = [fresh("parser", "acme/lib", "Add the X parser")];
-        if (other.body.includes(requestUrl)) {
+        if (alsoReused) {
           issues.push(reuse("old", t.world.url(other)));
         }
         await expectReplan(t, issues, /parser: .*issues\/70 already has the title/);
