@@ -94,10 +94,12 @@ These run at once, with no preview and no confirmation.
 1. **Send.** Call `host_upgrade` or `host_jobs` once, without `mode`. If the answer is
    `run_on_host`, show the returned command to run on that machine and stop. Otherwise
    keep the command id and read it once with `host_command`.
-2. **While the record is `pending`:** stop. Give the command id and say the user can ask
-   again for the result, which is kept 24 hours. Do not loop, wait, call `host_command`
-   again on your own or send the command again. When the user asks again, read the same
-   id.
+2. **While the record is `pending`:** show its `message`, with `picked_up_at` when
+   present, and say that a command can take minutes. Speak of a missing relay or an
+   offline station only when `progress` is `unanswered`. Then stop. Give the command id
+   and say the user can ask again for the result, which is kept 24 hours. Do not loop,
+   wait, call `host_command` again on your own or send the command again. When the user
+   asks again, read the same id.
 3. **Finished record** (`state: finished`). Decide by `outcome`. Read `result.output`
    as an object, or parse it as JSON when it is text.
    - `succeeded`: show the read-back, which is the `result` items and notes in `output`,
@@ -115,10 +117,13 @@ These run at once, with no preview and no confirmation.
 1. **Plan.** Call `host_remove_provider` with `mode: plan`. If the answer is
    `run_on_host`, show the returned command to run on that machine and stop. Otherwise
    keep the command id and read it once with `host_command`.
-2. **While the record is `pending`:** stop. Give the command id and say the user can ask
-   again for the result, which is kept 24 hours. Do not ask for confirmation, do not call
-   `mode: apply`, and do not loop, wait or call `host_command` again on your own. When the
-   user asks again, read it with `host_command` and continue with step 3.
+2. **While the record is `pending`:** show its `message`, with `picked_up_at` when
+   present, and say that a command can take minutes. Speak of a missing relay or an
+   offline station only when `progress` is `unanswered`. Then stop. Give the command id
+   and say the user can ask again for the result, which is kept 24 hours. Do not ask for
+   confirmation, do not call `mode: apply`, do not send the command again, and do not
+   loop, wait or call `host_command` again on your own. When the user asks again, read it
+   with `host_command` and continue with step 3.
 3. **Finished plan record** (`state: finished`). Decide by `outcome`:
    - `preview_ready`: nothing has changed yet. When there is a `preview.plan`, show the
      changed items from `preview.plan.steps` with `current` → `next` and `detail`, plus
@@ -131,7 +136,8 @@ These run at once, with no preview and no confirmation.
      again afterwards. Without a `command`, stop. Never apply.
 4. **Apply.** Only after step 3 answered `preview_ready` and the user confirmed it, call
    the same tool with the same host and value and `mode: apply`, and read it once with
-   `host_command`. If the record is still `pending`, give its command id as in step 2.
+   `host_command`. If the record is still `pending`, report it and give its command id as
+   in step 2.
    - `succeeded`: show the read-back, which is the `result` items and notes in `output`.
    - `host_removed`: the last provider was removed; report that the host removed itself.
    - An unsuccessful outcome: show it as in step 3.
