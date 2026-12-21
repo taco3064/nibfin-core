@@ -118,6 +118,22 @@ edit. Write them from what the code and your inputs show; when the reason is not
 there, say what the code does, keep the reference, and do not invent a reason. Do not
 change a file only to fix its comments.
 
+## Text people read
+
+Text the product shows to the people who use it never cites a product-authority rule id
+such as `R5.2`: interface text, messages, errors, tool descriptions and results, and
+comments the product writes on an Issue. Those readers cannot look the id up. Say in plain
+words what the rule means for them, or link to public documentation. This holds even where
+the Shape's wording has an id. Code comments, tests, commit and PR text, internal
+documents and the `Proposal rules:` line may cite ids. A feature whose data is the user's
+own rules, such as a list of them, may show those ids.
+
+Apply this to the text your change adds or edits; do not widen the change to fix other
+text. The reason you return with blocked or shape-wrong is posted on the Issue, so it
+follows this too: quote the clause's words instead of its id. An id may appear there only
+inside text you quote from the Issue or the Shape, or when the id itself is what is wrong,
+such as one the Shape's `Proposal rules:` line misses.
+
 ## Protected paths and credentials
 
 - Never modify your own execution policy or Secrets, nor the protected paths:

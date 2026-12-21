@@ -446,6 +446,11 @@ The stage, not the role, updates the request Issue:
 
 ## Report
 
+People read a reason, report or comment posted on a request or an Issue: cite no
+product-authority rule id in it, and say in plain words what the rule requires. An id may
+appear there only inside a quoted or proposed Issue body, or when the id itself is what is
+wrong. The Issue body section decides which ids an Issue body holds.
+
 Use one verdict for the active mode. Report the bound scope, sources, exact conflicting
 clauses, affected work, and ownership and dependency impact. Name the decision or
 correction needed. Keep the planning verdict separate from any implementation or
