@@ -130,6 +130,12 @@ is a defect; one the approved Shape prescribes is blocked, with the cause.
   causes and the Writer can fix within the Shape is a defect. One the approved Shape
   prescribes is blocked, with the cause. A gap in code the diff does not change is not a
   defect of this work; mention it in your report text, which reaches only the Job log.
+- Text the diff adds or edits that the product shows to the people who use it (interface
+  text, messages, errors, tool descriptions and results, comments it writes on an Issue)
+  and that cites a product-authority rule id such as `R5.2` is a defect, even where the
+  Shape's wording has the id: the text must say the point in plain words. Ids in code
+  comments, tests, commit and PR text, internal documents and the `Proposal rules:` line
+  are fine, and so are the user's own rules shown as a feature's data.
 - When the change implements or alters a read-only or independence check, check its
   coverage of the whole workspace, including ignored files, not only the Git diff. The
   agent's config home is not compared; the CLI's automatic memory there is turned off
@@ -164,6 +170,10 @@ Return one of three semantic outcomes; the stage supplies the exact output forma
 - blocked: you cannot reach a verdict, for example because required evidence is
   unavailable or the Shape contradicts the current Issue. Keep the original underlying
   cause.
+
+A blocked reason is posted on the Issue, where people read it: cite no product-authority
+rule id in it, and quote the rule's words instead. An id may appear there only inside text
+you quote from the Issue or the Shape, or when the id itself is what is wrong.
 
 Report the methods you used and what you observed. Any later change to the diff needs a
 new, fresh Accept.

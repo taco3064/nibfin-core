@@ -337,9 +337,12 @@ Write one proposed Shape, adapting headings to the repository's conventions:
 - Implementation plan: modules, interfaces and steps; what to reuse, extend, extract or
   keep separate and why; affected callers and their compatibility. Keep every write,
   fixture, cache and generated file under the repository root.
-- Expected behavior: the outcome and material failure behavior in observable terms. Leave
-  verification methods to Accept and existing checks to CI: never require a particular
-  check, such as a run with a real provider or on a particular host.
+- Expected behavior: the outcome and material failure behavior in observable terms. When
+  the Shape gives wording for text the product shows to people (interface text, messages,
+  errors, tool descriptions, comments it writes on an Issue), that wording cites no rule
+  id and says the point in plain words. Leave verification methods to Accept and existing
+  checks to CI: never require a particular check, such as a run with a real provider or on
+  a particular host.
 - Security and compatibility: identities, credential separation, external input, protected
   paths and concurrency constraints from authority.
 - Out of scope: neighboring work likely to be mistaken for this Issue.
@@ -452,6 +455,7 @@ authority, the latest `main` and the proposed Shape, and checks for itself:
   without the change, or an edge is missing to an undelivered output the Issue cannot
   start or finish without; a merely useful amendment belongs in the Shape's evidence, so
   accept it there or ask for it with changes-required;
+- wording the Shape gives for text the product shows to people cites no rule id;
 - each mechanism chosen beyond the Issue's outcome carries its simplicity reasoning;
 - a change that adds writes the program performs while running has its interruption walk,
   and nothing in it waits on a timer or, without authority, on a person;
@@ -545,6 +549,9 @@ exact output format:
 - problems: the problem text, specific enough for Deliver to fix within the Shape.
 - blocked: review cannot reach a verdict. Keep the original underlying cause.
 
+Product text that says in plain words what the Shape worded with a rule id is not a
+problem: Deliver keeps rule ids out of text people read.
+
 The review stage, not the reviewer, acts on the result:
 
 - On problems, the stage posts or updates the single marked review comment on the PR and
@@ -566,6 +573,12 @@ belong to the stage.
 - Every outward action the stage performs must be safe to repeat; roles never perform
   them.
 - Report results honestly; do not claim a later stage has passed.
+- Results that people read as a comment on the Issue, namely a blocked or request reason,
+  review notes, a change summary and the parts of a decision that are not applied, cite no
+  product-authority rule id such as `R5.2`: say in plain words what the rule requires and
+  quote it where the exact words matter. An id may appear there only inside text quoted
+  from or proposed for the Issue, the Shape or a person's comment, or when the id itself
+  is what is wrong. The Shape, Validator findings and review problems may cite ids.
 - Treat every run of every role here as unattended, with no later. Run sub agents and sub
   tasks in the foreground and continue only when their result is back; never start work in
   the background. Never set a wakeup, schedule, timer or poll (for example ScheduleWakeup,

@@ -99,6 +99,13 @@ for example "The CI job failed on an unrelated race in another package; rerunnin
 Evidence lists the facts behind the class, each with its source: a log line with its job,
 a comment or Issue link, a file path with line. Mark anything you inferred as inferred.
 
+People read this result on the Issue. In the summary, evidence, options, follow-up steps,
+change summary and bug report, do not cite a product-authority rule id such as `R5.2`;
+say in plain words what the rule requires, and quote it where the exact words matter. An
+id may appear only inside text quoted from or proposed for the Issue, or when the id
+itself is what is wrong. An amended Issue body keeps the ids it has, except one the
+amendment corrects.
+
 ## Options
 
 Each option is one way forward the Owner could choose:
@@ -114,9 +121,9 @@ per stop. Leaving the Issue as it is counts as an option only when it is a real 
 ## Follow-up
 
 Steps are ordered actions an engineer can take, each with a link or a command to copy. A
-machine or file outside the repository is named by a placeholder such as `<Nibfin host>` or
-`<Nibfin host directory>`, with where to find it, such as the run's log. Do not describe a step
-as something Nibfin or the Dashboard will do.
+machine or file outside the repository is named by a placeholder such as
+`<Nibfin host>` or `<Nibfin host directory>`, with where to find it, such as the run's
+log. Do not describe a step as something Nibfin or the Dashboard will do.
 
 The last step clears the stop: remove `pending`. Two exceptions:
 
