@@ -226,7 +226,7 @@ root; every other path below comes after
 | `GET /hosts` | user token | `{hosts: [{user_id, name, login, code, online, created_at}]}`: the user's own, and every host for the admin |
 | `DELETE /hosts/{user_id}/{name}` | user token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self`; another user's host only for the admin, else `403 NOT_ADMIN` |
 | `POST /hosts/{user_id}/{name}/commands` `{command, value, mode}` | user token | `201 {id, state: "pending", ...}` or `200 {state: "run_on_host", reason, command}`, see "Host commands" |
-| `GET /commands/{id}` | user token | the record of the caller's command, else `404 COMMAND_NOT_FOUND` |
+| `GET /commands/{id}` | user token | the record of the caller's command, with `state` `pending` or `finished` and, when finished, `outcome` (see "Host commands"), else `404 COMMAND_NOT_FOUND` |
 | `POST /hosts/commands/{id}/done` `{result}` | host key | `{state: "done"}`; a host registered with a code gets `403 HOST_NOT_ALLOWED` |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place, its stop notices are removed and its pending commands end |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
@@ -1170,7 +1170,7 @@ apply.
 | `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`) | the `jobs` command |
 | `host_remove_provider` | `installation`, `host`, `provider`, `mode` | the `remove_provider` command |
 | `host_serve_installation` | `installation`, `host`, `target_installation`, `mode` | the `serve_installation` command |
-| `host_command` | `installation`, `id` | a command's state and result |
+| `host_command` | `installation`, `id` | whether a command finished, its outcome, result and preview (see "Host commands") |
 
 **Publishing a plan.** `publish_plan` and `publish_apply` publish a plan made in chat
 with the Scope skill's Publish rules (R14.18). `manifest` is one object:
@@ -1657,7 +1657,7 @@ operator's, R5.99), an offline one and one without a runner are answered
 | `serve_installation` | run `gh nibfin init` in a repository of installation `<n>` on that host |
 
 **The record** holds the command, the value, the mode, the host and its user, when it
-was issued and ended, its state (`pending`, `done` or `failed`) and the result. It is
+was issued and ended, its stored state (`pending`, `done` or `failed`) and the result. It is
 kept 24 hours (R2.12): each command request and revoke first removes older ones, which
 it finds by when they were issued (`command-index.ts`), and removing the installation
 removes all. Only its issuer reads it. A command that did not
@@ -1667,11 +1667,36 @@ reach the host stays `pending` and is not sent again.
 else `400 COMMAND_RESULT_INVALID`. It makes a `pending` record `done`; a repeated post
 changes nothing.
 
+**The answer of `GET /commands/{id}`** does not repeat the stored state. Its `state` is
+`pending` or `finished`; a finished command also has one `outcome` and the `result`. The
+Worker derives them from the command, the mode and the runner's `result.state` each time
+the record is read (`command-outcome.ts`):
+
+| `result.state` | `mode` | `outcome` |
+| --- | --- | --- |
+| `done` | `apply` | `succeeded` |
+| `done`, with a plan or the code `no_stations` | `plan` | `preview_ready` |
+| `done`, with neither | `plan` | `failed` (there is no preview to confirm) |
+| `refused`, `failed`, `auth_needed`, `login_needed` | any | the same word |
+| `host_revoked` | any | `host_removed` |
+| anything else | any | `failed` |
+
+The plan is looked for in `result.output`, for `upgrade` in `result.output.upgrade`. It
+is a `plan` object beside the code `confirmation_required` or beside a `result`. A
+`preview_ready` answer also has `preview: {plan, next}`: the runner's plan unchanged
+(none for `no_stations`) and what to do next. Only `remove_provider` and
+`serve_installation` have a tool that takes a mode, so only for them `next` says to
+apply with mode `apply`; for `upgrade` and `jobs` it says to call again with no mode.
+From a `confirmation_required` preview the answer leaves out that `code` and `message`,
+which ask for a CLI flag. Any other result, including its `command`, is answered as the
+host posted it, and the stored record is not changed.
+
 **A revoked host's pending commands end.** When the host revoked its own key and the
 command was removing its only declared provider with `apply`, it is `done` with
 `{state: "host_revoked"}`: that revoke is the read-back (R5.32). Every other one is
 `failed` with `{state: "failed", code: "HOST_REVOKED"}`, also such a removal when a user
-or an admin revoked the host.
+or an admin revoked the host. A read answers `host_revoked` as the outcome
+`host_removed`.
 
 ## Registration codes
 

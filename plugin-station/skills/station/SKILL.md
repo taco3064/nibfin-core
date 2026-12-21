@@ -98,16 +98,17 @@ These run at once, with no preview and no confirmation.
    again for the result, which is kept 24 hours. Do not loop, wait, call `host_command`
    again on your own or send the command again. When the user asks again, read the same
    id.
-3. **Finished record** (`done` or `failed`). Decide by what the result holds, not by its
-   `state`. Read `result.output` as an object, or parse it as JSON when it is text.
-   - Success: show the read-back, which is the `result` items and notes in `output`. For
-     an upgrade they are under `output.upgrade`, next to the `extension` line. A `plan`
-     object in this output is not a request to confirm.
-   - `result` (or the object in `output`) has a `command` (for example with `auth_needed`
-     or `login_needed`): show the message and the exact `command` in a code block for the
-     user's own terminal on that host. Offer to send the change again afterwards.
-   - Any other failure (for example `refused`, `failed`, or `HOST_REVOKED`): show
-     `state`, `code` and `message` and stop.
+3. **Finished record** (`state: finished`). Decide by `outcome`. Read `result.output`
+   as an object, or parse it as JSON when it is text.
+   - `succeeded`: show the read-back, which is the `result` items and notes in `output`,
+     including any item it does not confirm. For an upgrade they are under
+     `output.upgrade`, next to the `extension` line. A `plan` object in this output is not
+     a request to confirm.
+   - Every unsuccessful outcome (`refused`, `failed`, `auth_needed`, `login_needed`):
+     show `outcome`, `code` and `message`. When `result` (or the object in `output`) has a
+     `command`, also show that exact `command` in a code block for the user's own terminal
+     on that host, and offer to send the change again afterwards. Without a `command`,
+     stop.
 
 ### Remove a provider
 
@@ -118,22 +119,19 @@ These run at once, with no preview and no confirmation.
    again for the result, which is kept 24 hours. Do not ask for confirmation, do not call
    `mode: apply`, and do not loop, wait or call `host_command` again on your own. When the
    user asks again, read it with `host_command` and continue with step 3.
-3. **Finished plan record** (`done` or `failed`). Decide by what the result holds, not by
-   its `state`:
-   - `result.output` holds a plan: read `output` as an object, or parse it as JSON when it
-     is text. It holds a plan when it has a `plan` object (the
-     `{code: "confirmation_required", message, plan}` object or a `{plan, result}`
-     object). Show the changed items with `current` → `next` and `detail`, plus notes, as
-     in section 3. Then ask the user.
-   - No plan, and `result` (or the object in `output`) has a `command` (for example with
-     `auth_needed` or `login_needed`): show the message and the exact `command` in a code
-     block for the user's own terminal on that host. Offer to plan again afterwards. Never
-     apply.
-   - No plan and no `command` (for example `refused`, `failed`, or `HOST_REVOKED`): show
-     `state`, `code` and `message` and stop. Never apply.
-4. **Apply.** Only after the user has seen a plan from step 3 and confirmed it, call the
-   same tool with the same host and value and `mode: apply`, read it once with
-   `host_command`, and show the read-back: the `result` items and notes in `output`, or
-   the `command`, or the failure, as in step 3. If the record is still `pending`, give its
-   command id as in step 2. A last-provider removal may end `done` with
-   `result.state: host_revoked`; report that the host removed itself.
+3. **Finished plan record** (`state: finished`). Decide by `outcome`:
+   - `preview_ready`: nothing has changed yet. When there is a `preview.plan`, show the
+     changed items from `preview.plan.steps` with `current` → `next` and `detail`, plus
+     its notes, as in section 3. Then follow `preview.next`: ask the user. When it says
+     there is nothing to confirm, say so and stop.
+   - Every unsuccessful outcome (`refused`, `failed`, `auth_needed`, `login_needed`):
+     show `outcome`, `code` and `message`. When `result` (or the object in `output`, read
+     as an object or parsed as JSON when it is text) has a `command`, also show that exact
+     `command` in a code block for the user's own terminal on that host, and offer to plan
+     again afterwards. Without a `command`, stop. Never apply.
+4. **Apply.** Only after step 3 answered `preview_ready` and the user confirmed it, call
+   the same tool with the same host and value and `mode: apply`, and read it once with
+   `host_command`. If the record is still `pending`, give its command id as in step 2.
+   - `succeeded`: show the read-back, which is the `result` items and notes in `output`.
+   - `host_removed`: the last provider was removed; report that the host removed itself.
+   - An unsuccessful outcome: show it as in step 3.

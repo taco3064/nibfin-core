@@ -157,7 +157,8 @@ describe("a command for the user's own host", () => {
     const again = await post(w, key, id, { state: "failed" });
     assert.deepEqual(again.body, { state: "done" });
     const { body } = await read(w, id);
-    assert.equal(body.state, "done");
+    assert.equal(body.state, "finished");
+    assert.equal(body.outcome, "failed");
     assert.deepEqual(body.result, result);
     assert.equal(body.done_at, new Date(w.deps.clock.now).toISOString());
     assert.ok(!JSON.stringify([await stored(w), logs]).includes(userToken));
@@ -277,11 +278,12 @@ describe("a revoke and pending commands", () => {
     const found = [];
     for (const id of ids) {
       const { body } = await read(w, id);
-      found.push([body.state, body.result]);
+      found.push([body.state, body.outcome, body.result]);
     }
     return found;
   };
-  const failed = ["failed", { state: "failed", code: "HOST_REVOKED" }];
+  const failed = ["finished", "failed", { state: "failed", code: "HOST_REVOKED" }];
+  const waiting = ["pending", undefined, undefined];
 
   async function pending(w: Worker) {
     const { key } = await runnerHost(w, ["claude"]);
@@ -300,7 +302,7 @@ describe("a revoke and pending commands", () => {
     const { key, ids } = await pending(w);
     await call(w, "/hosts/self", { method: "DELETE", token: key });
     assert.deepEqual(await states(w, ids), [
-      ["done", { state: "host_revoked" }], failed, failed, ["pending", undefined],
+      ["finished", "host_removed", { state: "host_revoked" }], failed, failed, waiting,
     ]);
   });
 
@@ -308,8 +310,7 @@ describe("a revoke and pending commands", () => {
     const w = worker();
     const { ids } = await pending(w);
     await call(w, "/hosts/100/laptop", { method: "DELETE", token: userToken });
-    assert.deepEqual(await states(w, ids),
-      [failed, failed, failed, ["pending", undefined]]);
+    assert.deepEqual(await states(w, ids), [failed, failed, failed, waiting]);
   });
 
   it("does not take one of several providers' removal as done", async () => {
@@ -318,6 +319,138 @@ describe("a revoke and pending commands", () => {
     const { id } = (await issue(w, "remove_provider", "codex", "apply")).body;
     await call(w, "/hosts/self", { method: "DELETE", token: key });
     assert.deepEqual(await states(w, [id]), [failed]);
+  });
+});
+
+describe("how a finished command ended", () => {
+  const values = {
+    upgrade: null, jobs: 2, remove_provider: "codex", serve_installation: 9,
+  } as const;
+  type Name = keyof typeof values;
+
+  /** The read of a command of `command` and `mode` after the host posted `result`. */
+  async function ended(command: Name, mode: string, result: object) {
+    const w = worker();
+    const { key } = await runnerHost(w);
+    const { id } = (await issue(w, command, values[command], mode)).body;
+    await post(w, key, id, result);
+    const { body } = await read(w, id);
+    assert.deepEqual((await read(w, id)).body, body);
+    assert.equal(body.state, "finished");
+    assert.deepEqual(((await stored(w))[0] as { result: object }).result, result);
+    return body as {
+      outcome: string;
+      result: Record<string, unknown>;
+      preview?: { plan?: object; next: string };
+    };
+  }
+
+  const plan = {
+    steps: [{ name: "jobs", current: "1", next: "2", noChange: false }],
+    notes: ["a note"],
+  };
+  const refusal = {
+    code: "confirmation_required",
+    message: "gh nibfin needs confirmation; rerun with --yes",
+    plan,
+  };
+  const readOnly = { plan, result: { items: [] } };
+
+  it("takes the runner's word for it, and calls an unknown one failed", async () => {
+    for (const [state, mode, outcome] of [
+      ["done", "apply", "succeeded"],
+      ["done", "plan", "failed"],
+      ["refused", "plan", "refused"],
+      ["failed", "apply", "failed"],
+      ["auth_needed", "apply", "auth_needed"],
+      ["login_needed", "plan", "login_needed"],
+      ["host_revoked", "apply", "host_removed"],
+      ["finished", "apply", "failed"],
+      ["succeeded", "apply", "failed"],
+    ] as const) {
+      const result = { state, code: "some_code", command: "gh nibfin login" };
+      const body = await ended("remove_provider", mode, result);
+      assert.equal(body.outcome, outcome, `${state} ${mode}`);
+      assert.deepEqual(body.result, result);
+      assert.equal(body.preview, undefined);
+    }
+  });
+
+  it("shows a plan to confirm without the CLI's refusal", async () => {
+    for (const [command, apply] of [
+      ["remove_provider", "mode apply."],
+      ["serve_installation", "mode apply."],
+      ["jobs", "no mode; it then runs at once."],
+      ["upgrade", "no mode; it then runs at once."],
+    ] as const) {
+      const nested = command === "upgrade";
+      const output = nested ? { extension: "updated", upgrade: refusal } : refusal;
+      const result = { state: "done", message: "planned", output };
+      const body = await ended(command, "plan", result);
+      assert.equal(body.outcome, "preview_ready", command);
+      assert.deepEqual(body.preview?.plan, plan);
+      const next = String(body.preview?.next);
+      assert.ok(next.startsWith("This is a preview; nothing has changed yet."), command);
+      const call = "After they confirm, call the same tool again with the same values";
+      assert.ok(next.endsWith(`${call} and ${apply}`), command);
+      assert.deepEqual(body.result, {
+        state: "done",
+        message: "planned",
+        output: nested ? { extension: "updated", upgrade: { plan } } : { plan },
+      });
+      assert.ok(!JSON.stringify(body).includes("--yes"), command);
+    }
+  });
+
+  it("asks for no confirmation when there is nothing to apply", async () => {
+    for (const [command, result, shown] of [
+      ["remove_provider", { state: "done", output: readOnly }, plan],
+      ["serve_installation", { state: "done", output: readOnly }, plan],
+      ["upgrade", { state: "done", output: { upgrade: readOnly } }, plan],
+      ["jobs", { state: "done", output: readOnly }, plan],
+      ["remove_provider", { state: "done", code: "no_stations" }, undefined],
+    ] as const) {
+      const body = await ended(command, "plan", result);
+      assert.equal(body.outcome, "preview_ready", command);
+      assert.deepEqual(body.preview?.plan, shown);
+      assert.ok(body.preview?.next.includes("there is nothing to confirm"));
+      const takesMode = command === "remove_provider" ||
+        command === "serve_installation";
+      assert.ok(body.preview?.next.includes(takesMode ? "mode apply" : "no mode"));
+      assert.deepEqual(body.result, result);
+    }
+  });
+
+  it("finds no preview in any other output", async () => {
+    for (const [command, output] of [
+      // Left out by the host for being too large.
+      ["remove_provider", undefined],
+      ["remove_provider", null],
+      ["remove_provider", JSON.stringify(refusal)],
+      ["remove_provider", [refusal]],
+      ["remove_provider", { plan }],
+      ["remove_provider", { code: "confirmation_required" }],
+      ["remove_provider", { code: "confirmation_required", plan: "text" }],
+      ["remove_provider", { upgrade: refusal }],
+      ["upgrade", refusal],
+      ["upgrade", null],
+      ["upgrade", { upgrade: null }],
+    ] as const) {
+      const result = { state: "done", message: "no plan here", output };
+      const sent = JSON.parse(JSON.stringify(result)) as object;
+      const body = await ended(command, "plan", sent);
+      assert.equal(body.outcome, "failed", JSON.stringify(output));
+      assert.equal(body.preview, undefined);
+      assert.deepEqual(body.result, sent);
+    }
+  });
+
+  it("keeps a refusal with a plan a refusal", async () => {
+    const result = { state: "refused", code: "installation_not_served", output: refusal };
+    const body = await ended("serve_installation", "plan", result);
+    assert.equal(body.outcome, "refused");
+    assert.equal(body.preview, undefined);
+    assert.deepEqual(body.result, result);
   });
 });
 
@@ -386,6 +519,19 @@ describe("the host command tools", () => {
     ]);
     const found = await run(w, "host_command", { installation: installationId, id });
     assert.equal(found.structuredContent.command, "serve_installation");
+  });
+
+  it("reads a preview back as one", async () => {
+    const w = worker();
+    const { key } = await runnerHost(w);
+    const args = { ...planned, provider: "codex" };
+    const { id } = (await run(w, "host_remove_provider", args)).structuredContent;
+    const output = { code: "confirmation_required", plan: { steps: [] } };
+    await post(w, key, id, { state: "done", output });
+    const found = await run(w, "host_command", { installation: installationId, id });
+    const { state, outcome, preview } = found.structuredContent;
+    assert.deepEqual([state, outcome], ["finished", "preview_ready"]);
+    assert.deepEqual((preview as { plan: object }).plan, { steps: [] });
   });
 
   it("refuses wrong arguments with their codes", async () => {

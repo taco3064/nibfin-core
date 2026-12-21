@@ -130,7 +130,19 @@ export const hostTools: readonly Tool[] = [
   {
     definition: {
       name: "host_command",
-      description: "The state and result of a host command, kept 24 hours.",
+      description: "Reads a host command: whether it finished, how it ended and its " +
+        "result. state pending: there is no result yet; do not report success or " +
+        "failure. state finished: read outcome. succeeded: the change ran; show the " +
+        "read-back, including any item it does not confirm. preview_ready: nothing " +
+        "has changed; show preview.plan when there is one and follow preview.next. " +
+        "refused: the station did not run it; show the code and message. failed: it " +
+        "did not succeed; show the code and message. auth_needed or login_needed: the " +
+        "change did not complete because an authorization or a login is missing. For " +
+        "refused, failed, auth_needed and login_needed alike, when result.command is " +
+        "present, give the user that exact command for a terminal on that host; after " +
+        "running it they can ask for the change again. host_removed: the last " +
+        "provider was removed and the host removed itself, as asked. Records are kept " +
+        "24 hours.",
       inputSchema: {
         type: "object",
         properties: {
