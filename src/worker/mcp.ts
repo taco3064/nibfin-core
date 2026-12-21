@@ -1,9 +1,9 @@
 // The MCP server at `/mcp` (Streamable HTTP, one JSON message per POST, no session) and
-// the root paths of its sign-in (`oauth.ts`). A request with no Authorization header
-// gets discovery and the docs tools only; anything else it asks is challenged to sign in
-// (Proposal R14.32). Signing in gives an access token the Worker issued; a user access
-// token of the Nibfin App also serves, which GitHub is asked about for that request
-// alone (`mcp-user-token.ts`, R14.27). A tool
+// the root paths of its sign-in (`oauth.ts`). A request with no Authorization header is
+// answered like a signed-in one, except that a call of any tool but the docs tools is
+// challenged to sign in (Proposal R14.32). Signing in gives an access token the Worker
+// issued; a user access token of the Nibfin App also serves, which GitHub is asked about
+// for that request alone (`mcp-user-token.ts`, R14.27). A tool
 // (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`, `mcp-view-tools.ts`,
 // `mcp-delivered-tool.ts`, `mcp-quality-tools.ts`, `mcp-host-tools.ts`,
 // `mcp-request.ts`, `mcp-answer.ts`, `mcp-pause.ts`, `mcp-usage-tools.ts`) then acts
@@ -38,11 +38,6 @@ import { counted, type Subrequests } from "./subrequests.ts";
 
 /** The protocol revisions answered, the latest first. */
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
-/**
- * The methods answered without a sign-in, besides calls of the docs tools. Any method
- * not listed needs one.
- */
-const openMethods: unknown[] = ["initialize", "ping", "tools/list"];
 const maxMessage = 64 * 1024;
 /**
  * The longest message of `import_proposal`, which must carry a Proposal of the largest
@@ -113,7 +108,11 @@ function unauthorized(url: URL, sent: boolean): Response {
   const error = sent ? `error="invalid_token", ` : "";
   return json(
     401,
-    { error: "invalid_token", error_description: "Sign in to use Nibfin" },
+    {
+      // A request that sent no token has none to call invalid (RFC 6750 section 3.1).
+      error: sent ? "invalid_token" : undefined,
+      error_description: "Sign in to use Nibfin",
+    },
     { "www-authenticate": `Bearer ${error}resource_metadata="${metadata}"` },
   );
 }
@@ -287,8 +286,9 @@ async function answer(
   const docs = method === "tools/call"
     ? docsTools.find(({ definition }) => definition.name === params?.name)
     : undefined;
-  // Decided before the method is dispatched, so that nothing runs for a refused one.
-  if (caller === undefined && docs === undefined && !openMethods.includes(method)) {
+  // Without a sign-in only a tool call needs an account, so a new method that needs one
+  // must be refused here. Decided before dispatch, so nothing runs for a refused call.
+  if (caller === undefined && method === "tools/call" && docs === undefined) {
     return unauthorized(context.url, false);
   }
   switch (method) {

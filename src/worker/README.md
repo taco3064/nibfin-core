@@ -1014,14 +1014,17 @@ Every URL is made from the origin the request came to, so each deployment answer
 its own.
 
 **Without a sign-in (R14.32).** A request with no `Authorization` header can use
-`initialize`, `ping`, `tools/list` (the same list as a signed-in user's) and `tools/call` of
-`docs_search` and `docs_read`; a message with no `id` or no `method`, such as
-`notifications/initialized`, is `202` and runs nothing. Every other method and tool call,
-`resources/*` and unknown names included, is HTTP `401` with `WWW-Authenticate: Bearer
-resource_metadata="…"`, decided before anything runs, so that a client asks the user to sign
-in at the first call that needs an account. A request with the header is never treated as
-without one: an invalid or expired Bearer is `401` with `error="invalid_token"` for every
-method, and a header that is not a Bearer token is a plain `401`.
+`initialize`, `ping`, `tools/list` (the same list as a signed-in user's), `resources/list`,
+`resources/templates/list`, `resources/read` (only the public in-chat view) and `tools/call`
+of `docs_search` and `docs_read`; a message with no `id` or no `method`, such as
+`notifications/initialized`, is `202` and runs nothing. An unsupported method is answered
+JSON-RPC `-32601`, with or without a sign-in. Every other tool call, unknown tool names
+included, is HTTP `401` with `WWW-Authenticate: Bearer resource_metadata="…"`, decided
+before anything runs, so that a client asks the user to sign in at the first call that needs
+an account. A request with the header is never treated as without one: an invalid or
+expired Bearer is `401` with `error="invalid_token"` for every method, and a header that is
+not a Bearer token is a plain `401`. The body of a `401` names `invalid_token` only when a
+Bearer token was sent.
 
 **User access tokens (R14.27).** `/mcp` also accepts a user access token of the Nibfin App
 itself, the kind `gh nibfin` gets by device flow (R5.104), directly as the Bearer. The

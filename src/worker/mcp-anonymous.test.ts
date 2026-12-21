@@ -1,5 +1,6 @@
-// What `/mcp` answers to a request with no Authorization header: discovery and the docs
-// tools, and a challenge to sign in for everything else (Proposal R14.32).
+// What `/mcp` answers to a request with no Authorization header: discovery, the resource
+// methods, the docs tools and "method not found" as signed in, and a challenge to sign
+// in for every other tool call (Proposal R14.32).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
@@ -86,6 +87,42 @@ describe("MCP without a sign-in", () => {
     assert.match(JSON.stringify(list), /"resourceUri":"ui:\/\/nibfin\/dashboard"/);
   });
 
+  it("answers the resource methods as for a signed-in user", async () => {
+    const { h } = published();
+    const { access } = await signedIn(h);
+    const same = async (message: unknown) => {
+      const anonymous = await post(h, message);
+      assert.equal(anonymous.status, 200);
+      const answer = await body(anonymous);
+      assert.deepEqual(answer, await body(await rpc(h, access, message)));
+      return JSON.stringify(answer);
+    };
+    const read = call("resources/read", { uri: "ui://nibfin/dashboard" });
+    const unknown = call("resources/read", { uri: "ui://nibfin/other" });
+    assert.match(await same(call("resources/list")), /"name":"nibfin_dashboard"/);
+    assert.match(await same(call("resources/templates/list")), /"resourceTemplates"/);
+    assert.match(await same(read), /nibfin-mcp-app-contract/);
+    assert.match(await same(unknown), /-32002/);
+    Object.assign(h.env, { NIBFIN_MCP_APP_URL: "" });
+    assert.match(await same(call("resources/list")), /"resources":\[\]/);
+    assert.match(await same(read), /-32002/);
+  });
+
+  it("answers an unsupported method as not found, signed in or not", async () => {
+    const { h } = published();
+    const { access } = await signedIn(h);
+    for (const message of [
+      call("prompts/list"),
+      { jsonrpc: "2.0", id: 1, method: 1 },
+    ]) {
+      const anonymous = await post(h, message);
+      assert.equal(anonymous.status, 200);
+      const answer = await body(anonymous);
+      assert.equal((answer.error as { code: number }).code, -32601);
+      assert.deepEqual(answer, await body(await rpc(h, access, message)));
+    }
+  });
+
   it("accepts notifications and client responses and runs nothing", async () => {
     const { h, asked, objects } = published();
     for (const message of [
@@ -127,7 +164,7 @@ describe("MCP without a sign-in", () => {
     assert.equal(structuredContent.code, "DOCS_UNAVAILABLE");
   });
 
-  it("asks to sign in for everything else before anything runs", async () => {
+  it("asks to sign in for every other tool call before anything runs", async () => {
     const { h, asked, objects } = published();
     for (const message of [
       whoami,
@@ -135,16 +172,12 @@ describe("MCP without a sign-in", () => {
       tool(),
       call("tools/call"),
       tool("import_proposal", { markdown: "a".repeat(70_000) }),
-      call("resources/list"),
-      call("resources/templates/list"),
-      call("resources/read", { uri: "ui://nibfin/dashboard" }),
-      call("prompts/list"),
-      { jsonrpc: "2.0", id: 1, method: 1 },
     ]) {
       const answer = await post(h, message);
       assert.equal(answer.status, 401);
       assert.equal(answer.headers.get("www-authenticate"), `Bearer ${metadata}`);
-      assert.equal((await body(answer)).error, "invalid_token");
+      assert.deepEqual(
+        await body(answer), { error_description: "Sign in to use Nibfin" });
     }
     assert.deepEqual([asked, objects], [[], []]);
   });
@@ -167,6 +200,8 @@ describe("MCP without a sign-in", () => {
       call("initialize"),
       call("tools/list"),
       tool("docs_search", { query: "station" }),
+      call("resources/list"),
+      call("prompts/list"),
     ];
     for (const message of messages) {
       for (const header of ["", "Basic YTpi", "Bearer", "Bearer nonsense"]) {
@@ -175,6 +210,8 @@ describe("MCP without a sign-in", () => {
         const invalid = header === "Bearer nonsense" ? `error="invalid_token", ` : "";
         assert.equal(
           answer.headers.get("www-authenticate"), `Bearer ${invalid}${metadata}`);
+        assert.equal((await body(answer)).error,
+          header === "Bearer nonsense" ? "invalid_token" : undefined);
       }
     }
     assert.deepEqual([asked, objects], [[], []]);
@@ -186,6 +223,7 @@ describe("MCP without a sign-in", () => {
         assert.equal(answer.status, 401);
         assert.equal(answer.headers.get("www-authenticate"),
           `Bearer error="invalid_token", ${metadata}`);
+        assert.equal((await body(answer)).error, "invalid_token");
       }
     }
   });

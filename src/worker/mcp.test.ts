@@ -485,6 +485,8 @@ describe("/mcp messages", () => {
       "/mcp", { method: "POST", body: JSON.stringify(whoami) });
     assert.equal(none.status, 401);
     assert.equal(none.headers.get("www-authenticate"), `Bearer ${metadata}`);
+    // No token was sent, so none is called invalid.
+    assert.equal((await body(none)).error, undefined);
     const forged = access.replace(/.{5}$/, "AAAAA");
     const unknown = access.replace(/\.[\w-]{22}\./, `.${"A".repeat(22)}.`);
     for (const token of ["ghu_secret1", other, forged, unknown]) {
@@ -492,6 +494,7 @@ describe("/mcp messages", () => {
       assert.equal(answer.status, 401);
       assert.equal(answer.headers.get("www-authenticate"),
         `Bearer error="invalid_token", ${metadata}`);
+      assert.equal((await body(answer)).error, "invalid_token");
     }
   });
 
