@@ -94,7 +94,7 @@ export async function guardIssue(
     const given = (parameters ?? {}) as Parameters;
     const passes =
       !active ||
-      !isWriteRoute(route) ||
+      !isWriteRoute(route, given) ||
       (options.ownIssueOnly === true && writesElsewhere(route, given, issue));
     if (passes) {
       return send(route, parameters);

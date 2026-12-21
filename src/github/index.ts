@@ -90,6 +90,15 @@ export {
 } from "./pull-request.ts";
 export type { IssueRef, Repo } from "./repo.ts";
 export {
+  isCountedComment,
+  readReviewThreads,
+  replyToThread,
+  resolveThread,
+  type ReviewThread,
+  type ThreadComment,
+  threadReplyMarker,
+} from "./review-threads.ts";
+export {
   type CiState,
   readCiResults,
   readRequiredChecks,

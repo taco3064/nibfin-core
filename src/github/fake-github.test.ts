@@ -1,3 +1,4 @@
+import { isReadRequest } from "./read-cache.ts";
 import {
   type ActingClient,
   type Actor,
@@ -47,7 +48,7 @@ export interface FakeGitHub {
   waits: number[];
   calls: FakeRequest[];
   /**
-   * Calls other than GET and GraphQL queries (Nibfin sends no mutations), without the
+   * Calls other than GET and GraphQL queries (mutations included), without the
    * writes of the token-usage comment, which every agent run adds to a stage's own
    * (`calls` has them).
    */
@@ -223,7 +224,7 @@ export function fakeGitHub(routes: Record<string, Route> = {}): FakeGitHub {
     writes: () =>
       calls.filter(
         (call) =>
-          call.method !== "GET" && call.path !== "/graphql" && !isUsageWrite(call),
+          !isReadRequest(call.method, call.path, call.body) && !isUsageWrite(call),
       ),
     routes: table,
   };

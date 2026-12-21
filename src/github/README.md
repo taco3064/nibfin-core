@@ -96,7 +96,7 @@ keyed by method, full URL, the `absent404` option and body) for the rest of the 
 of GitHub data once. Identical reads share one answer, also while it is in flight;
 every caller gets its own copy; failed answers are not kept. It is cleared:
 
-- by any other request (a write), before it is sent and once it settled, so the
+- by any other request (a write, a GraphQL mutation included), before it is sent and once it settled, so the
   confirm and read-back reads of a write go to GitHub;
 - by `freshReads(client)`: at the start and end of every agent run (`runStageAgent`),
   after every push and before each pre-push eligibility re-check (Deliver), before the
@@ -457,6 +457,19 @@ The Scope stage publishes a request's plan with these (`issue-writes.ts`, #736):
   `read` or `none`); a 404 is `none`, any other failure `GITHUB_READ_FAILED`.
   `hasWritePermission(client, repo, login)`: whether it is `admin` or `write`
   (`isWritePermission`).
+- `readReviewThreads(client, repo, n)`: every review thread from GraphQL (REST has
+  no resolved state), resolved and outdated ones included, all pages of threads and
+  comments: id, path, line, `isResolved`, `isOutdated`, the comments (id, author,
+  body, URL; a bot's login ends in `[bot]`) and the top comment's review (id, body).
+- `isCountedComment(client, repo, comment)`: the actor's or a write-capable
+  account's (`isWriteSource`) thread comment.
+- `replyToThread(client, repo, n, thread, reply)`: a marked (`thread-reply`) REST
+  reply to the thread's top comment, skipped (also before a re-send) when the last
+  counted comment already is that reply.
+- `resolveThread(client, id)`: the `resolveReviewThread` mutation; a re-send first
+  reads whether the thread is resolved.
+- A GraphQL mutation counts as a write (`isWriteRoute`): the closed-Issue guard
+  checks it and it counts as a stage's progress.
 - `readPullRequestCommits(client, repo, n)`: the SHAs of the pull request's current
   commits (heads removed by a force push are not listed).
 - `readForcePushedHeads(client, repo, n)`: the head right before each force push,

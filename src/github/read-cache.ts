@@ -3,8 +3,8 @@ import type { Octokit } from "@octokit/core";
 import type { LogLine, Wait } from "./retry.ts";
 
 /**
- * True for a request that only reads GitHub: a GET or HEAD, or a GraphQL query
- * (Nibfin sends no GraphQL mutations; one would count as a write).
+ * True for a request that only reads GitHub: a GET or HEAD, or a GraphQL query (a
+ * GraphQL mutation writes).
  */
 export function isReadRequest(method: string, url: string, body?: unknown): boolean {
   if (method === "GET" || method === "HEAD") {
@@ -20,14 +20,18 @@ export function isReadRequest(method: string, url: string, body?: unknown): bool
 
 /**
  * `isReadRequest` for a request as a caller passes it, before Octokit builds it:
- * false for a route or options that change GitHub.
+ * true for a route or options that change GitHub. The parameters tell a GraphQL
+ * mutation from a query.
  */
-export function isWriteRoute(route: unknown): boolean {
+export function isWriteRoute(route: unknown, parameters?: unknown): boolean {
+  if (route === "POST /graphql") {
+    return !isReadRequest("POST", "/graphql", parameters);
+  }
   const text =
     typeof route === "string"
       ? route
       : `${(route as { method?: string }).method ?? "GET"} `;
-  return !text.startsWith("GET ") && !text.startsWith("POST /graphql");
+  return !text.startsWith("GET ");
 }
 
 type Response = Awaited<ReturnType<Octokit["request"]>>;
