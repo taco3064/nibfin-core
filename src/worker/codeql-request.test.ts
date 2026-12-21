@@ -370,6 +370,32 @@ describe("filing CodeQL alerts", () => {
     assert.deepEqual(await waiting(), []);
   });
 
+  it("assigns from the listed commits when alerts are withdrawn meanwhile", async () => {
+    const { w, github, keep, file } = await setup();
+    github.delivered(commit("a"), 5, "ann", 3);
+    github.delivered(commit("b"), 7, "bob", 2);
+    github.delivered(commit("c"), 9, "cat", 1);
+    await keep(alert(1), alert(2, { commit: commit("b") }), alert(3, {
+      commit: commit("c"),
+    }));
+    // Each alert is dismissed while its Issue's Assignee is being checked.
+    github.fails = (key) => {
+      const number = { ann: 1, bob: 2 }[key.split("/assignees/")[1]];
+      if (number !== undefined) {
+        void withdrawAlert(w.storage, "acme/app", number);
+      }
+      return "no";
+    };
+    await file();
+    const [issue] = github.requests();
+    assert.deepEqual(markers(issue.body), [3]);
+    assert.deepEqual(issue.assignees, [{ login: "cat" }]);
+    const reads = github.calls.filter((key) => /\/(commits|assignees)\//.test(key));
+    assert.equal(reads.length, 6);
+    assert.equal(new Set(reads).size, reads.length);
+    assert.ok(github.calls.length <= 25);
+  });
+
   it("writes nothing when every alert was withdrawn meanwhile", async () => {
     const { w, github, keep, file } = await setup();
     const withdrawAt = (part: string) => (key: string) => {

@@ -466,8 +466,8 @@ run ended, or the day was dropped) is absent.
   not yet counted, the removal day included, are counted first, and removal goes on when
   that fails.
 - **A repository leaves the installation** (`installation_repositories` `removed`): every
-  user's registration of it, its queued jobs and what was read of its offline limit are
-  removed (R5.61). Its started jobs end or are taken back as usual; they get no token.
+  user's registration of it, its queued jobs, its waiting CodeQL alerts and what was read
+  of its offline limit are removed (R5.61). Its started jobs end or are taken back as usual; they get no token.
   It also leaves its project (R14.5), in the same storage write. A project that loses its
   last repository is kept: nobody can read it any more, and it is deleted with the
   installation. An import it holds in parts is
@@ -926,8 +926,8 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 503 | `INSTALLATION_NO_ANSWER` | The installation's object gave no answer within 45 s (see "Cloudflare quota") |
 
 Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
-`REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`. The
-usage counts log `USAGE_COUNT_FAILED`, `USAGE_DAY_DROPPED` and `USAGE_DAY_EXPIRED`.
+`REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE`, `ASSIGNEE_NOT_SERVED` or
+`ALERT_IGNORED`. The usage counts log `USAGE_COUNT_FAILED`, `USAGE_DAY_DROPPED` and `USAGE_DAY_EXPIRED`.
 
 ## Rows read
 
@@ -1847,8 +1847,9 @@ every other alert is answered `200 {state: "ignored", code: "ALERT_IGNORED"}`. A
 without an alert number is `400 WEBHOOK_PAYLOAD_INVALID`. Other actions are
 `EVENT_IGNORED`.
 
-**Filing.** At the end of every webhook, after the answer, a pass files the waiting
-alerts of one repository: the delivery's own, else the one whose alert waited longest.
+**Filing.** At the end of a webhook, after the answer, a pass files the waiting alerts
+of one repository: the delivery's own, else the one whose alert waited longest. An
+`installation` delivery and an `installation_repositories` `removed` one start no pass.
 The passes of an installation run one after another.
 
 - The request is the open Issue titled `New CodeQL alerts on the default branch` that
