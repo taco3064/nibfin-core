@@ -12,7 +12,7 @@ const commandNames = [
 
 export type CommandName = (typeof commandNames)[number];
 
-/** A preview, or the change itself once the user confirmed it (R5.21). */
+/** A preview, or the change itself. Which changes are previewed first is the caller's. */
 export type CommandMode = "plan" | "apply";
 
 /** The job count, the provider or the installation id; `null` for `upgrade`. */
