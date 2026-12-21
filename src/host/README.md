@@ -35,6 +35,7 @@ Podman are valid on the host.
 | `status.json` | nibfin-host | The status feed below |
 | `commands/runner.json` | the runner | The runner's version (see "Commands from MCP") |
 | `commands/<id>.json` | nibfin-host | A command for the runner |
+| `commands/<id>.started.json` | the runner | When the runner started the command |
 | `commands/<id>.result.json` | the runner | What the command gave |
 | `usage.jsonl` | nibfin-host | The usage records below |
 | `connections/<connection id>/{jobs,logs}` | nibfin-host | A named connection's job directories and logs |
@@ -209,7 +210,8 @@ changes, the link sends `hello` again. With one connection and no limit it never
   `verifyStage: {stage, target}`, with `stage` `test` or `e2e` and a 40-hex `target`.
   An invalid job is acked with `JOB_INVALID`.
 - With a runner, `hello` on the default and own connections also has
-  `"runner": {"version"}`, and a `{"type": "command", id, command, value, mode}`
+  `"runner": {"version"}`, with `"starts": true` when the runner writes start files and
+  only one connection takes commands, and a `{"type": "command", id, command, value, mode}`
   message is written for the runner (see "Commands from MCP"). One with a valid id that
   is no known command is answered with the result `refused`, `COMMAND_INVALID`. Without
   a runner, and on a hosting connection, a command is logged and ignored.
@@ -225,13 +227,23 @@ make it serve another installation from MCP (R14.15, `src/worker/README.md`, "Ho
 commands"). nibfin-host runs none of these. A **runner** on the host does (gh-nibfin,
 Linux only), and the two share the directory `commands/`, which no job container mounts.
 
-**The runner declares itself** with `commands/runner.json`, `{"version": "<text>"}`, whose
+**The runner declares itself** with `commands/runner.json`, `{"version": "<text>"}`, with
+`"starts": true` when it writes start files (below), whose
 version matches `^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`. **nibfin-host reads it only when
 it starts** (R6.26), so the runner must write it before nibfin-host starts, or restart
 nibfin-host after writing or changing it (for example as the last step of its install).
 Until then the host declares no runner and every MCP tool answers `run_on_host`. An
 invalid file is logged and counts as none. Only the default and own connections declare
 the runner and take commands, never a hosting connection.
+
+Any other value of `starts` counts as not declared and does not make the file invalid. It
+too is read only when nibfin-host starts. nibfin-host **passes `starts` on only when
+exactly one of its connections takes commands**, that is, the default connection has no
+own connection beside it (hosting connections do not count): the runner works through the
+requests of all connections in one line, and no Worker installation sees the commands of
+another, so none could tell a waiting command from an unanswered one. The runner declares
+and writes start files the same way in both cases, and nibfin-host reports every start
+file in both cases.
 
 **A request**, `commands/<id>.json`, is
 `{"id", "command", "value", "mode", "connection"}`:
@@ -253,6 +265,22 @@ the file whole and only once for an id. Files with other names in `commands/`, s
 - It writes `runner.json` and `<id>.result.json` atomically: a temp file, then a rename.
 - It never deletes or rewrites `<id>.json`.
 - It runs a request only when no `<id>.result.json` exists for it.
+
+**The start file**, `commands/<id>.started.json`, is `{"started_at": "<time>"}`: an
+ISO 8601 / RFC 3339 time with seconds, an optional fraction of up to 9 digits, and `Z` or
+an offset. A runner that declares `starts`:
+
+- writes it atomically, just before it runs a request that has no result;
+- leaves one that already exists;
+- runs the command also when the file cannot be written.
+
+nibfin-host reports it to the Worker that sent the command, on the same events as a
+result and apart from the results' delivery, so that a failing report holds none back.
+It deletes the file once the Worker accepted the report or will not take it (`400`,
+`401`, `403`, `404`), when it holds no valid time, when its request is gone, and with the
+command's other files once the result is delivered. Because a reported file is deleted, a
+runner that repeats an interrupted command may write it again; the Worker keeps the first
+time. An older nibfin-host ignores the declaration and the file.
 
 **The result**, `commands/<id>.result.json`, is a JSON object of at most 64 KiB:
 

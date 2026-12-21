@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { type RunPodman, realPodman } from "./pull-image.ts";
 import { type ActingClient, connectAs } from "../github/client.ts";
 import { writeVerifyStatus } from "../github/verification.ts";
+import { declaredRunner } from "./command-starts.ts";
 import { HostCommands, readRunner } from "./commands.ts";
 import { type LogLine, realWait, type Wait } from "../github/retry.ts";
 import { type GitRunner, runGitProcess } from "../stages/git.ts";
@@ -182,7 +183,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
     }
   };
   // Read once, like the settings (R6.26).
-  const runner = await readRunner(dir, log);
+  const runner = declaredRunner(settings, await readRunner(dir, log));
   const commands = new HostCommands(dir, log);
   for (const { connection, key } of keyed) {
     const { id, installation } = connection;
