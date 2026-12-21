@@ -17,6 +17,7 @@ import {
   readMergeRules,
   readMergeSettings,
   readPullRequest,
+  readReviewThreads,
   responseMessage,
   retryCause,
   waitToRetry,
@@ -35,6 +36,12 @@ import {
   sendBackToDeliver,
 } from "./review-scope.ts";
 import { fenced } from "./prompt.ts";
+import {
+  findingsOf,
+  readThreads,
+  resolveAnswered,
+  threadList,
+} from "./review-threads.ts";
 import { missingApprovals, writeApprovalWait } from "./review-wait.ts";
 import { readPendingReport } from "./shape-wrong.ts";
 
@@ -73,6 +80,13 @@ export async function describeBlocked(scope: ReviewScope, pull: PullRequestState
   const { client, context } = scope;
   const rules = await readMergeRules(client, context.repo, pull.baseRef);
   const approvals = await readApprovalCount(client, context.repo, pull.number);
+  const resolution = rules.pullRequest.some((rule) => rule.threadResolution);
+  const threads = resolution
+    ? await readReviewThreads(client, context.repo, pull.number)
+    : [];
+  const open = threads
+    .filter((thread) => !thread.isResolved)
+    .map((thread) => thread.comments[0].url);
   const lines: string[] = [];
   for (const rule of rules.pullRequest) {
     if (rule.requiredApprovals > approvals) {
@@ -87,8 +101,11 @@ export async function describeBlocked(scope: ReviewScope, pull: PullRequestState
     if (rule.lastPushApproval) {
       lines.push("A ruleset requires approval of the most recent push.");
     }
-    if (rule.threadResolution) {
-      lines.push("A ruleset requires every review thread to be resolved.");
+    if (rule.threadResolution && open.length > 0) {
+      lines.push(
+        "A ruleset requires every review thread to be resolved. Unresolved: " +
+          `${open.join(", ")}.`,
+      );
     }
   }
   const intro =
@@ -201,12 +218,16 @@ type Recheck =
  * CD, one GitHub finds not mergeable is a `conflict` the route sends to Deliver;
  * under `verify-after-merge` a merged one is `done`, which no push wake finishes, so
  * this run goes on to close it), no Shape-wrong report is pending (otherwise back to
- * Shape), and the pull request, read now, is open at `head`.
+ * Shape), and the pull request, read now, is open at `head`. Then answered review
+ * threads are resolved, and unresolved ones that are findings go back to Deliver. The
+ * pull request returned is read after any resolve, so a `blocked` state those threads
+ * caused is not acted on.
  */
 async function recheckMerge(
   scope: ReviewScope,
   pull: PullRequestState,
   head: string,
+  shapeVersion: string,
 ): Promise<Recheck> {
   const { client, context, deps } = scope;
   // The merge cannot be undone: its re-check always reads GitHub's current state.
@@ -228,11 +249,36 @@ async function recheckMerge(
     deps.log("Not merging: the Shape is reported wrong; asking Deliver to return it");
     return { next: handBackToShape };
   }
-  const detail = await readPullRequest(client, context.repo, pull.number);
-  if (detail.headSha !== head || detail.state !== "open") {
+  const readOpenAtHead = async () => {
+    const detail = await readPullRequest(client, context.repo, pull.number);
+    if (detail.headSha === head && detail.state === "open") {
+      return detail;
+    }
     scope.progress.mark();
     deps.log(`Not merging: ${pull.url} is no longer open at ${head}`);
+    return undefined;
+  };
+  let detail = await readOpenAtHead();
+  if (detail === undefined) {
     return { next: noNextAction };
+  }
+  const threads = await readThreads(client, context.repo, pull.number);
+  const resolved = await resolveAnswered(client, threads);
+  const findings = findingsOf(threads);
+  if (findings.length > 0) {
+    deps.log(`Not merging: ${pull.url} has unresolved review threads`);
+    const text = threadList(findings);
+    const { number } = pull;
+    return {
+      next: await sendBackToDeliver(scope, number, head, shapeVersion, text, findings),
+    };
+  }
+  if (resolved > 0) {
+    freshReads(client);
+    detail = await readOpenAtHead();
+    if (detail === undefined) {
+      return { next: noNextAction };
+    }
   }
   return { detail, delivery };
 }
@@ -284,7 +330,7 @@ async function recheckOnce(
   if (combined.outcome === "skip") {
     return { delivery };
   }
-  const again = await recheckMerge(scope, pull, head);
+  const again = await recheckMerge(scope, pull, head, shapeVersion);
   if ("next" in again) {
     return again;
   }
@@ -339,7 +385,8 @@ async function recheckBeforeMerge(
 /**
  * Merges a pull request the reviewer found clean at `head`, under the repository's
  * own rules: re-checks the stage (`pause` included) and the head, reads GitHub's
- * mergeability, sends only conflicting work back to Deliver (a head that is merely
+ * mergeability, resolves answered review threads and sends unresolved findings back to
+ * Deliver, sends only conflicting work back to Deliver (a head that is merely
  * behind the base is merged as it is; GitHub's merge applies it), waits (marked
  * `approval-wait` comment, next action none) when a ruleset still lacks writers'
  * approvals or a writer's requested changes stand, stops on other unmet rules, and
@@ -372,7 +419,7 @@ export async function mergeReviewed(
   shapeVersion: string,
 ): Promise<NextAction> {
   const { client, deps } = scope;
-  const first = await recheckMerge(scope, pull, head);
+  const first = await recheckMerge(scope, pull, head, shapeVersion);
   if ("next" in first) {
     return first.next;
   }
@@ -412,7 +459,7 @@ export async function mergeReviewed(
     }
     const error = last.outcome === "error" ? last.error : undefined;
     await waitToRetry(client, `${what} again`, error, k, attemptCause(last));
-    const again = await recheckMerge(scope, pull, head);
+    const again = await recheckMerge(scope, pull, head, shapeVersion);
     if ("next" in again) {
       return again.next;
     }

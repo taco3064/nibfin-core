@@ -7,8 +7,8 @@ import {
 /**
  * Whether a stage run made progress (#674): it wrote to GitHub through its client
  * (any request other than a GET or a GraphQL query: comment, label, PR, merge,
- * close), pushed, or found a PR head other than the one it started with. The stage
- * records pushes and moved heads with `mark`.
+ * close, a resolved review thread), pushed, or found a PR head other than the one it
+ * started with. The stage records pushes and moved heads with `mark`.
  */
 export interface Progress {
   /** The stage's client; its writes count as progress. */
@@ -39,7 +39,7 @@ export function untracked(client: ActingClient): ActingClient {
 export function trackProgress(client: ActingClient): Progress {
   let progressed = false;
   const request = Object.assign((route: unknown, parameters?: unknown) => {
-    if (isWriteRoute(route)) {
+    if (isWriteRoute(route, parameters)) {
       progressed = true;
     }
     return (client.request as (route: unknown, parameters?: unknown) => unknown)(

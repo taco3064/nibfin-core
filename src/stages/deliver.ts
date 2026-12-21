@@ -70,6 +70,7 @@ import {
 } from "./git.ts";
 import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
 import { type Progress, trackProgress } from "./progress.ts";
+import { fenced } from "./prompt.ts";
 import {
   isUnprotected,
   protectedChanges,
@@ -80,6 +81,13 @@ import {
 } from "./protected-paths.ts";
 import { BranchPusher } from "./push.ts";
 import { type RefWatcher, watchRefDirectory } from "./ref-watcher.ts";
+import {
+  findingsOf,
+  readThreads,
+  settleThreads,
+  type StageThread,
+  type ThreadReply,
+} from "./review-threads.ts";
 
 /** The comment key of the report a blocked Deliver run leaves on the Issue. */
 export const deliverBlockedCommentKey = "deliver-blocked";
@@ -139,6 +147,11 @@ class DeliverRun {
   readonly base: string;
   readonly eligible: Eligible;
   readonly fix: string | undefined;
+  /** The review threads a `review` fix hands to the Writer. */
+  readonly threads: readonly StageThread[];
+  /** The replies the Writer proposed last, and those of the last passed round. */
+  replies: readonly ThreadReply[] = [];
+  passedReplies: readonly ThreadReply[] = [];
   /** The protected paths, from the base checkout before the branch was checked out. */
   readonly protectedSet: ProtectedSet;
   readonly pusher: BranchPusher;
@@ -162,6 +175,7 @@ class DeliverRun {
     base: string;
     eligible: Eligible;
     fix: string | undefined;
+    threads: readonly StageThread[];
     remoteHead: string | undefined;
     accepted: RebasedFrom | undefined;
     protectedSet: ProtectedSet;
@@ -176,6 +190,7 @@ class DeliverRun {
     this.base = options.base;
     this.eligible = options.eligible;
     this.fix = options.fix;
+    this.threads = options.threads;
     this.protectedSet = options.protectedSet;
     this.issue = issueOf(options.job.context);
     this.pusher = new BranchPusher({
@@ -279,6 +294,7 @@ class DeliverRun {
       openPullUrl: this.eligible.openPull?.url,
       fix: this.fix,
       defects,
+      replies: this.replies.length === 0 ? undefined : this.repliesText(),
     });
     const saving = this.eligible.openPull === undefined;
     const watcher = saving ? await this.startWatcher() : undefined;
@@ -294,7 +310,8 @@ class DeliverRun {
     try {
       const defaults = defaultWriterResult;
       const options = { beforeRetry: settle };
-      const check = parseWriterResult;
+      const ids = this.threads.map((thread) => thread.id);
+      const check = (value: unknown) => parseWriterResult(value, ids);
       const role = writerRole;
       result = await runStageAgent(this.job, role, sections, defaults, check, options);
     } catch (error) {
@@ -319,8 +336,42 @@ class DeliverRun {
     if (result.outcome === "shape-wrong") {
       return { version: sources.shapeVersion, reason: result.reason };
     }
+    this.replies = result.replies;
     await this.requireCommittedWork();
     return undefined;
+  }
+
+  /** The proposed reply, or its absence, for each handed-over thread. */
+  repliesText(): string {
+    const lines = this.threads.map((thread) => {
+      const proposed = this.replies.find((reply) => reply.thread === thread.id);
+      const text = proposed === undefined ? "(no reply)" : fenced(proposed.reply);
+      return `Thread \`${thread.id}\`:\n\n${text}`;
+    });
+    return lines.join("\n\n");
+  }
+
+  /**
+   * On a branch the run did not change, no thread can be fixed in the code, so each
+   * one without a reply is a defect for the Writer.
+   */
+  async replyDefects(): Promise<string[] | undefined> {
+    const missing = this.threads.filter(
+      (thread) => !this.replies.some((reply) => reply.thread === thread.id),
+    );
+    if (missing.length === 0) {
+      return undefined;
+    }
+    const head = (await this.git.run(["rev-parse", "HEAD"])).trim();
+    if (head !== this.startHead) {
+      return undefined;
+    }
+    const ids = missing.map((thread) => thread.id).join(", ");
+    return [
+      `The branch is unchanged, and these review threads have no reply: ${ids}. ` +
+        "Commit a fix, or return a reply for each that says why no change is needed " +
+        "(for a fix already on the branch, that it is there).",
+    ];
   }
 
   requireActive(): void {
@@ -410,6 +461,7 @@ class DeliverRun {
       diff: await diffAgainstBase(this.git, this.base),
       accepted: this.accepted,
       fix: this.fix,
+      replies: this.threads.length === 0 ? undefined : this.repliesText(),
     });
     const defaults = defaultAcceptorResult;
     const check = parseAcceptorResult;
@@ -470,11 +522,14 @@ class DeliverRun {
       if (report !== undefined) {
         return this.reportShape(report);
       }
-      defects = await this.closingDefects();
+      defects = (await this.closingDefects()) ?? (await this.replyDefects());
       if (defects === undefined) {
         await this.requireUnprotected();
         const unchanged = await this.rebasedUnchanged(round);
         const verdict = unchanged ? undefined : await this.accept(round);
+        if (verdict?.outcome === "pass") {
+          this.passedReplies = this.replies;
+        }
         if (verdict === undefined || verdict.outcome === "pass") {
           const moved = await this.baseMoved();
           if (moved === undefined) {
@@ -537,6 +592,15 @@ class DeliverRun {
       body: `Part of #${this.issue.number}`,
     });
     this.deps.log(`Pull request: ${pull.url}`);
+    if (this.eligible.fix?.reason === "review") {
+      freshReads(client);
+      const settlement = {
+        number: pull.number,
+        handed: this.threads,
+        replies: this.passedReplies,
+      };
+      await settleThreads(client, this.context.repo, settlement, this.deps.log);
+    }
     const key = deliverBlockedCommentKey;
     if (await findMarkedComment(client, this.issue, key)) {
       await upsertMarkedComment(client, this.issue, key, blockedResolvedBody);
@@ -586,8 +650,16 @@ async function startRun(
     git,
     base,
   };
+  const reviewed =
+    eligible.fix?.reason === "review" ? eligible.fix.pullRequest.number : undefined;
+  const threads =
+    reviewed === undefined
+      ? []
+      : findingsOf(await readThreads(client, context.repo, reviewed));
   const fix =
-    eligible.fix === undefined ? undefined : await describeFix(fixOptions, eligible.fix);
+    eligible.fix === undefined
+      ? undefined
+      : await describeFix(fixOptions, eligible.fix, threads);
   const conflict = eligible.fix?.reason === "conflict";
   const accepted = conflict ? await acceptedHead(git, base) : undefined;
   return new DeliverRun({
@@ -597,6 +669,7 @@ async function startRun(
     base,
     eligible,
     fix,
+    threads,
     remoteHead: prepared.remoteHead,
     accepted,
     protectedSet,

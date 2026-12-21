@@ -13,6 +13,7 @@ import {
   type Stage,
 } from "../github/index.ts";
 import {
+  asksForFix,
   closedAsDelivered,
   currentReview,
   type FixReason,
@@ -73,7 +74,8 @@ function inDelivery(snapshot: IssueSnapshot): boolean {
  * `scope` → Scope (#734); `shape` → Shape; a delivery stage with a choice on a
  * repair record not yet applied → Shape (it applies the choice first, #779); a
  * delivery stage with a pending `shape-wrong` report → Deliver (its start removes
- * `shaped`); `review` with a current review comment → the Deliver `review` fix;
+ * `shaped`); `review` with a current review comment that still asks for the fix (the
+ * review threads it lists are not settled) → the Deliver `review` fix;
  * `review` whose current `approval-wait` comment still waits for approvals → none (a
  * submitted review wakes it); `review` whose current `approval-wait` comment has its
  * approvals or a writer's request for changes on the head → finish (the Shape review
@@ -106,7 +108,12 @@ async function nextFor(
     }
     if (stage.stage === "review") {
       const review = await currentReview(client, issue, stage.pullRequest);
-      if (review?.current === true) {
+      const { number } = stage.pullRequest;
+      const repo = { owner: issue.owner, repo: issue.repo };
+      if (
+        review?.current === true &&
+        (await asksForFix(client, repo, number, review.comment.body))
+      ) {
         return { stage: "deliver", reason: "review" };
       }
       const wait = await readApprovalWait(client, issue, stage.pullRequest);

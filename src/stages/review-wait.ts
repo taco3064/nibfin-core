@@ -11,6 +11,7 @@ import {
 } from "../github/index.ts";
 import { reviewedHead, reviewedShape } from "./deliver-eligibility.ts";
 import { pullTarget, type ReviewScope } from "./review-scope.ts";
+import { isAnsweredReview, readThreads } from "./review-threads.ts";
 import { readCurrentShape } from "./shape-wrong.ts";
 
 /**
@@ -143,8 +144,9 @@ export type ApprovalWait =
 /**
  * The actor's `approval-wait` comment when it records the pull request's current
  * head and the current Shape version, read against GitHub now: a writer's request
- * for changes on that head → `changes-requested` (the newest one); approvals still
- * missing → `waiting`; else `ready`. `undefined` without a current comment.
+ * for changes on that head that its review threads do not answer →
+ * `changes-requested` (the newest one); approvals still missing, or only answered
+ * requests → `waiting`; else `ready`. `undefined` without a current comment.
  */
 export async function readApprovalWait(
   client: ActingClient,
@@ -169,7 +171,10 @@ export async function readApprovalWait(
   const onHead = missing.changeRequests.filter(
     (change) => change.commitId === pull.headSha,
   );
-  const review = onHead.at(-1);
+  const repo = { owner: issue.owner, repo: issue.repo };
+  const threads =
+    onHead.length === 0 ? [] : await readThreads(client, repo, pull.number);
+  const review = onHead.findLast((change) => !isAnsweredReview(threads, change.id));
   if (review !== undefined) {
     return { kind: "changes-requested", shapeVersion, review };
   }

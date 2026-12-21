@@ -27,10 +27,22 @@ describe("Deliver roles", () => {
   });
 
   it("parses the Writer's result", () => {
-    assert.deepEqual(parseWriterResult({ outcome: "done" }), { outcome: "done" });
-    assert.deepEqual(parseWriterResult({ outcome: "done", reason: "" }), {
+    const done = { outcome: "done", replies: [] };
+    assert.deepEqual(parseWriterResult({ outcome: "done" }), done);
+    assert.deepEqual(parseWriterResult({ outcome: "done", reason: "" }), done);
+    const replies = [{ thread: "T1", reply: "Covered." }];
+    assert.deepEqual(parseWriterResult({ outcome: "done", replies }, ["T1"]), {
       outcome: "done",
+      replies,
     });
+    for (const [given, threads, pattern] of [
+      [replies, [], /listed review thread/],
+      [[...replies, ...replies], ["T1"], /only once/],
+      [[{ thread: "T1", reply: " " }], ["T1"], /reply must be a non-empty string/],
+    ] as const) {
+      const value = { outcome: "done", replies: given };
+      invalid(() => parseWriterResult(value, threads), pattern);
+    }
     assert.deepEqual(parseWriterResult({ outcome: "blocked", reason: "r" }), {
       outcome: "blocked",
       reason: "r",

@@ -420,7 +420,7 @@ describe("the scripted Writer", () => {
   it("commits the default file naming the Issue", async () => {
     const dir = await writerWorkspace("scripted-writer-");
     const t = await scriptedJob(null, dir);
-    assert.deepEqual(await write(t.job), done);
+    assert.deepEqual(await write(t.job), { ...done, replies: [] });
     assert.equal(
       await readFile(join(dir, "scripted", "issue-1.md"), "utf8"),
       "Scripted change for Issue #1.\n",

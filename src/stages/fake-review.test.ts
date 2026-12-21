@@ -24,6 +24,7 @@ import {
   type FakeIssue,
   routeIssue,
 } from "./fake-job.test.ts";
+import { answerThreads } from "./fake-threads.test.ts";
 import { runFinishStage, runReviewStage } from "./review.ts";
 import type { ReviewDeps } from "./review-scope.ts";
 
@@ -258,6 +259,10 @@ function routeRepository(world: ReviewWorld) {
       const pageInfo = { hasNextPage: false, endCursor: null };
       const timelineItems = { pageInfo, nodes };
       return { data: { data: { repository: { pullRequest: { timelineItems } } } } };
+    }
+    const threads = answerThreads(world.threads, request);
+    if (threads !== undefined) {
+      return threads;
     }
     if (/\bbody\b/.test(query)) {
       return answerCommentQuery([world.issues.main], request);

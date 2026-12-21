@@ -1,7 +1,11 @@
 import type { StageRole } from "./prompt.ts";
+import type { ThreadReply } from "./review-threads.ts";
+import type { JsonRecord } from "../agent/json.ts";
 import {
   blockedReason,
   checkResult,
+  invalidResult,
+  objects,
   type ResultDefinition,
   text,
   textField,
@@ -14,7 +18,7 @@ const postedNote =
 
 const writerResult: ResultDefinition<"done" | "shape-wrong" | "blocked"> = {
   outcomes: {
-    done: { required: [] },
+    done: { required: [], optional: ["replies"] },
     "shape-wrong": { required: ["reason"] },
     blocked: { required: ["reason"] },
   },
@@ -22,6 +26,17 @@ const writerResult: ResultDefinition<"done" | "shape-wrong" | "blocked"> = {
     reason: text(
       "For shape-wrong, the exact conflicting Shape, Issue and product-authority " +
         "clauses; for blocked, the underlying cause and evidence.",
+    ),
+    replies: objects(
+      {
+        thread: text("The id of a review thread the fix reason lists."),
+        reply: text(
+          "Why no change is needed there, or what already covers it. It is posted " +
+            "publicly as written; never include credentials.",
+        ),
+      },
+      "For done, one reply for each listed review thread that the code does not fix; " +
+        "a thread without one counts as fixed in the code.",
     ),
   },
   note: postedNote,
@@ -59,7 +74,7 @@ export const acceptorRole: StageRole = {
 };
 
 export type WriterResult =
-  | { outcome: "done" }
+  | { outcome: "done"; replies: ThreadReply[] }
   | { outcome: "shape-wrong"; reason: string }
   | { outcome: "blocked"; reason: string };
 
@@ -68,10 +83,28 @@ export type AcceptorResult =
   | { outcome: "defects"; defects: string[] }
   | { outcome: "blocked"; reason: string };
 
-export function parseWriterResult(value: unknown): WriterResult {
+/** The replies of a `done` result: at most one for each handed-over thread. */
+function parseReplies(value: unknown, threads: readonly string[]): ThreadReply[] {
+  const left = new Set(threads);
+  return ((value ?? []) as JsonRecord[]).map((item) => {
+    const thread = textField(item, "thread");
+    if (!left.delete(thread)) {
+      throw invalidResult(
+        "each reply must name a listed review thread, and each thread only once",
+      );
+    }
+    return { thread, reply: textField(item, "reply") };
+  });
+}
+
+/** `threads` are the ids of the review threads handed to the Writer. */
+export function parseWriterResult(
+  value: unknown,
+  threads: readonly string[] = [],
+): WriterResult {
   const result = checkResult(writerResult, value);
   if (result.outcome === "done") {
-    return { outcome: "done" };
+    return { outcome: "done", replies: parseReplies(result.replies, threads) };
   }
   return { outcome: result.outcome, reason: textField(result, "reason") };
 }

@@ -15,6 +15,7 @@ test("the stages module exports its public API", () => {
     "NoProgressError",
     "PersonAskedError",
     "StageError",
+    "asksForFix",
     "closedAsDelivered",
     "currentReview",
     "defaultStageDeps",

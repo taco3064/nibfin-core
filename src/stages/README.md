@@ -1150,7 +1150,17 @@ or all checks when the base requires none, R3.57; titled "Failed required checks
 "Failed checks") with URLs and, for a
 GitHub Actions check run (app `github-actions`, whose check-run id is the job id),
 the last 200 lines of the job log; other checks and statuses get their URL only.
-`review` gives the review comment. `cd-failure` at `cd-failed` lists the failed runs
+`review` gives the review comment and the unresolved review threads that are
+findings (see [Review threads](#review-threads)), each with its id, location, URL,
+counted comments and, once per review, that review's text; or says that no thread
+is open. The Writer may return `replies` for them (`{ thread, reply }`, only listed
+ids, once each). On a branch whose head is still the one the run started from, a
+listed thread without a reply is a defect. The Acceptor gets the proposed replies
+and checks that each thread is fixed by the diff or answered correctly. After the
+push and the PR, the run reads the threads again: for each listed or answered one
+still unresolved it posts the reply of the passed round, if any, and resolves it,
+unless a counted comment the Writer did not see has arrived. The `review` comment is
+not written here. `cd-failure` at `cd-failed` lists the failed runs
 of the stage's own `runs`, with their merged PR and merge commit: the Issue's own
 merge, the previous Issue's fix on a newer base head (`failedOn`), or the Issue's
 failed runs on paths that fix did not re-run (#772). On a fix-branch redo it lists the
@@ -1279,7 +1289,7 @@ when the run ends ineligible otherwise, blocked, Pending, or waiting for CI even
 
 Results:
 
-- Writer: `{ outcome: "done" }`, `{ outcome: "shape-wrong", reason }` or
+- Writer: `{ outcome: "done", replies? }`, `{ outcome: "shape-wrong", reason }` or
   `{ outcome: "blocked", reason }`; `reason` is a non-empty string.
 - Acceptor: `{ outcome: "pass" }`, `{ outcome: "defects", defects }` or
   `{ outcome: "blocked", reason }`.
@@ -1309,7 +1319,8 @@ the head's CI (a missing or failed check is no problem and no reason to wait), a
 `runFinishStage(context, client, deps?)` (`nibfin run --stage finish --repo
 <owner>/<repo> --issue <n>`, #755) runs the review stage's steps that need no agent:
 the merge of a head whose passing review an `approval-wait` comment records, the
-review fix from a writer's request for changes on that head, `done` and the
+review fix from a writer's request for changes on that head or from unresolved
+review threads, `done` and the
 wake-only redo. `readFinishContext(args, env)` accepts no `--provider`, `--model` or
 `--reason` and reads only `NIBFIN_GITHUB_TOKEN`, `NIBFIN_NEXT_FILE` and the job's
 variables (see Worker job), so the job needs no login volume, workspace or tool cache.
@@ -1325,16 +1336,20 @@ A head that still needs the reviewer is never reviewed here: the run writes next
    finds it done (#674). If the actor's marked `review` comment on the PR
    already records `H` (`Reviewed head: H`) and the current Shape version
    (`Reviewed Shape: <v>`, read here), the run asks for the `review` fix again
-   without reviewing; a comment without a current `Reviewed Shape` line is stale and
+   without reviewing while the comment still asks for it (see
+   [Review threads](#review-threads); a settled one is passed over); a comment without a current `Reviewed Shape` line is stale and
    the head is reviewed again. Otherwise, when the actor's marked `approval-wait`
    comment on the PR records `H` and the current Shape version (a passing review,
    see Merge step 2), the head is not reviewed again: a writer's `CHANGES_REQUESTED`
    review on `H` (the newest) becomes the marked `review` comment for `H` and that
    Shape version (the review's author in backticks without `@`, its URL, its text and
-   its inline comments as `path:line`, URL and body) and asks for the `review` fix;
+   its inline comments as `path:line`, URL and body; when a thread of that review is a
+   finding, all findings are listed too) and asks for the `review` fix; a request
+   its threads answer does not count;
    anything else goes straight to the merge, which re-checks everything. A wait
    comment for another head or Shape version is stale.
-2. **Checkout.** Core fetches `H` (by SHA) and the base into its own bare repository
+2. **Checkout.** Unresolved review threads that are findings go back to Deliver
+   first, without a reviewer run. Otherwise Core fetches `H` (by SHA) and the base into its own bare repository
    outside the workspace, with the token in that one child's environment as for
    Deliver's pushes, brings both into the workspace and checks `H` out detached.
 3. **Reviewer** (read-only, `shape` skill, role `PR review`, a fresh run) gets the
@@ -1356,6 +1371,26 @@ A head that still needs the reviewer is never reviewed here: the run writes next
    comment; a merge that waits for approvals records it in the `approval-wait`
    comment.
 
+### Review threads
+
+Unresolved review threads are review findings, in both delivery modes. Only counted
+comments take part in any rule: the actor's and those of write-capable accounts and
+App bots. A thread is **answered** when its last counted comment is the actor's
+marked `thread-reply` (it only needs resolving). It is a **finding** when it is
+unresolved, not answered and has a counted comment from somebody else. A writer's
+request for changes is answered when at least one thread of that review carries the
+actor's reply and none of its threads is a finding.
+
+A send-back for threads adds `Review threads: <ids>` to the header of the `review`
+comment: the id of the last counted comment of each finding. A current comment
+without that line always asks for its fix. One with it does while a listed comment
+is still the last counted comment of a finding; otherwise it is settled and the
+route goes on to the approval wait or Review. Only the header, the lines before the
+first blank one, is read. The comment is written only by a send-back, so its
+versions still count the review rounds.
+
+Core never dismisses code scanning alerts.
+
 ### Merge
 
 GitHub enforces the repository's own rules; Core imposes nothing the repository does
@@ -1364,7 +1399,10 @@ not configure.
 1. Re-reads the snapshot: the Issue must still derive `review` on the same PR at `H`
    (so `pause`, closing and new pushes stop the merge). A pending `shape-wrong`
    report stops it with next `{ "deliver", null }`; nothing is merged or written.
-2. Reads the PR: it must be open at `H`. `mergeable: null` or `mergeable_state:
+2. Reads the PR: it must be open at `H`. Then it reads the review threads, resolves
+   the answered ones, and sends findings back to Deliver as a `review` comment,
+   before any mergeability, approval or `blocked` handling. After a resolve the PR is
+   read again, so an old `blocked` state is not acted on. `mergeable: null` or `mergeable_state:
 unknown` stops with no next action (GitHub is still computing).
    `dirty` (a real conflict) writes the `review` comment "Rebase onto `<base>` and
    resolve conflicts: …" for `H` and the reviewed Shape version, and asks for the
@@ -1381,7 +1419,8 @@ unknown` stops with no next action (GitHub is still computing).
    `@`) and ends with next action none; no `pending`. A submitted review wakes the
    Issue (#726). Any other `blocked` writes `review-blocked` naming the readable
    unmet ruleset requirements (approvals against the current count, code owner
-   review, last push approval, resolved threads), or saying that classic protection
+   review, last push approval, and resolved threads while unresolved ones remain,
+   with their links), or saying that classic protection
    is not readable. Unreadable rules, reviews or permissions fail
    (`GITHUB_READ_FAILED`).
    Under after-merge verification the pre-merge recheck (below) runs here, once the
