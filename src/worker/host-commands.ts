@@ -1,7 +1,8 @@
 // The commands a host's owner sends to that host from MCP (Proposal R14.15): the Worker
-// keeps a record of each for 24 hours (R2.12), sends it to the host and stores the
-// result the host posts. The records are part of the installation's data, so removing
-// the installation deletes them. The Durable Object (`service.ts`) checks who asks.
+// keeps a record of each for 24 hours (R2.12), sends it to the host and stores when the
+// host picked it up and the result it posts. The records are part of the installation's
+// data, so removing the installation deletes them. The Durable Object (`service.ts`)
+// checks who asks.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import {
   type Command,
@@ -9,8 +10,10 @@ import {
   type CommandResult,
   commandResultOf,
   maxResultBytes,
+  startTimeOf,
 } from "./command.ts";
 import { commandOutcome } from "./command-outcome.ts";
+import { commandProgress } from "./command-progress.ts";
 import { attachmentOf } from "./host-messages.ts";
 import type { HostSockets } from "./host-sockets.ts";
 import { hostName, type HostRecord } from "./hosts.ts";
@@ -40,6 +43,12 @@ export interface CommandRecord extends Command {
   doneAt?: number;
   state: "pending" | "done" | "failed";
   result?: object;
+  /** The host reports when its runner starts this command. */
+  reportsStarts?: true;
+  /** When the host's runner started the command. */
+  startedAt?: number;
+  /** When the host last finished another command while this one was waiting. */
+  freeSince?: number;
 }
 
 /**
@@ -140,6 +149,9 @@ export async function issueCommand(
     lastProvider: removes && providers.length === 1,
     createdAt: now,
     state: "pending",
+    ...(sockets.every(({ attachment }) => attachment.runner?.starts === true)
+      ? { reportsStarts: true as const }
+      : {}),
   };
   // The entries first: one without its record is skipped, a record without them is not.
   await Promise.all([
@@ -166,7 +178,8 @@ export async function issueCommand(
 
 /**
  * `GET /commands/{id}`: the record, for the user who issued it only. Its `state` says
- * only whether the command has finished; a finished one also says how it ended.
+ * only whether the command has finished; a finished one also says how it ended, and an
+ * unfinished one how far it has come.
  */
 export async function commandAnswer(
   storage: DurableObjectStorage,
@@ -180,8 +193,13 @@ export async function commandAnswer(
     throw notFound();
   }
   const { name, command, value, mode, state, createdAt, doneAt, result } = record;
+  const { reportsStarts, startedAt } = record;
+  // Only a command whose pickup is still awaited depends on the host's other ones.
+  const others = state === "pending" && reportsStarts && startedAt === undefined
+    ? (await pendingOf(storage, record.host)).filter((other) => other.id !== id)
+    : [];
   const ended = state === "pending"
-    ? { state }
+    ? { state, ...commandProgress(record, others, now) }
     // Every record that is no longer pending was stored with the runner's result.
     : { state: "finished", ...commandOutcome(record, result as CommandResult) };
   return json(200, {
@@ -191,9 +209,79 @@ export async function commandAnswer(
     value,
     mode,
     ...ended,
+    picked_up_at: startedAt === undefined
+      ? undefined
+      : new Date(startedAt).toISOString(),
     created_at: new Date(createdAt).toISOString(),
     done_at: doneAt === undefined ? undefined : new Date(doneAt).toISOString(),
   });
+}
+
+/** A hosted operator takes no commands, so it reports on none. */
+function refuseHosted(host: HostRecord): void {
+  if (host.code === true) {
+    const message = "A host registered with a code may not use this endpoint";
+    throw new WorkerError(403, "HOST_NOT_ALLOWED", message);
+  }
+}
+
+/** The record of command `id`, which only the host it was sent to may report on. */
+async function commandOfHost(
+  storage: DurableObjectStorage,
+  now: number,
+  host: HostRecord,
+  id: string,
+): Promise<CommandRecord> {
+  const record = await commandById(storage, now, id);
+  if (record?.host !== host.id) {
+    throw notFound();
+  }
+  return record;
+}
+
+/**
+ * `POST /hosts/commands/{id}/started` of the host `host`: stores when its runner started
+ * a pending command. The first report counts.
+ */
+export async function startCommand(
+  storage: DurableObjectStorage,
+  now: number,
+  host: HostRecord,
+  id: string,
+  request: Request,
+): Promise<Response> {
+  refuseHosted(host);
+  await prepare(storage, now);
+  const body = await readBody(request).catch(() => undefined);
+  const time = startTimeOf(body?.started_at);
+  if (time === undefined) {
+    const message = "A start is reported as started_at, an RFC 3339 time";
+    throw new WorkerError(400, "COMMAND_START_INVALID", message);
+  }
+  const record = await commandOfHost(storage, now, host, id);
+  if (record.state === "pending" && record.startedAt === undefined) {
+    // The station's clock may be off: never before the sending or in the future.
+    const startedAt = Math.min(Math.max(time, record.createdAt), now);
+    await storage.put(commandKey(id), { ...record, startedAt });
+    log("COMMAND_STARTED", { id });
+  }
+  return json(200, { state: "started" });
+}
+
+/**
+ * Notes that the host is free again on its commands that still wait for their pickup,
+ * so that the time they waited behind the ending one does not make them unanswered.
+ */
+async function freeWaiting(
+  storage: DurableObjectStorage,
+  now: number,
+  hostId: string,
+  ending: string,
+): Promise<void> {
+  const waiting = (await pendingOf(storage, hostId)).filter((record) =>
+    record.id !== ending && record.reportsStarts && record.startedAt === undefined);
+  await Promise.all(waiting.map((record) =>
+    storage.put(commandKey(record.id), { ...record, freeSince: now })));
 }
 
 /**
@@ -207,10 +295,7 @@ export async function finishCommand(
   id: string,
   request: Request,
 ): Promise<Response> {
-  if (host.code === true) {
-    const message = "A host registered with a code may not use this endpoint";
-    throw new WorkerError(403, "HOST_NOT_ALLOWED", message);
-  }
+  refuseHosted(host);
   await prepare(storage, now);
   // Room for the largest result and the object around it.
   const body = await readBody(request, 2 * maxResultBytes).catch(() => undefined);
@@ -219,11 +304,10 @@ export async function finishCommand(
     const message = "A result is a JSON object of at most 64 KiB with a state";
     throw new WorkerError(400, "COMMAND_RESULT_INVALID", message);
   }
-  const record = await commandById(storage, now, id);
-  if (record?.host !== host.id) {
-    throw notFound();
-  }
+  const record = await commandOfHost(storage, now, host, id);
   if (record.state === "pending") {
+    // Before the result, so that a failure in between has the host post it again.
+    await freeWaiting(storage, now, host.id, id);
     const done: CommandRecord = { ...record, state: "done", doneAt: now, result };
     await Promise.all([
       storage.put(commandKey(id), done),

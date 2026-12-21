@@ -11,8 +11,8 @@
 // gets a token only for a verification stage running on it and no Proposal. Everything
 // under `/projects` takes such a user access token (`proposal/routes.ts`).
 // `POST /hosts/{user_id}/{name}/commands` and `GET /commands/{id}` take a user token,
-// `POST /hosts/commands/{id}/done` the key of a host that was not registered with a
-// code.
+// `POST /hosts/commands/{id}/started` and `.../done` the key of a host that was not
+// registered with a code.
 import type { HostRecord } from "./hosts.ts";
 import { json, WorkerError } from "./http.ts";
 import { hasUserToken } from "./identify.ts";
@@ -87,9 +87,12 @@ async function hostRoute(
   if (method === "DELETE" && path === "/hosts/self") {
     return service.revoke(host, true);
   }
-  const command = /^\/hosts\/commands\/([0-9a-f-]{36})\/done$/.exec(path);
+  const reported = /^\/hosts\/commands\/([0-9a-f-]{36})\/(done|started)$/;
+  const command = reported.exec(path);
   if (method === "POST" && command !== null) {
-    return service.commandDone(request, host, command[1]);
+    return command[2] === "done"
+      ? service.commandDone(request, host, command[1])
+      : service.commandStarted(request, host, command[1]);
   }
   const answer = jobRoute(service, request, host, installation, path);
   if (answer === undefined) {
@@ -107,7 +110,8 @@ async function hostRoute(
 
 /** The paths that take a host key, but for `/status` with a user token. */
 const hostPaths = new RegExp(
-  "^/(hosts/connect|hosts/self|hosts/commands/[0-9a-f-]{36}/done|jobs(/.*)?|status)$");
+  "^/(hosts/connect|hosts/self|jobs(/.*)?|status|" +
+    "hosts/commands/[0-9a-f-]{36}/(done|started))$");
 
 /** Answers one request to the Durable Object. */
 export async function route(service: Service, request: Request): Promise<Response> {

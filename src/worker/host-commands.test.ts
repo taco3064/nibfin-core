@@ -111,6 +111,11 @@ describe("command rules", () => {
   it("takes a runner version and a small result", () => {
     assert.equal(runnerOf(undefined), null);
     assert.deepEqual(runnerOf({ version: "v1", extra: 1 }), { version: "v1" });
+    assert.deepEqual(runnerOf({ version: "v1", starts: true }),
+      { version: "v1", starts: true });
+    for (const starts of [false, 1, "true", null]) {
+      assert.deepEqual(runnerOf({ version: "v1", starts }), { version: "v1" });
+    }
     for (const value of [null, {}, { version: "" }, { version: 1 }]) {
       assert.equal(runnerOf(value), undefined);
     }

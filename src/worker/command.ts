@@ -1,6 +1,7 @@
 // What the Worker, a host and the files between nibfin-host and the host's runner
 // accept of a host command: the four fixed commands the host's owner may send from MCP
-// (Proposal R14.15), what a `hello` says of the runner and what a result may be. Both
+// (Proposal R14.15), what a `hello` says of the runner, when a command started and what
+// a result may be. Both
 // sides check with these, so neither passes on what the other refuses.
 
 const commandNames = [
@@ -61,6 +62,8 @@ export function commandOf(
 /** What is said of a host's runner. */
 export interface Runner {
   version: string;
+  /** The runner writes a start file when it starts a command. */
+  starts?: true;
 }
 
 /** The runner `value` declares, `null` for none, or undefined when it is not valid. */
@@ -68,10 +71,24 @@ export function runnerOf(value: unknown): Runner | null | undefined {
   if (value === undefined) {
     return null;
   }
-  const { version } = (value ?? {}) as { version?: unknown };
-  return typeof version === "string" && versionPattern.test(version)
-    ? { version }
-    : undefined;
+  const { version, starts } = (value ?? {}) as { version?: unknown; starts?: unknown };
+  if (typeof version !== "string" || !versionPattern.test(version)) {
+    return undefined;
+  }
+  // Any other value of `starts` only counts as not declared.
+  return starts === true ? { version, starts } : { version };
+}
+
+const startTimePattern =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+
+/** The time a runner started a command, in epoch milliseconds, or undefined. */
+export function startTimeOf(value: unknown): number | undefined {
+  if (typeof value !== "string" || !startTimePattern.test(value)) {
+    return undefined;
+  }
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? undefined : time;
 }
 
 /** The largest result, as JSON text. */
