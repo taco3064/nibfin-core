@@ -16,10 +16,11 @@ from the snapshot, composing the stages' own rules:
    delivery stage with a pending `shape-wrong` report (`readPendingReport`) →
    `deliver` (its start removes `shaped`);
 3. `review` whose PR has a current review comment (`currentReview(...)?.current ===
-true`; a stale one falls to rule 4) → `deliver review`; `review` whose PR has a
+true`; a stale one falls to rule 4) that still asks for the fix (`asksForFix`: the
+   review threads it lists are not settled) → `deliver review`; `review` whose PR has a
    current `approval-wait` comment that still waits (`readApprovalWait(...)?.kind
-=== "waiting"`: writers' approvals missing or a writer's older request for
-   changes standing) → `null` until a submitted review wakes the Issue (#725,
+=== "waiting"`: writers' approvals missing, or a writer's request for changes
+   that is older or answered in its review threads) → `null` until a submitted review wakes the Issue (#725,
    #726); approvals met or changes requested on the head → `finish` (#755);
 4. any other delivery stage → `shapeNextAction(stage, issue)` (`done` → `finish`,
    `conflict` → `deliver conflict`, `awaiting-*` → `null`);

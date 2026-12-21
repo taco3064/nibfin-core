@@ -44,6 +44,7 @@ export {
 } from "./choice.ts";
 export { runRepairStage } from "./repair-agent.ts";
 export { runFinishStage, runReviewStage } from "./review.ts";
+export { asksForFix } from "./review-threads.ts";
 export {
   readApprovalWait,
 } from "./review-wait.ts";

@@ -97,6 +97,8 @@ export interface WriterInput {
   fix: string | undefined;
   /** Findings to fix from the previous round. */
   defects: readonly string[] | undefined;
+  /** The thread replies of the previous round, as text. */
+  replies?: string;
 }
 
 function branchText(input: WriterInput): string {
@@ -141,6 +143,12 @@ export function writerSections(input: WriterInput): PromptSection[] {
   if (input.defects !== undefined) {
     sections.push({ title: "Defects", body: list(input.defects) });
   }
+  if (input.replies !== undefined) {
+    const body =
+      "Return the full list of `replies` again, changed where needed.\n\n" +
+      input.replies;
+    sections.push({ title: "Thread replies proposed so far", body });
+  }
   return sections;
 }
 
@@ -153,6 +161,8 @@ export interface AcceptorInput {
   /** The head an earlier Acceptor passed before the branch was rebased. */
   accepted?: RebasedFrom;
   fix: string | undefined;
+  /** The replies proposed for the handed-over review threads, as text. */
+  replies?: string;
 }
 
 /**
@@ -192,6 +202,13 @@ export function acceptorSections(input: AcceptorInput): PromptSection[] {
   }
   if (input.fix !== undefined) {
     sections.push({ title: "Fix reason", body: input.fix });
+  }
+  if (input.replies !== undefined) {
+    const body =
+      "Each review thread the fix reason lists must be fixed by the diff or answered " +
+      "by a correct reply below; anything else is a defect. The replies are posted " +
+      `publicly after a pass.\n\n${input.replies}`;
+    sections.push({ title: "Proposed thread replies", body });
   }
   return sections;
 }

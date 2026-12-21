@@ -25,6 +25,11 @@ import {
   jobContext,
   seedComment,
 } from "./fake-job.test.ts";
+import {
+  answerThreads,
+  type FakeThread,
+  routeReplies,
+} from "./fake-threads.test.ts";
 import type { GitCall, GitOutput } from "./git.ts";
 
 export const branch = "nibfin/issue-1";
@@ -57,6 +62,8 @@ export interface DeliveryWorld {
   pushRuns: unknown[];
   /** Comments on pull requests, by number. */
   pullComments: Map<number, FakeComment[]>;
+  /** The review threads of pull request 7. */
+  threads: FakeThread[];
   /** The pull requests GitHub associates with a commit, by SHA. */
   commitPulls: Map<string, unknown[]>;
   agent: FakeDeps;
@@ -273,6 +280,7 @@ export async function deliveryWorld(options: WorldOptions = {}): Promise<Deliver
     checkRuns: new Map(),
     pushRuns: [],
     pullComments: new Map(),
+    threads: [],
     commitPulls: new Map(),
     agent,
     git,
@@ -296,6 +304,10 @@ export async function deliveryWorld(options: WorldOptions = {}): Promise<Deliver
   routePulls(world);
   routeBranches(world);
   routeRuns(world);
+  issues.github.routes.set("POST /graphql", (request) =>
+    answerThreads(world.threads, request) ?? { status: 404, data: {} },
+  );
+  routeReplies(issues.github, () => world.threads);
   const fallback = issues.github.routes;
   const original = fallback.get.bind(fallback);
   fallback.get = (key: string) =>

@@ -16,6 +16,7 @@ import { StageError } from "./errors.ts";
 import { githubRemoteUrl, type GitRunner, runGitProcess } from "./git.ts";
 import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
 import type { Progress } from "./progress.ts";
+import { type StageThread, threadsLine } from "./review-threads.ts";
 
 /** The comment key of the report a blocked review or merge leaves on the Issue. */
 export const reviewBlockedCommentKey = "review-blocked";
@@ -71,7 +72,9 @@ export const handBackToShape: NextAction = { stage: "deliver", reason: null };
 /**
  * Writes the marked `review` comment on the pull request, recording `head` on its
  * `Reviewed head:` line and the version of the Shape the review read on its
- * `Reviewed Shape:` line, and asks for a Deliver `review` fix.
+ * `Reviewed Shape:` line, and asks for a Deliver `review` fix. `findings`, the review
+ * threads it sends back, add a `Review threads:` line to that header, which shows
+ * later whether the comment still asks for the fix.
  */
 export async function sendBackToDeliver(
   scope: ReviewScope,
@@ -79,8 +82,13 @@ export async function sendBackToDeliver(
   head: string,
   shapeVersion: string,
   text: string,
+  findings?: readonly StageThread[],
 ): Promise<NextAction> {
-  const body = `Reviewed head: ${head}\nReviewed Shape: ${shapeVersion}\n\n${text}`;
+  const header = [`Reviewed head: ${head}`, `Reviewed Shape: ${shapeVersion}`];
+  if (findings !== undefined) {
+    header.push(threadsLine(findings));
+  }
+  const body = `${header.join("\n")}\n\n${text}`;
   const target = pullTarget(scope, pullNumber);
   const comment = await upsertMarkedComment(
     scope.client,

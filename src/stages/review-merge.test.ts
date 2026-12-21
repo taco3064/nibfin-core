@@ -21,6 +21,7 @@ import {
   reviewWorld,
 } from "./fake-review.test.ts";
 import { fakeReviewRow, recordFakeRun } from "./fake-job.test.ts";
+import { commentUrl, fakeThread, threadComment } from "./fake-threads.test.ts";
 import { trackProgress } from "./progress.ts";
 import { describeBlocked, mergeReviewed } from "./review-merge.ts";
 
@@ -155,11 +156,16 @@ describe("mergeReviewed", () => {
       },
     });
     addReview(w, { id: 1, login: "ann", state: "APPROVED" });
+    // A thread nobody with write access wrote in is no finding but still unresolved.
+    const thread = fakeThread("T1", [threadComment("eve", "Hm.")]);
+    w.threads.push(thread);
     await expectBlocked(w, /code owner/);
     const text = blockedText(w);
     assert.doesNotMatch(text, /approving review\(s\)/);
     assert.match(text, /most recent push/);
-    assert.match(text, /review thread/);
+    const url = commentUrl(thread.comments[0].id);
+    assert.ok(text.includes(`review thread to be resolved. Unresolved: ${url}.`));
+    assert.equal(thread.resolved, false);
     assert.deepEqual(w.mergeRequests, []);
     assert.deepEqual(reviewComments(w), []);
   });

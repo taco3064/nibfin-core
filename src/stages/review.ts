@@ -36,8 +36,9 @@ import {
   sendBackToDeliver,
 } from "./review-scope.ts";
 import { reviewSections } from "./review-sources.ts";
+import { asksForFix, findingsOf, readThreads, threadList } from "./review-threads.ts";
 import { type ChangeRequest, readApprovalWait } from "./review-wait.ts";
-import { readPendingReport } from "./shape-wrong.ts";
+import { readCurrentShape, readPendingReport } from "./shape-wrong.ts";
 import { wakeDownstream } from "./wake.ts";
 
 /** The CI outcomes carry the required checks and their results. */
@@ -137,10 +138,11 @@ async function review(
 /**
  * At `review`: a pending report that the Shape is wrong stops it (no review, no
  * merge). Otherwise it pins the PR head, reuses a review already recorded for that
- * head and the current Shape version, or a passing one an `approval-wait` comment
- * records (a writer's request for changes on the head becomes the review fix; else
- * the merge is re-checked), else reviews it, re-reads GitHub and acts on
- * the verdict only for the same head. A finish Job never reviews: when the head
+ * head and the current Shape version while it still asks for the fix, or a passing one
+ * an `approval-wait` comment records (a writer's request for changes on the head
+ * becomes the review fix; else the merge is re-checked). Else unresolved review
+ * threads go back to Deliver; without any it reviews the head, re-reads GitHub and
+ * acts on the verdict only for the same head. A finish Job never reviews: when the head
  * still needs the reviewer it asks for the review stage instead.
  */
 async function reviewPullRequest(
@@ -161,18 +163,30 @@ async function reviewPullRequest(
   await readPullRequest(client, context.repo, pull.number);
   const existing = await currentReview(client, issue, pull);
   if (existing?.current === true) {
-    const { url } = existing.comment;
-    deps.log(`${url} already reviews ${head}; requesting the review fix`);
-    return requestReviewFix;
-  }
-  if (existing !== undefined) {
+    const { url, body } = existing.comment;
+    if (await asksForFix(client, context.repo, pull.number, body)) {
+      deps.log(`${url} already reviews ${head}; requesting the review fix`);
+      return requestReviewFix;
+    }
+    deps.log(`The review threads ${url} asks about are settled`);
+  } else if (existing !== undefined) {
     deps.log(`${existing.comment.url} was written for another Shape version`);
   }
   const wait = await readApprovalWait(client, issue, pull);
   if (wait?.kind === "changes-requested") {
     deps.log(`${wait.review.url} requests changes on ${head}; requesting a review fix`);
-    const text = await describeChangeRequest(scope, pull, wait.review);
-    return sendBackToDeliver(scope, pull.number, head, wait.shapeVersion, text);
+    const change = await describeChangeRequest(scope, pull, wait.review);
+    const threads = await readThreads(client, context.repo, pull.number);
+    const findings = findingsOf(threads);
+    const reviewId = String(wait.review.id);
+    // Only a request that has an open thread of its own lists the threads.
+    const listed = findings.some((thread) => thread.review?.id === reviewId)
+      ? findings
+      : undefined;
+    const text =
+      listed === undefined ? change : `${change}\n\n${threadList(listed)}`;
+    const { number } = pull;
+    return sendBackToDeliver(scope, number, head, wait.shapeVersion, text, listed);
   }
   if (wait !== undefined) {
     deps.log(`The Shape review of ${head} already passed; re-checking the merge`);
@@ -181,6 +195,18 @@ async function reviewPullRequest(
   if (!isAgentContext(context)) {
     deps.log(`${pull.url} at ${head} needs the reviewer; asking for the review stage`);
     return { stage: "review", reason: null };
+  }
+  // Threads that already exist go back before a reviewer run is spent on the head.
+  // Without an approved Shape the review below blocks.
+  const shape = await readCurrentShape(client, issue);
+  if (shape !== undefined) {
+    const findings = findingsOf(await readThreads(client, context.repo, pull.number));
+    if (findings.length > 0) {
+      deps.log(`${pull.url} has unresolved review threads; requesting a review fix`);
+      const text = threadList(findings);
+      const { version } = shape;
+      return sendBackToDeliver(scope, pull.number, head, version, text, findings);
+    }
   }
   const { verdict, shapeVersion } = await review(scope, context, snapshot, stage);
   const now = deriveStage(await readOpenSnapshot(scope));

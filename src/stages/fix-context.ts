@@ -10,6 +10,7 @@ import { describeNewBaseCommits, rebaseInstructions } from "./base-moved.ts";
 import type { FixPointer } from "./deliver-eligibility.ts";
 import type { Git } from "./git.ts";
 import { fenced } from "./prompt.ts";
+import { type StageThread, threadDetails } from "./review-threads.ts";
 
 /** How many trailing lines of a failed job's log the Writer and Acceptor get. */
 export const logTailLines = 200;
@@ -85,15 +86,17 @@ async function describeRun(
  * `ci-failure` → the failed checks with URLs (required ones, or any check on the head
  * when the base requires none), and the log tail of each
  * GitHub Actions job (other checks and statuses: URL only); `review` → the review
- * comment; `cd-failure` → the failed CD runs that decided the fix (the Issue's own
- * merge, or another Issue's fix on a newer base head, #772), their merged PR and
- * merge commit, with the log tails of their failed jobs; `conflict` → the PR, what
- * to do, and the commits of the base the branch lacks with their pull requests. Log
- * text is redacted of the token.
+ * comment and the unresolved review threads in `threads`; `cd-failure` → the failed
+ * CD runs that decided the fix (the Issue's own merge, or another Issue's fix on a
+ * newer base head, #772), their merged PR and merge commit, with the log tails of
+ * their failed jobs; `conflict` → the PR, what to do, and the commits of the base
+ * the branch lacks with their pull requests. Log and thread text is redacted of the
+ * token.
  */
 export async function describeFix(
   options: FixContextOptions,
   fix: FixPointer,
+  threads: readonly StageThread[] = [],
 ): Promise<string> {
   const parts = [`Reason: ${fix.reason}`];
   if (fix.reason === "ci-failure") {
@@ -114,6 +117,9 @@ export async function describeFix(
       `Pull request: ${fix.pullRequest.url}`,
       `Review comment: ${fix.comment.url}`,
       fenced(options.redact(fix.comment.body)),
+      threads.length === 0
+        ? "No review thread is open."
+        : `Unresolved review threads:\n\n${options.redact(threadDetails(threads))}`,
     );
   } else if (fix.failedOn === undefined) {
     parts.push("No merged pull request with a failed CD run was found.");
