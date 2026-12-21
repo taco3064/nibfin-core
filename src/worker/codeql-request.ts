@@ -176,32 +176,48 @@ function commitsOf(alerts: ReadonlyArray<{ commit: string | null }>): string[] {
   return [...new Set(commits)].slice(0, commitLimit);
 }
 
+/** `read`, made only once for each key. */
+function once<K, V>(read: (key: K) => Promise<V>): (key: K) => Promise<V> {
+  const made = new Map<K, Promise<V>>();
+  return (key) => {
+    const result = made.get(key) ?? read(key);
+    made.set(key, result);
+    return result;
+  };
+}
+
 /**
- * Who a request for alerts on `commits` is assigned to (R3.82): the first Assignee of
- * the Issue merged last among those that hold them, else of the one before it, and
- * without any the repository's owner, if that is a user.
+ * Tells who a request for alerts on some commits is assigned to (R3.82): the first
+ * Assignee of the Issue merged last among those that hold them, else of the one before
+ * it, and without any the repository's owner, if that is a user. What it read is kept,
+ * so that choosing again for fewer commits reads nothing twice.
  */
-async function assigneeFor(
+function assigneeChooser(
   at: Repository,
-  commits: readonly string[],
-): Promise<string | undefined> {
-  const deliveries: Delivery[] = [];
-  for (const commit of commits) {
-    const delivery = await deliveryOf(at, commit);
-    if (delivery !== undefined) {
-      deliveries.push(delivery);
+): (commits: readonly string[]) => Promise<string | undefined> {
+  const delivered = once((commit: string) => deliveryOf(at, commit));
+  const issueOf = once((number: number) => readIssue(at, number));
+  const assignable = once((login: string) => isAssignable(at, login));
+  const owner = once(() => ownerUser(at));
+  return async (commits) => {
+    const deliveries: Delivery[] = [];
+    for (const commit of commits) {
+      const delivery = await delivered(commit);
+      if (delivery !== undefined) {
+        deliveries.push(delivery);
+      }
     }
-  }
-  deliveries.sort(mergedLast);
-  for (const number of new Set(deliveries.map(({ issue }) => issue))) {
-    const issue = await readIssue(at, number);
-    // A branch can be named for a number that is no Issue.
-    const login = issue?.pullRequest === false ? issue.assignees.at(0) : undefined;
-    if (login !== undefined && await isAssignable(at, login)) {
-      return login;
+    deliveries.sort(mergedLast);
+    for (const number of new Set(deliveries.map(({ issue }) => issue))) {
+      const issue = await issueOf(number);
+      // A branch can be named for a number that is no Issue.
+      const login = issue?.pullRequest === false ? issue.assignees.at(0) : undefined;
+      if (login !== undefined && await assignable(login)) {
+        return login;
+      }
     }
-  }
-  return ownerUser(at);
+    return owner(undefined);
+  };
 }
 
 /** Whether Nibfin wrote the Issue for one of the `waiting` alerts. */
@@ -357,7 +373,7 @@ async function fileOn(
   if (ours) {
     remember(context, at.repo, issue.number);
     const commits = commitsOf(markersIn(issue.body));
-    await complete(at, issue, () => assigneeFor(at, commits));
+    await complete(at, issue, () => assigneeChooser(at)(commits));
   }
   await addTo(context, at, issue, alerts);
 }
@@ -370,11 +386,20 @@ async function open(
 ): Promise<void> {
   const commits = new Set<string | null>([null, ...commitsOf(alerts)]);
   const chosen = fitting(alerts.filter(({ commit }) => commits.has(commit)));
-  const assignee = await assigneeFor(at, commitsOf(chosen));
-  const listed = await stillWaiting(context, at.repo, chosen);
-  if (listed.length === 0) {
-    return;
-  }
+  const choose = assigneeChooser(at);
+  let listed = chosen;
+  let assignee: string | undefined;
+  let held: string[];
+  // Alerts can be withdrawn while GitHub is read. The Assignee must come from the
+  // commits of those the request lists, so it is chosen again when a commit left.
+  do {
+    held = commitsOf(listed);
+    assignee = await choose(held);
+    listed = await stillWaiting(context, at.repo, listed);
+    if (listed.length === 0) {
+      return;
+    }
+  } while (commitsOf(listed).length < held.length);
   const lead = "CodeQL raised these alerts on the default branch.";
   const unassigned = assignee === undefined
     ? "\n\nNo Assignee could be chosen: a member must assign this request."
