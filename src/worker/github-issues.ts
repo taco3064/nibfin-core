@@ -39,7 +39,7 @@ export interface IssueComment {
   url: string;
 }
 
-function repoPath(repo: string): string {
+export function repoPath(repo: string): string {
   const [owner, name] = repo.split("/");
   return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
@@ -62,7 +62,7 @@ async function userCall(
   }
 }
 
-function issueOf(data: unknown): Issue {
+export function issueOf(data: unknown): Issue {
   const found = record(data);
   const { number, title, state, labels, assignees, comments } = found;
   if (typeof number !== "number" || typeof title !== "string") {
@@ -82,7 +82,7 @@ function issueOf(data: unknown): Issue {
   };
 }
 
-function listOf(data: unknown, what: string): unknown[] {
+export function listOf(data: unknown, what: string): unknown[] {
   if (!Array.isArray(data)) {
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", `GitHub returned no ${what}`);
   }
@@ -164,7 +164,7 @@ export async function addAssignees(
   await userCall(deps, "Adding the Assignee", request);
 }
 
-function commentOf(data: unknown): IssueComment {
+export function commentOf(data: unknown): IssueComment {
   const found = record(data);
   const { login, type } = record(found.user);
   return {

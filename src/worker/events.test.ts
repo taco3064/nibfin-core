@@ -41,6 +41,13 @@ describe("subscribed events", () => {
       check_suite: ["completed"],
       status: "any",
       push: "any",
+      code_scanning_alert: [
+        "created",
+        "appeared_in_branch",
+        "reopened",
+        "reopened_by_user",
+        "closed_by_user",
+      ],
     });
   });
 });

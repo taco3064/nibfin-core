@@ -15,6 +15,15 @@ export const botKey = "meta:bot";
 /** The prefix of a host's stop notices, one for each job it must stop. */
 export const stopPrefix = (hostId: string) => `stop:${hostId}:`;
 export const stopKey = (hostId: string, id: string) => `${stopPrefix(hostId)}${id}`;
+export const alertPrefix = "alert:";
+/** The CodeQL alerts of a repository that wait to be filed, matched without case. */
+export const repoAlerts = (repo: string) => `${alertPrefix}${repo.toLowerCase()}:`;
+/** The same alert's entries, one for each commit it was found on. */
+export const alertNumberPrefix = (repo: string, number: number) =>
+  `${repoAlerts(repo)}${number}:`;
+/** A waiting alert; `commit` is `none` when its delivery named no commit. */
+export const alertKey = (repo: string, number: number, commit: string) =>
+  `${alertNumberPrefix(repo, number)}${commit}`;
 /** The records of ended jobs; their keys sort by the time the job ended. */
 export const recordPrefix = "rec:";
 /** A time as keys hold it, so that they sort by it. */
