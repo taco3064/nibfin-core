@@ -41,13 +41,6 @@ describe("subscribed events", () => {
       check_suite: ["completed"],
       status: "any",
       push: "any",
-      code_scanning_alert: [
-        "created",
-        "appeared_in_branch",
-        "reopened",
-        "reopened_by_user",
-        "closed_by_user",
-      ],
     });
   });
 });
@@ -59,6 +52,7 @@ describe("deliveries", () => {
       ["issues", undefined],
       ["ping", undefined],
       ["installation", "created"],
+      ["code_scanning_alert", "created"],
       ["toString", undefined],
     ] as const) {
       const payload = { ...issues({}), action };

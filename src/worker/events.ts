@@ -1,8 +1,7 @@
 // A verified webhook delivery turned into a wake (R4.55): only the events in
 // `subscribedEvents`, only for registered repositories, by the payload rules of
 // `wakeTargetOf`, and only when the Issue's first Assignee registered the repository
-// (R4.20, R4.22). A code scanning alert wakes nothing: it is read for the `request`
-// of new CodeQL alerts (`codeql-alert.ts`).
+// (R4.20, R4.22).
 import { issueOfBranch } from "../github/branches.ts";
 import { usableTitle } from "../route/issue-title.ts";
 import {
@@ -11,7 +10,6 @@ import {
   type WakePayload,
 } from "../route/wake-target.ts";
 import { StageError } from "../stages/errors.ts";
-import { type Alert, alertActions, alertOf } from "./codeql-alert.ts";
 import { WorkerError } from "./http.ts";
 import type { Subject, Wake } from "./queue.ts";
 
@@ -33,7 +31,6 @@ export const subscribedEvents: Readonly<Record<string, readonly string[] | "any"
   check_suite: ["completed"],
   status: "any",
   push: "any",
-  code_scanning_alert: alertActions,
 };
 
 /** What the Worker reads of a delivery besides `WakePayload`. */
@@ -51,9 +48,7 @@ export interface DeliveryContext {
 
 export type DeliveryDecision =
   | { state: "ignored"; code: string; repo?: string }
-  | { state: "wake"; wake: Wake }
-  | { state: "alert"; repo: string; alert: Alert }
-  | { state: "withdraw"; repo: string; number: number };
+  | { state: "wake"; wake: Wake };
 
 const ignored = (code: string, repo?: string): DeliveryDecision => ({
   state: "ignored",
@@ -143,17 +138,6 @@ export function defaultBranchPush(eventName: string, value: unknown): string | u
   return isRepoName(repo) && !other ? repo : undefined;
 }
 
-/** What a code scanning alert of a registered repository asks for. */
-function alertDecision(value: unknown, repo: string): DeliveryDecision {
-  const read = alertOf(value);
-  if (read.kind === "raise") {
-    return { state: "alert", repo, alert: read.alert };
-  }
-  return read.kind === "withdraw"
-    ? { state: "withdraw", repo, number: read.number }
-    : ignored("ALERT_IGNORED", repo);
-}
-
 /**
  * What a verified delivery wakes: an Issue route job (from `{ issue }`, or from the
  * Issue of a `nibfin/issue-*` branch), a commit route job (`{ sha }`), the
@@ -161,8 +145,7 @@ function alertDecision(value: unknown, repo: string): DeliveryDecision {
  * with the code saying why. An `issues` payload with a first Assignee who did not
  * register the repository wakes nothing (R4.22); an empty Assignee list still wakes,
  * so the route reports the missing Assignee (R3.32). A payload without a field its
- * event always has is `400 STAGE_INPUT_INVALID`. A code scanning alert is answered
- * with the alert to file or to withdraw instead of a wake.
+ * event always has is `400 STAGE_INPUT_INVALID`.
  */
 export async function decideDelivery(
   eventName: string,
@@ -182,9 +165,6 @@ export async function decideDelivery(
   }
   if (!(await context.isRegistered(repo))) {
     return ignored("REPO_NOT_REGISTERED", repo);
-  }
-  if (eventName === "code_scanning_alert") {
-    return alertDecision(value, repo);
   }
   const decided = wakeTarget(eventName, payload, repo);
   if (decided.kind === "skip") {

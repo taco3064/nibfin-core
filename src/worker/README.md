@@ -8,9 +8,8 @@ hosts that cover a job's repository and the repositories its user registered in 
 installation (R4.33). It reads one setting from a repository's `.nibfin/settings.json`: how long a
 host may be offline before its job is taken back (R7.14, "Offline limit"). It writes to
 GitHub only for `init` and to answer a `pending` Issue, both with the user's token (see
-"Init" and "Exclusion"), to announce a new Proposal version (see "Projects and
-Proposals"), and, as the App, to file the `request` of new CodeQL alerts (see "CodeQL
-alerts"). It keeps no delivery state: Core still decides each stage from GitHub (R1.18,
+"Init" and "Exclusion"), and to announce a new Proposal version (see "Projects and
+Proposals"). It keeps no delivery state: Core still decides each stage from GitHub (R1.18,
 R4.35).
 
 Each installation has its own Durable Object (`NibfinQueue`, named
@@ -28,10 +27,6 @@ and the problem codes of their settings, for the admin (`diag:`) and for each us
 registered them (`diagu:`). A queued or running job also keeps its Issue's title, when the
 delivery or the `POST /jobs` wake that queued it carried one; no other place stores a
 title. It keeps no account or installation record.
-A CodeQL alert that waits to be filed is kept (`alert:`) with its repository, number,
-link, rule, severity, path, line and commit, private repositories included, until it is
-filed or withdrawn, and at most 24 hours; an entry past that is deleted by the next
-webhook (see "CodeQL alerts").
 For the usage counts it also keeps the last day it counted (`meta:counted`); the counts
 themselves, numbers only, are in one more object of the class, named `usage` (see "Usage
 counts").
@@ -194,9 +189,6 @@ The one exception is a user revoking the App (see "Webhooks").
   personal account's repository all share the installation (R5.57). `PUT /repos` and
   `GET /installations` skip the installation read. The token is used for that request
   only and never stored, logged or forwarded.
-- **installation token for CodeQL alerts**: minted for the one repository only, with
-  `issues: write`, `pull_requests: read` and `metadata: read`, kept in memory for one
-  filing pass, and never stored, logged, returned or sent to a host.
 - **installation token for an announcement**: minted for a project's repositories only,
   with `contents: write` and nothing else, used to list them and send their events, and
   never stored, logged or returned (see "Projects and Proposals").
@@ -221,7 +213,7 @@ root; every other path below comes after
 
 | Method and path | Credential | Answer |
 | --- | --- | --- |
-| `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}`, `202 {state: "alert"}` for a CodeQL alert to file, or `200 {state: "ignored", code}` |
+| `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
 | `GET /live` | none | `{build}`, with the fields of "Live summary" when one is shown |
 | `GET /installed?account=&repo=` | user token | see "Installation read-back" |
 | `GET /usage?from=&to=` | the App owner's user token | see "Usage counts" |
@@ -467,8 +459,8 @@ run ended, or the day was dropped) is absent.
   not yet counted, the removal day included, are counted first, and removal goes on when
   that fails.
 - **A repository leaves the installation** (`installation_repositories` `removed`): every
-  user's registration of it, its queued jobs, its waiting CodeQL alerts and what was read
-  of its offline limit are removed (R5.61). Its started jobs end or are taken back as usual; they get no token.
+  user's registration of it, its queued jobs and what was read of its offline limit are
+  removed (R5.61). Its started jobs end or are taken back as usual; they get no token.
   It also leaves its project (R14.5), in the same storage write. A project that loses its
   last repository is kept: nobody can read it any more, and it is deleted with the
   installation. An import it holds in parts is
@@ -927,8 +919,8 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 503 | `INSTALLATION_NO_ANSWER` | The installation's object gave no answer within 45 s (see "Cloudflare quota") |
 
 Ignored deliveries answer `200` with `EVENT_IGNORED`, `REPO_UNKNOWN`,
-`REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE`, `ASSIGNEE_NOT_SERVED` or
-`ALERT_IGNORED`. The usage counts log `USAGE_COUNT_FAILED`, `USAGE_DAY_DROPPED` and `USAGE_DAY_EXPIRED`.
+`REPO_NOT_REGISTERED`, `WAKE_SKIPPED`, `WAKE_NO_ISSUE` or `ASSIGNEE_NOT_SERVED`. The
+usage counts log `USAGE_COUNT_FAILED`, `USAGE_DAY_DROPPED` and `USAGE_DAY_EXPIRED`.
 
 ## Rows read
 
@@ -950,12 +942,10 @@ reads, its background reads included, in these variables:
 covers the single keys and the 4 due repositories a round takes from the due index.
 An event that checks the stage limits ("Stage limits") also reads `W` rows, and for each
 entry whose time has come its repository's registrations.
-A webhook also reads every CodeQL alert that waits to be filed (`A` rows), in the
-background, with the registrations of their repositories.
 
 | Request or event | Most rows read |
 | --- | --- |
-| `POST /webhook` (every handled event, `+ A`), `POST /jobs`, `hosts/connect`, a socket's close or error, an invalid message, `POST /hosts`, `PUT` and `DELETE /repos` | `Q`; 1 more (the newest chunk) when the event ends jobs with a record, such as a default-branch push that stops verification stages |
+| `POST /webhook` (every handled event), `POST /jobs`, `hosts/connect`, a socket's close or error, an invalid message, `POST /hosts`, `PUT` and `DELETE /repos` | `Q`; 1 more (the newest chunk) when the event ends jobs with a record, such as a default-branch push that stops verification stages |
 | `done` | `Q + 1`: the newest chunk, which the job's record is added to |
 | `hello` | `Q + L`: the host's stop notices |
 | `DELETE /hosts/self`, `DELETE /hosts/{user_id}/{name}` | `Q + L + E + 1`: `L` is the host's stop notices and 2 for each of its pending commands, 1 for the marker of indexed commands |
@@ -1857,8 +1847,7 @@ key. The token is checked as for the other user-token endpoints (see "Credential
 Only the events and actions of `subscribedEvents` (`events.ts`) are handled:
 `issues` (`opened`, `reopened`, `closed`, `assigned`, `unassigned`, `labeled`,
 `unlabeled`), `pull_request_review` (`submitted`), `workflow_run` and `check_suite`
-(`completed`), `status`, `push` and `code_scanning_alert` (see "CodeQL alerts").
-`issues.status_changed` and `ping` are ignored: they
+(`completed`), `status` and `push`. `issues.status_changed` and `ping` are ignored: they
 wake nothing. `installation` (`deleted`, `suspend`, `unsuspend`) and
 `installation_repositories` (`removed`) wake nothing either: they remove or stop what is
 described in "Removal", and their other actions are ignored. `github_app_authorization`
@@ -1883,48 +1872,6 @@ The job's `assignee` has three states:
 
 The event sender goes in `writers`; the route checks their write permission (R3.56).
 A wake without a sender (a commit or a check) is `unconditional`.
-
-### CodeQL alerts
-
-A `code_scanning_alert` of a registered repository wakes nothing. It files a `request`
-Issue for the Scope stage, in both delivery modes. It is no verification stage or merge
-condition, and changes no delivered Issue. An installation that has not accepted the
-App's permission "Code scanning alerts: read" gets no such event, and nothing else
-changes for it.
-
-**Which alerts.** `created`, `appeared_in_branch`, `reopened` and `reopened_by_user` file
-an alert when its tool is `CodeQL`, it is on the default branch and it is neither
-dismissed nor fixed. A user's reopening names no `ref` or commit, so both come from the
-alert's most recent instance. Such a delivery is stored first and answered
-`202 {state: "alert"}`. `closed_by_user` drops the alert if it still waits, and like
-every other alert is answered `200 {state: "ignored", code: "ALERT_IGNORED"}`. A payload
-without an alert number is `400 WEBHOOK_PAYLOAD_INVALID`. Other actions are
-`EVENT_IGNORED`.
-
-**Filing.** At the end of a webhook, after the answer, a pass files the waiting alerts
-of one repository: the delivery's own, else the one whose alert waited longest. An
-`installation` delivery and an `installation_repositories` `removed` one start no pass.
-The passes of an installation run one after another.
-
-- The request is the open Issue titled `New CodeQL alerts on the default branch` that
-  is either a Bot's with the marker of a waiting alert in its body, or else labelled
-  `request`, the newest one.
-- Without one, a new Issue is created with the label `request` and an Assignee, for the
-  alerts of at most 4 commits; the others follow as a comment. With one, a single comment
-  adds the alerts it does not list yet; its Assignee, labels and body stay as they are.
-- Each alert is listed with its link, rule, severity, file and line, and commit, after
-  the hidden marker `<!-- nibfin:codeql-<number>-<commit> -->`. The alert's message, the
-  rule's description and code are neither stored nor published.
-- The Assignee of a new request is the first Assignee of the Issue whose pull request
-  was merged last among those that hold the listed commits, else of the one before it,
-  and so on, and else the repository's owner. An organization cannot be assigned: the
-  request says that a member must assign it.
-- A request of ours that lacks its Assignee or label gets them, the label last.
-
-**Failures.** A failed filing changes no delivery's answer. A pass makes at most 25
-subrequests, retries included; what it cannot file is logged as `ALERTS_NOT_FILED` and
-waits for a later webhook. After 24 hours an alert is dropped (`ALERTS_DROPPED`), as are
-those of a repository that is no longer registered.
 
 ## Verification slots
 

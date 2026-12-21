@@ -26,7 +26,6 @@ import {
 } from "./fake-worker.test.ts";
 import { hashKey } from "./hosts.ts";
 import {
-  alertKey,
   codeKey,
   commandHostKey,
   commandKey,
@@ -704,21 +703,6 @@ describe("the rows a request reads", () => {
       });
     }
   }
-
-  it("of a webhook with alerts waiting to be filed add the waiting ones", async () => {
-    const alerts = [1, 2, 3].map((number): [string, unknown] => [
-      alertKey("acme/app", number, "none"),
-      { repo: "acme/app", at: now, number, commit: null },
-    ]);
-    const { small, large } = await worlds();
-    const read = [];
-    for (const world of [small, large]) {
-      const found = { ...world, data: [...world.data, ...alerts] };
-      read.push(await rowsRead(found, delivery("ping", { repository }), admin));
-    }
-    const seen = `read ${read.join(" and ")}`;
-    assert.ok(read.every((rows) => rows <= queue + alerts.length + marker), seen);
-  });
 
   it("of /installations are the caller's own where they reach", async () => {
     for (const caller of callers) {
