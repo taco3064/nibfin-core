@@ -234,8 +234,9 @@ root; every other path below comes after
 | `GET /hosts` | user token | `{hosts: [{user_id, name, login, code, online, created_at}]}`: the user's own, and every host for the admin |
 | `DELETE /hosts/{user_id}/{name}` | user token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self`; another user's host only for the admin, else `403 NOT_ADMIN` |
 | `POST /hosts/{user_id}/{name}/commands` `{command, value, mode}` | user token | `201 {id, state: "pending", ...}` or `200 {state: "run_on_host", reason, command}`, see "Host commands" |
-| `GET /commands/{id}` | user token | the record of the caller's command, with `state` `pending` or `finished` and, when finished, `outcome` (see "Host commands"), else `404 COMMAND_NOT_FOUND` |
+| `GET /commands/{id}` | user token | the record of the caller's command, with `state` `pending` or `finished`; when pending, `progress` and `message`; when finished, `outcome`; `picked_up_at` once the pickup is reported (see "Host commands"), else `404 COMMAND_NOT_FOUND` |
 | `POST /hosts/commands/{id}/done` `{result}` | host key | `{state: "done"}`; a host registered with a code gets `403 HOST_NOT_ALLOWED` |
+| `POST /hosts/commands/{id}/started` `{started_at}` | host key | `{state: "started"}`; `400 COMMAND_START_INVALID`; a host registered with a code gets `403 HOST_NOT_ALLOWED` |
 | `DELETE /hosts/self` | host key | `{state: "revoked"}`; its sockets close, its unfinished jobs go back to their place, its stop notices are removed and its pending commands end |
 | `GET /hosts/connect` | host key | WebSocket upgrade |
 | `POST /jobs` `{repo, issue, stage, reason?, assignee?, title?}`, or `{repo, stage: "verify", verifyStage?}` | host key | as `/webhook`; Core's wake after a stage (R4.32), or of the repository's verification job. `title` is the Issue's title for `/live`; one that is not a string, is blank or is over 256 characters is ignored, as is one on a `verify` wake, and never refuses the wake |
@@ -959,8 +960,9 @@ background, with the registrations of their repositories.
 | `hello` | `Q + L`: the host's stop notices |
 | `DELETE /hosts/self`, `DELETE /hosts/{user_id}/{name}` | `Q + L + E + 1`: `L` is the host's stop notices and 2 for each of its pending commands, 1 for the marker of indexed commands |
 | `POST /hosts/{user_id}/{name}/commands` | `Q + E + 2`: the marker and the host |
-| `GET /commands/{id}` | `E + 2`: the marker and the record |
-| `POST /hosts/commands/{id}/done` | `E + 4`: the host's key and record, the marker and the command |
+| `GET /commands/{id}` | `E + 2 + L`: the marker and the record; `L` is 2 for each pending command of the host, and counts only for a command whose pickup must be judged |
+| `POST /hosts/commands/{id}/done` | `E + 4 + L`: the host's key and record, the marker and the command; `L` is 2 for each pending command of the host |
+| `POST /hosts/commands/{id}/started` | `E + 4`: the host's key and record, the marker and the command |
 | `installation_repositories` `removed` | `Q + L`: the registrations of the removed repositories, 1 for each of them for its project, that project, and its staged import's record when it loses its last repository before a version |
 | `installation` `deleted` | 0 |
 | `POST /jobs/{id}/token` | `Q + L`: the job user's registrations, which the token covers |
@@ -1180,7 +1182,7 @@ apply.
 | `host_jobs` | `installation`, `host`, `jobs` (1 to 64 or `auto`) | the `jobs` command |
 | `host_remove_provider` | `installation`, `host`, `provider`, `mode` | the `remove_provider` command |
 | `host_serve_installation` | `installation`, `host`, `target_installation`, `mode` | the `serve_installation` command |
-| `host_command` | `installation`, `id` | whether a command finished, its outcome, result and preview (see "Host commands") |
+| `host_command` | `installation`, `id` | whether a command finished; how far an unfinished one has come; its outcome, result and preview (see "Host commands") |
 
 **Publishing a plan.** `publish_plan` and `publish_apply` publish a plan made in chat
 with the Scope skill's Publish rules (R14.18). `manifest` is one object:
@@ -1667,11 +1669,19 @@ operator's, R5.99), an offline one and one without a runner are answered
 | `serve_installation` | run `gh nibfin init` in a repository of installation `<n>` on that host |
 
 **The record** holds the command, the value, the mode, the host and its user, when it
-was issued and ended, its stored state (`pending`, `done` or `failed`) and the result. It is
+was issued and ended, its stored state (`pending`, `done` or `failed`) and the result. It
+also holds `reportsStarts`, set when every socket the command went to declared `starts`;
+`startedAt`, when the host's runner started it; and `freeSince`, when the host last
+finished another command while this one was waiting for its pickup. It is
 kept 24 hours (R2.12): each command request and revoke first removes older ones, which
 it finds by when they were issued (`command-index.ts`), and removing the installation
 removes all. Only its issuer reads it. A command that did not
 reach the host stays `pending` and is not sent again.
+
+**The pickup** the host posts as `{started_at}`, an RFC 3339 time, else
+`400 COMMAND_START_INVALID`. The first report on a `pending` record stores it, limited to
+the range from when the command was issued to now, so that a station with a wrong clock
+still reports its pickup. A repeated report, and one after the result, change nothing.
 
 **The result** the host posts is a JSON object of at most 64 KiB with a string `state`,
 else `400 COMMAND_RESULT_INVALID`. It makes a `pending` record `done`; a repeated post
@@ -1700,6 +1710,25 @@ apply with mode `apply`; for `upgrade` and `jobs` it says to call again with no 
 From a `confirmation_required` preview the answer leaves out that `code` and `message`,
 which ask for a CLI flag. Any other result, including its `command`, is answered as the
 host posted it, and the stored record is not changed.
+
+**An unfinished command** answers one `progress` with a `message` in plain words, worked
+out each time it is read, as no timer marks it (R1.15). The first matching row decides:
+
+| Case | `progress` |
+| --- | --- |
+| The record has `startedAt` | `running` |
+| The record has no `reportsStarts` | `unknown` |
+| Another pending command of the host has `startedAt` | `queued` |
+| Less than 2 minutes since the later of `createdAt` and `freeSince` | `sent` |
+| Another pending command of the host has no `reportsStarts` | `unknown` |
+| Otherwise | `unanswered` |
+
+So a command that waited behind another one is `unanswered` only 2 minutes after that one
+ended. `unanswered` is not final: a later pickup or result is accepted. A station with
+more than one connection that takes commands declares no start files
+(`src/host/README.md`, "Commands from MCP"), so its commands read as `unknown` until
+their pickup is reported. `picked_up_at` is answered whenever `startedAt` is stored, also
+for a finished command.
 
 **A revoked host's pending commands end.** When the host revoked its own key and the
 command was removing its only declared provider with `apply`, it is `done` with
@@ -2225,7 +2254,9 @@ shared App (R5.105); after it, the old form, `slots` in `hello` and the `slots` 
 
 `runner` is optional, `{"version": "<text>"}` with a version matching
 `^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`: the host has a runner for its owner's commands;
-anything else closes the socket like invalid `slots`.
+anything else closes the socket like invalid `slots`. It may also hold `"starts": true`:
+the host reports when its runner starts a command, which a nibfin-host says only while one
+of its connections takes commands; any other value of `starts` counts as absent.
 
 `alive` is optional and says
 that the host can send signs of life. `verification` is described in "Verification
@@ -2247,7 +2278,8 @@ assignee?, writers, unconditional}`; a `verify` job has neither `issue` nor `sha
 
 The Worker sends `{"type": "command", id, command, value, mode}` only to a host that
 declared a runner (see "Host commands"). The host answers with `POST
-/hosts/commands/{id}/done`.
+/hosts/commands/{id}/done`, and before that with `POST /hosts/commands/{id}/started` when
+its runner reports that it started the command.
 
 The Worker sends `{"type": "stop", "id": "<job id>"}` for a job it took back from the
 host (see "Offline hosts"). The host stops that run and acknowledges with `POST

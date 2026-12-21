@@ -559,10 +559,32 @@ const cases: Case[] = [
     ceiling: () => commandsMarker + 1,
   },
   {
-    // The host's key and record, the marker and the one record.
+    // A command whose pickup is judged also reads its host's pending ones, 2 rows each.
+    name: "GET /commands/{id} awaiting its pickup",
+    event: (run) => {
+      const key = commandKey(commandIds[run.caller.id]);
+      const record = run.state.storage.data.get(key) as CommandRecord;
+      run.state.storage.data.set(key, { ...record, reportsStarts: true });
+      return asUser("GET", `/commands/${commandIds[run.caller.id]}`)(run);
+    },
+    lists: ({ pending }) => 2 * pending,
+    ceiling: ({ pending }) => commandsMarker + 1 + 2 * pending,
+  },
+  {
+    // The host's key and record, the marker and the one record, and the host's pending
+    // commands, 2 rows each.
     name: "command done",
     event: (run) => asHost("POST", `/hosts/commands/${commandIds[run.caller.id]}/done`,
       { result: { state: "done" } })(run),
+    lists: ({ pending }) => 2 * pending,
+    ceiling: ({ pending }) => 2 + commandsMarker + 1 + 2 * pending,
+  },
+  {
+    // The host's key and record, the marker and the one record.
+    name: "command started",
+    event: (run) => asHost("POST",
+      `/hosts/commands/${commandIds[run.caller.id]}/started`,
+      { started_at: "2026-12-21T04:05:06Z" })(run),
     ceiling: () => 2 + commandsMarker + 1,
   },
   {

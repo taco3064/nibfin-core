@@ -3,6 +3,7 @@
 // no more than the user may (R14.1); the object checks everything and keeps the
 // records (`host-commands.ts`).
 import { type CommandName, isCommandId } from "./command.ts";
+import { unansweredAfter } from "./command-progress.ts";
 import { hostName } from "./hosts.ts";
 import { WorkerError } from "./http.ts";
 import { askInstallation } from "./installation-object.ts";
@@ -35,7 +36,9 @@ const previewed = " Run it with mode plan first and show the user its result; ru
   "with mode apply only after the user confirms.";
 
 const answered = " It answers a command id; read the result with host_command. A state " +
-  "of run_on_host means the user must run the given command in a terminal on that host.";
+  "of run_on_host means the user must run the given command in a terminal on that " +
+  "host. " +
+  "A command can take minutes; do not send it again while it has no result.";
 
 /**
  * A tool that sends one command; `argument` names its value, if it takes one. Upgrading
@@ -132,7 +135,17 @@ export const hostTools: readonly Tool[] = [
       name: "host_command",
       description: "Reads a host command: whether it finished, how it ended and its " +
         "result. state pending: there is no result yet; do not report success or " +
-        "failure. state finished: read outcome. succeeded: the change ran; show the " +
+        "failure. Read progress (sent, running, queued, unanswered or unknown) and " +
+        "tell the user its message, with picked_up_at when present. unknown usually " +
+        "means that the station runs an older version or takes commands for more " +
+        "than one installation. A command can take minutes when the station has to " +
+        "pull or check an image, and longer when it waits for running jobs to end, " +
+        "as an upgrade does. Meanwhile read the same command again later and do not " +
+        "send it again. Do not conclude that the relay is broken while progress is " +
+        "running, queued, sent or unknown. Only unanswered, after " +
+        `${unansweredAfter}, points to a missing or stopped relay or an offline ` +
+        "station, and those are likely causes, not certain ones. " +
+        "state finished: read outcome. succeeded: the change ran; show the " +
         "read-back, including any item it does not confirm. preview_ready: nothing " +
         "has changed; show preview.plan when there is one and follow preview.next. " +
         "refused: the station did not run it; show the code and message. failed: it " +

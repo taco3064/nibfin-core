@@ -23,6 +23,7 @@ import {
   finishCommand,
   issueCommand,
   settleCommands,
+  startCommand,
 } from "./host-commands.ts";
 import { fileAlerts, keepAlert, withdrawAlert } from "./codeql-request.ts";
 import { decideDelivery, defaultBranchPush } from "./events.ts";
@@ -686,6 +687,11 @@ export class Service {
   ): Promise<Response> {
     const { user } = await this.identify(installation, request);
     return commandAnswer(this.storage, this.deps.now(), user, id);
+  }
+
+  /** `POST /hosts/commands/{id}/started`: when `host`'s runner started a command. */
+  commandStarted(request: Request, host: HostRecord, id: string): Promise<Response> {
+    return startCommand(this.storage, this.deps.now(), host, id, request);
   }
 
   /** `POST /hosts/commands/{id}/done`: the result of a command sent to `host`. */
