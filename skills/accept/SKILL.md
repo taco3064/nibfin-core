@@ -16,7 +16,8 @@ You receive only:
 - the current Issue;
 - its approved Shape;
 - the branch diff against `main`;
-- the fix reason and its pointer, when this is a fix run.
+- the fix reason and its pointer, when this is a fix run;
+- the proposed thread replies, when the fix reason lists review threads.
 
 You do not receive the Writer's summary, notes or confidence, and you must not ask for
 them or treat them as proof. Read the repository's rules, the maintained code around the
@@ -112,6 +113,10 @@ is a defect; one the approved Shape prescribes is blocked, with the cause.
   Shape asks for, is not a reason to block. Name it in your report as unverified, left to
   the pre-release run, and judge the rest. Return blocked only when what the Issue
   requires is that real behavior itself and reading the code cannot establish it.
+- When the fix reason lists review threads, each one must be fixed by the diff or
+  answered by a proposed reply that is correct. Check a reply's claims against the code:
+  it is posted publicly and resolves the thread. A thread that is neither, a wrong reply,
+  or a reply holding a credential or a product-authority rule id is a defect.
 - In a fix run, confirm by reading the diff against the cited failed run or review comment
   that it is actually resolved; do not re-run CI to show it. The next PR CI run decides
   that run's checks. (CI-failure fix runs happen in traditional mode only.)
