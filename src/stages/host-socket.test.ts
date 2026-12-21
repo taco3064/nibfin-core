@@ -27,9 +27,11 @@ before(async () => {
         response.end("plain");
       } else if (request.url === "/large") {
         response.end(JSON.stringify({ text: "x".repeat(70000) }));
+      } else if (request.url === "/jobs") {
+        response.writeHead(202);
+        response.end(JSON.stringify({ job: "queued" }));
       } else {
-        response.writeHead(request.url === "/jobs" ? 202 : 200);
-        response.end(JSON.stringify({ path: request.url, length: body.length }));
+        response.end(JSON.stringify({ token: "issued" }));
       }
     });
   });
@@ -44,7 +46,7 @@ after(async () => {
 describe("postHost", () => {
   it("posts JSON and reads the JSON answer with its status", async () => {
     const answer = await postHost(socket, "/jobs", { repo: "acme/app" });
-    assert.deepEqual(answer, { status: 202, body: { path: "/jobs", length: 19 } });
+    assert.deepEqual(answer, { status: 202, body: { job: "queued" } });
     assert.deepEqual(seen.at(-1), {
       method: "POST",
       url: "/jobs",
@@ -54,7 +56,8 @@ describe("postHost", () => {
 
   it("posts an empty body without one", async () => {
     const answer = await postHost(socket, "/token");
-    assert.deepEqual(answer, { status: 200, body: { path: "/token", length: 0 } });
+    assert.deepEqual(answer, { status: 200, body: { token: "issued" } });
+    assert.deepEqual(seen.at(-1), { method: "POST", url: "/token", body: "" });
   });
 
   it("fails on an answer that is not JSON or too large", async () => {

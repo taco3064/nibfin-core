@@ -15,7 +15,8 @@ import {
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-const script = resolve(import.meta.dirname, "../../.github/scripts/retry-step.sh");
+// Relative to the repository root, which each run uses as its directory.
+const script = ".github/scripts/retry-step.sh";
 
 let root: string;
 
@@ -39,13 +40,19 @@ const log = (name: string) => {
 
 /** Runs the step "fetch things", whose command is the shell text `command`. */
 const step = (command: string, limit = 60) =>
+  // No resolved path may enter the argument list, since CodeQL reads all of it as
+  // shell text; the attempts log's path goes through the environment instead.
   spawnSync(
     "/bin/sh",
     [script, String(limit), "fetch things", "sh", "-c",
-      `echo "$ATTEMPT" >> "${root}/attempts.log"\n${command}`],
+      `echo "$ATTEMPT" >> "$ATTEMPTS_LOG"\n${command}`],
     {
       encoding: "utf8",
-      env: { PATH: `${root}:${process.env.PATH}` },
+      cwd: resolve(import.meta.dirname, "../.."),
+      env: {
+        PATH: `${root}:${process.env.PATH}`,
+        ATTEMPTS_LOG: join(root, "attempts.log"),
+      },
       // A process that outlived its attempt would hold the output open until here.
       timeout: 30_000,
     },

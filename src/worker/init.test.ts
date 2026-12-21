@@ -159,7 +159,9 @@ describe("init of a repository", () => {
     const read = await w.init("readback");
     const url = "https://github.com/apps/nibfin-acme/installations/new";
     assert.deepEqual(read.body.install, { url });
-    assert.ok(read.body.notes!.some((note) => note.includes(url)));
+    const expected = "the Nibfin App reaches only the repositories its installation " +
+      `covers; choose them for acme/app at ${url}`;
+    assert.ok(read.body.notes!.some((note) => note === expected));
   });
 
   it("stops before any write where the App does not cover it", async () => {
