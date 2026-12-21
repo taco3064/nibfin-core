@@ -480,7 +480,10 @@ describe("/mcp messages", () => {
     }
     const metadata =
       `resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`;
-    const none = await h.send("/mcp", { method: "POST" });
+    assert.equal((await h.send("/mcp", { method: "POST" })).status, 400);
+    const none = await h.send(
+      "/mcp", { method: "POST", body: JSON.stringify(whoami) });
+    assert.equal(none.status, 401);
     assert.equal(none.headers.get("www-authenticate"), `Bearer ${metadata}`);
     const forged = access.replace(/.{5}$/, "AAAAA");
     const unknown = access.replace(/\.[\w-]{22}\./, `.${"A".repeat(22)}.`);

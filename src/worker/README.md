@@ -1000,7 +1000,7 @@ Worker's is `403`.
 
 | Method and path | Answer |
 | --- | --- |
-| `POST /mcp` | MCP, with `Authorization: Bearer` and the Worker's access token or a user access token of the Nibfin App (`ghu_…`); else `401` with the metadata address in `WWW-Authenticate` |
+| `POST /mcp` | MCP, with `Authorization: Bearer` and the Worker's access token or a user access token of the Nibfin App (`ghu_…`); without the header, only what "Without a sign-in" below lists; else `401` with the metadata address in `WWW-Authenticate` |
 | `GET /.well-known/oauth-protected-resource[/mcp]` | protected resource metadata (RFC 9728) |
 | `GET /.well-known/oauth-authorization-server` | authorization server metadata (RFC 8414) |
 | `POST /oauth/register` | dynamic client registration (RFC 7591); nothing is stored |
@@ -1012,6 +1012,16 @@ Worker's is `403`.
 
 Every URL is made from the origin the request came to, so each deployment answers with
 its own.
+
+**Without a sign-in (R14.32).** A request with no `Authorization` header can use
+`initialize`, `ping`, `tools/list` (the same list as a signed-in user's) and `tools/call` of
+`docs_search` and `docs_read`; a message with no `id` or no `method`, such as
+`notifications/initialized`, is `202` and runs nothing. Every other method and tool call,
+`resources/*` and unknown names included, is HTTP `401` with `WWW-Authenticate: Bearer
+resource_metadata="…"`, decided before anything runs, so that a client asks the user to sign
+in at the first call that needs an account. A request with the header is never treated as
+without one: an invalid or expired Bearer is `401` with `error="invalid_token"` for every
+method, and a header that is not a Bearer token is a plain `401`.
 
 **User access tokens (R14.27).** `/mcp` also accepts a user access token of the Nibfin App
 itself, the kind `gh nibfin` gets by device flow (R5.104), directly as the Bearer. The
@@ -1045,7 +1055,8 @@ Contract 2 covers the arguments and result fields of `view_delivered`.
 The tools answer text and JSON either way (R14.16).
 
 **Docs.** `docs_search` and `docs_read` answer questions about using Nibfin from the public
-docs site (R14.24). Their source is the site's text version, `llms-full.txt` (R9.77), at
+docs site (R14.24); neither needs a sign-in. Their source is the site's text version,
+`llms-full.txt` (R9.77), at
 `NIBFIN_DOCS_URL`: each page starts with a `<!-- page: URL -->` line and each section
 heading ends in ` {#anchor}`. Each call reads it with one anonymous `GET` (one subrequest)
 through Cloudflare's cache, which keeps a success for 5 minutes and never a failure; the

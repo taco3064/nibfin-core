@@ -140,6 +140,21 @@ export interface Tool {
   run: (context: ToolContext, token: string, args: Arguments) => Promise<object>;
 }
 
+/** What a tool that runs without a sign-in has: no user. */
+export type DocsContext = Omit<ToolContext, "userId">;
+
+/**
+ * A tool that also runs without a sign-in, so it takes no user and may be given no
+ * GitHub token. It is a `Tool` too, and serves signed-in users as one.
+ */
+export type DocsTool = Omit<Tool, "run"> & {
+  run: (
+    context: DocsContext,
+    token: string | undefined,
+    args: Arguments,
+  ) => Promise<object>;
+};
+
 /**
  * The most other installations `stations` asks about the user's stations: its two
  * runs, before and after a GitHub refresh, with every retry of the user's reads, stay

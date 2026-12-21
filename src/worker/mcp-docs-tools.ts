@@ -1,10 +1,11 @@
 // The read-only MCP tools that search and read the public Nibfin docs (Proposal R14.24,
-// R14.3). The model writes the answer; the Worker only returns the text (R1.16). They
-// need a signed-in user like every tool but use no GitHub token: the docs are public.
+// R14.3). The model writes the answer; the Worker only returns the text (R1.16). The
+// docs are public, so they need no sign-in and use no GitHub token or user (R14.32):
+// `mcp.ts` answers every tool listed here to a request with no Authorization header.
 import { docsPage, maxResults, queryWords, searchDocs } from "./docs-index.ts";
 import { docsIndexOf, readDocs } from "./docs.ts";
 import { WorkerError } from "./http.ts";
-import { inputs, type Tool, toolResult } from "./mcp-tools.ts";
+import { type DocsTool, inputs, toolResult } from "./mcp-tools.ts";
 import { linesOf } from "./repo-reads.ts";
 
 const maxQuery = 256;
@@ -17,7 +18,7 @@ const guidance = "For any question about how to use Nibfin, check the docs first
   "of this server offers, or differ from the tools, trust the tools actually " +
   "available and say so instead of guessing.";
 
-export const docsTools: readonly Tool[] = [
+export const docsTools: readonly DocsTool[] = [
   {
     definition: {
       name: "docs_search",
