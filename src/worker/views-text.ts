@@ -8,14 +8,17 @@ const needsYou = ({ issue }: Listed) =>
   issue.pause || (issue.pending && issue.repair?.state !== "repairing");
 
 export function issueCounts(issues: readonly Listed[]) {
-  const staged = (stage: string) =>
+  const staged = (stage: string | null) =>
     issues.filter(({ issue }) => issue.stage === stage).length;
   return {
     open: issues.length,
+    // Every stage an Issue can have, so that the counts add up to `open`.
     stages: {
+      scope: staged("scope"),
       shape: staged("shape"),
       deliver: staged("deliver"),
       done: staged("done"),
+      none: staged(null),
     },
     needs_you: issues.filter(needsYou).length,
     repairing: issues.filter(({ issue }) => issue.repair?.state === "repairing").length,
@@ -75,8 +78,9 @@ export function issueLines(
 ): string[] {
   const { open, stages, needs_you: needs, repairing } = counts;
   return [
-    `${open} open Issues${truncated ? " listed (more exist)" : ""}: shape ` +
-      `${stages.shape}, deliver ${stages.deliver}, done ${stages.done}.`,
+    `${open} open Issues${truncated ? " listed (more exist)" : ""}: scope ` +
+      `${stages.scope}, shape ${stages.shape}, deliver ${stages.deliver}, done ` +
+      `${stages.done}, no stage ${stages.none}.`,
     `Needs you: ${needs}; repairing: ${repairing}.`,
     `Latest Nibfin runs: ${runs.running} running, ${runs.succeeded} succeeded, ` +
       `${runs.failed} failed, ${runs.stopped} stopped (Issue closed)` +

@@ -1368,15 +1368,23 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
 - **Person.** The open Issues with `scope` assigned to the user, as `repos`. Each Issue
   has its `stage`, its blockers, its finished Nibfin jobs under `jobs` and, with
   `pending`, its state under `repair` (`repairing`, `choose` or `act`), by the same rule
-  as `exclusion`. `summary` holds the counts by stage (from labels alone), `needs_you`,
-  `repairing`, the latest conclusions and the user's own online stations. An Issue's `latestRun` is
+  as `exclusion`. `summary` holds the counts by stage (from labels alone: `scope`,
+  `shape`, `deliver`, `done` and `none` for no stage, which add up to `open`),
+  `needs_you`, `repairing`, the latest conclusions and the user's own online stations.
+  An Issue's `latestRun` is
   `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`),
   `none` or, when its jobs were not read, `null`; `summary.runs` counts them.
   `nibfinRepos` is under "Nibfin repositories" below.
 - **Repo.** All open Issues with the same data, `edges` (closed blockers too, told by
   their `state`), the newest visible job record as `lastJob`, and `health`: `runs`
   (`success`, `failed`, `stopped` for `ISSUE_CLOSED`, or `none in 24 h`) and `worker` (whether it answered, with the
-  queue counts). It answers `nibfinRepos` too.
+  queue counts). `health.runs` is the outcome of the repository's last Nibfin job in the
+  last 24 hours that the user may see, and `null` when the status was not read. Each
+  Issue of `summary.issues` also has `nextJob`: `running`; `queued` (its next job has
+  nothing blocking it); `waiting` (something does; the reason is under `liveJobs`); or
+  `null` (no running or queued job, or the jobs were not read). `latestRun` is `running`
+  while a job runs and otherwise the last finished job's outcome, also beside a queued or
+  waiting `nextJob`. It answers `nibfinRepos` too.
 - **Hosts.** The installation's stations, queue, running and waiting jobs with why they
   wait, the diagnostics and the records of the last 24 hours (see "Records"). `repos`
   holds the installation's registrations as `{repo, worker}`, `worker` being the Worker's origin,
@@ -1430,7 +1438,7 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   (R14.22). The person and repo answers as a whole are the tools' own, as `PersonView`
   and `RepoView` require local data. `testdata/status.schema.json` is a copy of
   gh-nibfin's at commit `04a6c7f`, which the tests check against.
-- **Fixed gaps.** `runs` is always `null`, with no error field, as workflow runs are not
+- **Fixed gaps.** Each Issue's `runs` is always `null`, with no error field, as workflow runs are not
   read; Nibfin's jobs are under `jobs`. Running and waiting jobs have no start time, so
   they are in `liveJobs`, not in `jobs`.
 - **Caps.** 100 Issues of the person and 200 of a repository (`truncated` marks more), 20

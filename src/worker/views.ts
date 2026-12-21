@@ -127,6 +127,8 @@ export interface Listed {
   issue: ViewIssue;
   /** Null when the jobs were not read. */
   latestRun: "running" | JobOutcome | "none" | null;
+  /** Null without a running or queued job, or when the jobs were not read. */
+  nextJob: "running" | "queued" | "waiting" | null;
 }
 
 function listed(node: Record<string, unknown>): Listed {
@@ -146,6 +148,7 @@ function listed(node: Record<string, unknown>): Listed {
     permission: typeof viewerPermission === "string" ? viewerPermission : null,
     blockedByComplete: !(Number(totalBlockedBy) > blockedBy.length),
     latestRun: null,
+    nextJob: null,
     issue: {
       number: Number(node.number),
       title: textOf(node.title),
@@ -462,9 +465,15 @@ function addJobs(item: Listed, status: Status): LiveJob[] {
     endedAt: iso(job.endedAt),
   }));
   const last = records.at(0)?.result;
-  item.latestRun = live.some((job) => job.state === "running")
+  const running = live.some((job) => job.state === "running");
+  item.latestRun = running
     ? "running"
     : last === undefined ? "none" : outcomeOf(last);
+  // Jobs come in arrival order, so the first queued one is the next to start.
+  // `NEXT_EVENT` says that nothing blocks it; any other code is why it cannot start.
+  const next = live.at(0);
+  const queued = next?.waiting === "NEXT_EVENT" ? "queued" : "waiting";
+  item.nextJob = running ? "running" : next === undefined ? null : queued;
   return live;
 }
 

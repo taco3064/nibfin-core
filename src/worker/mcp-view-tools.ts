@@ -126,6 +126,7 @@ async function viewRepo(
       ...counts,
       issues: issues.map((item) => ({
         ...perIssue(item),
+        nextJob: item.nextJob,
         openBlockers: item.issue.blockedBy
           .filter((blocker) => blocker.state === "OPEN").length,
       })),
@@ -143,13 +144,26 @@ const closedNote = "A job result of `ISSUE_CLOSED` means the job stopped because
 
 const issueNote = "Each Issue's `stage` is decided by its labels alone: without " +
   "`scope`, it is `scope` with `request` and null otherwise; with `scope`, it is " +
-  "`done` with `delivered`, else `deliver` with `shaped`, else `shape`. `runs` is " +
-  "always null, as workflow runs are not read; Nibfin's jobs are under `jobs`: " +
-  "finished ones under the Issue's `jobs`, running and waiting ones under " +
+  "`done` with `delivered`, else `deliver` with `shaped`, else `shape`. Each " +
+  "Issue's `runs` is always null, as workflow runs are not read; Nibfin's jobs " +
+  "are under `jobs`: finished ones under the Issue's `jobs`, running and waiting " +
+  "ones under " +
   "`liveJobs`. A `pending` Issue is answered with the `answer` tool, or with the " +
   "`exclusion` tool when it has an exclusion record; the `pause` and `resume` tools " +
   `pause and resume Issues. ${closedNote} The Issue's \`latestRun\` is then ` +
   `\`stopped\`. ${dataNote}`;
+
+const repoNote = "`summary.stages` counts the open Issues listed by stage, with " +
+  "`none` for those without a stage. `nextJob` in `summary.issues` is `running`, " +
+  "`queued` (the Issue's next job starts next, nothing blocks it), `waiting` " +
+  "(something blocks it; the reason is under `liveJobs`) or null (there is no " +
+  "running or queued job, or the jobs were not read, and then `latestRun` is null " +
+  "too). `latestRun` is `running` while a job runs. Otherwise it is the outcome of " +
+  "the last finished job, also while `nextJob` is `queued` or `waiting`, so it " +
+  "does not mean that the Issue's work is finished. `health.runs` is the outcome " +
+  "of the repository's last Nibfin job in the last 24 hours that you may see: " +
+  "`success`, `failed`, `stopped`, `none in 24 h`, or null when the status was " +
+  "not read.";
 
 export const viewTools: readonly Tool[] = [
   {
@@ -169,7 +183,7 @@ export const viewTools: readonly Tool[] = [
       description: "A repository's view: its open Issues, their `blocked by` edges " +
         "(closed blockers included), whether Nibfin runs, whether the Worker " +
         "answers and the repositories you use Nibfin in, under `nibfinRepos`. " +
-        issueNote,
+        `${issueNote} ${repoNote}`,
       inputSchema: inputs(
         { repo: { type: "string", minLength: 1, description: "OWNER/REPO" } },
         ["repo"]),
