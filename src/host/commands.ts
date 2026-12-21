@@ -1,7 +1,8 @@
 // The host side of the commands the host's owner sends from MCP (Proposal R14.15).
 // nibfin-host runs none itself: it writes each as `commands/<id>.json` for the host's
 // runner and posts the `commands/<id>.result.json` the runner writes back to the Worker
-// that sent it (src/host/README.md, "Commands from MCP"). Posting follows events only:
+// that sent it, and reports the runner's start files to it (`command-starts.ts`;
+// src/host/README.md, "Commands from MCP"). Posting follows events only:
 // the start, a link connecting and a change in the directory (R1.15).
 import { randomUUID } from "node:crypto";
 import { type FSWatcher, watch } from "node:fs";
@@ -18,31 +19,18 @@ import {
   runnerOf,
 } from "../worker/command.ts";
 import { describeFailure } from "../stages/pending.ts";
+import {
+  oneAtATime,
+  parsed,
+  readText,
+  reportStarts,
+  startSuffix,
+} from "./command-starts.ts";
 import type { WorkerApi } from "./worker-api.ts";
 
 export const commandsDir = (dir: string) => join(dir, "commands");
 
 const resultSuffix = ".result.json";
-
-/** The text of `path`, or undefined when there is no such file. */
-async function readText(path: string): Promise<string | undefined> {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return undefined;
-    }
-    throw error;
-  }
-}
-
-function parsed(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
-}
 
 /** The runner `commands/runner.json` names, or undefined when it names none. */
 export async function readRunner(dir: string, log: LogLine) {
@@ -81,10 +69,9 @@ export class HostCommands {
   readonly #dir: string;
   readonly #log: LogLine;
   readonly #workers = new Map<string | null, WorkerApi>();
-  /** The delivery under way, after which the next one runs. */
-  #delivering: Promise<void> = Promise.resolve();
-  /** Whether a delivery waits to start, which will see every file there is now. */
-  #waiting = false;
+  readonly #results = oneAtATime(() => this.#deliverResults());
+  /** Apart from the results, which a failing start report must not hold back. */
+  readonly #starts = oneAtATime(() => this.#reportStarts());
 
   constructor(dir: string, log: LogLine) {
     this.#dir = commandsDir(dir);
@@ -96,10 +83,10 @@ export class HostCommands {
   }
 
   /**
-   * Creates the directory and delivers results as the runner writes them. Where it
-   * cannot be watched, such as at the inotify watch limit, this only logs and returns
-   * undefined: the host still runs its jobs, and results are posted at the start and
-   * when a link connects.
+   * Creates the directory and delivers starts and results as the runner writes them.
+   * Where it cannot be watched, such as at the inotify watch limit, this only logs and
+   * returns undefined: the host still runs its jobs, and both are posted at the start
+   * and when a link connects.
    */
   async watch(): Promise<FSWatcher | undefined> {
     const failed = (error: unknown) => {
@@ -108,7 +95,8 @@ export class HostCommands {
     try {
       await mkdir(this.#dir, { recursive: true });
       const watcher = watch(this.#dir, (_event, filename) => {
-        if (!filename || filename.endsWith(resultSuffix)) {
+        if (!filename || filename.endsWith(resultSuffix) ||
+          filename.endsWith(startSuffix)) {
           void this.deliver();
         }
       });
@@ -164,26 +152,27 @@ export class HostCommands {
     }
   }
 
-  /** Posts every result that waits, one delivery at a time. */
-  deliver(): Promise<void> {
-    if (!this.#waiting) {
-      this.#waiting = true;
-      this.#delivering = this.#delivering.then(async () => {
-        this.#waiting = false;
-        await this.#deliverAll();
-      });
-    }
-    return this.#delivering;
+  /** Posts every start and every result that waits, one pass of each at a time. */
+  async deliver(): Promise<void> {
+    await Promise.all([this.#results(), this.#starts()]);
   }
 
-  async #deliverAll(): Promise<void> {
-    let names: string[];
+  async #list(): Promise<string[]> {
     try {
-      names = await readdir(this.#dir);
+      return await readdir(this.#dir);
     } catch (error) {
       this.#log(`Could not list the commands: ${describeFailure(error)}`);
-      return;
+      return [];
     }
+  }
+
+  async #reportStarts(): Promise<void> {
+    const files = { dir: this.#dir, workers: this.#workers, log: this.#log };
+    await reportStarts(files, await this.#list());
+  }
+
+  async #deliverResults(): Promise<void> {
+    const names = await this.#list();
     for (const name of names) {
       const id = name.slice(0, -resultSuffix.length);
       if (!name.endsWith(resultSuffix) || !isCommandId(id)) {
@@ -235,5 +224,6 @@ export class HostCommands {
   async #remove(id: string): Promise<void> {
     await rm(join(this.#dir, `${id}.json`), { force: true });
     await rm(join(this.#dir, `${id}${resultSuffix}`), { force: true });
+    await rm(join(this.#dir, `${id}${startSuffix}`), { force: true });
   }
 }

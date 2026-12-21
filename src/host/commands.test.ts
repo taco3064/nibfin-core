@@ -232,9 +232,18 @@ describe("posting results", () => {
 });
 
 describe("nibfin host run with commands", () => {
+  const own = {
+    id: "org", kind: "own", worker: "https://org.example", installation: 6, user: 42,
+  };
+  const hosting = {
+    id: "acme", worker: "https://acme.example", installation: 5, user: 7,
+  };
+
+  /** `runnerFile` is the content of `runner.json`, or whether there is the usual one. */
   async function start(
-    runnerFile: boolean | "no directory",
-    ...replies: Reply[]
+    runnerFile: boolean | string,
+    replies: Reply[] = [],
+    connections: object[] = [own, hosting],
   ) {
     const dir = await makeTempDir("host-commands-run-");
     // A file in the directory's place can be neither created nor watched.
@@ -244,19 +253,14 @@ describe("nibfin host run with commands", () => {
       await mkdir(commandsDir(dir));
     }
     await mkdir(join(dir, "host-keys"));
-    const connections = [
-      {
-        id: "org", kind: "own", worker: "https://org.example", installation: 6, user: 42,
-      },
-      { id: "acme", worker: "https://acme.example", installation: 5, user: 7 },
-    ];
     await writeFile(join(dir, "settings.json"),
       JSON.stringify({ ...settingsJson, connections }));
     for (const name of ["host-key", "host-keys/org", "host-keys/acme"]) {
       await writeFile(join(dir, name), `secret-key\n`);
     }
-    if (runnerFile === true) {
-      await write(dir, "runner.json", '{"version":"1.0.0"}');
+    if (runnerFile !== false && runnerFile !== "no directory") {
+      await write(dir, "runner.json",
+        runnerFile === true ? '{"version":"1.0.0"}' : runnerFile);
     }
     const links: Array<{ events: ConnectionEvents; sent: string[] }> = [];
     const fetch = fakeFetch(...replies);
@@ -283,7 +287,7 @@ describe("nibfin host run with commands", () => {
         exit: () => undefined,
       },
     );
-    await until(() => links.length === 3 && stop !== undefined);
+    await until(() => links.length === connections.length + 1 && stop !== undefined);
     for (const link of links) {
       link.events.open();
     }
@@ -297,7 +301,7 @@ describe("nibfin host run with commands", () => {
   const message = JSON.stringify({ type: "command", ...request });
 
   it("declares the runner and takes commands on its owner's connections", async () => {
-    const h = await start(true, done());
+    const h = await start(true, [done()]);
     const [own, org, acme] = h.links;
     const declared = h.links.map((link) =>
       (JSON.parse(link.sent[0]) as { runner?: object }).runner);
@@ -315,6 +319,36 @@ describe("nibfin host run with commands", () => {
       `https://org.example/installations/6/hosts/commands/${jobId}/done`);
     await h.end();
     assert.doesNotMatch(h.out.join(""), /secret-key/);
+  });
+
+  const starting = '{"version":"1.0.0","starts":true}';
+  const runnerSaid = (link: { sent: string[] }) =>
+    (JSON.parse(link.sent[0]) as { runner?: object }).runner;
+
+  it("declares no start files beside an own connection, yet reports them", async () => {
+    const h = await start(starting, [done(), done()]);
+    const [, org] = h.links;
+    assert.deepEqual(h.links.map(runnerSaid),
+      [{ version: "1.0.0" }, { version: "1.0.0" }, undefined]);
+    org.events.message(message);
+    await until(async () => (await files(h.dir)).includes(`${jobId}.json`));
+    await write(h.dir, `${jobId}.started.json`,
+      '{"started_at":"2026-12-21T04:05:06Z"}');
+    await until(async () => !(await files(h.dir)).includes(`${jobId}.started.json`));
+    assert.equal(h.fetch.requests[0].url,
+      `https://org.example/installations/6/hosts/commands/${jobId}/started`);
+    // A start file written again goes with the result.
+    await write(h.dir, `${jobId}.started.json`, "{}");
+    await write(h.dir, `${jobId}.result.json`, '{"state":"done"}');
+    await until(async () => (await files(h.dir)).join() === "runner.json");
+    await h.end();
+  });
+
+  it("declares start files with one connection that takes commands", async () => {
+    const h = await start(starting, [], [hosting]);
+    assert.deepEqual(h.links.map(runnerSaid),
+      [{ version: "1.0.0", starts: true }, undefined]);
+    await h.end();
   });
 
   it("starts and connects when the commands directory cannot be watched", async () => {
