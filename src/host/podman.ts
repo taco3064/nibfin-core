@@ -9,7 +9,7 @@ import { PodmanExit, type RunPodman } from "./pull-image.ts";
 import { redactToken } from "../stages/git.ts";
 import { HostError } from "./errors.ts";
 import { type HostJob, isLight, isStage, parseJob } from "./job.ts";
-import type { HostSettings } from "./settings.ts";
+import { type HostSettings, readSettings } from "./settings.ts";
 
 /** The prefix of every label nibfin-host puts on its job containers. */
 export const labelPrefix = "io.github.taco3064.nibfin";
@@ -259,20 +259,32 @@ export class Podman {
    * Removes the project images built on another official image than `ref`, then the
    * other images of `ref`'s repository, which can go once no project image is based
    * on them, then prunes dangling images. A refusal is logged and kept.
+   *
+   * The image that `settings.json` in `dir` names now is kept too: an upgrade writes
+   * the pulled image there before it restarts the host. When that file or image cannot
+   * be read, no official image is removed and nothing is pruned, as the image to keep
+   * is unknown.
    */
-  async pruneOthers(ref: string, log: (line: string) => void): Promise<void> {
+  async pruneOthers(
+    ref: string,
+    dir: string,
+    log: (line: string) => void,
+  ): Promise<void> {
     const repository = repositoryOf(ref);
     try {
       await this.#pruneStaleProjects(ref.split("@")[1], log);
-      const format = ["--format", "{{.Id}}"];
-      const inspected = await this.required(["image", "inspect", ...format, ref]);
-      const id = inspected.trim().replace(/^sha256:/, "");
+      const id = await this.#imageId(ref);
       const list = await this.required(["images", "--format", "{{.ID}} {{.Repository}}"]);
+      // Read after the list: an image pulled since then is not in it.
+      const next = await this.#nextImageId((await readSettings(dir)).image, ref);
+      const kept = next === undefined ? [id] : [id, next];
       const others = new Set(
         list
           .split("\n")
           .map((line) => line.trim().split(" "))
-          .filter(([other, repo]) => repo === repository && !id.startsWith(other))
+          // The list prints short ids.
+          .filter(([other, repo]) =>
+            repo === repository && !kept.some((one) => one.startsWith(other)))
           .map(([other]) => other),
       );
       for (const other of others) {
@@ -285,6 +297,31 @@ export class Podman {
     } catch (error) {
       log(`Kept older images: ${(error as Error).message}`);
     }
+  }
+
+  async #imageId(image: string): Promise<string> {
+    const format = ["--format", "{{.Id}}"];
+    const out = await this.required(["image", "inspect", ...format, image]);
+    return out.trim().replace(/^sha256:/, "");
+  }
+
+  /**
+   * The id of the image `name` besides the running `ref`, or `undefined` when there is
+   * none to keep: `name` is `ref`, or the image is not here. Nothing is pulled.
+   */
+  async #nextImageId(name: string, ref: string): Promise<string | undefined> {
+    if (name === ref) {
+      return undefined;
+    }
+    const args = ["image", "exists", name];
+    const exists = await this.capture(args);
+    if (exists.exitCode === 1) {
+      return undefined;
+    }
+    if (exists.exitCode !== 0) {
+      throw podmanFailed(args, exists);
+    }
+    return this.#imageId(name);
   }
 
   async #pruneStaleProjects(

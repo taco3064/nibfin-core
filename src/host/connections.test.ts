@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { agentJob, harness, now, routeJob, sha } from "./drive-host.test.ts";
 import { HostError } from "./errors.ts";
-import { digestImage, jobId, otherJobId } from "./fixtures.test.ts";
+import { digestImage, jobId, otherJobId, settingsJson } from "./fixtures.test.ts";
 import { type HostJob } from "./job.ts";
 import { containerName, hostLabel, Podman } from "./podman.ts";
 import { runArgs } from "./run-args.ts";
@@ -183,6 +183,35 @@ const withOwn = {
 };
 
 describe("the station owner's other connections", () => {
+  it("keep the image a rewritten settings.json names, and still run the old one",
+    async () => {
+      const h = await harness({ settings: withOwn, connection: "org" });
+      const next = `ghcr.io/taco3064/nibfin@sha256:${"e".repeat(64)}`;
+      await writeFile(join(h.dir, "settings.json"),
+        JSON.stringify({ ...settingsJson, ...withOwn, image: next }));
+      h.world.override = (args) => {
+        if (args[0] === "image" && args[1] === "inspect") {
+          const id = args.at(-1) === next ? "fff" : "ddd";
+          return { exitCode: 0, stdout: `sha256:${id}\n` };
+        }
+        if (args[0] === "images" && !args.includes("json")) {
+          const list = ["ddd", "eee", "fff"]
+            .map((id) => `${id} ghcr.io/taco3064/nibfin`);
+          return { exitCode: 0, stdout: list.join("\n") };
+        }
+        return args[1] === "rm" && args[0] === "image" ? { exitCode: 0 } : undefined;
+      };
+      h.host.handle(agentJob);
+      await h.host.idle();
+      assert.deepEqual(h.done, [[jobId, "success"]]);
+      const removals = h.podman.calls.map((c) => c.args.join(" "))
+        .filter((c) => c.startsWith("image rm"));
+      assert.deepEqual(removals, ["image rm eee"]);
+      const [run] = h.runs();
+      assert.ok(run.args.includes(digestImage));
+      assert.ok(!run.args.includes(next));
+    });
+
   it("run agent, light and verification jobs with the owner's login and tools",
     async () => {
       const h = await harness({ settings: withOwn, connection: "org" });

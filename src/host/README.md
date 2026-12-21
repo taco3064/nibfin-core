@@ -29,7 +29,7 @@ Podman are valid on the host.
 
 | Path | Written by | Content |
 | --- | --- | --- |
-| `settings.json` | gh-nibfin | The settings below; read once at start, so a change needs a restart (R6.26) |
+| `settings.json` | gh-nibfin | The settings below; read once at start, so a change needs a restart (R6.26). Only the image cleanup before an agent job reads the file again, to keep the image it names |
 | `host-key` | gh-nibfin (`station add`), mode 0600 | The host key of the default connection's Worker |
 | `host-keys/<connection id>` | the operator, mode 0600 | The host key of a named connection's Worker |
 | `status.json` | nibfin-host | The status feed below |
@@ -307,8 +307,12 @@ kind has them under `connections/<id>/`.
 5. `podman pull` with 3 retries (R4.53, `STAGE_IMAGE_PULL_FAILED`); a tag is resolved
    to `repository@digest`. Agent stages then remove the project images built on
    another official digest, the official repository's other images, and prune dangling
-   ones; a refusal is logged and kept. With a Containerfile, the project image is
-   then reused or built (`STAGE_IMAGE_BUILD_FAILED`).
+   ones; a refusal is logged and kept. Two official images stay: the running host's, and
+   the one `settings.json` names at that moment, so that an image an upgrade has just
+   pulled is still there at the restart. A named image that is not here is not pulled.
+   When the file cannot be read or is invalid, no official image is removed, nothing is
+   pruned and the job log says why. With a Containerfile, the project image is then
+   reused or built (`STAGE_IMAGE_BUILD_FAILED`).
 6. The job socket opens, then `podman run --detach` starts the container (below). A
    failed start is `HOST_CONTAINER_START_FAILED` with Podman's error. `podman logs
    --follow` streams into the job log and `podman wait` gives the exit code.

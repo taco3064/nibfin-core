@@ -1,10 +1,57 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, it } from "node:test";
-import { captureSink } from "../agent/fake-cli.test.ts";
-import { digestImage, fakePodman, jobId, type PodmanReply } from "./fixtures.test.ts";
+import { captureSink, makeTempDir } from "../agent/fake-cli.test.ts";
+import {
+  digestImage,
+  fakePodman,
+  jobId,
+  type PodmanReply,
+  settingsJson,
+} from "./fixtures.test.ts";
 import { containerName, Podman, repositoryOf } from "./podman.ts";
 
 const ok = (stdout = ""): PodmanReply => ({ exitCode: 0, stdout });
+
+const nextDigest = `ghcr.io/taco3064/nibfin@sha256:${"e".repeat(64)}`;
+
+/** A station directory whose `settings.json` names `image`. */
+async function station(image: string = digestImage): Promise<string> {
+  const dir = await makeTempDir("host-podman-");
+  await writeFile(join(dir, "settings.json"),
+    JSON.stringify({ ...settingsJson, image }));
+  return dir;
+}
+
+/**
+ * Cleans up with the running image `aaa111` and two more of its repository, `bbb2` and
+ * `ccc3`. `exists` answers `podman image exists`; a next image that is here is `bbb222`.
+ */
+async function cleanUp(dir: string, exists: PodmanReply = ok()) {
+  const fake = fakePodman((args) => {
+    if (args[0] === "image" && args[1] === "exists") {
+      return exists;
+    }
+    if (args[0] === "image" && args[1] === "inspect") {
+      return ok(args.at(-1) === digestImage ? "sha256:aaa111\n" : "sha256:bbb222\n");
+    }
+    if (args[0] === "images" && !args.includes("json")) {
+      return ok(["aaa1", "bbb2", "ccc3"]
+        .map((id) => `${id} ghcr.io/taco3064/nibfin`).join("\n"));
+    }
+    return ok();
+  });
+  const lines: string[] = [];
+  await new Podman(fake.run, {})
+    .pruneOthers(digestImage, dir, (line) => lines.push(line));
+  const calls = fake.calls.map((c) => c.args.join(" "));
+  const changes = calls.filter((c) => /^(pull|image (rm|prune)) ?/.test(c));
+  return { calls, changes, lines };
+}
+
+const removed = (...ids: string[]) =>
+  [...ids.map((id) => `image rm ${id}`), "image prune --force"];
 
 describe("Podman", () => {
   it("runs with only the allowlisted environment and CONTAINER_HOST", async () => {
@@ -118,7 +165,9 @@ describe("Podman", () => {
       return ok();
     });
     const lines: string[] = [];
-    await new Podman(fake.run, {}).pruneOthers(digestImage, (line) => lines.push(line));
+    const dir = await station();
+    await new Podman(fake.run, {})
+      .pruneOthers(digestImage, dir, (line) => lines.push(line));
     // Project images of another base go first, as they keep the old image in use.
     assert.deepEqual(fake.calls.map((c) => c.args.join(" ")).slice(1, 3),
       ["image rm old1", "image rm busy"]);
@@ -133,10 +182,57 @@ describe("Podman", () => {
     ]);
     const failing = fakePodman(() => ({ exitCode: 125, stderr: "down\n" }));
     const failed = new Podman(failing.run, {});
-    await failed.pruneOthers(digestImage, (line) => lines.push(line));
+    await failed.pruneOthers(digestImage, dir, (line) => lines.push(line));
     assert.match(lines[2], /^Kept older images: podman images --filter failed/);
     const empty = fakePodman(() => ok());
-    await new Podman(empty.run, {}).pruneOthers(digestImage, () => assert.fail());
+    await new Podman(empty.run, {})
+      .pruneOthers(digestImage, dir, () => assert.fail());
+  });
+
+  it("keeps the image settings.json names besides the running one", async () => {
+    for (const next of [nextDigest, "ghcr.io/taco3064/nibfin:main"]) {
+      const { calls, changes, lines } = await cleanUp(await station(next));
+      assert.ok(calls.includes(`image exists ${next}`));
+      assert.ok(calls.includes(`image inspect --format {{.Id}} ${next}`));
+      assert.deepEqual(changes, removed("ccc3"));
+      assert.deepEqual(lines, []);
+    }
+  });
+
+  it("asks nothing more when settings.json names the running image", async () => {
+    const { calls, changes } = await cleanUp(await station());
+    assert.deepEqual(calls, [
+      "images --filter label=io.github.taco3064.nibfin.project-base --format json",
+      `image inspect --format {{.Id}} ${digestImage}`,
+      "images --format {{.ID}} {{.Repository}}",
+      ...removed("bbb2", "ccc3"),
+    ]);
+    assert.deepEqual(changes, removed("bbb2", "ccc3"));
+  });
+
+  it("removes the others without pulling when the next image is absent", async () => {
+    const dir = await station(nextDigest);
+    const { changes, lines } = await cleanUp(dir, { exitCode: 1 });
+    assert.deepEqual(changes, removed("bbb2", "ccc3"));
+    assert.deepEqual(lines, []);
+  });
+
+  it("removes no official image when the next one is unknown", async () => {
+    const invalid = await station("-bad");
+    const missing = await makeTempDir("host-podman-");
+    const broken = { exitCode: 125, stderr: "storage down\n" };
+    const cases = [
+      [await cleanUp(missing), /settings\.json cannot be read/],
+      [await cleanUp(invalid), /settings\.json: image is missing or malformed/],
+      [await cleanUp(await station(nextDigest), broken),
+        /podman image exists failed: exit code 125: storage down/],
+    ] as const;
+    for (const [{ changes, lines }, reason] of cases) {
+      assert.deepEqual(changes, []);
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /^Kept older images: /);
+      assert.match(lines[0], reason);
+    }
   });
 
   it("counts a job that built its image from the build's start", async () => {

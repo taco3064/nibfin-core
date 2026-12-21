@@ -805,7 +805,7 @@ export class Host {
     unlessStopped(entry);
     log.line(`Nibfin image: ${ref}`);
     if (provider !== undefined) {
-      await podman.pruneOthers(ref, (line) => log.line(line));
+      await podman.pruneOthers(ref, settings.dir, (line) => log.line(line));
       unlessStopped(entry);
     }
     // A stop does not cut off a build, which other jobs may be waiting for.
