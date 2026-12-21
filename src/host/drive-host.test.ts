@@ -1,7 +1,7 @@
 // Test support that runs a nibfin-host `Host` over one fake world of Podman, the
 // Worker and GitHub. It holds no tests of its own.
 import { createHash } from "node:crypto";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
 import type { ActingClient } from "../github/client.ts";
@@ -58,6 +58,8 @@ export async function harness(options: {
   const dir = options.dir ?? await makeTempDir("host-runner-");
   const json = JSON.stringify({ ...settingsJson, ...options.settings });
   const settings = parseSettings(dir, json);
+  // The image cleanup before an agent job reads the file again.
+  await writeFile(join(dir, "settings.json"), json);
   const world = {
     containers: new Map<string, { running: boolean; exitCode: number }>(),
     pullFailures: 0,

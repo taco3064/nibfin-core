@@ -1,7 +1,9 @@
 // The settings and the host keys nibfin-host reads once when it starts (gh-nibfin
-// writes them; a change needs a restart, Proposal R6.26). Every file nibfin-host
-// keeps lives under `NIBFIN_HOST_DIR`, an absolute host path mounted into its
-// container at the same path, so the paths it hands to Podman are valid on the host.
+// writes them; a change needs a restart, Proposal R6.26). The one later read is the
+// image cleanup before an agent job, which reads `settings.json` again only to keep the
+// image it names. Every file nibfin-host keeps lives under `NIBFIN_HOST_DIR`, an
+// absolute host path mounted into its container at the same path, so the paths it
+// hands to Podman are valid on the host.
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { modelPattern } from "../agent/provider.ts";
