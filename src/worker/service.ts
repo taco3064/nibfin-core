@@ -25,7 +25,6 @@ import {
   settleCommands,
   startCommand,
 } from "./host-commands.ts";
-import { fileAlerts, keepAlert, withdrawAlert } from "./codeql-request.ts";
 import { decideDelivery, defaultBranchPush } from "./events.ts";
 import { installationAccount, installationOf } from "./github-app.ts";
 import { repoAccess } from "./github-user.ts";
@@ -58,7 +57,6 @@ import {
   hostKey,
   jobKey,
   projectPrefix,
-  repoAlerts,
   stopKey,
   stopPrefix,
   suspendedKey,
@@ -263,23 +261,10 @@ export class Service {
       }
       return await this.wake(eventName, payload);
     } finally {
-      this.fileAlertsLater(installation, payload);
       const registered = pushed !== undefined &&
         (await isRegistered(this.storage, pushed));
       this.readLimitsLater(registered ? { repo: pushed } : {});
     }
-  }
-
-  /**
-   * Files the waiting CodeQL alerts in the background, those of the delivery's
-   * repository first (see `codeql-request.ts`).
-   */
-  private fileAlertsLater(installation: number, payload: unknown): void {
-    const { storage, config, deps } = this;
-    const name = (payload as { repository?: { full_name?: unknown } } | null | undefined)
-      ?.repository?.full_name;
-    const own = typeof name === "string" ? name : undefined;
-    this.ctx.waitUntil(fileAlerts({ storage, config, deps, installation }, own));
   }
 
   /**
@@ -380,7 +365,6 @@ export class Service {
       keys.push(
         ...(await registrationKeys(this.storage, repo)),
         ...(await limitKeys(this.storage, repo)),
-        ...(await this.storage.list({ prefix: repoAlerts(repo) })).keys(),
       );
     }
     const gone = new Set(repos);
@@ -410,17 +394,6 @@ export class Service {
       isRegistered: (repo) => isRegistered(this.storage, repo),
       isAccepted: (userId, repo) => isRegisteredBy(this.storage, repo, userId),
     });
-    if (decision.state === "alert") {
-      // Stored before the answer: GitHub does not send a delivery again.
-      await keepAlert(this.storage, decision.repo, decision.alert, this.deps.now());
-      log("ALERT_KEPT", { repo: decision.repo });
-      return json(202, { state: "alert" });
-    }
-    if (decision.state === "withdraw") {
-      await withdrawAlert(this.storage, decision.repo, decision.number);
-      log("ALERT_IGNORED", { event: eventName, repo: decision.repo });
-      return json(200, { state: "ignored", code: "ALERT_IGNORED" });
-    }
     if (decision.state === "ignored") {
       const { code, repo } = decision;
       log(code, { event: eventName, ...(repo === undefined ? {} : { repo }) });

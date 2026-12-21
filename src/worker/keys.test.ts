@@ -7,10 +7,6 @@ const record = { endedAt: 42 } as JobRecord;
 const upToColon = (key: string) => key.slice(0, key.indexOf(":") + 1);
 
 test("every key keeps its stored text", () => {
-  assert.equal(keys.alertPrefix, "alert:");
-  assert.equal(keys.repoAlerts("Own/Repo"), "alert:own/repo:");
-  assert.equal(keys.alertNumberPrefix("Own/Repo", 7), "alert:own/repo:7:");
-  assert.equal(keys.alertKey("Own/Repo", 7, "none"), "alert:own/repo:7:none");
   assert.equal(keys.jobPrefix, "job:");
   assert.equal(keys.jobKey("x"), "job:x");
   assert.equal(keys.seqKey, "meta:seq");
@@ -81,7 +77,6 @@ test("every key keeps its stored text", () => {
 test("no prefix or fixed key starts another", () => {
   // One entry for each namespace, with the exports that build keys in it.
   const namespaces: Array<[string, string[]]> = [
-    [keys.alertPrefix, ["alertPrefix", "repoAlerts", "alertNumberPrefix", "alertKey"]],
     [keys.jobPrefix, ["jobPrefix", "jobKey"]],
     [keys.seqKey, ["seqKey"]],
     [keys.botKey, ["botKey"]],
