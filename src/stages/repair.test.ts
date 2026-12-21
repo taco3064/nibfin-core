@@ -323,7 +323,7 @@ describe("runRepair", () => {
     const invalid = (message = diagnosis) => new ConfigError("CONFIG_INVALID", message);
     const reason =
       "- Reason: `.nibfin/settings.json` is invalid, so Core refuses every agent " +
-      "Job of this repository, the repair agent's included (R7.2).\n";
+      "Job of this repository, the repair agent's included.\n";
     const commentUrl = (id: number) =>
       `https://github.com/acme/app/issues/1#issuecomment-${id}`;
     const advice =

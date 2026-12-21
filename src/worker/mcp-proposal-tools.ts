@@ -22,26 +22,6 @@ import type { ImportCheck, Project, Version } from "./proposal/index.ts";
 import { limits } from "./proposal/model.ts";
 import type { RulePlace } from "./proposal/pages.ts";
 
-/** The Proposal rule each refusal enforces. */
-const rules: Record<string, string> = {
-  PROPOSAL_INVALID: "R14.7, R14.8",
-  PROPOSAL_VERSION_CONFLICT: "R14.9",
-  PROJECT_READ_DENIED: "R14.6",
-  PROJECT_WRITE_DENIED: "R14.6",
-  REPO_ADMIN_REQUIRED: "R14.6",
-  PROJECT_ACCESS_UNREADABLE: "R14.6",
-  REPO_IN_PROJECT: "R14.5",
-  PROJECT_REPOS_LIMIT: "R14.5",
-  PROJECTS_LIMIT: "R14.5",
-  PROJECT_LAST_REPO: "R14.5",
-  PROJECT_NOT_EMPTY: "R14.12",
-  IMPORT_PART_INVALID: "R14.12",
-  IMPORT_NOT_STAGED: "R14.12",
-  IMPORT_PART_OUT_OF_ORDER: "R14.12",
-  IMPORT_STAGED_BY_ANOTHER: "R14.12",
-  IMPORT_STAGING_CHANGED: "R14.12",
-};
-
 /** Asks the chosen installation about its projects. */
 type Ask =
   (path: string, method?: string, body?: object | string) => Promise<unknown>;
@@ -343,26 +323,6 @@ const editShapes = "Each edit is one of: " +
   "the list added to, both as the earlier edits of the batch left them. The `blocks` " +
   "of a section name each of its rules once as {kind:\"rule\", id}.";
 
-/** The tool with the Proposal rule added to each refusal that enforces one. */
-function ruled(tool: Tool): Tool {
-  return {
-    definition: tool.definition,
-    check: tool.check,
-    run: async (context, token, args) => {
-      try {
-        return await tool.run(context, token, args);
-      } catch (error) {
-        if (error instanceof WorkerError && Object.hasOwn(rules, error.code)) {
-          const { status, code, message, details } = error;
-          const rule = rules[code];
-          throw new WorkerError(status, code, message, { ...details, rule });
-        }
-        throw error;
-      }
-    },
-  };
-}
-
 const reading = { readOnlyHint: true } as const;
 const changing = { readOnlyHint: false, destructiveHint: false } as const;
 const removing = { readOnlyHint: false, destructiveHint: true } as const;
@@ -593,4 +553,4 @@ export const proposalTools: readonly Tool[] = [
     check: checkImportArguments,
     run: importProposal,
   },
-].map((tool) => ruled(tool as Tool));
+];

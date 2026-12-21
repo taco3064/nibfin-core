@@ -27,15 +27,15 @@ const maxPeriod = 7 * day;
 
 const guidance = "Token usage recorded by Nibfin on Issues (token counts only, never " +
   "money). When you suggest how to save, suggest only Nibfin's existing settings and " +
-  "the documented practice: per-stage models in `.nibfin/settings.json` (`models`, " +
-  "Proposal R7.11), a station's `NIBFIN_MODEL` (R6.26), and the docs site's page on " +
+  "the documented practice: per-stage models in `.nibfin/settings.json` (`models`), a " +
+  "station's `NIBFIN_MODEL`, and the docs site's page on " +
   "saving tokens (find it with `docs_search`). You may also suggest a role skill's " +
   "`extend` file (`skills` in `.nibfin/settings.json`, for example for `shape`, " +
-  "`deliver` or `accept`; R7.6). When the same kind of fix repeats over several " +
+  "`deliver` or `accept`). When the same kind of fix repeats over several " +
   "Issues and retries are high, suggest that the user write the project's own " +
   "convention or lesson into their own `extend` file or Proposal; say this is the " +
   "user's project setting, changed by the user through the maintenance route like " +
-  "the rest of `.nibfin/settings.json` (R3.46, R3.51), and that Nibfin does not " +
+  "the rest of `.nibfin/settings.json`, and that Nibfin does not " +
   "write lessons back into a Proposal or skill by itself. Say that changing " +
   "settings is the user's step: `.nibfin/settings.json` is a protected path changed " +
   "through the " +

@@ -1272,8 +1272,7 @@ may be larger, enough for an export of the largest size.
   for the Issue tools below. A refusal
   is a tool result with `isError: true` and a text `<code>: <message>`, followed by one
   line for each reason; `structuredContent` holds `code`, `message` and any further
-  fields, such as `install_url` or `reasons`, and for a Proposal tool the Proposal `rule`
-  enforced. Codes are for example `NOT_ADMIN`, `HOST_NOT_FOUND` or
+  fields, such as `install_url` or `reasons`. Codes are for example `NOT_ADMIN`, `HOST_NOT_FOUND` or
   `REVOKE_NOT_CONFIRMED`. A used up quota is told as
   under "Cloudflare quota". A signed-in user's GitHub token that GitHub refuses is
   refreshed once and the tool runs again; if it is still refused, the grant is signed out

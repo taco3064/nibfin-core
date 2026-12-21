@@ -42,7 +42,7 @@ import {
 import { isDeliveryStage, unconfirmed } from "./shape-wrong.ts";
 
 const choiceTask =
-  "A Collaborator decided on Nibfin's repair record of this Issue (Proposal R4.51); " +
+  "A Collaborator decided on Nibfin's repair record of this Issue; " +
   "the decision is below, as they wrote it. The record's options are suggestions " +
   "only. Follow the skill's \"A person's decision on a repair record\". Return the " +
   "Issue change the decision asks for: the complete new Issue body (or `null` when " +

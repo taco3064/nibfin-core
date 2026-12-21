@@ -36,7 +36,7 @@ describe("the repair stage and .nibfin/Containerfile", () => {
     await stopOn(issues, error, 900);
     const first = await advised(issues);
     assert.match(first, /- Category: F, operation or manual action\n/);
-    assert.match(first, /could not be built \(R7\.22\)/);
+    assert.match(first, /could not be built\./);
     assert.match(first, /gh nibfin resume 1/);
     assert.match(first, /build: exit code 1\n```/);
     await stopOn(issues, error, 901);
