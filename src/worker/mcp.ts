@@ -9,8 +9,8 @@
 // `mcp-request.ts`, `mcp-answer.ts`, `mcp-pause.ts`, `mcp-usage-tools.ts`) then acts
 // with that user's own GitHub token, so it can do no more than the user may (Proposal
 // R14.1). The docs tools (`mcp-docs-tools.ts`) only read the public docs site and use no
-// token or user. The in-chat view (`mcp-app.ts`) is a `ui://` resource the Worker sends on
-// from gh-nibfin's published file (R9.37).
+// token or user. The in-chat view (`mcp-app.ts`) is a `ui://` resource the Worker takes
+// from the file gh-nibfin publishes (R9.37).
 import { type Config, mcpAppUrlOf, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
