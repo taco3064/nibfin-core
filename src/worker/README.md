@@ -1058,6 +1058,21 @@ a tool the view calls changes in a way an older view or Worker would misread. Ot
 `tools/list` links `view_person`, `view_repo`, `view_hosts` and `view_delivered` to it with
 `_meta.ui.resourceUri` only while the file can be served; otherwise no tool carries a link.
 Contract 2 covers the arguments and result fields of `view_delivered`.
+The file may also carry the cards' string table in its `<head>` as
+`<script type="application/json" id="nibfin-mcp-app-strings">`: one JSON object from
+dotted keys to English text. `readMcpApp` reads it from the same fetch (`mcp-card-text.ts`),
+only after the contract check passed. While the file can be served and the table is valid,
+`tools/list` lists its keys and English text once, in `view_person`'s description, and
+points the other three card tools to that list; the description asks the model to fill
+`labels` in the language the user writes in, to leave it out for English, to keep each
+`{…}` placeholder and never to translate data such as titles, repository names, users or
+comments (R14.35). The table is bounded: at most 64 KB, 1,000 entries, keys of ASCII
+letters, digits, `.`, `_` and `-` (at most 100), and values of 1 to 4,000 characters
+that may span lines (tab, line feed and carriage return allowed, other control characters
+not). One entry outside these bounds, a missing, oversized or invalid table, or a refused
+file gives no list, and `tools/list` never fails because of it. Nothing is stored and
+there is no new request. Contract 2 is unchanged because the view does not send `labels`
+on its own calls.
 The tools answer text and JSON either way (R14.16).
 
 **Docs.** `docs_search` and `docs_read` answer questions about using Nibfin from the public
@@ -1206,10 +1221,10 @@ and a `readOnlyHint` or `destructiveHint`; `mcp-descriptions.test.ts` keeps both
 | `usage_summary` | `repo`, `since?`, `until?` (`YYYY-MM-DD` or RFC 3339; at most 7 days, the last 7 by default), `cursor?` | `repo`, `since`, `until`, `complete`, `covered?`, `next_cursor?`, `issues_counted`, `rows` (per stage and role: `runs`, `retries`, `tokens` and `retry_tokens` in four columns, `retry_share`, `models`, `partial`), `stages`, `total`, `models`, `top_tokens` and `top_retry_share` (at most 5 Issues each, with URLs), `skipped`, `notes` |
 | `issue_usage` | `repo`, `issue`, `cursor?` | `issue`, `usage` (`comment_url`, `updated_at`, `rows`, `stages`, `total`, `models`; `null` without a usage comment), `delivered` (of a `delivered` Issue: `comment_url` and `text`, the "Pull requests" and "Delivered" sections of its closing comment, `null` without those headings; else `null`), `skipped`, `complete`, `next_cursor?`, `notes` |
 | `next_steps` | `repos?` (up to 100 `OWNER/REPO`; every repository you registered without it), `cursor?` (not with `repos`) | `actions` (at most 3, each `kind`, `rank`, `repo?` or `account?`, `reason`, `draft`), `complete`, `unchecked` (`repo?` or `account?`, `check`, `code`, `message`), `unreadable`, `nothing_to_do`, `message?`, `next_cursor?` and `next?`; see "Next steps" |
-| `view_person` | none | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
-| `view_repo` | `repo` as `OWNER/REPO` | the repository's open Issues, their dependency edges and health; see "Views" |
-| `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
-| `view_delivered` | `from?`, `to?` (RFC 3339 with an offset, or a date), `time_zone?` (IANA; UTC by default), `org?`, `project?` or `repo?` | `from`, `to`, `time_zone`, `scope` (`org?`, `project?`, `repo?`), `total`, `repos` (`repo`, `total`), `days` (`date`, `total`, `repos` as `repo` and `count`, `complete`, `incomplete?` as `code` and `message`), `complete`; see "Delivered trend" |
+| `view_person` | `labels?` | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
+| `view_repo` | `repo` as `OWNER/REPO`, `labels?` | the repository's open Issues, their dependency edges and health; see "Views" |
+| `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?`, `labels?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
+| `view_delivered` | `from?`, `to?` (RFC 3339 with an offset, or a date), `time_zone?` (IANA; UTC by default), `org?`, `project?` or `repo?`, `labels?` | `from`, `to`, `time_zone`, `scope` (`org?`, `project?`, `repo?`), `total`, `repos` (`repo`, `total`), `days` (`date`, `total`, `repos` as `repo` and `count`, `complete`, `incomplete?` as `code` and `message`), `complete`; see "Delivered trend" |
 | `quality_guide` | none | `method`, `report_format`; see "Quality review" |
 | `issue_read` | `repo`, `issue`, `cursor?`, `raw?` | `repo`, `number`, `title`, `url`, `state`, `state_reason`, `labels`, `created_at`, `closed_at`, `body` (first page), `comments` (`author`, `created_at`, `url`, `body`), `comments_total`, `complete`, `next_cursor?`; see "Quality review" |
 | `quality_metrics` | `repo?` or `project?`, `org?`, `from?`, `to?`, `time_zone?` (as `view_delivered`), `cursor?` | the last part: `from`, `to`, `time_zone`, `scope`, `period` (a block and `days`), `previous` (`from`, `to`, a block and `days`), `repos?` (of a project: `repo`, `period`, `previous`), `closed` (`repo`, `number`, `title`, `url`, `closed_at`, `delivered`), `complete`; an intermediate part: `from`, `to`, `time_zone`, `scope`, `complete`, `progress`, `stopped`, `closed`, `next_cursor`; see "Quality review" |
@@ -1509,6 +1524,12 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   the Issues, a repository the user cannot see and, for `view_hosts`, an account without
   the App refuse the whole call.
 - **Nothing is kept** (R2.12).
+
+**Card text** (R14.35). The four card tools take an optional `labels`: the card's fixed
+text translated by the user's Claude. The Worker accepts it whatever its value (the schema
+has no type for it), never reads, logs or stores it, and a call with it answers exactly as
+without it; the view falls back to English for a bad value. See "MCP App" for the list in
+`tools/list`.
 
 **Delivered trend** (R14.28). `view_delivered` is read-only and counts the Issues closed
 with `delivered` (R9.41) on each day of a period. It answers a text with the counts per day

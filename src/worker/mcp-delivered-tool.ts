@@ -24,6 +24,7 @@ import {
   type Tool,
   type ToolContext,
 } from "./mcp-tools.ts";
+import { labels } from "./mcp-card-text.ts";
 import { viewResult } from "./mcp-view-tools.ts";
 import { counted, OutOfRoom } from "./subrequests.ts";
 import {
@@ -290,6 +291,7 @@ export const deliveredTool: Tool = {
       "for the reason under `incomplete`: show it as incomplete and do not estimate " +
       "or fill in its count.",
     inputSchema: inputs({
+      labels,
       from: {
         type: "string",
         minLength: 1,
