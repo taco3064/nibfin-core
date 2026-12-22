@@ -9,6 +9,7 @@ import { appKey, FakeStorage, ownerId } from "./fake-worker.test.ts";
 
 const { mcpRoutes } = await import("./mcp.ts");
 const { Grants } = await import("./mcp-grants.ts");
+const { initTool } = await import("./mcp-init.ts");
 const { failure } = await import("./http.ts");
 const { readConfig } = await import("./config.ts");
 
@@ -142,6 +143,30 @@ describe("the MCP tool init", () => {
     assert.match(again.said, /None of your stations/);
     const shown = await w.call({ repo: "acme/app" });
     assert.match(shown.said, /register acme\/app: no change needed/);
+  });
+
+  it("prints a working init command and says when a station starts", async () => {
+    const w = await signedIn();
+    const plan = await w.call({ repo: "acme/app" });
+    const hash = plan.result.structuredContent!.hash;
+    await w.call({ repo: "acme/app", hash });
+    const again = await w.call({ repo: "acme/app", hash });
+    for (const said of [plan.said, again.said]) {
+      assert.match(said, /gh nibfin init -R acme\/app/);
+      assert.match(said, /added with `gh nibfin station add` before any `init`/);
+      assert.match(said, /does not start until this command runs on its machine/);
+      assert.doesNotMatch(said, /gh nibfin init acme\/app/);
+    }
+  });
+
+  it("describes every kind of change an admin's init makes", () => {
+    const text = initTool.description;
+    assert.match(text, /only registers/);
+    assert.match(text, /labels/);
+    assert.match(text, /repository settings/);
+    assert.match(text, /ruleset on the default branch/);
+    assert.match(text, /PR that deletes old Nibfin workflow files/);
+    assert.doesNotMatch(text, /\bR\d+\.\d+\b/);
   });
 
   it("does not mention a station when one serves the installation", async () => {
