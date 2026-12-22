@@ -10,7 +10,7 @@ import { configFileName, legacyConfigFileName } from "../config/file-name.ts";
 import type { Contents } from "./contents.ts";
 import { WorkerError } from "./http.ts";
 import type { RepoCalls, Workflow } from "./init-github.ts";
-import type { Check } from "./init-ruleset.ts";
+import { type Check, initAgain } from "./init-ruleset.ts";
 import { OutOfRoom } from "./subrequests.ts";
 
 /**
@@ -289,8 +289,8 @@ export async function discover(
     if (result === "filtered") {
       skipped("it does not run on every pull request");
     } else if (result === "noRun") {
-      skipped("no run on a pull request yet; run gh nibfin init again after it has " +
-        "run on one");
+      skipped("no run on a pull request yet; " + initAgain(repo) +
+        " after it has run on one");
     } else if (result !== "notPullRequest") {
       for (const [context, app] of result) {
         if (!checks.some((check) => check.context === context)) {

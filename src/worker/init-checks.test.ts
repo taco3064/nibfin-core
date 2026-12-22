@@ -75,9 +75,13 @@ describe("init of a repository whose delivery waits for CI", () => {
       "workflow W2 (.github/workflows/w2.yml) is not a required check: it does not " +
         "run on every pull request",
       "workflow W3 (.github/workflows/w3.yml) is not a required check: no run on a " +
-        "pull request yet; run gh nibfin init again after it has run on one",
+        "pull request yet; run init again (the init tool in a chat, or gh nibfin " +
+        "init -R acme/app " +
+        "in a terminal) after it has run on one",
       "workflow W9 (.github/workflows/w9.yml) is not a required check: no run on a " +
-        "pull request yet; run gh nibfin init again after it has run on one",
+        "pull request yet; run init again (the init tool in a chat, or gh nibfin " +
+        "init -R acme/app " +
+        "in a terminal) after it has run on one",
     ]);
 
     w.github.calls = [];
@@ -138,6 +142,9 @@ describe("init of a repository whose delivery waits for CI", () => {
         `yourself at ${url}`,
     ]);
     assert.match(plan.body.notes![1], /no CI job of acme\/app that runs on every/);
+    assert.match(plan.body.notes![1],
+      /the init tool in a chat, or gh nibfin init -R acme\/app in a terminal\) after CI/);
+    assert.doesNotMatch(plan.body.notes![1], /run gh nibfin init again/);
     assert.equal((await w.init("apply", { hash: plan.body.hash })).body.state,
       "applied");
     assert.deepEqual(required(w), []);

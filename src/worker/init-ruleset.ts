@@ -253,11 +253,18 @@ export interface RulesetReading {
   url: string;
 }
 
+/**
+ * How to run init again, right for both callers: a chat calls the init tool, and a
+ * terminal needs -R because the bare command only works inside a clone.
+ */
+export const initAgain = (repo: string) =>
+  `run init again (the init tool in a chat, or gh nibfin init -R ${repo} in a terminal)`;
+
 export const noPlanNote = (repo: string) =>
   `the plan of the private repository ${repo} has no rulesets (GitHub answers 403), ` +
   "so init creates no ruleset and no branch protection, and Nibfin reviews and merges " +
-  "without waiting for CI; upgrade the plan or make the repository public, then run " +
-  "gh nibfin init again";
+  "without waiting for CI; upgrade the plan or make the repository public, then " +
+  initAgain(repo);
 
 const noPlanConfirm =
   "not created: the plan does not support rulesets, no classic branch protection used";
