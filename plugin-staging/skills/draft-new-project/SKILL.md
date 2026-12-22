@@ -28,10 +28,15 @@ to you. Leave secrets, credentials and private data out of the draft.
 
 ## Writing rules
 
-- One verifiable rule per bullet.
+- One rule per bullet, and one that can be checked.
 - A rule sentence says only what should be.
-- Reasons and the history of decisions go in the section's records.
-- No test marks.
+- Reasons and the history of decisions go in the section's notes, which the tools call
+  records, not in the rule.
+- No notes about testing in a rule, such as which test covers it or whether it passed.
+- A rule says what the product does, not how to build it. Languages, frameworks, code
+  layout and checks belong in the repository's extend files, which the `start-project`
+  skill drafts after the Proposal. Keep a technical choice as a rule only when the user
+  requires it of the product, such as a platform it must run on.
 
 The descriptions of the Nibfin tools are authoritative where they say more.
 
@@ -53,9 +58,10 @@ destination.
 Every Nibfin tool that changes something follows one rule: call it without `yes`, show
 the user the preview, and call it again with `yes: true` only after the user confirms.
 
-If the server answers that the user is not signed in, ask them to authenticate the
-`nibfin` server in Claude Code's `/mcp` menu, then continue. Run no other command for
-the sign-in, and never ask for a token.
+If the server answers that the user is not signed in, ask them to sign in to the
+`nibfin` server: in Claude Code, choose it in the `/mcp` menu; in the Claude app or on
+claude.ai, open Customize > Connectors and choose Connect for Nibfin. Then continue. Run
+no other command for the sign-in, and never ask for a token.
 
 ## Write to the Worker
 

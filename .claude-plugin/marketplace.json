@@ -9,7 +9,7 @@
     {
       "name": "nibfin",
       "source": "./plugin",
-      "description": "Draft, import and edit a Nibfin Proposal, plan work and publish it as Issues."
+      "description": "Start a project on Nibfin, draft, import and edit its Proposal, plan work and publish it as Issues, and improve how it is delivered."
     },
     {
       "name": "nibfin-station",
