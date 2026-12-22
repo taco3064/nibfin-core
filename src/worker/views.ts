@@ -29,12 +29,12 @@ import { type OpError, outOfRoom, unread } from "./view-errors.ts";
 
 const pageSize = 50;
 /** Pages of the person's Issues read: 100 Issues. */
-const maxPersonPages = 2;
+export const maxPersonPages = 2;
 /** Pages of a repository's open Issues read: 200 Issues. */
 const maxRepoPages = 4;
 /** `pending` Issues whose history one GraphQL call reads, and the calls of a view. */
 const historyBatch = 10;
-const maxHistoryBatches = 2;
+export const maxHistoryBatches = 2;
 /** Installations whose status the person view asks. */
 const maxStatusAsks = 3;
 /**
@@ -42,7 +42,7 @@ const maxStatusAsks = 3;
  * and what the object reads to identify the user, without retries (the installation,
  * the user, three pages of installations and the organization membership).
  */
-const statusCost = 7;
+export const statusCost = 7;
 
 const fields = `fragment view on Issue {
   number title url createdAt
@@ -65,7 +65,7 @@ const repoQuery = `query($owner: String!, $name: String!, $first: Int!, $after: 
 }
 ${fields}`;
 
-const personQuery = `query($first: Int!, $after: String, $search: String!) {
+export const personQuery = `query($first: Int!, $after: String, $search: String!) {
   search(type: ISSUE, query: $search, first: $first, after: $after) {
     issueCount pageInfo { hasNextPage endCursor } nodes { ...view }
   }
@@ -168,7 +168,7 @@ function listed(node: Record<string, unknown>): Listed {
  * The Issues of up to `maxPages` pages of `query`. The first page failing refuses the
  * view; a later one failing leaves the list cut, with the reason.
  */
-async function issuePages(
+export async function issuePages(
   deps: GitHubDeps,
   token: string,
   query: string,
@@ -319,7 +319,7 @@ async function judge(
 }
 
 /** Reads the state of the `pending` Issues among `issues` (R9.52). */
-async function pendingStates(
+export async function pendingStates(
   context: ToolContext,
   deps: GitHubDeps,
   token: string,

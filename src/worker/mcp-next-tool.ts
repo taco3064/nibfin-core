@@ -1,0 +1,722 @@
+// The read-only MCP tool `next_steps` (Proposal R14.33, R14.3): it checks the user's
+// repositories in order of importance and names at most 3 actions, each with a reason
+// and a draft the user can use as written, or says there is nothing to do now. It reads
+// live with the signed-in user's own token (R14.1), stores nothing (R2.12) and runs no
+// AI. Whatever it could not read is named and never guessed: an unread registration, a
+// cut installation list or a failed read never leads to "set up a first station",
+// "start a project" or "nothing to do". A call that does not fit in one request's
+// subrequests hands the rest to the client in one cursor: the repositories still to
+// check, the usage read under way and whether everything before was clean.
+import { noAnswerCode } from "./bounded-forward.ts";
+import { perPage } from "./github.ts";
+import {
+  coveredRepos,
+  maxInstallationPages,
+  userInstallations,
+  userOf,
+} from "./github-user.ts";
+import { quotaCode, WorkerError } from "./http.ts";
+import { askInstallation, queueOf } from "./installation-object.ts";
+import { ObjectQuota } from "./mcp-ask.ts";
+import {
+  type Continuation,
+  continuationOf,
+  cursorFor,
+  maxTargets,
+} from "./mcp-next-cursor.ts";
+import {
+  type Action,
+  emptyTally,
+  judgedOrGap,
+  minSignalRoom,
+  ranks,
+  readSignals,
+  type Signals,
+  type Unchecked,
+  usageWindow,
+} from "./mcp-next-usage.ts";
+import {
+  type Arguments,
+  inputs,
+  installLink,
+  maxStationAsks,
+  type Station,
+  stationsOf,
+  type Tool,
+  type ToolContext,
+  toolResult,
+} from "./mcp-tools.ts";
+import { registrationsIn } from "./my-installations.ts";
+import { repository } from "./repo-name.ts";
+import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
+import { claudeCodeStep, firstStationSteps, userOnlyStep } from "./user-steps.ts";
+import { type OpError, unread } from "./view-errors.ts";
+import {
+  issuePages,
+  maxHistoryBatches,
+  maxPersonPages,
+  pendingStates,
+  personQuery,
+  statusCost,
+} from "./views.ts";
+
+/** The most actions an answer names. */
+const maxActions = 3;
+
+interface Unreadable {
+  repo: string;
+  message: string;
+}
+
+const invalid = (message: string) => new WorkerError(400, "INVALID_ARGUMENT", message);
+
+/** The repair states in which a pending Issue waits for the user. */
+const waits: readonly string[] = ["choose", "act"];
+
+/** The registrations of the user one installation holds, read. */
+interface Mine {
+  repos: string[];
+  hosts: string[];
+}
+
+type Attempt<T> = { value: T } | { error: OpError };
+
+/** Thrown when the room left in this request cannot hold the next read. */
+class Cut extends Error {}
+
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const ownerOf = (repo: string) => repo.split("/")[0];
+
+/** One page of an answer: the actions and what was not read. */
+function answer(
+  parts: {
+    actions: Action[];
+    unchecked: Unchecked[];
+    unreadable: Unreadable[];
+    clean: boolean;
+    next?: string;
+  },
+): object {
+  const { actions, unchecked, unreadable, clean, next } = parts;
+  const nothing = next === undefined && actions.length === 0 &&
+    unchecked.length === 0 && unreadable.length === 0 && clean;
+  let message: string | undefined;
+  if (nothing) {
+    message = "Everything is in place and there is no signal, so there is nothing " +
+      "to do now.";
+  } else if (next === undefined && actions.length === 0) {
+    message = "This part found nothing to do, but that does not mean there is " +
+      "nothing to do: see `unchecked`, `unreadable` and the earlier parts.";
+  }
+  return toolResult({
+    actions,
+    complete: next === undefined && unchecked.length === 0,
+    unchecked,
+    unreadable,
+    nothing_to_do: nothing,
+    ...(message === undefined ? {} : { message }),
+    ...(next === undefined
+      ? {}
+      : {
+          next_cursor: next,
+          next: "More remains to be checked: call again with `cursor: next_cursor` " +
+            "until no cursor is returned.",
+        }),
+  });
+}
+
+/** The actions of the best ranks, earlier ones first among equals. */
+const best = (actions: readonly Action[]) =>
+  actions.toSorted((a, b) => a.rank - b.rank).slice(0, maxActions);
+
+/** Finishes or continues a usage read that an earlier part started. */
+async function continueSignals(
+  context: ToolContext,
+  token: string,
+  { remaining, clean, signals }: Required<Pick<Continuation, "signals">> &
+    Continuation,
+): Promise<object> {
+  const read = await readSignals(context, token, signals);
+  const actions: Action[] = [];
+  const unchecked: Unchecked[] = [];
+  let next: Continuation | undefined;
+  if (read.kind === "again") {
+    next = { remaining, clean, signals };
+  } else if (read.kind === "more") {
+    next = { remaining, clean, signals: read.signals };
+  } else if (read.kind === "error") {
+    unchecked.push({ repo: signals.repo, check: "signals", ...read.error });
+  } else {
+    const found = judgedOrGap(read.tally, signals.repo, unchecked);
+    actions.push(...found);
+  }
+  const still = clean && actions.length === 0 && unchecked.length === 0;
+  if (next === undefined && remaining.length > 0) {
+    next = { remaining, clean: still };
+  } else if (next !== undefined) {
+    next = { ...next, clean: still };
+  }
+  return answer({
+    actions: best(actions),
+    unchecked,
+    unreadable: [],
+    clean: still,
+    next: next === undefined ? undefined : cursorFor(next),
+  });
+}
+
+/** The repositories asked for, checked; none when no list or an empty one is given. */
+function targetsOf(repos: unknown[] | undefined): string[] {
+  const names: string[] = [];
+  for (const item of repos ?? []) {
+    if (typeof item !== "string") {
+      throw invalid("`repos` holds OWNER/REPO strings");
+    }
+    const name = repository(item);
+    if (!names.some((known) => sameName(known, name))) {
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+interface Part {
+  actions: Action[];
+  unchecked: Unchecked[];
+  unreadable: Unreadable[];
+  /** Accounts and installations whose action was already given. */
+  accounts: Set<string>;
+  stations: Set<number>;
+}
+
+const emptyPart = (): Part => ({
+  actions: [],
+  unchecked: [],
+  unreadable: [],
+  accounts: new Set(),
+  stations: new Set(),
+});
+
+/** The parts of a project that the Proposal check reads. */
+interface ProjectRepos {
+  repos: Array<{ name: string }>;
+  latest: number;
+}
+
+async function nextSteps(
+  context: ToolContext,
+  token: string,
+  args: Arguments,
+): Promise<object> {
+  const { deps, env, origin, count, app, userId } = context;
+  const given = targetsOf(args.repos);
+  let carried: Continuation | undefined;
+  if (args.cursor !== undefined) {
+    if (args.repos !== undefined) {
+      throw invalid("`cursor` and `repos` cannot be given together");
+    }
+    carried = continuationOf(args.cursor);
+    if (carried.signals !== undefined) {
+      return continueSignals(context, token, { ...carried, signals: carried.signals });
+    }
+  }
+  const counting = counted(deps, count);
+  const need = (cost: number) => {
+    if (count.used + cost > subrequestLimit) {
+      throw new Cut();
+    }
+  };
+  /** Runs a read; a room cut ends the target, any other failure is returned. */
+  async function attempt<T>(read: () => Promise<T>): Promise<Attempt<T>> {
+    try {
+      return { value: await read() };
+    } catch (error) {
+      if (error instanceof Cut || error instanceof OutOfRoom) {
+        throw new Cut();
+      }
+      return { error: unread(error) };
+    }
+  }
+
+  // 1. The user and their installations.
+  const user = await userOf(counting, token);
+  const reached = await userInstallations(counting, token);
+  const listCut = reached.length >= maxInstallationPages * perPage;
+  const on = (account: string) =>
+    reached.find((item) => sameName(item.account.login, account));
+
+  // 2. Registrations: every reached installation is asked, those of the targets' owners
+  // first, up to the limit; one failing affects only that installation.
+  const wanted = carried?.remaining ?? given;
+  const owners = new Set(wanted.map((name) => ownerOf(name).toLowerCase()));
+  const order = reached.toSorted((a, b) =>
+    Number(owners.has(b.account.login.toLowerCase())) -
+      Number(owners.has(a.account.login.toLowerCase())) || a.id - b.id);
+  const unchecked: Unchecked[] = [];
+  const mine = new Map<number, Mine>();
+  const asked = order.slice(0, maxStationAsks);
+  const ask = (id: number, request: Request) => {
+    if (count.used >= subrequestLimit) {
+      throw new OutOfRoom();
+    }
+    count.used += 1;
+    return queueOf(env, id).fetch(request);
+  };
+  for (const installation of asked) {
+    const account = installation.account.login;
+    const lost = (error: OpError) => unchecked.push({
+      account,
+      check: "registered",
+      ...error,
+    });
+    try {
+      const found = await registrationsIn(origin, userId, [installation], ask);
+      if (found instanceof Response) {
+        // Only a used-up quota or an object that gave no answer in time is returned.
+        const { code } = await found.clone().json() as { code: unknown };
+        if (code === quotaCode) {
+          throw new ObjectQuota(found);
+        }
+        lost({
+          code: noAnswerCode,
+          message: "The installation did not answer in time",
+        });
+      } else {
+        mine.set(installation.id, found[0] ?? { repos: [], hosts: [] });
+      }
+    } catch (error) {
+      if (error instanceof ObjectQuota) {
+        throw error;
+      }
+      lost(unread(error));
+    }
+  }
+  const notAsked = reached.length - asked.length;
+  if (notAsked > 0) {
+    unchecked.push({
+      check: "registered",
+      code: "NOT_ASKED",
+      message: `${notAsked} more installations were not asked about your registrations`,
+    });
+  }
+  if (listCut) {
+    unchecked.push({
+      check: "registered",
+      code: "INSTALLATIONS_CUT",
+      message: "Your installation list may be cut, so more may exist",
+    });
+  }
+  const allRead = !listCut && mine.size === reached.length;
+
+  // 3. Targets.
+  let targets: string[];
+  if (carried !== undefined) {
+    targets = carried.remaining;
+  } else if (given.length > 0) {
+    targets = given;
+  } else {
+    const found = new Map<string, string>();
+    for (const { repos } of mine.values()) {
+      for (const name of repos) {
+        found.set(name.toLowerCase(), name);
+      }
+    }
+    targets = [...found.values()].toSorted((a, b) => a.localeCompare(b));
+    if (targets.length > maxTargets) {
+      unchecked.push({
+        check: "targets",
+        code: "TOO_MANY",
+        message: `${targets.length - maxTargets} repositories were not checked`,
+      });
+      targets = targets.slice(0, maxTargets);
+    }
+  }
+  const part: Part = { ...emptyPart(), unchecked };
+  if (carried === undefined && given.length === 0 && targets.length === 0 && allRead) {
+    part.actions.push({
+      kind: "start",
+      rank: ranks.start,
+      reason: "You have not registered any repository with Nibfin. An existing " +
+        "repository is connected with init.",
+      draft: claudeCodeStep({
+        what: "Starting a project",
+        say: "Help me start a project on Nibfin.",
+        maintenancePr: false,
+      }),
+    });
+  }
+
+  // 4. The checks, one target at a time. Reads shared by an installation are made once.
+  const coverage = new Map<number, Attempt<{ repos: string[]; complete: boolean }>>();
+  const hostLists = new Map<number, Attempt<Station[]>>();
+  const projectLists = new Map<number, Attempt<ProjectRepos[]>>();
+  let pending: Attempt<Awaited<ReturnType<typeof issuePages>>> | undefined;
+  let link: Attempt<string> | undefined;
+  let firstSteps = false;
+  const cached = async <T>(
+    store: Map<number, Attempt<T>>,
+    id: number,
+    cost: number,
+    read: () => Promise<T>,
+  ) => {
+    const known = store.get(id);
+    if (known !== undefined) {
+      return known;
+    }
+    need(cost);
+    const found = await attempt(read);
+    store.set(id, found);
+    return found;
+  };
+  const hostsOf = (id: number) => cached(hostLists, id, statusCost, () => {
+    count.used += statusCost;
+    return stationsOf(context, token, id);
+  });
+  const projectsOf = (id: number) => cached(projectLists, id, statusCost, async () => {
+    count.used += statusCost;
+    const found = await askInstallation(env, origin, id, token, "/projects");
+    return (found as { projects: ProjectRepos[] }).projects;
+  });
+
+  let signals: Signals | undefined;
+  let stopped = -1;
+
+  async function checkTarget(repo: string, local: Part): Promise<void> {
+    const owner = ownerOf(repo);
+    const installation = on(owner);
+    /** Whether an action of `rank` could still enter the answer. */
+    const open = (rank: number) => {
+      const ranked = [...part.actions, ...local.actions];
+      return ranked.length < maxActions ||
+        rank < Math.max(...ranked.map((item) => item.rank));
+    };
+    const push = (action: Omit<Action, "rank">) =>
+      local.actions.push({ ...action, rank: ranks[action.kind] });
+    const lack = (check: string, error: OpError, account?: string) =>
+      local.unchecked.push({
+        ...(account === undefined ? { repo } : { account }),
+        check,
+        ...error,
+      });
+
+    const stationAction = (
+      hosts: readonly Station[],
+      account: string,
+    ) => {
+      const own = hosts.filter((host) => host.user_id === userId);
+      if (own.some((host) => host.online)) {
+        return;
+      }
+      if (own.length > 0) {
+        push({
+          kind: "station",
+          account,
+          reason: `Your station for ${account} is offline, so no Job can run for ` +
+            "you there.",
+          draft: [
+            userOnlyStep({ what: "check your station", command: "gh nibfin status" }),
+            userOnlyStep({
+              what: "what to do for an offline station",
+              link: "https://taco3064.github.io/gh-nibfin/cli/#an-offline-station",
+            }),
+          ].join("\n"),
+        });
+      } else if ([...mine.values()].some((found) => found.hosts.length > 0)) {
+        push({
+          kind: "station",
+          account,
+          reason: `You have a station, but it does not serve ${account} yet.`,
+          draft: userOnlyStep({
+            what: `make your station serve ${account}; run it inside a checkout ` +
+              `of a repository of ${account}, on that station's machine`,
+            command: "gh nibfin init",
+          }),
+        });
+      } else if (!allRead) {
+        lack("station", {
+          code: "STATIONS_UNREAD",
+          message: "A station of yours may be registered in an installation whose " +
+            "registrations could not be read",
+        }, account);
+      } else if (!firstSteps) {
+        firstSteps = true;
+        push({
+          kind: "station",
+          account,
+          reason: "You have no station yet, and Nibfin's Jobs run on a station of " +
+            "yours.",
+          draft: firstStationSteps(account).join("\n"),
+        });
+      }
+    };
+
+    const pendingChecks = (read: Attempt<Awaited<ReturnType<typeof issuePages>>>) => {
+      if ("error" in read) {
+        lack("pending", read.error);
+        return;
+      }
+      const { issues, truncated, issuesError } = read.value;
+      if (truncated || issuesError !== undefined) {
+        lack("pending", issuesError ?? {
+          code: "ISSUES_TRUNCATED",
+          message: "You have more Issues than were read",
+        });
+        return;
+      }
+      const here = issues
+        .filter((item) => item.issue.pending && sameName(item.repo, repo))
+        .toSorted((a, b) =>
+          Date.parse(a.issue.createdAt) - Date.parse(b.issue.createdAt));
+      for (const { issue } of here) {
+        if (issue.pendingCommentError !== undefined) {
+          lack("pending", issue.pendingCommentError);
+        } else if (waits.includes(String(issue.repair?.state))) {
+          // A repair that is still running is left to Nibfin; only a stop that waits
+          // for the user is an action.
+          push({
+            kind: "pending",
+            repo,
+            reason: `${repo}#${issue.number} stopped and is waiting for your answer.`,
+            draft: `Say to Claude: "Show me why ${repo}#${issue.number} stopped and ` +
+              "help me answer it.\"",
+          });
+        }
+      }
+    };
+
+    // The App is installed.
+    if (!open(ranks.install)) {
+      return;
+    }
+    if (installation === undefined) {
+      // One answer per account, whatever number of its repositories are checked.
+      const key = owner.toLowerCase();
+      if (part.accounts.has(key) || local.accounts.has(key)) {
+        return;
+      }
+      if (listCut) {
+        local.accounts.add(key);
+        lack("install", {
+          code: "INSTALLATIONS_CUT",
+          message: "Your installation list may be cut, so the App's installation on " +
+            "this account may exist",
+        }, owner);
+      } else {
+        link ??= await attempt(() => installLink(counting, app));
+        local.accounts.add(key);
+        if ("error" in link) {
+          lack("install", link.error, owner);
+        } else {
+          push({
+            kind: "install",
+            account: owner,
+            reason: `The Nibfin App is not installed on ${owner}, or you cannot ` +
+              "reach its installation, so Nibfin cannot work in its repositories.",
+            draft: userOnlyStep({
+              what: `install the Nibfin App on ${owner}`,
+              link: link.value,
+            }),
+          });
+        }
+      }
+      return;
+    }
+    // The installation covers the repository.
+    if (!open(ranks.cover)) {
+      return;
+    }
+    const same = targets.filter((name) => sameName(ownerOf(name), owner));
+    const covered = await cached(coverage, installation.id, 3,
+      () => coveredRepos(counting, token, installation.id, same));
+    if ("error" in covered) {
+      lack("cover", covered.error);
+      return;
+    }
+    if (!covered.value.repos.some((name) => sameName(name, repo))) {
+      if (!covered.value.complete) {
+        lack("cover", {
+          code: "COVERAGE_INCOMPLETE",
+          message: "The installation's repository list was not read in full",
+        });
+        return;
+      }
+      local.unreadable.push({
+        repo,
+        message: `The Nibfin App's installation on ${owner} does not cover it, or ` +
+          "you have no access to it",
+      });
+      push({
+        kind: "cover",
+        repo,
+        reason: `${repo} is not covered by the Nibfin App's installation on ` +
+          `${owner}, or you have no access to it.`,
+        draft: userOnlyStep({
+          what: `add ${repo} to the installation if it should be covered`,
+          link: installation.htmlUrl,
+        }),
+      });
+      return;
+    }
+    // It has been through init.
+    if (open(ranks.init)) {
+      const registered = mine.get(installation.id);
+      if (registered === undefined) {
+        lack("init", {
+          code: "REGISTRATIONS_UNREAD",
+          message: "Your registrations in this installation could not be read",
+        });
+      } else if (!registered.repos.some((name) => sameName(name, repo))) {
+        push({
+          kind: "init",
+          repo,
+          reason: `${repo} has not been through init: you have not registered it ` +
+            "with Nibfin.",
+          draft: claudeCodeStep({
+            what: "Setting up Nibfin in the repository",
+            say: `Set up Nibfin in ${repo} with the init tool.`,
+            maintenancePr: false,
+          }),
+        });
+      }
+    }
+    // The user has an online station.
+    const account = installation.account.login;
+    if (
+      open(ranks.station) && !part.stations.has(installation.id) &&
+      !local.stations.has(installation.id)
+    ) {
+      const hosts = await hostsOf(installation.id);
+      if ("error" in hosts) {
+        lack("station", hosts.error, account);
+      } else {
+        local.stations.add(installation.id);
+        stationAction(hosts.value, account);
+      }
+    }
+    // The repository has a Proposal.
+    if (open(ranks.proposal)) {
+      const projects = await projectsOf(installation.id);
+      if ("error" in projects) {
+        lack("proposal", projects.error);
+      } else if (!projects.value.some((project) =>
+        project.latest > 0 &&
+        project.repos.some(({ name }) => sameName(name, repo)))) {
+        push({
+          kind: "proposal",
+          repo,
+          reason: `${repo} has no Proposal in Nibfin yet, so Nibfin has no spec to ` +
+            "build against. You can skip this when the product spec is kept elsewhere.",
+          draft: `Say to Claude: "Help me write the Proposal for ${repo} in Nibfin."`,
+        });
+      }
+    }
+    // A pending Issue waits for the user.
+    if (open(ranks.pending)) {
+      if (pending === undefined) {
+        need(maxPersonPages + 1 + maxHistoryBatches);
+        const search = `is:issue is:open label:pending assignee:${user.login}`;
+        pending = await attempt(async () => {
+          const found = await issuePages(
+            counting, token, personQuery, { search }, maxPersonPages);
+          await pendingStates(context, counting, token, found.issues);
+          return found;
+        });
+      }
+      pendingChecks(pending);
+    }
+    // Usage signals, judged on the whole 7 days.
+    if (open(ranks.repeat)) {
+      const now = deps.now();
+      const state: Signals = {
+        repo,
+        since: new Date(now - usageWindow).toISOString(),
+        until: new Date(now).toISOString(),
+        from: { after: null, created: null, number: 0 },
+        tally: emptyTally(),
+      };
+      if (count.used + minSignalRoom > subrequestLimit) {
+        signals = state;
+        return;
+      }
+      const read = await readSignals(context, token, state);
+      if (read.kind === "again") {
+        signals = state;
+      } else if (read.kind === "more") {
+        signals = read.signals;
+      } else if (read.kind === "error") {
+        lack("signals", read.error);
+      } else {
+        local.actions.push(...judgedOrGap(read.tally, repo, local.unchecked));
+      }
+    }
+  }
+
+  for (const [at, repo] of targets.entries()) {
+    const local = emptyPart();
+    try {
+      await checkTarget(repo, local);
+    } catch (error) {
+      if (!(error instanceof Cut)) {
+        throw error;
+      }
+      stopped = at;
+      break;
+    }
+    part.actions.push(...local.actions);
+    part.unchecked.push(...local.unchecked);
+    part.unreadable.push(...local.unreadable);
+    local.accounts.forEach((item) => part.accounts.add(item));
+    local.stations.forEach((item) => part.stations.add(item));
+    if (signals !== undefined) {
+      stopped = at + 1;
+      break;
+    }
+  }
+
+  const rest = stopped < 0 ? [] : targets.slice(stopped);
+  const clean = (carried?.clean ?? true) && part.actions.length === 0 &&
+    part.unchecked.length === 0 && part.unreadable.length === 0;
+  const next = signals !== undefined || rest.length > 0
+    ? cursorFor({ remaining: rest, clean, signals })
+    : undefined;
+  return answer({
+    actions: best(part.actions),
+    unchecked: part.unchecked,
+    unreadable: part.unreadable,
+    clean,
+    next,
+  });
+}
+
+export const nextTool: Tool = {
+  definition: {
+    name: "next_steps",
+    description: "Read-only: names at most 3 next actions for your Nibfin " +
+      "repositories, most important first, each with a reason and a draft to use " +
+      "as written, or says there is nothing to do now. Without `repos` it checks " +
+      "every repository you registered. It changes nothing and stores nothing. Show " +
+      "each draft to the user as written; a sentence for Claude Code is one the " +
+      "user says there. When `next_cursor` is returned, call again with " +
+      "`cursor: next_cursor` until no cursor is returned. Merge the parts: keep the " +
+      "3 actions with the lowest `rank` (earlier parts first when equal), and tell " +
+      "the user what any part left unchecked or could not read. Tell the user there " +
+      "is nothing to do only when the last part answers `nothing_to_do: true`; the " +
+      "tool carries the earlier parts' results forward in the cursor.",
+    inputSchema: inputs({
+      repos: {
+        type: "array",
+        maxItems: maxTargets,
+        items: { type: "string" },
+        description: "OWNER/REPO names to check; every repository you registered " +
+          "without it. Not together with `cursor`",
+      },
+      cursor: {
+        type: "string",
+        minLength: 1,
+        description: "The `next_cursor` of an incomplete answer, to go on from it",
+      },
+    }),
+    annotations: { readOnlyHint: true },
+  },
+  run: nextSteps,
+};
