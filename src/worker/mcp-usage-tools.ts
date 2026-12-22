@@ -19,11 +19,19 @@ import {
   UsageSource,
 } from "./token-usage-read.ts";
 import { usageSummary, usageTables } from "./token-usage-sum.ts";
+import { claudeCodeStep } from "./user-steps.ts";
 
 type Property = NonNullable<Parameters<typeof inputs>[0]>[string];
 
 const day = 24 * 60 * 60_000;
 const maxPeriod = 7 * day;
+
+const settingsStep = claudeCodeStep({
+  what: "Changing `.nibfin/settings.json` or an `extend` file",
+  say: "Open a maintenance pull request in <owner>/<repo> that sets the models for " +
+    "<stage> in .nibfin/settings.json.",
+  maintenancePr: true,
+});
 
 const guidance = "Token usage recorded by Nibfin on Issues (token counts only, never " +
   "money). When you suggest how to save, suggest only Nibfin's existing settings and " +
@@ -38,11 +46,15 @@ const guidance = "Token usage recorded by Nibfin on Issues (token counts only, n
   "the rest of `.nibfin/settings.json`, and that Nibfin does not " +
   "write lessons back into a Proposal or skill by itself. Say that changing " +
   "settings is the user's step: `.nibfin/settings.json` is a protected path changed " +
-  "through the " +
-  "maintenance route, not by Nibfin or this server; `NIBFIN_MODEL` is set by the user " +
-  "on their own station and needs a nibfin-host restart. Nibfin cannot read " +
-  "subscription quota left, pauses inside a Job or per-model token counts; say so " +
-  "plainly and do not estimate them.";
+  "through the maintenance route, not by Nibfin or this server. Tell the user the " +
+  "route in these words, with the repository and the setting filled in: " +
+  `${settingsStep} ` +
+  "For a lesson, the sentence to say is \"Open a maintenance pull request in " +
+  "<owner>/<repo> that adds this lesson to the <role> extend file.\" A Proposal kept " +
+  "in Nibfin is not a protected path: it is edited in the chat. `NIBFIN_MODEL` is " +
+  "set by the user on their own station and needs a nibfin-host restart. Nibfin " +
+  "cannot read subscription quota left, pauses inside a Job or per-model token " +
+  "counts; say so plainly and do not estimate them.";
 
 const notes = [
   "Token counts only, no money.",

@@ -281,7 +281,8 @@ describe("quality_guide", () => {
       "followed to the bottom", "same root cause patched Issue by Issue",
       "shared place", "reopened", "symptom fixed, or the cause",
       "how many times", "Issue numbers", "Nibfin flow", "own lessons", "`extend`",
-      "Proposal", "does not write them back",
+      "Proposal", "does not write them back", "own Claude Code",
+      "Nibfin MCP plugin", "maintenance pull request",
     ]) {
       assert.ok(method.includes(point), point);
     }

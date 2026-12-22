@@ -34,6 +34,7 @@ import {
   publishPlanTool,
 } from "./mcp-publish.ts";
 import { registrationsIn } from "./my-installations.ts";
+import { firstStationSteps } from "./user-steps.ts";
 import type { Subrequests } from "./subrequests.ts";
 
 /** What a tool works with besides the user's token and its arguments. */
@@ -287,11 +288,16 @@ async function stations(
       ? found.filter((item) => item.hosts.includes(host.name))
       : []),
   ].map(({ id, account }) => ({ id, account: account.login }));
+  const complete = others.length <= maxStationAsks &&
+    reached.length < maxInstallationPages * perPage;
+  // Only a user with no station anywhere is told to set up a first one.
+  const none = complete && !found.some((item) => item.hosts.length > 0) &&
+    !hosts.some((host) => host.user_id === user.id);
   return toolResult({
     installation: named(shown),
     hosts: hosts.map((host) => ({ ...host, serves: serves(host) })),
-    complete: others.length <= maxStationAsks &&
-      reached.length < maxInstallationPages * perPage,
+    complete,
+    ...(none ? { next: firstStationSteps(shown.account.login) } : {}),
   });
 }
 

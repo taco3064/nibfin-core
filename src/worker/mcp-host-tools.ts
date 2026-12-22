@@ -36,8 +36,8 @@ const previewed = " Run it with mode plan first and show the user its result; ru
   "with mode apply only after the user confirms.";
 
 const answered = " It answers a command id; read the result with host_command. A state " +
-  "of run_on_host means the user must run the given command in a terminal on that " +
-  "host. " +
+  "of run_on_host means the user must run the given command; say it is a step for " +
+  "their own terminal on that host. " +
   "A command can take minutes; do not send it again while it has no result.";
 
 /**
@@ -152,10 +152,10 @@ export const hostTools: readonly Tool[] = [
         "did not succeed; show the code and message. auth_needed or login_needed: the " +
         "change did not complete because an authorization or a login is missing. For " +
         "refused, failed, auth_needed and login_needed alike, when result.command is " +
-        "present, give the user that exact command for a terminal on that host; after " +
-        "running it they can ask for the change again. host_removed: the last " +
-        "provider was removed and the host removed itself, as asked. Records are kept " +
-        "24 hours.",
+        "present, give the user that exact command to run in their own terminal " +
+        "on that host; after running it they can ask for the change again. " +
+        "host_removed: the last provider was removed and the host removed itself, as " +
+        "asked. Records are kept 24 hours.",
       inputSchema: {
         type: "object",
         properties: {
