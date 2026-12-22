@@ -23,6 +23,7 @@ export const repoTools: readonly Tool[] = [
   {
     definition: {
       name: "scope_guide",
+      title: "Read planning guide",
       description: "How to plan work into Issues in this chat: the Scope skill, the " +
         "Shape Investigation section, the Proposal writing rules and the chat steps. " +
         "Read it before planning.",
@@ -35,6 +36,7 @@ export const repoTools: readonly Tool[] = [
   {
     definition: {
       name: "repo_tree",
+      title: "List repository files",
       description: "Lists a repository's files, or with `path` one directory, 1,000 " +
         "entries a page; call again with `page: next_page`. When GitHub cuts a large " +
         "tree (`truncated`), list directory by directory with `path`.",
@@ -52,6 +54,7 @@ export const repoTools: readonly Tool[] = [
   {
     definition: {
       name: "repo_read",
+      title: "Read repository file",
       description: "Reads a text file of a repository, or a range of its lines: at " +
         "most 1,000 lines and 64 KiB an answer; continue at `next_start_line`. Files " +
         "over 1 MB and binary files are refused.",
@@ -70,6 +73,7 @@ export const repoTools: readonly Tool[] = [
   {
     definition: {
       name: "code_search",
+      title: "Search code",
       description: "Searches the code of one repository: only its default branch and " +
         "files under 384 KB (read branch code with `repo_read` and `ref`). Answers " +
         "paths with matched fragments, 50 a page, at most 1,000 results. GitHub " +
@@ -88,6 +92,7 @@ export const repoTools: readonly Tool[] = [
   {
     definition: {
       name: "issue_search",
+      title: "Search Issues",
       description: "Lists a repository's Issues, newest first, or those matching " +
         "`query` (at most 1,000), 50 a page, each with labels, Assignees and native " +
         "Blocked by; call again with `cursor: next_cursor`. A `*_complete: false` " +

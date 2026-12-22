@@ -691,6 +691,7 @@ async function nextSteps(
 export const nextTool: Tool = {
   definition: {
     name: "next_steps",
+    title: "Suggest next steps",
     description: "Read-only: names at most 3 next actions for your Nibfin " +
       "repositories, most important first, each with a reason and a draft to use " +
       "as written, or says there is nothing to do now. Without `repos` it checks " +

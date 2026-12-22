@@ -14,6 +14,8 @@ export type Arguments = Record<string, unknown>;
 export interface IssueTool {
   definition: {
     name: string;
+    /** Short display name for clients, plain English; `name` stays the identifier. */
+    title: string;
     description: string;
     inputSchema: object;
     annotations: object;

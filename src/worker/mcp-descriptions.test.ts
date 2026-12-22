@@ -1,5 +1,7 @@
 // What the MCP tools tell a user cites no rule id of Nibfin's own Proposal: a user
 // cannot look one up, and in their project it collides with their own rule ids.
+// The file also checks that every tool has a unique display title and a read-only or
+// destructive hint.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import "./fake-cloudflare.test.ts";
@@ -29,6 +31,30 @@ describe("MCP tool descriptions", () => {
       for (const text of descriptions(tool)) {
         assert.doesNotMatch(text, citation, tool.name);
       }
+    }
+  });
+
+  it("give every tool a unique title and a hint, without a rule id", async () => {
+    const h = harness();
+    const answer = await h.send("/mcp",
+      { method: "POST", body: JSON.stringify(call("tools/list")) });
+    const { result } = await body(answer) as { result: { tools: Array<{
+      name: string;
+      title?: unknown;
+      annotations?: { readOnlyHint?: unknown; destructiveHint?: unknown };
+    }>; }; };
+    const seen = new Map<string, string>();
+    for (const tool of result.tools) {
+      const { title, annotations } = tool;
+      assert.ok(typeof title === "string" && title.trim() !== "",
+        `${tool.name} has no title`);
+      assert.doesNotMatch(title, citation, tool.name);
+      assert.equal(seen.get(title), undefined,
+        `${tool.name} repeats the title "${title}" of ${seen.get(title)}`);
+      seen.set(title, tool.name);
+      assert.ok(typeof annotations?.readOnlyHint === "boolean" ||
+        typeof annotations?.destructiveHint === "boolean",
+      `${tool.name} has neither readOnlyHint nor destructiveHint`);
     }
   });
 

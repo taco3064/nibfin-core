@@ -126,6 +126,8 @@ export interface Arguments {
 export interface Tool {
   definition: {
     name: string;
+    /** Short display name for clients, plain English; `name` stays the identifier. */
+    title: string;
     description: string;
     inputSchema: {
       type: "object";
@@ -451,6 +453,7 @@ export const tools: readonly Tool[] = [
   {
     definition: {
       name: "whoami",
+      title: "Show signed-in user",
       description:
         "The signed-in GitHub user and the Nibfin App installations they reach.",
       inputSchema: inputs(),
@@ -461,6 +464,7 @@ export const tools: readonly Tool[] = [
   {
     definition: {
       name: "setup",
+      title: "Check Nibfin App installation",
       description: "The Nibfin App's install link, and whether the App is installed " +
         "for an account, with any permissions its installation has yet to accept.",
       inputSchema: inputs({ org }),
@@ -471,6 +475,7 @@ export const tools: readonly Tool[] = [
   {
     definition: {
       name: "stations",
+      title: "List stations",
       description: "Your stations in an installation, or all of them for its admin, " +
         "each with the installations it serves. A user with no station at all also " +
         "gets `next`: the steps to set up a first one.",
@@ -482,6 +487,7 @@ export const tools: readonly Tool[] = [
   {
     definition: {
       name: "station_code",
+      title: "Create station code",
       description: "Creates a one-time code that registers a verification-only " +
         "station, for example a host someone else runs; for an installation " +
         "admin. Your own station is not added with a code: run " +
@@ -494,6 +500,7 @@ export const tools: readonly Tool[] = [
   {
     definition: {
       name: "station_revoke",
+      title: "Revoke station",
       description: "Revokes a station: your own, or any as an installation admin. " +
         confirmRule,
       inputSchema: inputs({
@@ -516,6 +523,7 @@ export const tools: readonly Tool[] = [
   {
     definition: {
       name: "exclusion",
+      title: "Explain stopped Issue",
       description: exclusionDescription,
       inputSchema: inputs({
         repo: { type: "string", description: "owner/name" },

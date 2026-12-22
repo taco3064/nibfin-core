@@ -180,6 +180,7 @@ export const viewTools: readonly Tool[] = [
   {
     definition: {
       name: "view_person",
+      title: "View person's work",
       description: "Your view: your open Issues that have `scope` and are assigned " +
         "to you, by repository, and the repositories you use Nibfin in, under " +
         `\`nibfinRepos\`. ${issueNote} ${summaryNote} ${personNote}`,
@@ -191,6 +192,7 @@ export const viewTools: readonly Tool[] = [
   {
     definition: {
       name: "view_repo",
+      title: "View repository status",
       description: "A repository's view: its open Issues, their `blocked by` edges " +
         "(closed blockers included), whether Nibfin runs, whether the Worker " +
         "answers and the repositories you use Nibfin in, under `nibfinRepos`. " +
@@ -205,6 +207,7 @@ export const viewTools: readonly Tool[] = [
   {
     definition: {
       name: "view_hosts",
+      title: "View hosts",
       description: "The stations view of an installation: stations with their " +
         "concurrent and busy jobs, the queue, running and waiting jobs with why " +
         "they wait, and the records of the jobs finished in the last 24 hours, as " +

@@ -278,6 +278,7 @@ async function viewDelivered(
 export const deliveredTool: Tool = {
   definition: {
     name: "view_delivered",
+    title: "View delivered Issues",
     description: "How many Issues were delivered on each day of a period, in total " +
       "and by repository. Only Issues closed with `delivered` count, not pull " +
       `requests. The period is at most ${maxDays} days; without \`from\` and \`to\` ` +

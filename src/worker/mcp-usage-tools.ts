@@ -227,6 +227,7 @@ export const usageTools: readonly Tool[] = [
   {
     definition: {
       name: "usage_summary",
+      title: "Summarize token usage",
       description: "Sums per stage and role the token usage of a repository over a " +
         "period of at most 7 days, by default the last 7, with the providers and " +
         "models used and the Issues that used the most or had the highest retry " +
@@ -289,6 +290,7 @@ export const usageTools: readonly Tool[] = [
   {
     definition: {
       name: "issue_usage",
+      title: "Show Issue token usage",
       description: "The token usage of one Issue per stage and role and, when it is " +
         "delivered, the \"Pull requests\" and \"Delivered\" sections of its closing " +
         "comment. `usage` is null without a usage comment. When `complete` is false, " +
