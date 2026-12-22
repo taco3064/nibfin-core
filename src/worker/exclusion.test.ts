@@ -214,8 +214,11 @@ describe("reading an exclusion", () => {
     assert.equal(found.cause!.key, "pending");
     assert.deepEqual(found.you, { login: "me", can_answer: true });
     assert.deepEqual([found.pending, found.paused, found.title], [true, true, "Seven"]);
+    assert.equal(found.closed, false);
     const asApp = github.calls.filter((c) => !c.auth.endsWith(" ghu_me"));
     assert.deepEqual(asApp.map((c) => c.path), ["/app"]);
+    github.state = "closed";
+    assert.equal((await read(github)).closed, true);
   });
 
   it("answers the state of Core's other records", async () => {

@@ -11,6 +11,7 @@ import {
   signedIn,
   tokenPath,
 } from "./fake-mcp.test.ts";
+import { tools } from "./mcp-tools.ts";
 import { fakeWorker, type Reply } from "./fake-worker.test.ts";
 
 const { route } = await import("./routes.ts");
@@ -240,6 +241,13 @@ describe("the stations tool", () => {
 });
 
 describe("the station_code tool", () => {
+  it("says the code registers a verification-only station", () => {
+    const text = tools.find((t) => t.definition.name === "station_code")!
+      .definition.description;
+    assert.match(text, /verification/);
+    assert.match(text, /gh nibfin station add/);
+  });
+
   it("creates a code only once the user has confirmed", async () => {
     const shown = installationObject();
     const { h, access } = await started({}, { 42: shown.object });

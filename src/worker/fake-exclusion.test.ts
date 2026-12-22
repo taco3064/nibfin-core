@@ -18,6 +18,7 @@ export interface Sent {
 
 export class FakeGitHub implements GitHubDeps {
   labels = ["pending"];
+  state = "open";
   events: object[] = [];
   comments: Record<string, unknown>[] = [];
   calls: Sent[] = [];
@@ -100,6 +101,7 @@ export class FakeGitHub implements GitHubDeps {
         return ok({
           title: "Seven",
           html_url: "https://github.com/o/r/issues/7",
+          state: this.state,
           labels: this.labels.map((name) => ({ name })),
         });
       case `GET ${path}/events`:

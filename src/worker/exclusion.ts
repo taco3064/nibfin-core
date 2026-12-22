@@ -82,6 +82,8 @@ export interface Exclusion {
   title: string;
   pending: boolean;
   paused: boolean;
+  /** True when the Issue is closed. */
+  closed: boolean;
   /** Null without `pending`. */
   state: RepairStatus | null;
   reason: string;
@@ -130,7 +132,7 @@ async function readIssue(deps: GitHubDeps, token: string, target: Target) {
     const message = "There is no such Issue, or you cannot see it";
     throw new WorkerError(404, "ISSUE_NOT_FOUND", message);
   }
-  const { title, html_url: url, labels } = fields(answer.data);
+  const { title, html_url: url, labels, state } = fields(answer.data);
   if (!Array.isArray(labels)) {
     throw malformed("Issue");
   }
@@ -140,6 +142,7 @@ async function readIssue(deps: GitHubDeps, token: string, target: Target) {
     url: textOf(url),
     pending: names.includes("pending"),
     paused: names.includes("pause"),
+    closed: textOf(state) === "closed",
   };
 }
 

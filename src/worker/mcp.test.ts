@@ -5,8 +5,13 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
-import { optionsRecordBody } from "../stages/fake-choice.test.ts";
-import { pendingDigest } from "../stages/repair-record.ts";
+import { readFileSync } from "node:fs";
+import { optionsRecordBody, options } from "../stages/fake-choice.test.ts";
+import {
+  formatOptions,
+  formatRepairRecord,
+  pendingDigest,
+} from "../stages/repair-record.ts";
 import { FakeGitHub } from "./fake-exclusion.test.ts";
 import {
   origin,
@@ -820,11 +825,72 @@ describe("MCP exclusion", () => {
     github.comments.pop();
     const found = (await ask(issue)).result.structuredContent;
     assert.equal(found.state, "needs-person");
-    assert.match(found.next as string, /resume/);
+    assert.equal(found.record, null);
+    const next = found.next as string;
+    assert.match(next, /answer tool/);
+    assert.match(next, new RegExp(String((found.cause as { url: string }).url)));
+    assert.doesNotMatch(next, /Follow the steps/);
+    assert.match(next, /comment on the Issue on GitHub, then runs resume/);
     const refused = (await ask({ ...issue, reply: "Go on." })).result;
     assert.equal(refused.isError, true);
     assert.match(refused.content[0].text, /^NOT_WAITING_FOR_CHOICE: /);
     assert.deepEqual(github.writes(), []);
+  });
+
+  it("keeps the fallback for a record-like comment by someone else", async () => {
+    const { github, ask } = await waiting();
+    const record = github.comments.pop()!;
+    github.add(6, "mallory", `<!-- nibfin:repair -->\n${record.body as string}`);
+    const found = (await ask(issue)).result.structuredContent;
+    assert.equal(found.state, "needs-person");
+    assert.equal(found.record, null);
+    assert.match(found.next as string, /then runs resume/);
+  });
+
+  it("gives the Issue's link when no comment stopped it", async () => {
+    const { github, ask } = await waiting();
+    github.comments.length = 0;
+    const found = (await ask(issue)).result.structuredContent;
+    assert.equal(found.cause, null);
+    assert.match(found.next as string, /https:\/\/github\.com\/o\/r\/issues\/7\./);
+  });
+
+  it("keeps the steps text for a record with steps", async () => {
+    const { github, ask } = await waiting();
+    github.comments.length = 0;
+    for (const name of ["pending.md", "steps.md"]) {
+      github.core(readFileSync(
+        new URL(`testdata/exclusion/${name}`, import.meta.url), "utf8"));
+    }
+    const found = (await ask(issue)).result.structuredContent;
+    assert.equal(found.state, "needs-person");
+    assert.equal(found.next, "Follow the steps yourself, then run resume.");
+  });
+
+  it("sends a record with unreadable options to a GitHub comment", async () => {
+    const { github, ask } = await waiting();
+    github.comments.pop();
+    const cause = "<!-- nibfin:pending -->\nStop.";
+    github.core(`<!-- nibfin:repair -->\n${formatRepairRecord(
+      { for: pendingDigest(cause), status: "waiting-for-choice", action: "options",
+        handled: [] },
+      { category: "E, product decision", reason: "r", evidence: "e", done: "d",
+        advice: "a", details: formatOptions(options.slice(0, 1)) },
+    )}`);
+    const found = (await ask(issue)).result.structuredContent;
+    assert.equal(found.state, "needs-person");
+    const record = found.record as { url: string };
+    assert.match(found.next as string, /comment on the Issue on GitHub/);
+    assert.match(found.next as string, new RegExp(record.url));
+    assert.match(found.next as string, /then runs resume/);
+  });
+
+  it("says a closed Issue has nothing to answer", async () => {
+    const { github, ask } = await waiting();
+    github.state = "closed";
+    const found = (await ask(issue)).result.structuredContent;
+    assert.equal(found.closed, true);
+    assert.match(found.next as string, /closed.*nothing to answer/);
   });
 
   it("refuses arguments that do not fit the tool", async () => {
