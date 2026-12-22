@@ -29,6 +29,9 @@ const retryRuns = 5;
 /** One stage holds at least this share of the tokens. */
 const costShare = 0.6;
 
+/** The stages whose role skill can be extended through the settings. */
+const extendable: readonly string[] = ["scope", "shape", "deliver", "repair"];
+
 /** The position of each check; the smaller, the more important. */
 export const ranks = {
   start: 1,
@@ -125,6 +128,8 @@ function judged(tally: Tally, repo: string): Action[] {
     })[0];
   if (key !== undefined) {
     const [stage, role] = key.split("/");
+    // Only these stages have a role skill whose extend file the settings accept.
+    const skill = extendable.includes(stage) ? stage : "matching";
     const numbers = tally.lists[key].toSorted((a, b) => a - b);
     const [a, b, c] = numbers.map((number) => `#${number}`);
     found.push({
@@ -138,7 +143,7 @@ function judged(tally: Tally, repo: string): Action[] {
         what: "Adding a lesson to an extend file",
         say: `Read the ${stage} retries of ${a}, ${b} and ${c} in ${repo}, and open ` +
           `a maintenance pull request that adds the lesson to the extend file of the ` +
-          `${stage} role skill.`,
+          `${skill} role skill.`,
         maintenancePr: true,
       }),
     });
