@@ -1171,7 +1171,8 @@ template repository and never asks Claude Code to run `gh` or `gh nibfin`.
 **Tools.** Each but the two docs tools acts with the signed-in user's own GitHub token, so a
 write is made under their account and GitHub enforces their permission (R14.1). The account
 and station tools run the Worker logic behind `gh nibfin`, so the same permission checks
-apply.
+apply. Each tool has a short display `title` (unique, plain English) next to its `name`,
+and a `readOnlyHint` or `destructiveHint`; `mcp-descriptions.test.ts` keeps both.
 
 | Tool | Input | Answer |
 | --- | --- | --- |

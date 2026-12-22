@@ -367,6 +367,7 @@ export const qualityTools: readonly Tool[] = [
   {
     definition: {
       name: "quality_guide",
+      title: "Read quality review guide",
       description: "The method and report format for a quality review of a period. " +
         "Call it before writing a quality review, and use `quality_metrics`, " +
         "`view_delivered` and `issue_read` for evidence. Nibfin schedules nothing: a " +
@@ -379,6 +380,7 @@ export const qualityTools: readonly Tool[] = [
   {
     definition: {
       name: "issue_read",
+      title: "Read Issue",
       description: "One Issue's title, state, close reason, labels, created and " +
         "closed times, body and comments. Comments come in pages: while `complete` " +
         "is false, call again with `cursor: next_cursor`; the body comes with the " +
@@ -412,6 +414,7 @@ export const qualityTools: readonly Tool[] = [
   {
     definition: {
       name: "quality_metrics",
+      title: "Show quality metrics",
       description: "For each day of a period and for the whole period: delivered " +
         "Issues, median hours from opening to delivery, the share of delivered " +
         "Issues that had `pending`, their median `pending` hours and reopenings; the " +

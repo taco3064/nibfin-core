@@ -19,6 +19,7 @@ import {
 
 export const initTool: Tool["definition"] = {
   name: "init",
+  title: "Set up repository",
   description:
     "Set up Nibfin in a GitHub repository and register you there. Without admin " +
     "rights it only registers you. As the repository's admin it also: creates the " +

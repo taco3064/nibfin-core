@@ -34,6 +34,7 @@ export const requestTool: IssueTool = {
   checksArguments: true,
   definition: {
     name: "request",
+    title: "File request",
     description:
       "File a request Issue, assigned to the user, for Nibfin's Scope stage to turn " +
       `into implementation Issues. Needs triage on the repository. ${previewFirst}`,

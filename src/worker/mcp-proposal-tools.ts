@@ -331,6 +331,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "projects",
+      title: "List projects",
       description: "The projects of an installation that you can read, each with its " +
         "repositories and the latest version of its Proposal.",
       inputSchema: inputs({ org }),
@@ -341,6 +342,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "project_create",
+      title: "Create project",
       description: "Creates a project with its first repository; needs admin of the " +
         `repository. ${writingRules} ${confirmRule}`,
       inputSchema: inputs({ name, repo, org, yes }, ["name", "repo"]),
@@ -351,6 +353,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "project_rename",
+      title: "Rename project",
       description: `Renames a project. ${confirmRule}`,
       inputSchema: inputs({ project, name, org, yes }, ["project", "name"]),
       annotations: changing,
@@ -360,6 +363,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "project_attach",
+      title: "Attach repository to project",
       description: "Adds a repository to a project; needs admin of the repository. " +
         confirmRule,
       inputSchema: inputs({ project, repo, org, yes }, ["project", "repo"]),
@@ -370,6 +374,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "project_detach",
+      title: "Detach repository from project",
       description: "Takes a repository out of a project; needs admin of the " +
         `repository. ${confirmRule}`,
       inputSchema: inputs({ project, repo, org, yes }, ["project", "repo"]),
@@ -380,6 +385,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "proposal_read",
+      title: "Read Proposal",
       description: "One page of a project's Proposal: its sections, the chosen " +
         "sections, or the rules of the given ids. For the rest, call again with `next` " +
         "as `cursor` and with the same `sections` or `ids`.",
@@ -417,6 +423,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "proposal_search",
+      title: "Search Proposal",
       description: "The rules whose text holds the query, whatever its case, deleted " +
         "rules included and marked.",
       inputSchema: inputs({
@@ -433,6 +440,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "proposal_edit",
+      title: "Edit Proposal",
       description: "Writes one batch of changes to a Proposal as one new version. " +
         `${writingRules} ${idRules} ${editShapes} ${confirmRule}`,
       inputSchema: inputs({
@@ -462,6 +470,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "proposal_versions",
+      title: "List Proposal versions",
       description: "The versions of a Proposal: who wrote each, when, and which rule " +
         "ids it added, changed and deleted.",
       inputSchema: inputs({
@@ -476,6 +485,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "proposal_diff",
+      title: "Compare Proposal versions",
       description: "What differs between two versions of a Proposal, with the rule " +
         "texts before and after as far as one answer holds them.",
       inputSchema: inputs({
@@ -491,6 +501,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "proposal_export",
+      title: "Export Proposal",
       description: "One slice of a Proposal's markdown export. The `markdown` of all " +
         "slices, joined in order by following `next`, is the export.",
       inputSchema: inputs({ project, version, cursor, org }, ["project"]),
@@ -501,6 +512,7 @@ export const proposalTools: readonly Tool[] = [
   {
     definition: {
       name: "import_proposal",
+      title: "Import Proposal",
       description: "Imports an existing Proposal, given in Nibfin's markdown export " +
         "format, into an empty project, keeping its rule ids, gaps, deleted marks, " +
         "text without ids and records. Read the source yourself and convert any other " +

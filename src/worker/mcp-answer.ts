@@ -54,6 +54,7 @@ export const answerTool: IssueTool = {
   checksArguments: true,
   definition: {
     name: "answer",
+    title: "Answer pending Issue",
     description:
       "Answer a pending Issue: comment the user's answer as given, then remove " +
       "pending. Needs triage on the repository. An Issue with an exclusion record is " +

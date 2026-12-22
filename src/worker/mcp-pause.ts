@@ -39,11 +39,16 @@ const triageRoles = [
   "ADMIN",
 ];
 
-function tool(name: "pause" | "resume", description: string): IssueTool {
+function tool(
+  name: "pause" | "resume",
+  title: string,
+  description: string,
+): IssueTool {
   return {
     checksArguments: true,
     definition: {
       name,
+      title,
       description:
         `${description} Applies at once, without confirmation. Needs triage on each ` +
         "repository; an Issue without it is skipped.",
@@ -76,9 +81,11 @@ function tool(name: "pause" | "resume", description: string): IssueTool {
   };
 }
 
-export const pauseTool = tool("pause", "Pause Issues: add the pause label.");
+export const pauseTool =
+  tool("pause", "Pause Issues", "Pause Issues: add the pause label.");
 export const resumeTool =
-  tool("resume", "Resume Issues: remove the pause and pending labels.");
+  tool("resume", "Resume Issues",
+    "Resume Issues: remove the pause and pending labels.");
 
 interface Target {
   repo: string;

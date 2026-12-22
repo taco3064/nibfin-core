@@ -47,6 +47,7 @@ const answered = " It answers a command id; read the result with host_command. A
  */
 function commandTool(
   name: string,
+  title: string,
   command: CommandName,
   description: string,
   argument?: {
@@ -63,6 +64,7 @@ function commandTool(
   return {
     definition: {
       name,
+      title,
       description: description + (runsAtOnce ? direct : previewed) + answered,
       inputSchema: {
         type: "object",
@@ -97,11 +99,13 @@ function commandTool(
 export const hostTools: readonly Tool[] = [
   commandTool(
     "host_upgrade",
+    "Upgrade host",
     "upgrade",
     "Updates gh-nibfin and nibfin-host on your own host.",
   ),
   commandTool(
     "host_jobs",
+    "Set host job count",
     "jobs",
     "Sets how many jobs your own host runs at once.",
     {
@@ -114,12 +118,14 @@ export const hostTools: readonly Tool[] = [
   ),
   commandTool(
     "host_remove_provider",
+    "Remove host provider",
     "remove_provider",
     "Removes a provider from your own host; removing the last one stops nibfin-host.",
     { name: "provider", schema: { type: "string", description: "claude" } },
   ),
   commandTool(
     "host_serve_installation",
+    "Serve another installation",
     "serve_installation",
     "Makes your own host serve another Nibfin App installation.",
     {
@@ -133,6 +139,7 @@ export const hostTools: readonly Tool[] = [
   {
     definition: {
       name: "host_command",
+      title: "Read host command result",
       description: "Reads a host command: whether it finished, how it ended and its " +
         "result. state pending: there is no result yet; do not report success or " +
         "failure. Read progress (sent, running, queued, unanswered or unknown) and " +

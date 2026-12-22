@@ -22,6 +22,7 @@ export const docsTools: readonly DocsTool[] = [
   {
     definition: {
       name: "docs_search",
+      title: "Search Nibfin docs",
       description: "Searches the public Nibfin documentation (the docs site). " +
         `Returns up to ${maxResults} sections, best first, each with its page title, ` +
         "heading, excerpt and URL with anchor. Read a whole page with `docs_read`. " +
@@ -46,6 +47,7 @@ export const docsTools: readonly DocsTool[] = [
   {
     definition: {
       name: "docs_read",
+      title: "Read Nibfin docs page",
       description: "Reads one page of the public Nibfin documentation as text: at " +
         "most 1,000 lines and 64 KiB an answer; continue at `next_start_line`. Find " +
         `pages with \`docs_search\`. ${guidance}`,

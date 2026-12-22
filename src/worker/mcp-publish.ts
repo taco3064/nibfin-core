@@ -66,6 +66,7 @@ const manifestProperty = {
 
 export const publishPlanTool: Tool["definition"] = {
   name: "publish_plan",
+  title: "Preview Issue publication",
   description: "Checks a Scope plan made in this chat and shows exactly what " +
     "`publish_apply` would write; it changes nothing. Only call it for a plan that " +
     "is PLAN_READY: every requirement covered, each Issue feasible, ownership and " +
@@ -84,6 +85,7 @@ export const publishPlanTool: Tool["definition"] = {
 
 export const publishApplyTool: Tool["definition"] = {
   name: "publish_apply",
+  title: "Publish Issues",
   description: "Publishes the Issues of a manifest. Call it only after the user has " +
     "seen the preview of `publish_plan` and confirmed it, with the same manifest and " +
     "the preview's hash. While it answers `partial`, call it again with the same " +
