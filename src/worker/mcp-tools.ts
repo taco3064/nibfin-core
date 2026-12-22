@@ -465,7 +465,8 @@ export const tools: readonly Tool[] = [
     definition: {
       name: "stations",
       description: "Your stations in an installation, or all of them for its admin, " +
-        "each with the installations it serves.",
+        "each with the installations it serves. A user with no station at all also gets " +
+        "`next`: the steps to set up a first one.",
       inputSchema: inputs({ org }),
       annotations: { readOnlyHint: true },
     },
