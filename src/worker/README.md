@@ -1124,7 +1124,15 @@ and to say that changing them is the user's step. When the same kind of fix repe
 several Issues and retries are high, they ask it to suggest writing the project's own
 convention or lesson into the user's `extend` file or Proposal, and to say that this is the
 user's project setting, changed through the maintenance route, and that Nibfin does not
-write lessons back into a Proposal or skill by itself (R14.26).
+write lessons back into a Proposal or skill by itself (R14.26). They also tell the model the
+route (R14.34): a change to `.nibfin/settings.json` or an `extend` file is made in the
+user's own Claude Code with the Nibfin MCP plugin installed, with a sentence to say as
+written, and goes out as a maintenance pull request the user reviews and merges. A Proposal
+kept in Nibfin is not a protected path and stays an edit made in the chat. The text comes
+from `user-steps.ts` (`claudeCodeStep`, `userOnlyStep`, `firstStationSteps`), which
+builds both kinds of step text for the replies that name them: a Claude Code step, and a
+step only the user can take, given as a link or a terminal command. It never offers a
+template repository and never asks Claude Code to run `gh` or `gh nibfin`.
 
 **Tools.** Each but the two docs tools acts with the signed-in user's own GitHub token, so a
 write is made under their account and GitHub enforces their permission (R14.1). The account
@@ -1135,8 +1143,13 @@ apply.
 | --- | --- | --- |
 | `whoami` | none | the GitHub login and the Nibfin App installations the user can access, with `complete: false` when GitHub's list was cut at 300 |
 | `setup` | `org?` | `install_url`, this deployment's App install link, and what `GET /installed` answers for the account without repositories: `installed`, and when installed `installation`, `pending` and, with something still to accept, `accept_url` |
+<<<<<<< HEAD
 | `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete` |
 | `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only. The code registers a verification-only station; a user's own station is added with `gh nibfin station add` |
+=======
+| `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete`; `next` (the steps to set up a first station: the gh install link, then the terminal commands, ending with `gh nibfin init` in a repository of the shown installation) only when the user has no station in any installation and `complete` is true |
+| `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only |
+>>>>>>> 45729af (Point repository, settings and protected-path steps in MCP replies to the user's Claude Code)
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?`, `discovery?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
 | `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"); with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back. A read adds `next` for a closed Issue (nothing to answer) and for `needs-person`: follow the steps, else answer with `answer` (and, if it refuses, a GitHub comment then `resume`) |
@@ -1503,7 +1516,9 @@ recurring report is the user's own client scheduling. They answer text and JSON,
 card.
 
 - **Guide.** `quality_guide` answers the reading method and the report format bundled with
-  the Worker (`quality-guide.ts`), the same on every call of one build.
+  the Worker (`quality-guide.ts`), the same on every call of one build. Step 5 sends a
+  lesson for an `extend` file to the user's own Claude Code with the Nibfin MCP plugin, with
+  a sentence to say, as a maintenance pull request the user merges (R14.34).
 - **One Issue.** `issue_read` reads an Issue and its comments with one GraphQL call. A
   page holds at most 10 comments, and fewer once the bodies in the answer would pass 64 KiB
   (at least one comment always comes). `next_cursor` holds the last comment's GraphQL

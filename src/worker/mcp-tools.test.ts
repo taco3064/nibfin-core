@@ -196,6 +196,43 @@ describe("the stations tool", () => {
       ["laptop"]);
   });
 
+  it("gives the first station steps to a user with no station anywhere", async () => {
+    const shown = installationObject();
+    await shown.add(bo, "box");
+    const other = installationObject();
+    const { h, access } = await started(
+      { "GET /user/installations": installationsOf(42, 43) },
+      { 42: shown.object, 43: other.object });
+    const found = await run(h, access, "stations");
+    const next = (found.next as string[]).join("\n");
+    assert.ok(next.indexOf("https://cli.github.com") < next.indexOf("gh auth login"));
+    assert.ok(next.includes("gh nibfin station add claude"));
+    assert.ok(next.includes("gh nibfin init"));
+    assert.doesNotMatch(next, /template|nibfin-station/i);
+  });
+
+  it("gives no first station steps to a user who has a station", async () => {
+    const own = installationObject();
+    await own.add(ann, "box");
+    const { h, access } = await started({}, { 42: own.object });
+    assert.equal((await run(h, access, "stations")).next, undefined);
+    const shown = installationObject();
+    const other = installationObject();
+    await other.add(ann, "elsewhere");
+    const both = await started(
+      { "GET /user/installations": installationsOf(42, 43) },
+      { 42: shown.object, 43: other.object });
+    assert.equal((await run(both.h, both.access, "stations")).next, undefined);
+  });
+
+  it("gives no first station steps when it asked only some installations", async () => {
+    const ids = Array.from({ length: 20 }, (_, index) => 42 + index);
+    const { h, access } = await started(
+      { "GET /user/installations": installationsOf(...ids) },
+      Object.fromEntries(ids.map((id) => [id, installationObject().object])));
+    assert.equal((await run(h, access, "stations")).next, undefined);
+  });
+
   it("says when it asked only some of the installations", async () => {
     const ids = Array.from({ length: 20 }, (_, index) => 42 + index);
     const shown = installationObject();

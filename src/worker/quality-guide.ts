@@ -3,6 +3,8 @@
 // the user's Claude reads the Issues and writes the report in the chat, so the Worker
 // runs no AI and schedules nothing. The text is general and names no repository.
 
+import { claudeCodeStep } from "./user-steps.ts";
+
 const method = `Review the Issues of one period by reading them.
 
 1. Get the numbers and the list of closed Issues with \`quality_metrics\`, and the daily
@@ -21,7 +23,13 @@ comments. Counts are no conclusion.
 Issue numbers.
 5. Separate the problems of the Nibfin flow (stages, gates, retries, delivery and
 verification) from the project's own lessons. Suggest that the user write those lessons
-into their own role skill \`extend\` file or Proposal. Nibfin does not write them back.`;
+into their own role skill \`extend\` file or Proposal. Nibfin does not write them back.
+For an \`extend\` file, tell the user the route: ${claudeCodeStep({
+  what: "Changing an extend file",
+  say: "Open a maintenance pull request in <owner>/<repo> that adds this lesson to " +
+    "the <role> extend file.",
+  maintenancePr: true,
+})} A Proposal kept in Nibfin is edited in the chat with the user's confirmation.`;
 
 const reportFormat = `Write the report in this order:
 
