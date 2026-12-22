@@ -338,10 +338,11 @@ caller's user token, so GitHub holds it to the caller's own rights; only the App
 is read as the App, to tell Nibfin's comments (`<slug>[bot]`, R4.34). No installation
 id is in the path, no Durable Object is asked and nothing is stored.
 
-**Read.** `GET /exclusion` answers `{repo, issue, url, title, pending, paused, state,
+**Read.** `GET /exclusion` answers `{repo, issue, url, title, pending, paused, closed, state,
 reason, category, done, advice, evidence, options, steps, bug_report, record, cause,
 newest, you}`:
 
+- `closed` is true when the Issue is closed;
 - `state` is null without `pending`, otherwise by Core's reader rule `repairing`,
   `waiting-for-choice` or `needs-person`. A record that does not cover the current stop,
   or whose options are not 2–4 numbered ones with exactly one recommended, is
@@ -1135,10 +1136,10 @@ apply.
 | `whoami` | none | the GitHub login and the Nibfin App installations the user can access, with `complete: false` when GitHub's list was cut at 300 |
 | `setup` | `org?` | `install_url`, this deployment's App install link, and what `GET /installed` answers for the account without repositories: `installed`, and when installed `installation`, `pending` and, with something still to accept, `accept_url` |
 | `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete` |
-| `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only |
+| `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only. The code registers a verification-only station; a user's own station is added with `gh nibfin station add` |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?`, `discovery?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
-| `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"); with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back |
+| `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"); with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back. A read adds `next` for a closed Issue (nothing to answer) and for `needs-person`: follow the steps, else answer with `answer` (and, if it refuses, a GitHub comment then `resume`) |
 | `publish_plan` | `manifest` | "Publishing a plan": `ready` with the `writes`, the steps `left` and the `hash`; `refused` with every reason; or `partial` without a hash. Writes nothing |
 | `publish_apply` | `manifest`, `hash` | `published` with every key and URL; `partial`, `refused` or `unconfirmed` with the URLs created and the steps `left` |
 | `projects` | `org?` | the readable projects: `id`, `name`, `repos`, `latest` version |

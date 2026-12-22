@@ -9,6 +9,7 @@ import { appRegistration } from "./github-app.ts";
 import {
   answerExclusion,
   type Decision,
+  type Exclusion,
   isNumber,
   previewExclusion,
   readExclusion,
@@ -386,6 +387,30 @@ function checkExclusion(args: Arguments): string | undefined {
   return args.yes === true && args.ref === undefined ? "ref" : undefined;
 }
 
+/** What to tell the user after a read of an Issue's exclusion, if anything. */
+export function nextOf(found: Exclusion): string | undefined {
+  if (found.closed) {
+    return "The Issue is closed, so there is nothing to answer or resume.";
+  }
+  if (found.state !== "needs-person") {
+    return undefined;
+  }
+  if (found.steps.length > 0) {
+    return "Follow the steps yourself, then run resume.";
+  }
+  if (found.record === null) {
+    const comment = found.cause?.url ?? found.url;
+    return "No repair record covers this stop, so there are no steps to follow. " +
+      "Ask the user for their answer in their own words and send it with the " +
+      `answer tool; the comment that stopped the Issue is ${comment}. ` +
+      "If answer refuses because of a repair record, the user writes the same " +
+      "answer as a comment on the Issue on GitHub, then runs resume.";
+  }
+  return "The repair record's options could not be read. The user writes their " +
+    "answer in their own words as a comment on the Issue on GitHub " +
+    `(the record is at ${found.record.url}), then runs resume.`;
+}
+
 async function exclusion(
   { deps, app }: ToolContext,
   token: string,
@@ -396,9 +421,8 @@ async function exclusion(
   const decision = decisionOf(args);
   if (decision === undefined) {
     const found = await readExclusion(deps, app, token, target);
-    return toolResult(found.state === "needs-person"
-      ? { ...found, next: "Follow the steps yourself, then run resume." }
-      : found);
+    const next = nextOf(found);
+    return toolResult(next === undefined ? found : { ...found, next });
   }
   if (args.yes !== true) {
     const preview = await previewExclusion(deps, app, token, target, decision);
@@ -444,8 +468,10 @@ export const tools: readonly Tool[] = [
   {
     definition: {
       name: "station_code",
-      description: "Creates a one-time code that registers a station; for an " +
-        `installation admin. ${confirmRule}`,
+      description: "Creates a one-time code that registers a verification-only " +
+        "station, for example a host someone else runs; for an installation " +
+        "admin. Your own station is not added with a code: run " +
+        `\`gh nibfin station add\` on that machine. ${confirmRule}`,
       inputSchema: inputs({ org, yes }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
