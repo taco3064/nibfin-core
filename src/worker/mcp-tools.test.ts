@@ -211,6 +211,20 @@ describe("the stations tool", () => {
     assert.doesNotMatch(next, /template|nibfin-station/i);
   });
 
+  it("gives first station steps to an admin who sees only others' stations", async () => {
+    const shown = installationObject();
+    await shown.add(bo, "box");
+    await shown.add(bo, "laptop");
+    const { h, access } = await started({}, { 42: shown.object });
+    const found = await run(h, access, "stations");
+    const hosts = found.hosts as Array<{ user_id: number }>;
+    assert.ok(hosts.length > 0);
+    assert.ok(hosts.every((host) => host.user_id !== ann.id));
+    assert.equal(found.complete, true);
+    const text = (found.next as string[]).join("\n");
+    assert.ok(text.includes("gh nibfin station add claude"));
+  });
+
   it("gives no first station steps to a user who has a station", async () => {
     const own = installationObject();
     await own.add(ann, "box");
