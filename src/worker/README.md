@@ -1143,13 +1143,8 @@ apply.
 | --- | --- | --- |
 | `whoami` | none | the GitHub login and the Nibfin App installations the user can access, with `complete: false` when GitHub's list was cut at 300 |
 | `setup` | `org?` | `install_url`, this deployment's App install link, and what `GET /installed` answers for the account without repositories: `installed`, and when installed `installation`, `pending` and, with something still to accept, `accept_url` |
-<<<<<<< HEAD
-| `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete` |
-| `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only. The code registers a verification-only station; a user's own station is added with `gh nibfin station add` |
-=======
 | `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete`; `next` (the steps to set up a first station: the gh install link, then the terminal commands, ending with `gh nibfin init` in a repository of the shown installation) only when the user has no station in any installation and `complete` is true |
-| `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only |
->>>>>>> 45729af (Point repository, settings and protected-path steps in MCP replies to the user's Claude Code)
+| `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only. The code registers a verification-only station; a user's own station is added with `gh nibfin station add` |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?`, `discovery?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
 | `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"); with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back. A read adds `next` for a closed Issue (nothing to answer) and for `needs-person`: follow the steps, else answer with `answer` (and, if it refuses, a GitHub comment then `resume`) |
