@@ -7,10 +7,11 @@
 // (`mcp-tools.ts`, `mcp-proposal-tools.ts`, `mcp-repo-tools.ts`, `mcp-view-tools.ts`,
 // `mcp-delivered-tool.ts`, `mcp-quality-tools.ts`, `mcp-host-tools.ts`,
 // `mcp-request.ts`, `mcp-answer.ts`, `mcp-pause.ts`, `mcp-usage-tools.ts`,
-// `mcp-next-tool.ts`) then acts with that user's own GitHub token, so it can do no more
-// than the user may (Proposal R14.1). The docs tools (`mcp-docs-tools.ts`) only read the
-// public docs site and use no token or user. The in-chat view (`mcp-app.ts`) is a
-// `ui://` resource the Worker takes from the file gh-nibfin publishes (R9.37).
+// `mcp-next-tool.ts`, `mcp-card-text.ts`) then acts with that user's own GitHub
+// token, so it can do no more than the user may (Proposal R14.1). The docs tools
+// (`mcp-docs-tools.ts`) only read the public docs site and use no token or user. The
+// in-chat view (`mcp-app.ts`) is a `ui://` resource the Worker takes from the file
+// gh-nibfin publishes (R9.37).
 import { type Config, mcpAppUrlOf, readMcpConfig, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
@@ -18,6 +19,7 @@ import { hasUserToken } from "./identify.ts";
 import { answerTool } from "./mcp-answer.ts";
 import { askGrants, GrantRefused, quotaOf } from "./mcp-ask.ts";
 import { mcpAppMime, mcpAppUri, readMcpApp } from "./mcp-app.ts";
+import { withCardText } from "./mcp-card-text.ts";
 import { deliveredTool } from "./mcp-delivered-tool.ts";
 import { docsTools } from "./mcp-docs-tools.ts";
 import { hostTools } from "./mcp-host-tools.ts";
@@ -313,7 +315,7 @@ async function answer(
       return result(id, {
         tools: tools.map(({ definition }) =>
           view.html !== undefined && views.has(definition.name)
-            ? { ...definition, ...link }
+            ? { ...withCardText(definition, view.strings), ...link }
             : definition),
       });
     }

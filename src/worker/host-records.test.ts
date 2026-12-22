@@ -251,7 +251,7 @@ describe("view_hosts records", () => {
     };
     const named = (name: string) => result.tools.find((item) => item.name === name)!;
     assert.deepEqual(Object.keys(named("view_hosts").inputSchema.properties),
-      ["org", "repo", "jobStage", "result", "cursor"]);
+      ["org", "labels", "repo", "jobStage", "result", "cursor"]);
     assert.match(named("view_hosts").description, /comment on that Issue/);
     for (const name of ["view_person", "view_repo"]) {
       assert.match(named(name).description, /`deliver` with `shaped`/);

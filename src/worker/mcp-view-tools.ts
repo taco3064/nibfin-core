@@ -2,6 +2,7 @@
 // show (Proposal R9.14, R14.3, R14.17). Each answers a short text, then the same data
 // as JSON.
 import { outcomeOf } from "./job-outcome.ts";
+import { labels } from "./mcp-card-text.ts";
 import { inputs, org, type Tool, type ToolContext } from "./mcp-tools.ts";
 import { stages } from "./queue.ts";
 import { repository } from "./repo-name.ts";
@@ -184,7 +185,7 @@ export const viewTools: readonly Tool[] = [
       description: "Your view: your open Issues that have `scope` and are assigned " +
         "to you, by repository, and the repositories you use Nibfin in, under " +
         `\`nibfinRepos\`. ${issueNote} ${summaryNote} ${personNote}`,
-      inputSchema: inputs(),
+      inputSchema: inputs({ labels }),
       annotations: readOnly,
     },
     run: viewPerson,
@@ -198,7 +199,7 @@ export const viewTools: readonly Tool[] = [
         "answers and the repositories you use Nibfin in, under `nibfinRepos`. " +
         `${issueNote} ${summaryNote} ${repoNote}`,
       inputSchema: inputs(
-        { repo: { type: "string", minLength: 1, description: "OWNER/REPO" } },
+        { repo: { type: "string", minLength: 1, description: "OWNER/REPO" }, labels },
         ["repo"]),
       annotations: readOnly,
     },
@@ -227,6 +228,7 @@ export const viewTools: readonly Tool[] = [
         "not stuck work.",
       inputSchema: inputs({
         org,
+        labels,
         repo: {
           type: "string",
           minLength: 1,

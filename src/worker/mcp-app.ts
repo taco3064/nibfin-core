@@ -6,6 +6,8 @@
 // public file, for a short time, and no timer refreshes it (R1.15).
 import { mcpAppUrlOf, type WorkerEnv } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
+import { attributeOf, headOf } from "./html-head.ts";
+import { cardStringsOf } from "./mcp-card-text.ts";
 import { counted, type Subrequests } from "./subrequests.ts";
 
 /**
@@ -24,7 +26,7 @@ export const mcpAppMime = "text/html;profile=mcp-app";
 const cacheSeconds = 300;
 
 export type McpAppRead =
-  | { html: string; refused?: undefined }
+  | { html: string; strings?: Record<string, string>; refused?: undefined }
   | { html?: undefined; refused: { code: string; message: string } };
 
 const refuse = (code: string, message: string): McpAppRead => ({
@@ -33,17 +35,9 @@ const refuse = (code: string, message: string): McpAppRead => ({
 
 /** The contract version the file's `<head>` declares; undefined when none is usable. */
 function contractOf(html: string): number | undefined {
-  const head = /<head[\s>][\s\S]*?<\/head\s*>/i.exec(html)?.[0] ?? "";
-  for (const [tag] of head.matchAll(/<meta\b[^>]*>/gi)) {
-    const attribute = (name: string) =>
-      new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i")
-        .exec(tag);
-    const named = attribute("name");
-    if ((named?.[1] ?? named?.[2] ?? named?.[3]) !== "nibfin-mcp-app-contract") {
-      continue;
-    }
-    const content = attribute("content");
-    const found = content?.[1] ?? content?.[2] ?? content?.[3] ?? "";
+  for (const [tag] of headOf(html).matchAll(/<meta\b[^>]*>/gi)) {
+    if (attributeOf(tag, "name") !== "nibfin-mcp-app-contract") continue;
+    const found = attributeOf(tag, "content") ?? "";
     return /^[1-9]\d{0,8}$/.test(found) ? Number(found) : undefined;
   }
   return undefined;
@@ -98,5 +92,5 @@ export async function readMcpApp(
         `${mcpAppContract}`,
     );
   }
-  return { html };
+  return { html, strings: cardStringsOf(html) };
 }

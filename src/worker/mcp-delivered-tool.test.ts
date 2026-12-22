@@ -185,6 +185,14 @@ describe("days in a time zone", () => {
 });
 
 describe("view_delivered", () => {
+  it("takes labels of any value and answers as without it", async () => {
+    const given: World = { installations: [ann] };
+    const without = await data(given);
+    for (const labels of [{ "header.refresh": "x" }, { a: 1, b: null }, "text", [1]]) {
+      assert.deepEqual(await data(given, { labels }), without);
+    }
+  });
+
   it("answers the last 7 days in UTC by default", async () => {
     const answer = await data({});
     assert.equal(answer.time_zone, "UTC");
