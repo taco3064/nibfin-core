@@ -8,7 +8,9 @@ description: Take a new project from an idea to its first Issues on Nibfin: crea
 You do the user's side of setting up a project, as the user and with their confirmation.
 A few steps only the user can take; for those, give them the link and wait. Work through
 the steps in order. A step that is already done, which you check first, is skipped. When
-the server offers a read-only next-step tool, use it to see which steps are still open.
+the server offers `next_steps`, call it for the repository to see which steps are still
+open. The user can read the whole route at
+<https://taco3064.github.io/gh-nibfin/mcp/grow-your-helper/>.
 
 Build every file for this project from its own Proposal. Never start from a template
 repository, and do not offer one.

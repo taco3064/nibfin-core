@@ -57,6 +57,7 @@ API key or token and never touches your Claude login.
 | `proposal_versions`, `proposal_diff`, `proposal_export` | A project id and versions |
 | `import_proposal` | The markdown of the Proposal being imported, whole or in parts, or the SHA-256 of the staged file |
 | `scope_guide` | Nothing |
+| `next_steps` | The repositories to check, or none for all of yours |
 | `setup`, `init` | An account or a repository; `init` also sends the hash of the plan you agreed to |
 | `view_repo`, `view_hosts` | A repository or an installation, and filters |
 | `quality_metrics`, `usage_summary`, `issue_usage`, `issue_read` | A repository or project, a period and your time zone, or an Issue |
