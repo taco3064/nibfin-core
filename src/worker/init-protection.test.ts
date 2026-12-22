@@ -241,6 +241,9 @@ describe("init of a repository's settings and ruleset", () => {
     const step = protection(plan.body.steps).at(-1)!;
     assert.equal(step.id, "ruleset:unavailable");
     assert.match(plan.body.notes![1], /has no rulesets \(GitHub answers 403\)/);
+    assert.match(plan.body.notes![1],
+      /the init tool in a chat, or gh nibfin init -R acme\/app in a terminal\)$/);
+    assert.doesNotMatch(plan.body.notes![1], /run gh nibfin init again/);
     const apply = await w.init("apply", { hash: plan.body.hash });
     assert.equal(apply.body.state, "applied");
     assert.deepEqual(protectionWrites(w), [settingsPath]);

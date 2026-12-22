@@ -22,6 +22,7 @@ import { decodeCursor, discover, type Progress, readMode } from "./init-checks.t
 import { type Label, type PullRequest, RepoCalls } from "./init-github.ts";
 import {
   completedRuleset,
+  initAgain,
   type Missing,
   missingOf,
   newRuleset,
@@ -312,7 +313,7 @@ async function readProtection({ plan, calls, defaultBranch, progress }: Reading)
   if (noCi(ruleset)) {
     notes.push(`no CI job of ${plan.repo} that runs on every pull request was found, ` +
       "so the ruleset requires no status checks and Nibfin merges without waiting for " +
-      "CI; run gh nibfin init again after CI has run on a pull request, or add the " +
+      "CI; " + `${initAgain(plan.repo)} after CI has run on a pull request, or add the ` +
       `checks at ${ruleset.url}`);
   }
   return { upToDate, ruleset, notes: [...notes, ...skipped] };
