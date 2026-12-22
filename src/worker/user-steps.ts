@@ -39,7 +39,8 @@ export function firstStationSteps(account: string): string[] {
       command: "gh nibfin station add claude",
     }),
     userOnlyStep({
-      what: `make the station serve ${account}, in a repository of ${account}`,
+      what: `make the station serve ${account}; run it inside a checkout of a ` +
+        `repository of ${account}`,
       command: "gh nibfin init",
     }),
   ];
