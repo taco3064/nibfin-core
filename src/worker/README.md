@@ -1086,6 +1086,40 @@ page. `docs_read` also answers `DOCS_PAGE_NOT_FOUND` for a page the file does no
 `INVALID_ARGUMENT` for a `start_line` past its end. Every other tool works without the
 setting.
 
+**Next steps.** `next_steps` (`mcp-next-tool.ts`, with `mcp-next-usage.ts` and
+`mcp-next-cursor.ts`) reads what the user should do next (R14.33, R14.3) and writes
+nothing (R2.12): live reads with the user's token, no AI, nothing stored. For each target,
+the repositories asked for or all that the user registered, it checks in this order, which
+is also the `rank` of its action: the App installed on the owner (1; an account that has
+none gets the install link once), the installation covering the repository (2), the
+repository having been through `init` (3), an online station of the user's (4), a Proposal
+(5), a `pending` Issue assigned to the user that waits for them (6), and the usage
+signals of the last 7 days: the same stage and role retried on at least 3 Issues (7), retry
+tokens at least 30% of all tokens (8), one stage holding at least 60% of the tokens (9).
+With nothing registered anywhere it names `start` (rank 1). Each action has a reason and a
+draft built with `user-steps.ts`. At most 3 actions are kept, those of the best rank,
+earlier targets first among equals; a check that could not enter the answer any more is not
+read and is not reported as unchecked.
+
+Every reached installation is asked for the user's own registrations (`GET /mine`), up to
+14 and the targets' owners first, so that "no station anywhere" and "nothing registered" are
+told only when every installation's answer was read and the installation list is not cut. A
+cut list, an installation whose registrations were not read, or any other failed or cut
+read never leads to "set up a first station", "start a project", `init` for a repository
+of an unread installation, an install link for an unlisted account, or "nothing to do"; it
+goes to `unchecked` with the code of the failure. A repository the user cannot reach is
+told only as `unreadable`.
+
+A request has at most 50 subrequests, and a read that does not fit is not made. The call
+then returns one `next_cursor` (base64url JSON, at most 24 KB, checked field by field): the
+targets still to check, the usage read under way (its position and fixed-size tallies, so a
+threshold is judged on the whole 7 days, never on a part), and `clean`, whether everything
+before was clean. The client calls again with `cursor: next_cursor` until none is
+returned, keeps the 3 actions of the lowest `rank` (earlier parts first among equals) and
+says there is nothing to do only when the last part answers `nothing_to_do: true`, which
+the Worker sets only when no part found an action, an `unreadable` repository or an
+`unchecked` read.
+
 **Token usage.** `usage_summary` and `issue_usage` show the token counts Core records on
 each Issue (R6.36, R14.25). The source is the usage comment the App's bot wrote, the oldest
 such one of an Issue, which is the one Core updates; its hidden record is read with
@@ -1170,6 +1204,7 @@ apply.
 | `docs_read` | `path` (a page URL or its path on the docs site), `start_line?` | `url`, `title`, `start_line`, `end_line`, `total_lines`, `content` (at most 1,000 lines and 64 KiB), `next_start_line?`, `line_cut?` |
 | `usage_summary` | `repo`, `since?`, `until?` (`YYYY-MM-DD` or RFC 3339; at most 7 days, the last 7 by default), `cursor?` | `repo`, `since`, `until`, `complete`, `covered?`, `next_cursor?`, `issues_counted`, `rows` (per stage and role: `runs`, `retries`, `tokens` and `retry_tokens` in four columns, `retry_share`, `models`, `partial`), `stages`, `total`, `models`, `top_tokens` and `top_retry_share` (at most 5 Issues each, with URLs), `skipped`, `notes` |
 | `issue_usage` | `repo`, `issue`, `cursor?` | `issue`, `usage` (`comment_url`, `updated_at`, `rows`, `stages`, `total`, `models`; `null` without a usage comment), `delivered` (of a `delivered` Issue: `comment_url` and `text`, the "Pull requests" and "Delivered" sections of its closing comment, `null` without those headings; else `null`), `skipped`, `complete`, `next_cursor?`, `notes` |
+| `next_steps` | `repos?` (up to 100 `OWNER/REPO`; every repository you registered without it), `cursor?` (not with `repos`) | `actions` (at most 3, each `kind`, `rank`, `repo?` or `account?`, `reason`, `draft`), `complete`, `unchecked` (`repo?` or `account?`, `check`, `code`, `message`), `unreadable`, `nothing_to_do`, `message?`, `next_cursor?` and `next?`; see "Next steps" |
 | `view_person` | none | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
 | `view_repo` | `repo` as `OWNER/REPO` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
