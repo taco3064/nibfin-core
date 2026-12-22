@@ -19,9 +19,9 @@ days; the usage tools read at most 7 days at a time.
 
 ## 2. Gather the evidence
 
-When the server offers a read-only next-step tool, start with it: it names the most
-important actions for the repository, with reasons. Check each against the evidence
-below before drafting from it.
+When the server offers `next_steps`, start with it for the repository: it names at most
+three actions, each with a reason and a draft, or says there is nothing to do now. Check
+each against the evidence below before drafting from it.
 
 - `quality_metrics` for the repository: delivered Issues, time to delivery, the share
   that had `pending` and reopenings, against the previous period. Pass the user's time
