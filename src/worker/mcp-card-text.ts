@@ -34,7 +34,8 @@ export function cardStringsOf(html: string): Record<string, string> | undefined 
     if (attributeOf(start[0], "type")?.toLowerCase() !== "application/json") {
       return undefined;
     }
-    const from = (start.index ?? 0) + start[0].length;
+    // matchAll matches always carry an index, so no fallback is needed.
+    const from = start.index + start[0].length;
     const end = /<\/script\s*>/i.exec(head.slice(from));
     if (end === null || end.index > maxStringsChars) return undefined;
     let table: unknown;
