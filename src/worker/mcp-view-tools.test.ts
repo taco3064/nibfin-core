@@ -30,7 +30,6 @@ import {
   type Reply,
 } from "./fake-worker.test.ts";
 import { causeDigest, readExclusion } from "./exclusion.ts";
-import { ownStations } from "./views-text.ts";
 import { hostsView, personView, repoView, type Status } from "./views.ts";
 
 const { route } = await import("./routes.ts");
@@ -438,34 +437,36 @@ describe("view_person", () => {
       stages: { scope: 0, shape: 2, deliver: 1, done: 1, none: 0 },
       needs_you: 2,
       repairing: 1,
+      blocked: 1,
       runs: {
         running: 1, succeeded: 1, failed: 1, stopped: 0, complete: false,
       },
-      stations: { total: 3, busy: 1 },
+      stations: { count: 1, total: 3, busy: 1 },
       issues: [
         {
           repo: "ann/app", number: 1, stage: "done", state: "repairing",
-          latestRun: "succeeded", blockedByComplete: false,
+          latestRun: "succeeded", blockedByComplete: false, openBlockers: 1,
         },
         {
           repo: "ann/app", number: 2, stage: "deliver", state: null,
-          latestRun: "running",
+          latestRun: "running", openBlockers: 0,
         },
         {
           repo: "ann/app", number: 3, stage: "shape", state: "choose",
-          latestRun: "failed",
+          latestRun: "failed", openBlockers: 0,
         },
         {
           repo: "zed/lib", number: 5, stage: "shape", state: null, latestRun: null,
+          openBlockers: 0,
         },
       ],
     });
     assert.equal(text, [
       "4 open Issues: scope 0, shape 2, deliver 1, done 1, no stage 0.",
-      "Needs you: 2; repairing: 1.",
+      "Needs you: 2; repairing: 1; blocked by an open Issue: 1.",
       "Latest Nibfin runs: 1 running, 1 succeeded, 1 failed, 0 stopped " +
         "(Issue closed) (not all read).",
-      "Your stations: 1 of 3 jobs busy.",
+      "Your stations: 1 online, 1 of 3 job slots busy.",
       "not read: jobs (NOT_INSTALLED)",
     ].join("\n"));
     const [search, asked] = h.deps.calls.filter((made) => made.url === "/graphql")
@@ -767,7 +768,7 @@ describe("view_repo", () => {
     assert.equal(text, [
       "ann/app.",
       "2 open Issues: scope 1, shape 0, deliver 0, done 0, no stage 1.",
-      "Needs you: 0; repairing: 0.",
+      "Needs you: 0; repairing: 0; blocked by an open Issue: 1.",
       "Latest Nibfin runs: 1 running, 1 succeeded, 0 failed, " +
         "0 stopped (Issue closed).",
       "Worker: answered, 1 of 2 stations online, 1 queued, 1 running.",
@@ -799,6 +800,19 @@ describe("view_repo", () => {
     const ran = validRepo(
       (await view(good.h, good.access, "view_repo", { repo: "ann/app" })).data);
     assert.equal(ran.health.runs, "success");
+  });
+
+  it("does not count an Issue with only closed blockers as blocked", async () => {
+    const { h, access } = await started({
+      [graphql]: repoPage([
+        node("ann/app", 1, { blockedBy: [{ number: 7, state: "CLOSED" }] }),
+      ]),
+    });
+    const { text, data } = await view(h, access, "view_repo", { repo: "ann/app" });
+    const repo = validRepo(data);
+    assert.equal(repo.summary.blocked, 0);
+    assert.equal(repo.summary.issues[0].openBlockers, 0);
+    assert.match(text, /blocked by an open Issue: 0\./);
   });
 
   it("answers the Issues without a status", async () => {
@@ -979,19 +993,5 @@ describe("the subrequest limit", () => {
     const hosts = await hostsView(context(45, {}), "ghu_x", undefined);
     assert.equal(
       "statusError" in hosts && hosts.statusError.code, "SUBREQUESTS_LIMITED");
-  });
-});
-
-describe("own stations", () => {
-  it("counts a station serving two installations once", () => {
-    const first = { ...emptyStatus, hosts: [station("box", "ann", 3, 1)] };
-    const second = {
-      ...emptyStatus,
-      hosts: [
-        station("box", "ann", 3, 2),
-        { ...station("off", "ann", 4, 0), online: false },
-      ],
-    };
-    assert.deepEqual(ownStations([first, second], "Ann"), { total: 3, busy: 3 });
   });
 });

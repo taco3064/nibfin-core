@@ -7,6 +7,10 @@ import type { hostsView, Listed, Status } from "./views.ts";
 const needsYou = ({ issue }: Listed) =>
   issue.pause || (issue.pending && issue.repair?.state !== "repairing");
 
+/** How many of the Issue's blockers are still open. */
+export const openBlockers = ({ issue }: Listed) =>
+  issue.blockedBy.filter((blocker) => blocker.state === "OPEN").length;
+
 export function issueCounts(issues: readonly Listed[]) {
   const staged = (stage: string | null) =>
     issues.filter(({ issue }) => issue.stage === stage).length;
@@ -22,6 +26,8 @@ export function issueCounts(issues: readonly Listed[]) {
     },
     needs_you: issues.filter(needsYou).length,
     repairing: issues.filter(({ issue }) => issue.repair?.state === "repairing").length,
+    // Issues waiting on at least one open Issue; they still count under their stage.
+    blocked: issues.filter((item) => openBlockers(item) > 0).length,
   };
 }
 
@@ -38,8 +44,9 @@ export function runCounts(issues: readonly Listed[], truncated: boolean) {
 }
 
 /**
- * The concurrent and busy jobs of the user's own online stations. A station serving
- * several installations is one: its job count once, its busy jobs from each.
+ * The number, concurrent jobs and busy jobs of the user's own online stations. A
+ * station serving several installations is one: counted once, its job count once, its
+ * busy jobs from each.
  */
 export function ownStations(statuses: readonly Status[], login: string) {
   const found = new Map<string, { total: number; busy: number }>();
@@ -54,6 +61,7 @@ export function ownStations(statuses: readonly Status[], login: string) {
   }
   const stations = [...found.values()];
   return {
+    count: found.size,
     total: stations.reduce((sum, { total }) => sum + total, 0),
     busy: stations.reduce((sum, { busy }) => sum + busy, 0),
   };
@@ -76,12 +84,12 @@ export function issueLines(
   runs: ReturnType<typeof runCounts>,
   truncated: boolean,
 ): string[] {
-  const { open, stages, needs_you: needs, repairing } = counts;
+  const { open, stages, needs_you: needs, repairing, blocked } = counts;
   return [
     `${open} open Issues${truncated ? " listed (more exist)" : ""}: scope ` +
       `${stages.scope}, shape ${stages.shape}, deliver ${stages.deliver}, done ` +
       `${stages.done}, no stage ${stages.none}.`,
-    `Needs you: ${needs}; repairing: ${repairing}.`,
+    `Needs you: ${needs}; repairing: ${repairing}; blocked by an open Issue: ${blocked}.`,
     `Latest Nibfin runs: ${runs.running} running, ${runs.succeeded} succeeded, ` +
       `${runs.failed} failed, ${runs.stopped} stopped (Issue closed)` +
       `${runs.complete ? "" : " (not all read)"}.`,

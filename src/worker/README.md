@@ -1383,7 +1383,10 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `pending`, its state under `repair` (`repairing`, `choose` or `act`), by the same rule
   as `exclusion`. `summary` holds the counts by stage (from labels alone: `scope`,
   `shape`, `deliver`, `done` and `none` for no stage, which add up to `open`),
-  `needs_you`, `repairing`, the latest conclusions and the user's own online stations.
+  `needs_you`, `repairing`, `blocked` (the listed Issues waiting on at least one open
+  Issue, which still count under their stage), the latest conclusions and the user's own
+  online stations: `stations.count` is the stations, `total` and `busy` the job slots
+  across them. Each Issue of `summary.issues` has `openBlockers`, its open blockers.
   An Issue's `latestRun` is
   `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`),
   `none` or, when its jobs were not read, `null`; `summary.runs` counts them.
@@ -1392,7 +1395,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   their `state`), the newest visible job record as `lastJob`, and `health`: `runs`
   (`success`, `failed`, `stopped` for `ISSUE_CLOSED`, or `none in 24 h`) and `worker` (whether it answered, with the
   queue counts). `health.runs` is the outcome of the repository's last Nibfin job in the
-  last 24 hours that the user may see, and `null` when the status was not read. Each
+  last 24 hours that the user may see, and `null` when the status was not read. `summary.blocked` and
+  `openBlockers` are as for the person view. Each
   Issue of `summary.issues` also has `nextJob`: `running`; `queued` (its next job has
   nothing blocking it); `waiting` (something does; the reason is under `liveJobs`); or
   `null` (no running or queued job, or the jobs were not read). `latestRun` is `running`
