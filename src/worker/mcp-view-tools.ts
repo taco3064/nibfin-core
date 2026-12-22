@@ -11,6 +11,7 @@ import {
   issueLines,
   issueParts,
   notRead,
+  openBlockers,
   ownStations,
   runCounts,
 } from "./views-text.ts";
@@ -27,12 +28,13 @@ export function viewResult(summary: string, data: object): object {
   };
 }
 
-const perIssue = ({ issue, latestRun, blockedByComplete }: Listed) => ({
-  number: issue.number,
-  stage: issue.stage,
-  state: issue.repair?.state ?? null,
-  latestRun,
-  ...(blockedByComplete ? {} : { blockedByComplete }),
+const perIssue = (item: Listed) => ({
+  number: item.issue.number,
+  stage: item.issue.stage,
+  state: item.issue.repair?.state ?? null,
+  latestRun: item.latestRun,
+  ...(item.blockedByComplete ? {} : { blockedByComplete: item.blockedByComplete }),
+  openBlockers: openBlockers(item),
 });
 
 async function viewPerson(context: ToolContext, token: string): Promise<object> {
@@ -48,7 +50,8 @@ async function viewPerson(context: ToolContext, token: string): Promise<object> 
     ...issueLines(counts, runs, truncated),
     ...(stations === null
       ? []
-      : [`Your stations: ${stations.busy} of ${stations.total} jobs busy.`]),
+      : [`Your stations: ${stations.count} online, ${stations.busy} of ` +
+        `${stations.total} job slots busy.`]),
     ...notRead([
       ["Issues", issuesError],
       ...issueParts(issues),
@@ -127,8 +130,6 @@ async function viewRepo(
       issues: issues.map((item) => ({
         ...perIssue(item),
         nextJob: item.nextJob,
-        openBlockers: item.issue.blockedBy
-          .filter((blocker) => blocker.state === "OPEN").length,
       })),
     },
   });
@@ -153,6 +154,16 @@ const issueNote = "Each Issue's `stage` is decided by its labels alone: without 
   `pause and resume Issues. ${closedNote} The Issue's \`latestRun\` is then ` +
   `\`stopped\`. ${dataNote}`;
 
+const summaryNote = "`summary.blocked` counts the listed Issues that wait on at least " +
+  "one open Issue, and each Issue in `summary.issues` has `openBlockers`, the " +
+  "number of its open blockers. Such an Issue still counts under its stage, but it " +
+  "is waiting, not being worked on. When `blockedByComplete` is false, only the " +
+  "first blockers were read, so the counts may be low.";
+
+const personNote = "`summary.stations` is null when no station status was read; " +
+  "otherwise `count` is your own online stations, and `total` and `busy` are " +
+  "job slots across those stations, not stations.";
+
 const repoNote = "`summary.stages` counts the open Issues listed by stage, with " +
   "`none` for those without a stage. `nextJob` in `summary.issues` is `running`, " +
   "`queued` (the Issue's next job starts next, nothing blocks it), `waiting` " +
@@ -171,7 +182,7 @@ export const viewTools: readonly Tool[] = [
       name: "view_person",
       description: "Your view: your open Issues that have `scope` and are assigned " +
         "to you, by repository, and the repositories you use Nibfin in, under " +
-        `\`nibfinRepos\`. ${issueNote}`,
+        `\`nibfinRepos\`. ${issueNote} ${summaryNote} ${personNote}`,
       inputSchema: inputs(),
       annotations: readOnly,
     },
@@ -183,7 +194,7 @@ export const viewTools: readonly Tool[] = [
       description: "A repository's view: its open Issues, their `blocked by` edges " +
         "(closed blockers included), whether Nibfin runs, whether the Worker " +
         "answers and the repositories you use Nibfin in, under `nibfinRepos`. " +
-        `${issueNote} ${repoNote}`,
+        `${issueNote} ${summaryNote} ${repoNote}`,
       inputSchema: inputs(
         { repo: { type: "string", minLength: 1, description: "OWNER/REPO" } },
         ["repo"]),
