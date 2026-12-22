@@ -20,10 +20,16 @@ import {
 export const initTool: Tool["definition"] = {
   name: "init",
   description:
-    "Set up Nibfin in a GitHub repository: registers you there and, if you are its " +
-    "admin, creates the Nibfin labels and opens a PR that deletes old Nibfin workflow " +
-    "files. Call without `hash` for the plan, show it to the user and ask; only after " +
-    "they agree, call again with the plan's `hash`.",
+    "Set up Nibfin in a GitHub repository and register you there. Without admin " +
+    "rights it only registers you. As the repository's admin it also: creates the " +
+    "Nibfin labels; changes repository settings (pull requests only from " +
+    "collaborators, head branches kept after merge, only rebase merge); turns off " +
+    "\"require branches to be up to date\" and creates or completes a ruleset on the " +
+    "default branch (pull request required, no force push or deletion, and in the " +
+    "traditional delivery mode the CI jobs as required checks); and opens a PR that " +
+    "deletes old Nibfin workflow files. It changes nothing on your machines. Call " +
+    "without `hash` for the plan, show it to the user and ask; only after they " +
+    "agree, call again with the plan's `hash`.",
   inputSchema: {
     type: "object",
     properties: {
@@ -130,8 +136,12 @@ const planLines = ({ steps = [], notes = [] }: Body) => [
 /** What to say when none of the user's stations serves the installation. */
 const noStation = ({ stations }: Body, repo: string) =>
   stations === 0
-    ? ["None of your stations serves this installation. Run `gh nibfin init " +
-      `${repo}\` on the station's machine to make one serve it.`]
+    ? [
+        "None of your stations serves this installation. Run " +
+      `\`gh nibfin init -R ${repo}\` on your station's machine to make it serve ` +
+      "the installation. A station added with `gh nibfin station add` before any " +
+      "`init` is installed but does not start until this command runs on its machine.",
+      ]
     : [];
 
 const failureLine = ({ code, message }: Body) => `${code}: ${message}`;
