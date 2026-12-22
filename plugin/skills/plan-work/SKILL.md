@@ -126,15 +126,38 @@ Build the `publish_plan` manifest:
   logs;
 - `edges`: each with `blocked` and `blocked_by`.
 
-The limits are at most 10 Issues, 3 repositories, 6 pairs of a repository and an
-Assignee, 4 existing blockers and 64 KiB per message. A plan over them is split into
-several manifests with the suffixed ids from step 3, published in order; a later
-manifest names an earlier Issue as `owner/repo#n` once it is published.
+Known limits of `publish_plan`:
+
+- at most 10 Issues, 3 repositories, 6 pairs of a repository and an Assignee, 4
+  existing blockers and 64 KiB per message. A plan over them is split into several
+  manifests with the suffixed ids from step 3, published in order; a later manifest
+  names an earlier Issue as `owner/repo#n` once it is published;
+- never write a `Plan:` line in a body yourself: the Worker adds it, and refuses a body
+  that has one.
 
 Show the user the whole manifest and the conclusion, and write the manifest to the
 inventory file.
 
-## 9. Publish
+## 9. Independent review
+
+Before publishing, give the manifest to a fresh, independent agent that did not take
+part in the plan, such as a new sub agent or session. Give it only the manifest, the
+Proposal version and the target repositories, and ask it to check each Issue against
+the Proposal and the default branch: whether the outcome can be built as written, what
+is missing or contradicts the Proposal, missing or wrong Blocked by edges, and checks
+that would stop other work too early. Fix what it finds, show the user the changes, and
+review a changed manifest again the same way. When no independent agent can be started,
+tell the user the review was not done and let them decide whether to publish.
+
+Also confirm that Nibfin can start each Issue that is not manual: Nibfin runs in its
+repository (`view_repo`), and its first Assignee has set Nibfin up there and has a
+machine serving the installation. Otherwise Nibfin does nothing with the Issue and says
+nothing on it. `view_hosts` shows the signed-in user's own machines, and everyone's only
+to the installation's admin; for another Assignee you cannot see, ask the user to
+confirm it. Tell the user what is missing (the `start-project` skill covers it) before
+publishing.
+
+## 10. Publish
 
 After the user confirms the manifest, call `publish_plan` with it.
 
@@ -151,22 +174,25 @@ published and the steps left.
 Never change the manifest and resend it under the old hash. Any change goes back through
 `publish_plan` and a fresh confirmation.
 
-**Resuming in a new session.** When the user asks to continue a plan, read the
-inventory file's plan id, manifest and hash. Call `publish_plan` with that exact
-manifest to see what GitHub holds and what is left, and show it. After the user
+**Resuming in a new session.** GitHub holds what was published, not the inventory
+file. When the user asks to continue a plan, read the file's plan id, manifest and hash,
+and call `publish_plan` with that exact manifest before trusting anything the file says
+about publication. Show what GitHub holds and what is left. After the user
 confirms, continue `publish_apply` with the same manifest and the hash `publish_plan`
 returned. That hash equals the recorded one when the manifest and the signed-in user are
 unchanged; if it differs, tell the user the manifest or the account differs. Never pick
 a new plan id for a manifest that was already partly published. If the file is lost or
-edited, tell the user that the earlier Issues exist (found by `Plan: <id>`) instead of
-publishing again.
+edited, find the published Issues with `issue_search` for `Plan: <id>`, show them to the
+user, and plan only what is still missing, naming those Issues as `owner/repo#n`;
+never publish the same manifest again under a new plan id.
 
-## 10. Report
+## 11. Report
 
 Give the user every key with its URL, as `publish_apply` read it back: body, Assignees,
 Blocked by and the `scope` label. Name the inventory file, and the Proposal version if
 the Proposal changed.
 
-If the server answers that the user is not signed in, ask them to authenticate the
-`nibfin` server in Claude Code's `/mcp` menu, then continue. Run no other command for
-the sign-in, and never ask for a token.
+If the server answers that the user is not signed in, ask them to sign in to the
+`nibfin` server: in Claude Code, choose it in the `/mcp` menu; in the Claude app or on
+claude.ai, open Customize > Connectors and choose Connect for Nibfin. Then continue. Run
+no other command for the sign-in, and never ask for a token.

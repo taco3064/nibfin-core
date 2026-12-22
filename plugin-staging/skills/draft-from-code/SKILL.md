@@ -47,9 +47,10 @@ destination.
 Every Nibfin tool that changes something follows one rule: call it without `yes`, show
 the user the preview, and call it again with `yes: true` only after the user confirms.
 
-If the server answers that the user is not signed in, ask them to authenticate the
-`nibfin` server in Claude Code's `/mcp` menu, then continue. Run no other command for
-the sign-in, and never ask for a token.
+If the server answers that the user is not signed in, ask them to sign in to the
+`nibfin` server: in Claude Code, choose it in the `/mcp` menu; in the Claude app or on
+claude.ai, open Customize > Connectors and choose Connect for Nibfin. Then continue. Run
+no other command for the sign-in, and never ask for a token.
 
 ## Write to the Worker
 

@@ -47,6 +47,7 @@ compare two versions and `proposal_export` for the markdown, joining its slices 
 by following `next`. Save it to a file only where the user says, and ask before
 overwriting one.
 
-If the server answers that the user is not signed in, ask them to authenticate the
-`nibfin` server in Claude Code's `/mcp` menu, then continue. Run no other command for
-the sign-in, and never ask for a token.
+If the server answers that the user is not signed in, ask them to sign in to the
+`nibfin` server: in Claude Code, choose it in the `/mcp` menu; in the Claude app or on
+claude.ai, open Customize > Connectors and choose Connect for Nibfin. Then continue. Run
+no other command for the sign-in, and never ask for a token.
