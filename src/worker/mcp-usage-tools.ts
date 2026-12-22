@@ -184,7 +184,7 @@ function issueCursor(value: string, repoName: string, issue: number): IssuePosit
  * alone count. The App names itself to its JWT only; the bot is read with the user's
  * token.
  */
-async function signedReader(
+export async function signedReader(
   { deps, app, count }: ToolContext,
   token: string,
   repoName: string,

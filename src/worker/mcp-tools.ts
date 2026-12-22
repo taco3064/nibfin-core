@@ -87,6 +87,8 @@ export interface Arguments {
   version?: number;
   sections?: unknown[];
   ids?: unknown[];
+  /** The repositories (`owner/name`) a tool is asked about. */
+  repos?: unknown[];
   cursor?: string;
   /** Whether a text is answered as written, its hidden data included. */
   raw?: boolean;
@@ -162,7 +164,7 @@ export type DocsTool = Omit<Tool, "run"> & {
  * runs, before and after a GitHub refresh, with every retry of the user's reads, stay
  * within the 50 subrequests of a Workers Free request.
  */
-const maxStationAsks = 14;
+export const maxStationAsks = 14;
 
 export const org: Property = {
   type: "string",
@@ -235,16 +237,21 @@ async function setup(
 ): Promise<object> {
   const account = args.org ?? (await userOf(deps, token)).login;
   const state = await installedState(deps, app, token, account, []);
+  const install_url = await installLink(deps, app);
+  return toolResult({ install_url, ...state });
+}
+
+/** The link that installs the Nibfin App on an account. */
+export async function installLink(deps: GitHubDeps, app: Config): Promise<string> {
   const { slug } = await appRegistration(deps, app);
   if (slug === "") {
     throw new WorkerError(502, "GITHUB_UNAVAILABLE", "GitHub returned no App slug");
   }
-  const install_url = `https://github.com/apps/${slug}/installations/new`;
-  return toolResult({ install_url, ...state });
+  return `https://github.com/apps/${slug}/installations/new`;
 }
 
 /** A station as `GET /hosts` lists it. */
-interface Station {
+export interface Station {
   user_id: number;
   name: string;
   login: string;
@@ -253,7 +260,7 @@ interface Station {
   created_at: string;
 }
 
-async function stationsOf(
+export async function stationsOf(
   { env, origin }: ToolContext,
   token: string,
   installation: number,
