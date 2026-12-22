@@ -313,6 +313,18 @@ describe("next_steps: more of the limit and the signals", () => {
       found.actions[0].draft, /Read the deliver retries.*extend file of the deliver/);
   });
 
+  it("names no extend file for a stage that has no role skill to extend", async () => {
+    const entries = [
+      { stage: "review", role: "reviewer", output: 250, retry: 1 },
+      { stage: "shape", role: "shaper", output: 250 },
+    ];
+    const session = await started({
+      usage: [1, 2, 3].map((number) => ({ number, body: usageBody(entries) })),
+    });
+    const { draft } = (await next(session)).actions[0];
+    assert.match(draft, /extend file of the matching role skill/);
+  });
+
   it("goes on through three parts of one repository's usage", async () => {
     const entries = [
       { stage: "deliver", role: "writer", output: 500 },
