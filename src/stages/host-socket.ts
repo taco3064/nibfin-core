@@ -26,7 +26,7 @@ export interface HostAnswer {
 
 /** Sends one request to the job socket; tests replace it. */
 export type HostPost = (socket: string, path: string, body?: unknown) =>
-  Promise<HostAnswer>;
+Promise<HostAnswer>;
 
 /** The largest answer read from the socket. */
 const maxAnswerBytes = 65536;
