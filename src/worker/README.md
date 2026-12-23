@@ -1175,7 +1175,9 @@ before was clean. The client calls again with `cursor: next_cursor` until none i
 returned, keeps the 3 actions of the lowest `rank` (earlier parts first among equals) and
 says there is nothing to do only when the last part answers `nothing_to_do: true`, which
 the Worker sets only when no part found an action, an `unreadable` repository or an
-`unchecked` read.
+`unchecked` read. That answer's `message` says that the checks found nothing to do now
+and that running and queued jobs were not checked: the tool does not read the job queue,
+so the message points to `view_repo` and `view_hosts`, which show those jobs.
 
 **Token usage.** `usage_summary` and `issue_usage` show the token counts Core records on
 each Issue (R6.36, R14.25). The source is the usage comment the App's bot wrote, the oldest
@@ -1512,6 +1514,16 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   in the scope below, with no listing from GitHub; a failed read is `repos: null` with
   `reposError`, whether or not the status was read. The text summary counts the records
   that succeeded, failed and stopped (`ISSUE_CLOSED`) apart, from `summary`.
+- **Waiting note.** When a job listed in the answer of any of the three views waits with
+  `NO_FREE_SLOT`, the answer has a top-level `waitingNote`, a short text for the model
+  to pass on; otherwise, and when the jobs were not read, the field is absent. It says
+  that the job starts by itself when a place becomes free on a connected station that may
+  run it; that a station's total counts only the places this account's jobs use or could
+  take now, so it can be 0 while the station works for another account it also serves;
+  and that a total that stays 0 while the station does no other work calls for checking
+  the station with `gh nibfin status`. The other account is only a possibility: a total
+  can be 0 for other reasons too, such as a station that takes no agent jobs, and the
+  Worker cannot tell them apart.
 - **Records** (R14.22). `summary` is `{success, failed, ISSUE_CLOSED}` over all visible
   records, whatever the filters. `recent` is the newest 20 of any result. `records` is a
   page of 50 matching records, newest first by `endedAt`; `recordsTotal` counts all that
@@ -1555,7 +1567,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `status.Registration`. The additions that the schema does not have (R14.17) are
   `summary`, `recent`, `recordsTotal` and `next` of `view_hosts`; `issueUrl`,
   `issueState`, `issueStateReason` and `issueStateError` of its records, those of
-  `recent` included; and `stage` of an Issue. `records` is a page, not every record
+  `recent` included; `stage` of an Issue; and
+  `waitingNote`. `records` is a page, not every record
   (R14.22). The person and repo answers as a whole are the tools' own, as `PersonView`
   and `RepoView` require local data. `testdata/status.schema.json` is a copy of
   gh-nibfin's at commit `04a6c7f`, which the tests check against.

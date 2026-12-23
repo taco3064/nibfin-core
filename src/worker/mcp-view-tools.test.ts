@@ -107,7 +107,8 @@ function without(value: object, ...names: string[]): Record<string, unknown> {
 function validReport(data: Record<string, unknown>): void {
   const plain = (records: unknown) => (records as object[]).map((record) => without(
     record, "issueUrl", "issueState", "issueStateReason", "issueStateError"));
-  const report = without(data, "summary", "recent", "recordsTotal", "next");
+  const report = without(
+    data, "summary", "recent", "recordsTotal", "next", "waitingNote");
   valid({ ...report, records: plain(data.records) }, "status.WorkerReport");
   plain(data.recent).forEach((record) => valid(record, "status.WorkerRecord"));
 }

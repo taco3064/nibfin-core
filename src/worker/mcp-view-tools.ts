@@ -17,6 +17,7 @@ import {
   runCounts,
 } from "./views-text.ts";
 import { hostsView, type Listed, personView, repoView } from "./views.ts";
+import { waitingNoteOf } from "./waiting-note.ts";
 
 /** A tool result with a summary before the JSON of `data`. */
 export function viewResult(summary: string, data: object): object {
@@ -63,6 +64,7 @@ async function viewPerson(context: ToolContext, token: string): Promise<object> 
     user: view.login,
     repos: view.repos,
     liveJobs,
+    ...waitingNoteOf(liveJobs),
     truncated,
     issuesError,
     nibfinRepos,
@@ -116,6 +118,7 @@ async function viewRepo(
     issues: issues.map(({ issue }) => issue),
     permission: view.permission,
     liveJobs,
+    ...waitingNoteOf(liveJobs),
     truncated,
     issuesError,
     lastJob,
@@ -260,7 +263,8 @@ export const viewTools: readonly Tool[] = [
         result,
         cursor,
       });
-      return viewResult(hostsText(report), report);
+      const jobs = "jobs" in report ? report.jobs : undefined;
+      return viewResult(hostsText(report), { ...report, ...waitingNoteOf(jobs) });
     },
   },
 ];
