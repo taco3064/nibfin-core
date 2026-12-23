@@ -3,16 +3,16 @@
   "name": "io.github.taco3064/nibfin",
   "title": "Nibfin",
   "description": "Plan and publish GitHub Issues from chat; Nibfin builds, merges and verifies them on your machines.",
-  "websiteUrl": "https://taco3064.github.io/gh-nibfin/mcp/connect/",
+  "websiteUrl": "https://nibfin.com/mcp/connect/",
   "repository": {
     "url": "https://github.com/taco3064/nibfin-core",
     "source": "github"
   },
   "icons": [
-    { "src": "https://taco3064.github.io/gh-nibfin/favicon-144.png", "mimeType": "image/png", "sizes": ["144x144"] }
+    { "src": "https://nibfin.com/favicon-144.png", "mimeType": "image/png", "sizes": ["144x144"] }
   ],
   "version": "1.0.0",
   "remotes": [
-    { "type": "streamable-http", "url": "https://nibfin-worker.tabacotaco.workers.dev/mcp" }
+    { "type": "streamable-http", "url": "https://mcp.nibfin.com/mcp" }
   ]
 }

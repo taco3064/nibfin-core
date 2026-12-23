@@ -11,7 +11,7 @@
   <a href="https://github.com/taco3064/gh-nibfin">gh nibfin</a> ·
   <a href="https://github.com/taco3064/nibfin-e2e">e2e</a> ·
   <a href="https://github.com/taco3064/nibfin-plugin">Plus</a> ·
-  <a href="https://taco3064.github.io/gh-nibfin/">Website</a>
+  <a href="https://nibfin.com/">Website</a>
 </p>
 
 <p align="center">
@@ -43,7 +43,7 @@ The [Claude Code plugin](plugin/README.md) to draft and edit a Proposal, plan wo
 
 ## Documentation
 
-Usage, setup and how Nibfin works are on the [website](https://taco3064.github.io/gh-nibfin/).
+Usage, setup and how Nibfin works are on the [website](https://nibfin.com/).
 Details for contributors, such as the layout, checks and the Job image, are in
 [docs/development.md](docs/development.md).
 

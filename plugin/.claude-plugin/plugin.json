@@ -1,13 +1,13 @@
 {
   "name": "nibfin",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Run your whole project from Claude: write the spec, plan and publish ordered GitHub Issues, follow progress and answer Nibfin's questions, while the work is built and verified on your own machines.",
   "author": {
     "name": "taco3064",
     "url": "https://github.com/taco3064"
   },
   "license": "FSL-1.1-ALv2",
-  "homepage": "https://taco3064.github.io/gh-nibfin/",
+  "homepage": "https://nibfin.com/",
   "repository": "https://github.com/taco3064/nibfin-core",
   "keywords": [
     "github",
@@ -19,7 +19,7 @@
     "automation",
     "mcp"
   ],
-  "documentationUrl": "https://taco3064.github.io/gh-nibfin/mcp/connect/",
-  "supportUrl": "https://taco3064.github.io/gh-nibfin/support/",
-  "privacyPolicyUrl": "https://taco3064.github.io/gh-nibfin/privacy/"
+  "documentationUrl": "https://nibfin.com/mcp/connect/",
+  "supportUrl": "https://nibfin.com/support/",
+  "privacyPolicyUrl": "https://nibfin.com/privacy/"
 }

@@ -26,6 +26,11 @@
     },
     "production": {
       "name": "nibfin-worker",
+      // `routes` is inherited by environments, so the Custom Domain sits only here;
+      // staging must not claim the same host. `workers_dev` is explicit because a
+      // deploy with routes and no `workers_dev` turns the workers.dev URL off.
+      "routes": [{ "pattern": "mcp.nibfin.com", "custom_domain": true }],
+      "workers_dev": true,
       "durable_objects": {
         "bindings": [{ "name": "QUEUE", "class_name": "NibfinQueue" }]
       }

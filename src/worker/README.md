@@ -70,13 +70,13 @@ integer of at most 16 digits) counts as unset and logs `LIVE_INSTALLATION_INVALI
 
 Another optional, not secret setting is `NIBFIN_MCP_APP_URL`: the `https:` URL of the
 in-chat view gh-nibfin publishes, for example
-`https://taco3064.github.io/gh-nibfin/mcp-app/dashboard.html` (see "In-chat view"). It is
+`https://nibfin.com/mcp-app/dashboard.html` (see "In-chat view"). It is
 set as a secret too, so that a deploy keeps it. A value that is no absolute `https:` URL
 counts as unset and logs `MCP_APP_URL_INVALID`, never the value.
 
 `NIBFIN_DOCS_URL` is also optional and not secret: the `https:` URL of the docs site's
 `llms-full.txt`, which the MCP docs tools read, for example
-`https://taco3064.github.io/gh-nibfin/llms-full.txt` (see "Docs" under "MCP"). It is set
+`https://nibfin.com/llms-full.txt` (see "Docs" under "MCP"). It is set
 as a secret too, so that a deploy keeps it. A value that is no absolute `https:` URL
 counts as unset and logs `DOCS_URL_INVALID`, never the value.
 
@@ -94,6 +94,11 @@ data (R8.39):
 | --- | --- | --- |
 | `staging` | `nibfin-worker-staging` | The Owner's account |
 | `production` | `nibfin-worker` | The Owner's account |
+
+Production is served at `https://mcp.nibfin.com` through a Custom Domain declared under
+`env.production` in `wrangler.jsonc`, and its workers.dev URL stays on. Staging is on
+workers.dev only. The production `CLOUDFLARE_API_TOKEN` needs Cloudflare's Custom Domain
+permissions on the nibfin.com zone.
 
 The release flow deploys to staging first and to production after the end-to-end gate. It
 deploys what one image digest holds, so the released Worker is the one in the verified

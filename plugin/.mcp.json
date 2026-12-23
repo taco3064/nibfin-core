@@ -2,7 +2,7 @@
   "mcpServers": {
     "nibfin": {
       "type": "http",
-      "url": "https://nibfin-worker.tabacotaco.workers.dev/mcp"
+      "url": "https://mcp.nibfin.com/mcp"
     }
   }
 }

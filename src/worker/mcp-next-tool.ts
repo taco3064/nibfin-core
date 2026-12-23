@@ -417,7 +417,7 @@ async function nextSteps(
             userOnlyStep({ what: "check your station", command: "gh nibfin status" }),
             userOnlyStep({
               what: "what to do for an offline station",
-              link: "https://taco3064.github.io/gh-nibfin/cli/#an-offline-station",
+              link: "https://nibfin.com/cli/#an-offline-station",
             }),
           ].join("\n"),
         });

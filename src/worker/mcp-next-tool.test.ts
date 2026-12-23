@@ -165,7 +165,7 @@ describe("next_steps: each check, most important first", () => {
     assert.match(reason, /offline/);
     assert.match(draft, /run `gh nibfin status` in your own terminal/);
     assert.match(
-      draft, /https:\/\/taco3064\.github\.io\/gh-nibfin\/cli\/#an-offline-station/);
+      draft, /https:\/\/nibfin\.com\/cli\/#an-offline-station/);
   });
 
   it("tells a station that serves another installation to run init", async () => {

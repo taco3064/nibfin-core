@@ -1,6 +1,6 @@
 # Nibfin station plugin for Claude Code
 
-Sets up, changes, upgrades and checks your [Nibfin](https://taco3064.github.io/gh-nibfin/)
+Sets up, changes, upgrades and checks your [Nibfin](https://nibfin.com/)
 station on your own machine with the local `gh nibfin` commands.
 
 ## Install
@@ -46,7 +46,7 @@ Nibfin connector or the `nibfin` plugin. The steps on this machine do not.
 `host_remove_provider` previews first and runs only after you confirm.
 
 What the server stores, for how long and how to delete it is in the
-[privacy policy](https://taco3064.github.io/gh-nibfin/privacy/).
+[privacy policy](https://nibfin.com/privacy/).
 
 ## Distribution and license
 
