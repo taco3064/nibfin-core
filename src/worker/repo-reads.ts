@@ -261,6 +261,11 @@ export function requireConfined(query: string): void {
   }
 }
 
+/** Told with an empty or incomplete search answer: it proves nothing about the code. */
+const uncertainNote = "GitHub's search may have missed code, for example in a " +
+  "repository it has not indexed yet, so this answer does not prove the code is " +
+  "absent. `repo_tree` and `repo_read` read the files directly.";
+
 /** A search of the code of `repo`'s default branch. */
 export async function codeSearch(
   deps: GitHubDeps,
@@ -317,5 +322,9 @@ export async function codeSearch(
     })),
     page,
     ...(page < searchPages && page * searchPage < total ? { next_page: page + 1 } : {}),
+    // A complete later page can be empty only because the matches ended before it.
+    ...(incomplete === true || total === 0 || (page === 1 && own.length === 0)
+      ? { note: uncertainNote }
+      : {}),
   };
 }

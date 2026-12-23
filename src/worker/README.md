@@ -1258,7 +1258,7 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | `scope_guide` | none | `scope_skill`, `shape_investigation`, `writing_rules`, `chat_steps` and `build`, under "Planning in a chat" |
 | `repo_tree` | `repo`, `ref?`, `path?`, `page?` | `entries` (`path`, `type`, `size?`), `page`, `next_page?`, `truncated?` |
 | `repo_read` | `repo`, `path`, `ref?`, `start_line?`, `end_line?` | `path`, `ref`, `sha`, `start_line`, `end_line`, `total_lines`, `content`, `next_start_line?`, `line_cut?` |
-| `code_search` | `repo`, `query`, `page?` | `total_count`, `incomplete_results`, `items` (`path`, `sha`, `fragments`), `page`, `next_page?` |
+| `code_search` | `repo`, `query`, `page?` | `total_count`, `incomplete_results`, `items` (`path`, `sha`, `fragments`), `page`, `next_page?`, `note?` |
 | `issue_search` | `repo`, `state?`, `labels?`, `query?`, `cursor?` | `issues` with labels, Assignees and `blocked_by`, `total_count`, `next_cursor` |
 | `docs_search` | `query` | `query`, `results`: at most 8 sections, best first, each with `title`, `heading` (`null` for a page's intro), `url` with its anchor, and `excerpt` |
 | `docs_read` | `path` (a page URL or its path on the docs site), `start_line?` | `url`, `title`, `start_line`, `end_line`, `total_lines`, `content` (at most 1,000 lines and 64 KiB), `next_start_line?`, `line_cut?` |
@@ -1456,7 +1456,10 @@ skipped or, for `NOT_CONFIRMED`, not read back as changed.
   page and at most 1,000; GitHub allows 10 searches a minute. A query holds at most 256
   characters and five `AND`, `OR` or `NOT`, no `repo:`, `org:` or `user:`, and closes its
   quotes. A search GitHub does not accept is `400 QUERY_INVALID`, which it also answers
-  for a repository the user cannot see.
+  for a repository the user cannot see. An answer with `incomplete_results: true` or
+  `total_count: 0`, or a first page without `items`, has a `note`: GitHub may have missed
+  code, so the answer does not prove it is absent, and `repo_tree` and `repo_read` read
+  the files directly.
 - **Issues.** One GraphQL call a page of 50: newest first, or what `query` finds (at most
   1,000 results). Pull requests are not listed. `labels_complete`, `assignees_complete`
   or `blocked_by_complete` is `false` where an Issue has more than the 20 labels, 10
