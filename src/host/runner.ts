@@ -48,11 +48,7 @@ import { JobLog, logPath, pruneLogs } from "./job-log.ts";
 import { readReportedCause } from "./job-result.ts";
 import { type JobSocket, type JobSocketDeps, socketName } from "./job-socket.ts";
 import {
-  exitOutcome,
-  failure,
-  type Outcome,
-  reportNext,
-  resultNext,
+  exitOutcome, failure, type Outcome, recordedOomKill, reportNext, resultNext,
 } from "./outcome.ts";
 import {
   containerName,
@@ -599,7 +595,7 @@ export class Host {
     unlessStopped(entry);
     if (found !== undefined && !found.running) {
       log.line(`Found the exited container ${name} (exit code ${found.exitCode})`);
-      return this.#exited(job, found.exitCode);
+      return this.#exited(job, found.exitCode, found.oomKilled);
     }
     if (found !== undefined) {
       log.line(`Re-attached to the running container ${name}`);
@@ -645,13 +641,15 @@ export class Host {
     await socket.close();
     unlessStopped(entry);
     log.line(`The container exited with code ${code}`);
-    return this.#exited(entry.job, code);
+    const oom = await recordedOomKill(this.#deps.podman, name, code, log);
+    unlessStopped(entry);
+    return this.#exited(entry.job, code, oom);
   }
 
   /** The outcome of the job's exited container, with the cause Core reported. */
-  async #exited(job: HostJob, code: number): Promise<Outcome> {
+  async #exited(job: HostJob, code: number, oomKilled?: boolean): Promise<Outcome> {
     const cause = await readReportedCause(this.#jobDir(job.id));
-    return exitOutcome(code, job.stage, cause);
+    return exitOutcome(code, job.stage, cause, oomKilled);
   }
 
   #openSocket(entry: Entry, log: JobLog): Promise<JobSocket> {

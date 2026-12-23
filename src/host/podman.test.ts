@@ -70,18 +70,25 @@ describe("Podman", () => {
 
   it("reads a container's state", async () => {
     const replies: Record<string, PodmanReply> = {
-      a: ok(), b: ok(), c: { exitCode: 1 }, d: { exitCode: 125, stderr: "boom\n" },
+      a: ok(), b: ok(), e: ok(), c: { exitCode: 1 },
+      d: { exitCode: 125, stderr: "boom\n" },
     };
     const fake = fakePodman((args) => {
       const name = args.at(-1)!;
       if (args[1] === "exists") {
         return replies[name];
       }
-      return ok(name === "a" ? "true 0\n" : "false 3\n");
+      const lines: Record<string, string> = {
+        a: "true 0 false\n", b: "false 137 true\n",
+      };
+      return ok(lines[name] ?? "false 3 <no value>\n");
     });
     const podman = new Podman(fake.run, {});
-    assert.deepEqual(await podman.state("a"), { running: true, exitCode: 0 });
-    assert.deepEqual(await podman.state("b"), { running: false, exitCode: 3 });
+    assert.deepEqual(await podman.state("a"),
+      { running: true, exitCode: 0, oomKilled: false });
+    assert.deepEqual(await podman.state("b"),
+      { running: false, exitCode: 137, oomKilled: true });
+    assert.deepEqual(await podman.state("e"), { running: false, exitCode: 3 });
     assert.equal(await podman.state("c"), undefined);
     assert.equal(containerName(jobId, { user: 42 }), `nibfin-job-${jobId}`);
     await assert.rejects(podman.state("d"),

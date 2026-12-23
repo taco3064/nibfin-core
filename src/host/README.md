@@ -348,7 +348,8 @@ kind has them under `connections/<id>/`.
    `out/result.json` (`job-result.ts`: a regular file, no symbolic link, at most 4 KiB,
    `{"code": …}` with a code of capitals, digits and `_`; anything else is no cause).
    `ISSUE_CLOSED` is the result and is no failure: nothing is reported. Exit 137 is
-   `JOB_MEMORY_EXHAUSTED` (see "Memory"). Otherwise the reported code is the result,
+   `JOB_MEMORY_EXHAUSTED` when Podman recorded an OOM kill for the container or its state
+   cannot be read (see "Memory"); another 137 is an ordinary failure. Otherwise the reported code is the result,
    with a message that points to the job log, and without one the result is
    `JOB_FAILED`; a failure in steps 3 to 6 keeps its own code (R1.14). When Core
    reported no cause, a `scope`, `shape`, `deliver`, `review` or `repair` job reads
@@ -407,7 +408,7 @@ follows the steps above with these differences:
 - Step 7: instead of a report on an Issue, the host writes the commit status
   `Nibfin · verify` (`pending`) on `target` as the App bot:
   `<stage> run: job <id> passed` for exit 0, `… failed JOB_FAILED (exit <n>)` for
-  another exit (`… failed JOB_MEMORY_EXHAUSTED (exit 137)` for 137), and `… failed <code>` when steps 3 to 6 failed, as the stage could not
+  another exit (`… failed JOB_MEMORY_EXHAUSTED (exit 137)` for a 137 Podman recorded as an OOM kill, or whose state cannot be read), and `… failed <code>` when steps 3 to 6 failed, as the stage could not
   start (R3.66). A write that fails holds the job like a failed report. The Worker then
   queues the pass that reads the result.
 
@@ -539,8 +540,11 @@ When the budget's memory runs out the system ends a process, which need not end 
 container. Core reads `oom_kill` in its container's own `/sys/fs/cgroup/memory.events`
 when its command ends. A command that failed after such a kill reports
 `JOB_MEMORY_EXHAUSTED` on its Issue, with the original error, and exits 137; one that
-succeeded only logs it. nibfin-host reports an exit 137, also that of a container whose
-first process was killed, as the same cause: `pending` on the Issue, or for a
+succeeded only logs it. nibfin-host reports an exit 137 as the same cause only when Podman recorded an OOM
+kill for the container (`State.OOMKilled`, which also covers a container whose first
+process was killed) or its state cannot be read; a 137 without one, such as a
+`podman stop` past its grace period, is an ordinary failure (Core's cause or
+`JOB_FAILED`). The memory cause is reported as follows: `pending` on the Issue, or for a
 verification stage the commit status, whose `request` says the same (R6.35, R3.66). An
 `ISSUE_CLOSED` cause stands even with exit 137. The remedy for running out of memory is
 fewer concurrent jobs (`--jobs`) or a larger budget (`--memory`) with

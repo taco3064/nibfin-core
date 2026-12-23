@@ -1,6 +1,13 @@
 // How a job on the host ended, and the next step the status feed names for one that is
 // held because writing its end failed.
-import { codeOf, MemoryExhaustedError, memoryExit } from "../stages/pending.ts";
+import {
+  codeOf,
+  describeFailure,
+  MemoryExhaustedError,
+  memoryExit,
+} from "../stages/pending.ts";
+import type { JobLog } from "./job-log.ts";
+import type { Podman } from "./podman.ts";
 
 /** How a job ended: the result `done` carries, and the cause of a failure. */
 export interface Outcome {
@@ -38,10 +45,17 @@ class ReportedCauseError extends Error {
 /**
  * How a container that exited with `code` ended; `cause` is the code Core reported,
  * if any (Proposal R4.58). Exit 137 is a `SIGKILL`: Core's, for a failed job the
- * memory budget cost a process, or the container's own first process being killed
- * (R6.35).
+ * memory budget cost a process, or the container's own first process being killed.
+ * It is memory only when Podman recorded an OOM kill (`oomKilled` true) or could not
+ * say (undefined); a 137 with `oomKilled` false, such as a `podman stop`, is an
+ * ordinary failure (R6.35).
  */
-export function exitOutcome(code: number, stage: string, cause?: string): Outcome {
+export function exitOutcome(
+  code: number,
+  stage: string,
+  cause?: string,
+  oomKilled?: boolean,
+): Outcome {
   if (code === 0) {
     return success;
   }
@@ -49,7 +63,7 @@ export function exitOutcome(code: number, stage: string, cause?: string): Outcom
   if (cause === issueClosed) {
     return { ...failed, result: issueClosed, failed: false };
   }
-  if (code === memoryExit) {
+  if (code === memoryExit && oomKilled !== false) {
     const exhausted = new MemoryExhaustedError(stage);
     return { ...failed, result: exhausted.code, cause: exhausted };
   }
@@ -57,6 +71,28 @@ export function exitOutcome(code: number, stage: string, cause?: string): Outcom
     return { ...failed, result: cause, cause: new ReportedCauseError(stage, cause) };
   }
   return { ...failed, result: "JOB_FAILED" };
+}
+
+/**
+ * Whether Podman recorded an OOM kill for the container `name` that exited with
+ * `code`; asked only for 137. Undefined when it is not asked or its state cannot be
+ * read or says nothing, which counts as memory.
+ */
+export async function recordedOomKill(
+  podman: Podman,
+  name: string,
+  code: number,
+  log: JobLog,
+): Promise<boolean | undefined> {
+  if (code !== memoryExit) {
+    return undefined;
+  }
+  try {
+    return (await podman.state(name))?.oomKilled;
+  } catch (error) {
+    log.line(`The container's state could not be read: ${describeFailure(error)}`);
+    return undefined;
+  }
 }
 
 /** The next step of a job held because its stage's result could not be written. */
