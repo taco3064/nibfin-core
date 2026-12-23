@@ -1229,7 +1229,9 @@ template repository and never asks Claude Code to run `gh` or `gh nibfin`.
 write is made under their account and GitHub enforces their permission (R14.1). The account
 and station tools run the Worker logic behind `gh nibfin`, so the same permission checks
 apply. Each tool has a short display `title` (unique, plain English) next to its `name`,
-and a `readOnlyHint` or `destructiveHint`; `mcp-descriptions.test.ts` keeps both.
+and a `readOnlyHint` or `destructiveHint`. The title is written once, in the tool's
+definition; `tools/list` gives it both at the top level and as `annotations.title`.
+`mcp-descriptions.test.ts` checks the titles and the hints.
 
 | Tool | Input | Answer |
 | --- | --- | --- |

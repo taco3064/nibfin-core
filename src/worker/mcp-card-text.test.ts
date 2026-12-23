@@ -106,6 +106,7 @@ describe("the card tools", () => {
         name: string;
         description: string;
         inputSchema: { properties: Record<string, unknown> };
+        annotations: object;
         _meta?: unknown;
       }[];
     }).tools;
@@ -118,6 +119,7 @@ describe("the card tools", () => {
     const listing = JSON.stringify(table);
     for (const tool of tools) {
       const before = plain.find((item) => item.name === tool.name)!;
+      assert.deepEqual(tool.annotations, before.annotations, tool.name);
       if (!cards.includes(tool.name)) {
         assert.equal(tool.description, before.description);
         continue;
