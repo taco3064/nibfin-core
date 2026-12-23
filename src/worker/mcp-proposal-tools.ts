@@ -22,6 +22,7 @@ import type { Impact } from "./proposal/impact.ts";
 import type { ImportCheck, Project, Version } from "./proposal/index.ts";
 import { limits } from "./proposal/model.ts";
 import type { RulePlace } from "./proposal/pages.ts";
+import { projectUnknown } from "./tool-scope.ts";
 
 /** Asks the chosen installation about its projects. */
 type Ask =
@@ -39,8 +40,18 @@ async function chosen(
 ): Promise<Chosen> {
   const shown: UserInstallation = await chosenInstallation(context, token, asked);
   const { env, origin } = context;
-  const ask: Ask = (path, method, body) =>
-    askInstallation(env, origin, shown.id, token, `/projects${path}`, method, body);
+  const ask: Ask = async (path, method, body) => {
+    try {
+      return await askInstallation(
+        env, origin, shown.id, token, `/projects${path}`, method, body);
+    } catch (error) {
+      // The object's refusal names no account; the account it was asked for is here.
+      if (error instanceof WorkerError && error.code === "PROJECT_UNKNOWN") {
+        throw projectUnknown(shown);
+      }
+      throw error;
+    }
+  };
   return { installation: named(shown), ask };
 }
 

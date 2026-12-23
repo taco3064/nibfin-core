@@ -1364,7 +1364,10 @@ may be larger, enough for an export of the largest size.
 - **`org`** is the login of the account the App is installed on, matched without case;
   without it, the signed-in user's. `init` takes no `org`: it finds the installation
   from the repository. When the user reaches no installation on it, every tool that
-  takes `org` but `setup` answers `NOT_INSTALLED`, pointing to `setup`.
+  takes `org` but `setup` answers `NOT_INSTALLED`, pointing to `setup`. A `project` is
+  looked up on that one account only, so the message of `PROJECT_UNKNOWN` names the
+  account searched, says that the project is not there or none of its repositories can be
+  read, and that a project of another account needs that account as `org`.
 - **Host tools.** `installation` is the installation's id and `host` the name of one of
   the signed-in user's own hosts. `host_upgrade` and `host_jobs` take no `mode` and always
   send `apply`, with no preview (R14.15). The descriptions of `host_remove_provider` and
@@ -1608,8 +1611,9 @@ card (R14.29).
   a later installation's listing).
 - **Refusals.** `INVALID_ARGUMENT` (an unreadable time, `from` after `to`, over 14 days, an
   unknown time zone, both `project` and `repo`, or an `org` other than `repo`'s owner),
-  `NOT_INSTALLED`, `NOT_FOUND` (a repository the user cannot see), `PROJECT_UNKNOWN` and
-  `TRY_AGAIN` (no subrequest left before anything was read). A refused token is `401`.
+  `NOT_INSTALLED`, `NOT_FOUND` (a repository the user cannot see), `PROJECT_UNKNOWN` (its
+  message as under **`org`** above) and `TRY_AGAIN` (no subrequest left before anything
+  was read). A refused token is `401`.
 - **Nothing is stored** (R2.12).
 
 **Quality review** (R14.30, R14.31). Three read-only tools let the user's Claude review
@@ -1684,8 +1688,9 @@ card.
   cursor and stay on the last part's blocks. `CURSOR_CAPPED`: the values read would make
   the cursor pass 16 KiB, so the call answers a last part over what was read, with no
   `next_cursor`; nothing is cut from the values.
-- **Refusals.** `INVALID_ARGUMENT`, `NOT_INSTALLED`, `NOT_FOUND`, `PROJECT_UNKNOWN`,
-  `CURSOR_INVALID` and `TRY_AGAIN`. A refused token is `401`.
+- **Refusals.** `INVALID_ARGUMENT`, `NOT_INSTALLED`, `NOT_FOUND`, `PROJECT_UNKNOWN`
+  (its message as under **`org`** above), `CURSOR_INVALID` and `TRY_AGAIN`. A refused
+  token is `401`.
 - **Nothing is stored** (R2.12).
 
 **Flow.** A client reads the metadata, then identifies itself by a Client ID Metadata

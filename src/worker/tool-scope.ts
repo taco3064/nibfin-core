@@ -67,6 +67,17 @@ export async function repoInScope(
 }
 
 /**
+ * The refusal of a project id not found on `installation`'s account. It names that
+ * account, so a forgotten `org` does not read as a project that does not exist.
+ */
+export function projectUnknown({ account }: UserInstallation): WorkerError {
+  const message = `There is no project with this id on the account ${account.login}, ` +
+    "or you can read none of its repositories. A project of another account needs " +
+    "that account as `org`; `projects` with that `org` lists the ids.";
+  return new WorkerError(404, "PROJECT_UNKNOWN", message);
+}
+
+/**
  * The repositories of the project `projectId` that the user can see, the project looked
  * up in `org`'s installation or the user's own.
  */
@@ -91,9 +102,7 @@ export async function projectInScope(
   const project = (answer as { projects: Project[] }).projects
     .find(({ id }) => id === projectId);
   if (project === undefined) {
-    const message =
-      "There is no such project, or you can read none of its repositories";
-    throw new WorkerError(404, "PROJECT_UNKNOWN", message);
+    throw projectUnknown(installation);
   }
   // Matched by id, so a repository renamed since it joined the project still counts.
   const { found, complete } = await accessibleRepos(

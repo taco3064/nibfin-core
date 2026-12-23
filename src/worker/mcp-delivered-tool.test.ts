@@ -132,7 +132,7 @@ interface Data {
 
 interface Result {
   content: { text: string }[];
-  structuredContent: Data & { code?: string };
+  structuredContent: Data & { code?: string; message?: string };
   isError?: boolean;
 }
 
@@ -324,6 +324,16 @@ describe("view_delivered", () => {
     assert.deepEqual(answer.scope, { org: "ann", project: "p1" });
     assert.equal(answer.complete, true);
     assert.equal(await refused({ project: "p2" }, given), "PROJECT_UNKNOWN");
+  });
+
+  it("names the account it looked on for an unknown project", async () => {
+    const w = await world({ installations: [ann, acme] });
+    for (const [args, login] of [[{}, "ann"], [{ org: "acme" }, "acme"]] as const) {
+      const answer = await answered(w, { project: "p2", ...args });
+      assert.equal(answer.structuredContent.code, "PROJECT_UNKNOWN");
+      assert.match(answer.structuredContent.message!,
+        new RegExp(`on the account ${login}, .*needs that account as \`org\``));
+    }
   });
 
   it("narrows to one repository", async () => {

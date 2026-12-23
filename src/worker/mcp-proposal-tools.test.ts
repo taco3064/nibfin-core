@@ -3,7 +3,14 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
-import { call, harness, type Harness, rpc, signedIn } from "./fake-mcp.test.ts";
+import {
+  account,
+  call,
+  harness,
+  type Harness,
+  rpc,
+  signedIn,
+} from "./fake-mcp.test.ts";
 import { fakeWorker } from "./fake-worker.test.ts";
 import {
   announceRoutes,
@@ -30,7 +37,8 @@ interface ToolResult {
 
 type Tamper = (request: Request, answer: Response) => Promise<Response> | Response;
 
-async function started() {
+/** `second` names an organization whose installation, 7, holds no project. */
+async function started(second?: string) {
   const fake = fakeWorker({
     routes: {
       ...announceRoutes([app]),
@@ -54,7 +62,24 @@ async function started() {
     }
     return object.tamper === undefined ? response : object.tamper(kept, response);
   };
-  const h = harness({}, { 42: answer });
+  const listing = {
+    status: 200,
+    body: {
+      total_count: 2,
+      installations: [
+        { id: 42, account },
+        { id: 7, account: { id: 7, login: second, type: "Organization" } },
+      ],
+    },
+  };
+  const routes: Record<string, typeof listing> =
+    second === undefined ? {} : { "GET /user/installations": listing };
+  const h = harness(routes, {
+    42: answer,
+    7: () => Promise.resolve(Response.json(
+      { code: "PROJECT_UNKNOWN", message: "There is no such project" },
+      { status: 404 })),
+  });
   const { access } = await signedIn(h);
   return { h, access, object, fake };
 }
@@ -159,6 +184,20 @@ describe("project tools", () => {
     assert.equal(admin.code, "REPO_ADMIN_REQUIRED");
     const unknown = await refused(h, access, "proposal_read", { project: "none" });
     assert.equal(unknown.code, "PROJECT_UNKNOWN");
+  });
+
+  it("names the account it looked on for an unknown project", async () => {
+    const { h, access } = await started("Acme");
+    for (const [args, login] of [[{}, "ann"], [{ org: "ACME" }, "Acme"]] as const) {
+      const found = await refused(h, access, "proposal_read",
+        { project: "none", ...args });
+      assert.equal(found.code, "PROJECT_UNKNOWN");
+      assert.equal(found.message,
+        `There is no project with this id on the account ${login}, or you can ` +
+        "read none of its repositories. A project of another account needs that " +
+        "account as `org`; `projects` with that `org` lists the ids.");
+      assert.equal(found.text, `PROJECT_UNKNOWN: ${String(found.message)}`);
+    }
   });
 
   it("reports a change that does not read back", async () => {
