@@ -35,15 +35,17 @@ export async function setLineLimit(
 }
 
 /**
- * Removes the entry of the repository of the pass `job`, which ended with success
- * without setting it: its line waits for no workflow run any more.
+ * Removes the entry of the repository of the pass `job`, which ended: its line waits for
+ * no workflow run any more. An entry that the same pass set is kept, unless `own` says
+ * that no pass can work for this repository, as when the App is not installed there.
  */
 export async function dropLineLimit(
   storage: DurableObjectStorage,
   job: Job,
+  own = false,
 ): Promise<void> {
   const limit = await storage.get<LineLimit>(lineLimitKey(job.repo));
-  if (limit !== undefined && limit.job !== job.id) {
+  if (limit !== undefined && (own || limit.job !== job.id)) {
     await storage.delete(lineLimitKey(job.repo));
   }
 }

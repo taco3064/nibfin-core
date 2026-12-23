@@ -4,14 +4,17 @@
 // live with the signed-in user's own token (R14.1), stores nothing (R2.12) and runs no
 // AI. Whatever it could not read is named and never guessed: an unread registration, a
 // cut installation list or a failed read never leads to "set up a first station",
-// "start a project" or "nothing to do". A call that does not fit in one request's
-// subrequests hands the rest to the client in one cursor: the repositories still to
-// check, the usage read under way and whether everything before was clean.
+// "start a project" or "nothing to do". A repository asked for by its name from before a
+// rename is checked under the name GitHub answers for it now. A call that does not fit
+// in one request's subrequests hands the rest to the client in one cursor: the
+// repositories still to check, the usage read under way and whether everything before
+// was clean.
 import { noAnswerCode } from "./bounded-forward.ts";
 import { perPage } from "./github.ts";
 import {
-  coveredRepos,
+  accessibleRepos,
   maxInstallationPages,
+  repoAccess,
   userInstallations,
   userOf,
 } from "./github-user.ts";
@@ -187,6 +190,8 @@ interface Part {
   /** Accounts and installations whose action was already given. */
   accounts: Set<string>;
   stations: Set<number>;
+  /** Current names, lower case, that were checked in place of an old one. */
+  renamed: Set<string>;
 }
 
 const emptyPart = (): Part => ({
@@ -195,11 +200,13 @@ const emptyPart = (): Part => ({
   unreadable: [],
   accounts: new Set(),
   stations: new Set(),
+  renamed: new Set(),
 });
 
 /** The parts of a project that the Proposal check reads. */
 interface ProjectRepos {
-  repos: Array<{ name: string }>;
+  /** `name` is the name a repository had when it joined; its id stays. */
+  repos: Array<{ id: number; name: string }>;
   latest: number;
 }
 
@@ -311,9 +318,9 @@ async function nextSteps(
   // 3. Targets.
   let targets: string[];
   if (carried !== undefined) {
-    targets = carried.remaining;
+    targets = [...carried.remaining];
   } else if (given.length > 0) {
-    targets = given;
+    targets = [...given];
   } else {
     const found = new Map<string, string>();
     for (const { repos } of mine.values()) {
@@ -347,7 +354,8 @@ async function nextSteps(
   }
 
   // 4. The checks, one target at a time. Reads shared by an installation are made once.
-  const coverage = new Map<number, Attempt<{ repos: string[]; complete: boolean }>>();
+  type Covered = Awaited<ReturnType<typeof accessibleRepos>>;
+  const coverage = new Map<number, Attempt<Covered>>();
   const hostLists = new Map<number, Attempt<Station[]>>();
   const projectLists = new Map<number, Attempt<ProjectRepos[]>>();
   let pending: Attempt<Awaited<ReturnType<typeof issuePages>>> | undefined;
@@ -380,8 +388,15 @@ async function nextSteps(
 
   let signals: Signals | undefined;
   let stopped = -1;
+  /** The current name of the target being checked, when the one asked for is old. */
+  let currentName: string | undefined;
 
-  async function checkTarget(repo: string, local: Part): Promise<void> {
+  /** `renamed`: `repo` is the current name of a target asked for by an old one. */
+  async function checkTarget(
+    repo: string,
+    local: Part,
+    renamed = false,
+  ): Promise<void> {
     const owner = ownerOf(repo);
     const installation = on(owner);
     /** Whether an action of `rank` could still enter the answer. */
@@ -525,20 +540,54 @@ async function nextSteps(
     if (!open(ranks.cover)) {
       return;
     }
-    const same = targets.filter((name) => sameName(ownerOf(name), owner));
-    const covered = await cached(coverage, installation.id, 3,
-      () => coveredRepos(counting, token, installation.id, same));
+    // The shared read asks only for the targets of this call, so a current name that
+    // was learnt from GitHub is read on its own.
+    const listing = (names: string[]) =>
+      () => accessibleRepos(counting, token, installation.id, names);
+    let covered: Attempt<Covered>;
+    if (renamed) {
+      need(3);
+      covered = await attempt(listing([repo]));
+    } else {
+      const same = targets.filter((name) => sameName(ownerOf(name), owner));
+      covered = await cached(coverage, installation.id, 3, listing(same));
+    }
     if ("error" in covered) {
       lack("cover", covered.error);
       return;
     }
-    if (!covered.value.repos.some((name) => sameName(name, repo))) {
+    const listed = [...covered.value.found]
+      .find(([name]) => sameName(String(name), repo))?.[1];
+    if (listed === undefined) {
       if (!covered.value.complete) {
         lack("cover", {
           code: "COVERAGE_INCOMPLETE",
           message: "The installation's repository list was not read in full",
         });
         return;
+      }
+      // The list holds current names only, so a renamed repository is missing from it
+      // under its old one. GitHub redirects that name to the current one.
+      if (!renamed) {
+        need(2);
+        const access = await attempt(() => repoAccess(counting, token, repo));
+        if ("error" in access) {
+          lack("cover", access.error);
+          return;
+        }
+        const current = access.value?.fullName;
+        if (current !== undefined && !sameName(current, repo)) {
+          const key = current.toLowerCase();
+          // A target under the current name is checked in its own place.
+          if (
+            !targets.some((name) => sameName(name, current)) && !part.renamed.has(key)
+          ) {
+            local.renamed.add(key);
+            currentName = current;
+            await checkTarget(current, local, true);
+          }
+          return;
+        }
       }
       local.unreadable.push({
         repo,
@@ -600,7 +649,8 @@ async function nextSteps(
         lack("proposal", projects.error);
       } else if (!projects.value.some((project) =>
         project.latest > 0 &&
-        project.repos.some(({ name }) => sameName(name, repo)))) {
+        project.repos.some(({ id, name }) =>
+          id === listed.id || sameName(name, repo)))) {
         push({
           kind: "proposal",
           repo,
@@ -653,12 +703,15 @@ async function nextSteps(
 
   for (const [at, repo] of targets.entries()) {
     const local = emptyPart();
+    currentName = undefined;
     try {
       await checkTarget(repo, local);
     } catch (error) {
       if (!(error instanceof Cut)) {
         throw error;
       }
+      // The next part goes on with the current name, so it does not read it again.
+      targets[at] = currentName ?? repo;
       stopped = at;
       break;
     }
@@ -667,6 +720,7 @@ async function nextSteps(
     part.unreadable.push(...local.unreadable);
     local.accounts.forEach((item) => part.accounts.add(item));
     local.stations.forEach((item) => part.stations.add(item));
+    local.renamed.forEach((item) => part.renamed.add(item));
     if (signals !== undefined) {
       stopped = at + 1;
       break;

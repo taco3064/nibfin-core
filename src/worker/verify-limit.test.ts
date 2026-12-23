@@ -187,3 +187,23 @@ describe("the limit of a stage job", () => {
     assert.ok(jobs(w).some((job) => job.id === stageId));
   });
 });
+
+describe("the limit after a pass found no installation", () => {
+  const setters = [["an earlier pass", false], ["itself", true]] as const;
+  for (const [name, ownEntry] of setters) {
+    it(`forgets an entry set by ${name} and queues nothing later`, async () => {
+      const { w, key, pass } = await setup();
+      await setLimit(w, key, pass, 15);
+      let last = pass;
+      if (!ownEntry) {
+        await done(w, key, pass, "success");
+        last = (await wakeLine(w, key)).body.id as string;
+      }
+      await done(w, key, last, "APP_NOT_INSTALLED");
+      assert.deepEqual(entries(w), []);
+      later(w, 16);
+      await event(w);
+      assert.deepEqual(jobs(w), []);
+    });
+  }
+});
