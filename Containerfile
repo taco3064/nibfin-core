@@ -4,7 +4,7 @@
 # The nibfin-core commit the image is built from, read from the checkout's .git in the
 # build context. Only the commit string leaves this stage, so .git never reaches the
 # image; the build fails unless HEAD resolves to a full 40-hex commit.
-FROM node:24-bookworm-slim AS commit
+FROM node:26-bookworm-slim AS commit
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git \
   && rm -rf /var/lib/apt/lists/*
@@ -14,7 +14,7 @@ RUN commit="$(git -c safe.directory=/src rev-parse --verify HEAD)" \
   && printf '%s' "$commit" | grep -Eqx '[0-9a-f]{40}' \
   && printf '%s\n' "$commit" > /commit
 
-FROM node:24-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json .npmrc ./
 # npm's own fetch timeout does not bound the whole command, so each step that downloads
@@ -64,7 +64,7 @@ RUN commit="$(cat /tmp/nibfin-commit)" \
 # public file would fail the whole image build; fetch retries each file 3 times (4
 # attempts, waiting about 1, 2 and 4 s) on any error, HTTP error statuses included, and
 # when every attempt fails it names the URL, the last HTTP status and curl's exit code.
-FROM node:24-bookworm-slim AS downloads
+FROM node:26-bookworm-slim AS downloads
 ARG PODMAN_VERSION=v6.2.1
 ARG TARGETARCH
 RUN apt-get -o Acquire::Retries=3 update \
@@ -89,7 +89,7 @@ RUN fetch() { \
   && fetch https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     /githubcli-archive-keyring.gpg
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 
 # GitHub CLI from its official apt repository (cli.github.com/packages). The slim base
 # has no CA bundle, so ca-certificates comes first; apt-cache policy then fails the build
@@ -141,7 +141,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /uvx /usr/local/bin/
 # The Claude CLI and rulesync installed unmodified, as published, under /usr/local. The
 # install is limited and retried (see the build stage: 4 attempts of 300 s, ended with
 # KILL). A retry first removes what an interrupted install can leave, none of which the
-# image holds before this step; the base image's npm and corepack stay.
+# image holds before this step; the base image's npm stays.
 RUN --mount=type=bind,source=.github/scripts/retry-step.sh,target=/tmp/retry-step.sh \
   sh /tmp/retry-step.sh 300 "claude-code and rulesync install" sh -euc ' \
     if [ "$ATTEMPT" -gt 1 ]; then \

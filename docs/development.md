@@ -32,7 +32,7 @@ staging copy.
 
 ## Development
 
-Use Node.js 24 or later and npm.
+Use Node.js 26 or later and npm.
 
 ```sh
 npm ci
@@ -59,13 +59,15 @@ Nibfin jobs run in one container image, built in the cloud by the `Image` workfl
 - **When:** on every push to `main` that changes an image input (`Containerfile`,
   `.dockerignore`, `.npmrc`, the package manifests, `tsconfig*.json`, `src/`, `skills/`,
   `.github/scripts/retry-step.sh` or the workflow itself), and on manual dispatch.
-- **What:** `node:24-bookworm-slim` with `git`, `gh`, `uv`, the Claude CLI and
+- **What:** `node:26-bookworm-slim` with `git`, `gh`, `uv`, the Claude CLI and
   `rulesync`, installed unmodified at their current release, plus the built `nibfin` CLI
   with its role skills.
   It also carries the system libraries and fonts Playwright's Chromium needs, installed
   by Playwright's own `install-deps chromium` at its current release (see Browsers).
   Everything runs as the non-root user `node` (uid 1000) in `/workspace`. The image
   holds no credentials.
+  The image carries no Yarn or Corepack, because Node.js 26 and its official images no
+  longer ship them; a project that needs them adds them in its `.nibfin/Containerfile`.
   The podman client and the gh apt repository's keyring are downloaded with up to 3
   retries and are still checked against the release's checksum and the signing key.
   The steps that download from the npm registry (`npm ci`, Playwright's system
