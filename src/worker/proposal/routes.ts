@@ -17,6 +17,7 @@ import {
   listVersions,
   previewEdits,
   type ProposalContext,
+  readImpact,
   readProposal,
   renameProject,
   ruleStates,
@@ -149,9 +150,26 @@ async function exported(context: ProposalContext, id: string, body: Body) {
 async function edits(context: ProposalContext, id: string, body: Body) {
   const base = integer(body, "base");
   const batch = list<Edit>(body, "edits", () => true);
+  // Its entries are judged by the preview and the write, which list what is wrong.
+  const impact = body.impact === undefined
+    ? undefined
+    : list<unknown>(body, "impact", () => true);
   return body.preview === true
-    ? previewEdits(context, id, base, batch)
-    : applyEdits(context, id, base, batch);
+    ? previewEdits(context, id, base, batch, impact)
+    : applyEdits(context, id, base, batch, impact);
+}
+
+/** The version list, or with `version` the impact that version recorded. */
+async function versions(context: ProposalContext, id: string, body: Body) {
+  const { version } = placeOf(body);
+  if (version === undefined) {
+    const from = optional(integer, body, "from");
+    return versionsWithin(await listVersions(context, id, from));
+  }
+  if (body.from !== undefined) {
+    throw invalid("from, which does not go with version,");
+  }
+  return readImpact(context, id, version, optional(string, body, "cursor"));
 }
 
 /** The reads and changes of one project, by the last part of their path. */
@@ -164,8 +182,7 @@ const posts: Record<
   read,
   search,
   edits,
-  versions: async (context, id, body) => versionsWithin(
-    await listVersions(context, id, optional(integer, body, "from"))),
+  versions,
   diff: (context, id, body) =>
     diffVersions(context, id, integer(body, "from"), integer(body, "to")),
   export: exported,

@@ -203,7 +203,7 @@ describe("the announcement of a version", () => {
     };
     await applyEdits(context, fake.id, 1, [
       { kind: "addRule", section: 0, text: "Two." },
-    ]);
+    ], [{ rules: ["R1.2"], repos: [app.name, lib.name], change: false, reason: "No." }]);
     await Promise.all(fake.pending);
     assert.deepEqual(failures(), [["all", "WORKER_FAILED"]]);
   });

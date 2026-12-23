@@ -363,6 +363,93 @@ describe("Proposal tools", () => {
   });
 });
 
+describe("the impact of an edit", () => {
+  const add = [{ kind: "addRule", section: 0, text: "Gamma." }];
+  const answer = (rules: string[], repos: string[], reason = "Follows the rule.") =>
+    ({ rules, repos, change: true, reason });
+
+  /** The seeded project with the second repository `lib` attached. */
+  async function twoRepos() {
+    const fake = await seeded();
+    const { h, access, project } = fake;
+    await run(h, access, "project_attach", { project, repo: lib.name, yes: true });
+    return fake;
+  }
+
+  it("previews missing pairs, refuses a write, then stores and reads it", async () => {
+    const fake = await twoRepos();
+    const { h, access, project } = fake;
+    const preview = await run(h, access, "proposal_edit",
+      { project, base: 1, edits: add });
+    assert.deepEqual(preview.impact, {
+      needed: true,
+      rules: ["R1.3"],
+      repos: [app.name, lib.name],
+      given: [],
+      missing: [{ rules: ["R1.3"], repos: [app.name, lib.name] }],
+      problems: [],
+      complete: false,
+    });
+    assert.match(preview.preview as string, /cannot be written yet/);
+    const before = stored(fake);
+    const refusal = await refused(h, access, "proposal_edit",
+      { project, base: 1, edits: add, yes: true });
+    assert.deepEqual(refusal.reasons, ["R1.3 has no answer for acme/app, acme/lib"]);
+    assert.deepEqual(stored(fake), before);
+
+    const impact = [answer(["R1.3"], [app.name]), answer(["R1.3"], [lib.name], "None.")];
+    const ready = await run(h, access, "proposal_edit",
+      { project, base: 1, edits: add, impact });
+    assert.equal((ready.impact as { complete: boolean }).complete, true);
+    assert.match(ready.preview as string, /written as one new version/);
+    const written = await run(h, access, "proposal_edit",
+      { project, base: 1, edits: add, impact, yes: true });
+    assert.deepEqual(written.impact, {
+      repos: [{ id: app.id, name: app.name }, { id: lib.id, name: lib.name }],
+      entries: impact,
+    });
+
+    const listed = await run(h, access, "proposal_versions", { project });
+    assert.deepEqual((listed.versions as Array<{ impact: string }>)
+      .map((version) => version.impact), ["not_needed", "recorded"]);
+    const read = await run(h, access, "proposal_versions", { project, version: 2 });
+    assert.deepEqual([read.version, read.impact, read.entries], [2, "recorded", impact]);
+    const first = await run(h, access, "proposal_versions", { project, version: 1 });
+    assert.deepEqual([first.impact, "entries" in first], ["not_needed", false]);
+  });
+
+  it("reads a large impact in pages and reads it back whole", async () => {
+    const { h, access, project } = await twoRepos();
+    const edits = ["a", "b", "c"].map((text) => ({ kind: "addRule", section: 0, text }));
+    const impact = ["R1.3", "R1.4", "R1.5"].map((rule) =>
+      answer([rule], [app.name, lib.name], "r".repeat(18_000)));
+    const written = await run(h, access, "proposal_edit",
+      { project, base: 1, edits, impact, yes: true });
+    assert.equal((written.impact as { entries: unknown[] }).entries.length, 3);
+    const first = await run(h, access, "proposal_versions", { project, version: 2 });
+    assert.ok(first.next !== undefined);
+    const rest = await run(h, access, "proposal_versions",
+      { project, cursor: first.next });
+    const pages = [first, rest].map((one) => (one.entries as unknown[]).length);
+    assert.equal(pages[0] + pages[1], 3);
+  });
+
+  it("reports an impact that does not read back", async () => {
+    const { h, access, object, project } = await twoRepos();
+    object.tamper = async (request, answered) => {
+      const body = await request.json() as { version?: number };
+      return new URL(request.url).pathname.endsWith("/versions") &&
+        body.version !== undefined
+        ? Response.json({ version: 2, impact: "recorded" })
+        : answered;
+    };
+    const impact = [answer(["R1.3"], [app.name, lib.name])];
+    const found = await refused(h, access, "proposal_edit",
+      { project, base: 1, edits: add, impact, yes: true });
+    assert.equal(found.code, "PROPOSAL_NOT_CONFIRMED");
+  });
+});
+
 describe("project routes", () => {
   it("check what they are asked", async () => {
     const { fake, project } = await seeded();
@@ -397,6 +484,8 @@ describe("project routes", () => {
       ["diff", { from: -1, to: 1 }],
       ["diff", { from: "0", to: 1 }],
       ["edits", { base: 1.5, edits: [] }],
+      ["edits", { base: 1, edits: [], impact: {} }],
+      ["versions", { version: 1, from: 1 }],
     ] as const) {
       assert.equal(await ask("POST", `${base}/${action}`, JSON.stringify(body)),
         "ARGUMENT_INVALID", JSON.stringify(body));

@@ -18,6 +18,7 @@ import {
   toolResult,
   yes,
 } from "./mcp-tools.ts";
+import type { Impact } from "./proposal/impact.ts";
 import type { ImportCheck, Project, Version } from "./proposal/index.ts";
 import { limits } from "./proposal/model.ts";
 import type { RulePlace } from "./proposal/pages.ts";
@@ -151,7 +152,10 @@ const page = (action: string, fields: ReadonlyArray<keyof Arguments>) =>
     return toolResult({ installation, ...answer as object });
   };
 
-interface Written {
+/** The answer to a write: the version, and the impact stored with it if any. */
+type Written = Version & { recorded: Impact | null };
+
+interface Read {
   version: number;
   rules: RulePlace[];
   missing: string[];
@@ -159,37 +163,73 @@ interface Written {
 }
 
 /** The new version and its rules, read again and held to what the write answered. */
-async function writtenBack(ask: Ask, project: string, written: Version) {
-  const { n, added, changed, deleted } = written;
+async function writtenBack(ask: Ask, project: string, written: Written) {
+  const { n, added, changed, deleted, recorded } = written;
   const ids = [...added, ...changed, ...deleted];
   const { versions } = await ask(`/${project}/versions`, "POST", { from: n }) as
     { versions: Version[] };
-  const found = await ask(`/${project}/read`, "POST", { version: n, ids }) as Written;
+  const found = await ask(`/${project}/read`, "POST", { version: n, ids }) as Read;
   const stored = versions.find((version) => version.n === n);
+  const impact = await impactBack(ask, project, n);
   const same = (version: Version) =>
     JSON.stringify([version.added, version.changed, version.deleted]) ===
     JSON.stringify([added, changed, deleted]);
   const gone = found.rules.some((rule) => deleted.includes(rule.id) && !rule.deleted);
-  if (stored === undefined || !same(stored) || found.missing.length > 0 || gone) {
+  const kept = JSON.stringify(impact.stored ?? null) === JSON.stringify(recorded);
+  if (stored === undefined || !same(stored) || found.missing.length > 0 || gone ||
+    !kept || stored.impact !== (recorded === null ? "not_needed" : "recorded")) {
     throw unconfirmed("PROPOSAL", `Version ${n} reads back differently than written`);
   }
   const { rules: read, next } = found;
-  return { version: n, added, changed, deleted, rules: read, next };
+  return {
+    version: n,
+    added,
+    changed,
+    deleted,
+    rules: read,
+    next,
+    ...(recorded === null ? {} : { impact: recorded }),
+  };
+}
+
+/** The impact of version `n`, all its pages read and joined. */
+async function impactBack(ask: Ask, project: string, n: number) {
+  let stored: Impact | undefined;
+  let cursor: string | undefined;
+  do {
+    const page = await ask(`/${project}/versions`, "POST", { version: n, cursor }) as
+      { repos?: Impact["repos"]; entries: Impact["entries"]; next?: string };
+    // An impact that was not needed comes without repositories and entries.
+    if (page.repos !== undefined) {
+      stored = {
+        repos: page.repos,
+        entries: [...stored?.entries ?? [], ...page.entries],
+      };
+    }
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return { stored };
 }
 
 async function proposalEdit(context: ToolContext, token: string, args: Arguments) {
   const { installation, ask } = await chosen(context, token, args.org);
   const path = `/${args.project}/edits`;
-  const body = { base: args.base, edits: args.edits };
+  const body = { base: args.base, edits: args.edits, impact: args.impact };
   if (args.yes !== true) {
-    const next = await ask(path, "POST", { ...body, preview: true }) as object;
+    const next = await ask(path, "POST", { ...body, preview: true }) as
+      { impact: { needed: boolean; complete?: boolean } };
+    const open = next.impact.needed && next.impact.complete !== true;
     return toolResult({
       installation,
       ...next,
-      preview: "These changes will be written as one new version.",
+      preview: open
+        ? "These changes cannot be written yet: the impact is incomplete or has " +
+          "problems, and a write is refused until the missing pairs are answered " +
+          "and the problems fixed."
+        : "These changes will be written as one new version.",
     });
   }
-  const written = await ask(path, "POST", body) as Version;
+  const written = await ask(path, "POST", body) as Written;
   const back = await writtenBack(ask, args.project!, written);
   return toolResult({ installation, state: "written", ...back });
 }
@@ -323,6 +363,19 @@ const editShapes = "Each edit is one of: " +
   "the list added to, both as the earlier edits of the batch left them. The `blocks` " +
   "of a section name each of its rules once as {kind:\"rule\", id}.";
 
+const impactRules = "When the project has two or more repositories and the batch " +
+  "adds, changes or deletes rules, give `impact`: entries {rules, repos, change, " +
+  "reason}. Together the entries answer every pair of such a rule and a repository " +
+  "of the project exactly once; several rules or repositories may share one entry " +
+  "when they share the reason. Name a new rule by the id the preview shows, and a " +
+  "repository by the name the preview shows. A repository must change (`change: " +
+  "true`) when its code, tests, documentation or settings have to follow the " +
+  "rule; a repository that holds only the project's tests counts as well. Look at " +
+  "each repository before answering instead of guessing from its name. The preview " +
+  "lists the pairs still missing and what is wrong with the impact; a write is " +
+  "refused until it is complete. No impact is needed for a project with one " +
+  "repository, for a batch that changes no rule, or for the first version.";
+
 const reading = { readOnlyHint: true } as const;
 const changing = { readOnlyHint: false, destructiveHint: false } as const;
 const removing = { readOnlyHint: false, destructiveHint: true } as const;
@@ -442,7 +495,7 @@ export const proposalTools: readonly Tool[] = [
       name: "proposal_edit",
       title: "Edit Proposal",
       description: "Writes one batch of changes to a Proposal as one new version. " +
-        `${writingRules} ${idRules} ${editShapes} ${confirmRule}`,
+        `${writingRules} ${idRules} ${editShapes} ${impactRules} ${confirmRule}`,
       inputSchema: inputs({
         project,
         base: {
@@ -460,6 +513,32 @@ export const proposalTools: readonly Tool[] = [
           },
           description: "The changes, applied in order",
         },
+        impact: {
+          type: "array",
+          maxItems: 2000,
+          items: {
+            type: "object",
+            properties: {
+              rules: {
+                type: "array",
+                items: { type: "string" },
+                description: "Rule ids the batch adds, changes or deletes",
+              },
+              repos: {
+                type: "array",
+                items: { type: "string" },
+                description: "Repositories of the project, as the preview names them",
+              },
+              change: {
+                type: "boolean",
+                description: "Whether these repositories must change for these rules",
+              },
+              reason: { type: "string", description: "Why, in plain words" },
+            },
+            required: ["rules", "repos", "change", "reason"],
+          },
+          description: "The impact of the batch on each repository of the project",
+        },
         org,
         yes,
       }, ["project", "base", "edits"]),
@@ -471,16 +550,24 @@ export const proposalTools: readonly Tool[] = [
     definition: {
       name: "proposal_versions",
       title: "List Proposal versions",
-      description: "The versions of a Proposal: who wrote each, when, and which rule " +
-        "ids it added, changed and deleted.",
+      description: "The versions of a Proposal: who wrote each, when, which rule " +
+        "ids it added, changed and deleted, and whether it recorded an impact. With " +
+        "`version`, that version's impact on the repositories, one page at a time: " +
+        "recorded, not needed, or not recorded for a version written before impacts.",
       inputSchema: inputs({
         project,
         from: { type: "integer", minimum: 1, description: "The first version listed" },
+        version: {
+          type: "integer",
+          minimum: 1,
+          description: "The version whose impact to read; not together with `from`",
+        },
+        cursor,
         org,
       }, ["project"]),
       annotations: reading,
     },
-    run: page("versions", ["from"]),
+    run: page("versions", ["from", "version", "cursor"]),
   },
   {
     definition: {

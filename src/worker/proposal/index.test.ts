@@ -23,7 +23,9 @@ import {
   importMarkdown,
   listProjects,
   listVersions,
+  previewEdits,
   type ProposalContext,
+  readImpact,
   readProposal,
   renameProject,
   ruleStates,
@@ -70,6 +72,8 @@ describe("ids and versions", () => {
         changed: ["R1.1"],
         deleted: [],
         text: false,
+        impact: "not_needed",
+        recorded: null,
       },
     );
     assert.equal(await exported(owner, id),
@@ -478,5 +482,157 @@ describe("the rules publishing asks about", () => {
       await assert.rejects(ruleStates({ ...owner, storage }, asked),
         (error) => error === thrown);
     }
+  });
+});
+
+describe("the impact of a change", () => {
+  const answer = (rules: string[], names: string[], reason = "Follows the rule.") =>
+    ({ rules, repos: names, change: true, reason });
+  const add = [{ kind: "addRule" as const, section: 0, text: "Three." }];
+
+  /** The seeded project with a second repository, whose version 1 needed no impact. */
+  async function twoRepos() {
+    const fake = await seeded();
+    await attachRepo(fake.owner, fake.id, lib.name);
+    return fake;
+  }
+
+  it("previews the ids, repositories and missing pairs; bad edits refuse", async () => {
+    const { owner, id } = await twoRepos();
+    const preview = await previewEdits(owner, id, 1, [
+      ...add,
+      { kind: "editRule", id: "R1.1", text: "First." },
+    ], [answer(["R1.3", "R7.7"], [app.name, "x/y"], " ")]);
+    assert.equal(preview.impact.needed, true);
+    assert.deepEqual(preview.impact, {
+      needed: true,
+      rules: ["R1.3", "R1.1"],
+      repos: [app.name, lib.name],
+      given: [answer(["R1.3", "R7.7"], [app.name, "x/y"], " ")],
+      missing: [
+        { rules: ["R1.3"], repos: [lib.name] },
+        { rules: ["R1.1"], repos: [app.name, lib.name] },
+      ],
+      problems: [
+        "impact entry 1 names R7.7, which the batch does not add, change or delete",
+        "impact entry 1 names x/y, not a repository of the project",
+        "impact entry 1 has an empty reason",
+      ],
+      complete: false,
+    });
+    await assert.rejects(previewEdits(owner, id, 1,
+      [{ kind: "editRule", id: "R1.9", text: "x" }]), reasons(/R1\.9/));
+    const text = await previewEdits(owner, id, 1,
+      [{ kind: "addRecord", section: 0, block: { kind: "text", text: "Why." } }]);
+    assert.deepEqual(text.impact, { needed: false });
+  });
+
+  it("refuses a write with every reason and stores nothing", async () => {
+    const { owner, id, state, pending } = await twoRepos();
+    const before = new Map(state.storage.data);
+    const announced = pending.length;
+    await assert.rejects(applyEdits(owner, id, 1, add), reasons(/R1\.3 has no answer/));
+    const bad = [answer(["R1.3"], [app.name]), answer(["R1.3"], [app.name, "x/y"], "")];
+    await assert.rejects(applyEdits(owner, id, 1, add, bad), (error: WorkerError) => {
+      assert.equal(error.code, "PROPOSAL_INVALID");
+      assert.deepEqual(error.details!.reasons, [
+        "impact entry 2 names x/y, not a repository of the project",
+        "impact entry 2 has an empty reason",
+        "R1.3 for acme/app is answered more than once",
+        "R1.3 has no answer for acme/lib",
+      ]);
+      return true;
+    });
+    assert.deepEqual(state.storage.data, before);
+    assert.equal(pending.length, announced);
+  });
+
+  it("stores a complete impact with the version and reads it back", async () => {
+    const { owner, id, pending } = await twoRepos();
+    const given = [answer(["R1.3"], [app.name], "Code."), answer(["R1.3"], ["ACME/LIB"])];
+    const written = await applyEdits(owner, id, 1, add, given);
+    assert.equal(written.impact, "recorded");
+    assert.deepEqual(written.recorded, {
+      repos: [{ id: app.id, name: app.name }, { id: lib.id, name: lib.name }],
+      entries: [answer(["R1.3"], [app.name], "Code."), answer(["R1.3"], [lib.name])],
+    });
+    await Promise.all(pending);
+    const read = await readImpact(owner, id, 2);
+    assert.deepEqual(read, { version: 2, impact: "recorded", ...written.recorded });
+    const listed = await listVersions(owner, id);
+    assert.deepEqual(listed.versions.map((version) => version.impact),
+      ["not_needed", "recorded"]);
+    assert.equal("entries" in listed.versions[1], false);
+  });
+
+  it("needs none for the first version, one repository or no changed rule", async () => {
+    const { owner, id } = await twoRepos();
+    assert.deepEqual(await readImpact(owner, id, 1),
+      { version: 1, impact: "not_needed" });
+    const text = await applyEdits(owner, id, 1,
+      [{ kind: "addRecord", section: 0, block: { kind: "text", text: "Why." } }],
+      [answer(["R1.1"], [app.name])]);
+    assert.deepEqual([text.impact, text.recorded], ["not_needed", null]);
+    assert.deepEqual(await readImpact(owner, id, 2),
+      { version: 2, impact: "not_needed" });
+    await detachRepo(owner, id, lib.name);
+    const one = await applyEdits(owner, id, 2, add);
+    assert.deepEqual([one.impact, one.recorded], ["not_needed", null]);
+  });
+
+  it("checks the repositories the project has when it writes", async () => {
+    const { owner, id } = await twoRepos();
+    const given = [answer(["R1.3"], [app.name, lib.name])];
+    const preview = await previewEdits(owner, id, 1, add, given);
+    assert.deepEqual(preview.impact.needed && preview.impact.complete, true);
+    await attachRepo(owner, id, web.name);
+    await assert.rejects(applyEdits(owner, id, 1, add, given),
+      reasons(/R1\.3 has no answer for acme\/web/));
+  });
+
+  it("reads a version written before impacts as not recorded", async () => {
+    const { owner, id, state } = await twoRepos();
+    const key = "pver:" + id + ":0000000001";
+    const version = await owner.storage.get<object>(key);
+    await owner.storage.put(key, { ...version, impact: undefined });
+    assert.deepEqual(await readImpact(owner, id, 1),
+      { version: 1, impact: "not_recorded" });
+    assert.ok(state.storage.data.size > 0);
+  });
+
+  it("says so when the removal overtakes the read of a stored impact", async () => {
+    const { owner, id } = await twoRepos();
+    await applyEdits(owner, id, 1, add, [answer(["R1.3"], [app.name, lib.name])]);
+    await owner.storage.delete(`pimp:${id}:2`);
+    await assert.rejects(readImpact(owner, id, 2), code("INSTALLATION_UNKNOWN"));
+  });
+
+  it("refuses the impact of a version that does not exist", async () => {
+    const { owner, id } = await twoRepos();
+    for (const n of [0, 2, 1.5]) {
+      await assert.rejects(readImpact(owner, id, n), code("VERSION_UNKNOWN"));
+    }
+  });
+
+  it("answers the entries of a large impact in pages of one version", async () => {
+    const { owner, id } = await twoRepos();
+    const text = "z".repeat(15_000);
+    const many = Array.from({ length: 4 },
+      () => ({ kind: "addRule" as const, section: 0, text }));
+    const rules = ["R1.3", "R1.4", "R1.5", "R1.6"];
+    const given = rules.map((rule) =>
+      answer([rule], [app.name, lib.name], "r".repeat(20_000)));
+    await applyEdits(owner, id, 1, many, given);
+    const first = await readImpact(owner, id, 2);
+    assert.ok(first.next !== undefined && first.entries!.length < 4);
+    const second = await readImpact(owner, id, 2, first.next);
+    assert.equal(first.entries!.length + second.entries!.length, 4);
+    await assert.rejects(readImpact(owner, id, 1, first.next), code("CURSOR_INVALID"));
+  });
+
+  it("is read only by who may read the Proposal", async () => {
+    const { as, id } = await twoRepos();
+    const stranger = as("eve", []);
+    await assert.rejects(readImpact(stranger, id, 1));
   });
 });

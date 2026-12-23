@@ -101,6 +101,7 @@ export interface Arguments {
   result?: string;
   base?: number;
   edits?: unknown[];
+  impact?: unknown[];
   from?: number;
   to?: number;
   path?: string;
