@@ -1103,18 +1103,24 @@ Contract 2 covers the arguments and result fields of `view_delivered`.
 The file may also carry the cards' string table in its `<head>` as
 `<script type="application/json" id="nibfin-mcp-app-strings">`: one JSON object from
 dotted keys to English text. `readMcpApp` reads it from the same fetch (`mcp-card-text.ts`),
-only after the contract check passed. While the file can be served and the table is valid,
-`tools/list` lists its keys and English text once, in `view_person`'s description, and
-points the other three card tools to that list; the description asks the model to fill
-`labels` in the language the user writes in, to leave it out for English, to keep each
-`{…}` placeholder and never to translate data such as titles, repository names, users or
-comments (R14.35). The table is bounded: at most 64 KB, 1,000 entries, keys of ASCII
-letters, digits, `.`, `_` and `-` (at most 100), and values of 1 to 4,000 characters
-that may span lines (tab, line feed and carriage return allowed, other control characters
-not). One entry outside these bounds, a missing, oversized or invalid table, or a refused
-file gives no list, and `tools/list` never fails because of it. Nothing is stored and
-there is no new request. Contract 2 is unchanged because the view does not send `labels`
-on its own calls.
+only after the contract check passed. The tool `card_text` (`mcp-card-text-tool.ts`)
+answers it as `strings`; no tool or argument description lists a key or text of it
+(R14.35). While the file can be served and the table is usable, the descriptions of
+`view_person`, `view_repo`, `view_hosts` and `view_delivered` end with the same short
+note: the tool opens a card; when the user does not write in English, get the text with
+`card_text`, once in a conversation, and pass the translation as `labels`; leave `labels`
+out for English. The description of `card_text` asks for a translation into the language
+the user writes in, of these texts only, with each `{…}` placeholder kept and data such as
+titles, repository names, users or comments never translated. The table is bounded: at
+most 64 KB, 1,000 entries, keys of ASCII letters, digits, `.`, `_` and `-` (at most 100),
+and values of 1 to 4,000 characters that may span lines (tab, line feed and carriage
+return allowed, other control characters not). One entry outside these bounds, a missing,
+empty, oversized or invalid table, or a refused file leaves the table unusable: the four
+tools have no note, and `card_text` is still listed and answers an empty `strings` with a
+`message` that says to leave `labels` out, not an error. `tools/list` never fails because
+of the file. Each `card_text` call makes one anonymous read of it through the same
+5-minute cache, calls no GitHub API and stores nothing. Contract 2 is unchanged because
+the view does not call `card_text` or send `labels` on its own calls.
 The tools answer text and JSON either way (R14.16).
 
 **Docs.** `docs_search` and `docs_read` answer questions about using Nibfin from the public
@@ -1271,6 +1277,7 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | `view_repo` | `repo` as `OWNER/REPO`, `labels?` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?`, `labels?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
 | `view_delivered` | `from?`, `to?` (RFC 3339 with an offset, or a date), `time_zone?` (IANA; UTC by default), `org?`, `project?` or `repo?`, `labels?` | `from`, `to`, `time_zone`, `scope` (`org?`, `project?`, `repo?`), `total`, `repos` (`repo`, `total`), `days` (`date`, `total`, `repos` as `repo` and `count`, `complete`, `incomplete?` as `code` and `message`), `complete`; see "Delivered trend" |
+| `card_text` | none | `strings` (each key of the cards' fixed text to its English text), `message?` (when `strings` is empty); see "In-chat view" |
 | `quality_guide` | none | `method`, `report_format`; see "Quality review" |
 | `issue_read` | `repo`, `issue`, `cursor?`, `raw?` | `repo`, `number`, `title`, `url`, `state`, `state_reason`, `labels`, `created_at`, `closed_at`, `body` (first page), `comments` (`author`, `created_at`, `url`, `body`), `comments_total`, `complete`, `next_cursor?`; see "Quality review" |
 | `quality_metrics` | `repo?` or `project?`, `org?`, `from?`, `to?`, `time_zone?` (as `view_delivered`), `cursor?` | the last part: `from`, `to`, `time_zone`, `scope`, `period` (a block and `days`), `previous` (`from`, `to`, a block and `days`), `repos?` (of a project: `repo`, `period`, `previous`), `closed` (`repo`, `number`, `title`, `url`, `closed_at`, `delivered`), `complete`; an intermediate part: `from`, `to`, `time_zone`, `scope`, `complete`, `progress`, `stopped`, `closed`, `next_cursor`; see "Quality review" |
@@ -1594,8 +1601,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
 **Card text** (R14.35). The four card tools take an optional `labels`: the card's fixed
 text translated by the user's Claude. The Worker accepts it whatever its value (the schema
 has no type for it), never reads, logs or stores it, and a call with it answers exactly as
-without it; the view falls back to English for a bad value. See "MCP App" for the list in
-`tools/list`.
+without it; the view falls back to English for a bad value. The keys and English text come
+from `card_text`, not from a tool description; see "In-chat view".
 
 **Delivered trend** (R14.28). `view_delivered` is read-only and counts the Issues closed
 with `delivered` (R9.41) on each day of a period. It answers a text with the counts per day
