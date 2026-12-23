@@ -102,8 +102,8 @@ function answer(
     unchecked.length === 0 && unreadable.length === 0 && clean;
   let message: string | undefined;
   if (nothing) {
-    message = "Everything is in place and there is no signal, so there is nothing " +
-      "to do now.";
+    message = "The checks of this tool found nothing to do now. They do not cover " +
+      "running and queued jobs: `view_repo` and `view_hosts` show those.";
   } else if (next === undefined && actions.length === 0) {
     message = "This part found nothing to do, but that does not mean there is " +
       "nothing to do: see `unchecked`, `unreadable` and the earlier parts.";

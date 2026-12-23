@@ -41,6 +41,9 @@ describe("next_steps: nothing to do", () => {
       assert.equal(found.nothing_to_do, true);
       assert.equal(found.complete, true);
       assert.match(found.message!, /nothing to do now/);
+      assert.doesNotMatch(found.message!, /in place/);
+      assert.match(found.message!, /not cover running and queued jobs/);
+      assert.match(found.message!, /`view_repo` and `view_hosts`/);
       assert.equal(found.next_cursor, undefined);
     }
   });
