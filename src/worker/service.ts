@@ -473,8 +473,12 @@ export class Service {
     const now = this.deps.now();
     const record = recordOf(job, host, result, now);
     await removeDone(this.storage, job, record, now);
-    if (job.stage === "verify" && job.verifyStage === undefined && result === "success") {
-      await dropLineLimit(this.storage, job);
+    const uninstalled = result === "APP_NOT_INSTALLED";
+    if (
+      job.stage === "verify" && job.verifyStage === undefined &&
+      (result === "success" || uninstalled)
+    ) {
+      await dropLineLimit(this.storage, job, uninstalled);
     }
     await pruneRecords(this.storage, now);
     log("JOB_DONE", { id, stage: job.stage, result });

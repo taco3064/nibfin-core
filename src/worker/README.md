@@ -1164,6 +1164,20 @@ draft built with `user-steps.ts`. At most 3 actions are kept, those of the best 
 earlier targets first among equals; a check that could not enter the answer any more is not
 read and is not reported as unchecked.
 
+The list of the repositories an installation covers holds current names only. So when the
+list, read in full, does not hold a target and the `cover` action could still enter the
+answer, the target's name is read from GitHub (`GET /repos/{owner}/{repo}`, which follows
+the redirect of a renamed repository). When GitHub answers another `full_name`, the
+repository is checked under that name, starting with the installation of its owner, and
+nothing in the answer names the old one. Within one call it is checked once, also when
+both names, or two old ones, are asked for or registered; a later part may check it again,
+and a cursor holds the current name of a target whose check did not fit. When GitHub does
+not find the repository or answers the same name, it is told as not covered. When the name
+cannot be read, the repository goes to `unchecked` under the name asked for, with no
+`cover` action. No name is read for an owner without a reachable installation. A project
+counts for a repository when it holds the repository's id or name, so one that stored the
+old name still gives it its Proposal.
+
 Every reached installation is asked for the user's own registrations (`GET /mine`), up to
 14 and the targets' owners first, so that "no station anywhere" and "nothing registered" are
 told only when every installation's answer was read and the installation list is not cut. A
@@ -2149,6 +2163,10 @@ requests and `/status` do not check.
   `verify` pass and moves the time on by the same minutes, so a pass that fails is
   repeated by a later event. A pass job that ends with `success` without having set the
   entry removes it, and so does a check for a repository that is no longer registered.
+  A pass job that ends with `APP_NOT_INSTALLED`, as one for the old name of a renamed
+  repository does, removes it too, also one it set itself: no pass can work there. A later
+  commit or workflow result starts the line as before. A pass that ends with any other
+  failure keeps the entry.
 
 ## Offline hosts
 

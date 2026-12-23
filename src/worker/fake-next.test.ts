@@ -46,7 +46,9 @@ export type Failing = "failed" | "timeout" | "quota";
 export interface Obj {
   mine?: { repos: string[]; hosts: string[] } | Failing;
   hosts?: Host[] | Failing;
-  projects?: Array<{ repos: Array<{ name: string }>; latest: number }> | "failed";
+  projects?:
+    | Array<{ repos: Array<{ id?: number; name: string }>; latest: number }>
+    | "failed";
 }
 
 export const broken = (what: Failing): Response => {
@@ -201,9 +203,18 @@ export interface World {
   repositories?: Answer;
   /** The answer given instead of the usage listing. */
   listing?: Answer | Answer[];
+  /**
+   * What GitHub answers for `GET /repos/{owner}/{repo}`, by `owner/name`; 404 for one
+   * not named. Keys are lower case, as GitHub ignores it.
+   */
+  reads?: Record<string, Answer>;
   /** Whether the request is out of room for a call whose path or query is given. */
   outOfRoom?: (what: string) => boolean;
 }
+
+/** GitHub's answer for a repository read, whose name is now `fullName`. */
+export const nowNamed = (fullName: string, id = 1): Answer =>
+  ok({ id, full_name: fullName, permissions: { push: true } });
 
 export const everything = (): Obj => ({
   mine: { repos: ["ann/app"], hosts: ["box"] },
@@ -304,7 +315,19 @@ export async function started(world: World = {}) {
     }
     if (url.pathname !== "/graphql") {
       made.push(`${init?.method ?? "GET"} ${url.pathname}`);
-      return answer(input, init);
+      const asked = /^\/repos\/([^/]+\/[^/]+)$/.exec(url.pathname)?.[1];
+      if (asked === undefined) {
+        return answer(input, init);
+      }
+      const read = world.reads?.[asked.toLowerCase()] ?? { status: 404 };
+      const response = new Response(JSON.stringify(read.body ?? {}), {
+        status: read.status,
+      });
+      // GitHub reaches another name by a redirect, which counts as a subrequest.
+      const name = (read.body as { full_name?: string } | undefined)?.full_name;
+      const moved = name !== undefined && name.toLowerCase() !== asked.toLowerCase();
+      Object.defineProperty(response, "redirected", { value: moved });
+      return Promise.resolve(response);
     }
     const sent = JSON.parse(init!.body as string) as {
       query: string;
