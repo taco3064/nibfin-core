@@ -498,8 +498,8 @@ of an import or of one of its parts is the markdown instead.
 | `PUT` / `DELETE /projects/{id}/repos` | `repo`, `preview?` | attach or detach: the project, and `repo` |
 | `POST /projects/{id}/read` | `version?`, `sections?` or `ids?`, `cursor?` | a page of `sections` or `rules`, with `missing` |
 | `POST /projects/{id}/search` | `query`, `version?`, `cursor?` | a page of `matches` |
-| `POST /projects/{id}/edits` | `base`, `edits`, `preview?` | the version written, or what it would change |
-| `POST /projects/{id}/versions` | `from?` | a page of `versions` |
+| `POST /projects/{id}/edits` | `base`, `edits`, `impact?`, `preview?` | the version written with `recorded` (its impact or `null`), or what it would change with `impact` |
+| `POST /projects/{id}/versions` | `from?`, or `version` with `cursor?` | a page of `versions`; with `version`, that version's impact |
 | `POST /projects/{id}/diff` | `from`, `to` | the ids and sections that differ, and `texts` |
 | `POST /projects/{id}/export` | `version?`, `cursor?` | a slice of `markdown` |
 | `POST /projects/{id}/import` | the markdown itself | `{version, matches}`; with `?check=1`, `{latest, added, sections, rules, deleted}` and nothing written |
@@ -587,6 +587,41 @@ import names the version it was made from; if that is not the latest one it is
 `422 PROPOSAL_INVALID` with every reason in `reasons`. Version lists come 100 at a time.
 A version stores the hashes of its sections, and each section is stored once by its hash.
 
+**Impact (R14.36).** When the project has two or more repositories and a batch adds,
+changes or deletes a rule, the batch carries `impact`: a list of entries
+`{rules, repos, change, reason}`, each naming one or more rule ids, one or more of the
+project's repositories (by the names a preview shows, matched without case), whether
+they must change and a reason. Together the entries answer every pair of such a rule and
+a repository exactly once. A new rule is named by the id the preview shows. No impact is
+needed, and one sent anyway is neither checked nor stored, when the batch changes no
+rule, when the project has one repository or for the first version, an import included.
+The Worker judges only the form and that every pair is answered, never whether a reason
+is right.
+
+- A preview answers `impact: {needed: false}`, or `{needed: true, rules, repos, given,
+  missing, problems, complete}`: the batch's rule ids (new ones by the ids they will
+  get), the project's repository names, the entries given with the repository names
+  as the project writes them, the pairs still unanswered as groups
+  `{rules, repos}`, and one line for each problem (a repeated pair, a rule the batch
+  does not change, a repository outside the project, an empty reason, a malformed entry).
+  Only the write refuses for the impact; bad edits are still refused in a preview.
+- A write with a missing or repeated pair, a rule outside the batch, a repository not in
+  the project at the moment of the write, an empty reason or a malformed entry is
+  `422 PROPOSAL_INVALID` with every such reason in `reasons`, and stores nothing. A
+  field `impact` that is not a list is `400 ARGUMENT_INVALID`.
+- A complete impact is stored in one batch with the version, under its own key
+  `pimp:<project>:<n>`, as `{repos, entries}`: `repos` holds each repository the
+  entries name once, with its GitHub id and name, and the entries name repositories by
+  that name. It is deleted with the installation, like the versions. `Version.impact`
+  is `"recorded"` or `"not_needed"`; a version written before impacts have no such
+  field and read as not recorded. The answer to the write is the version and
+  `recorded`, the stored impact or `null`.
+- `POST /projects/{id}/versions` with `version` (not together with `from`) answers
+  `{version, impact: "recorded" | "not_needed" | "not_recorded", repos?, entries?,
+  next?}`; the entries come one page at a time (about 48 KiB) and `next` is sent again
+  as `cursor`. Reading needs the same access as reading the Proposal. The markdown
+  export, a job's Proposal and the `nibfin-proposal-updated` payload carry no impact.
+
 **Access (R14.6, R2.13).** Each call takes a user access token of the App, used for that
 call only, whose user must reach the installation. Only repositories GitHub lists for
 the user in the installation count, so public access does not.
@@ -619,7 +654,9 @@ hand).
 
 **Rows read (R2.15).** Listing projects reads only the installation's project records. Any
 other call reads only one project's record and, of it, the versions it asks about or one
-page of the version list. A part of an import also reads the staging record, the last
+page of the version list. The impact of a version reads that version's record and its
+impact key. A write also writes one more key, the impact, when one is needed. A part of
+an import also reads the staging record, the last
 part and the staged import every part; the first version of a project reads the staging
 record, to delete it. A job's Proposal reads the job, one project record to see
 whether there is any project, the repository's index entry, its project and that
@@ -1211,8 +1248,8 @@ and a `readOnlyHint` or `destructiveHint`; `mcp-descriptions.test.ts` keeps both
 | `project_attach`, `project_detach` | `project`, `repo`, `org?`, `yes?` | preview; with `yes`, the repositories read back |
 | `proposal_read` | `project`, `version?`, `sections?`, `ids?`, `cursor?`, `org?` | a page of sections or rules; unknown ones in `missing` |
 | `proposal_search` | `project`, `query`, `version?`, `cursor?`, `org?` | the rules whose text holds the query without regard to case, deleted ones marked |
-| `proposal_edit` | `project`, `base`, `edits`, `org?`, `yes?` | preview of the ids and rules; with `yes`, the new version and its rules read back |
-| `proposal_versions` | `project`, `from?`, `org?` | a page of versions |
+| `proposal_edit` | `project`, `base`, `edits`, `impact?`, `org?`, `yes?` | preview of the ids, rules and impact; with `yes`, the new version, its rules and its impact read back |
+| `proposal_versions` | `project`, `from?`, `version?`, `cursor?`, `org?` | a page of versions; with `version`, a page of that version's impact |
 | `proposal_diff` | `project`, `from`, `to`, `org?` | the ids and sections that differ, with texts |
 | `proposal_export` | `project`, `version?`, `cursor?`, `org?` | a slice of the markdown export |
 | `import_proposal` | `project` (its id), `org?`, and `markdown` in the "Proposal export format" with `yes?`; or `markdown` with `part` and `of`; or `sha256` with `yes: true` | preview with the counts and the ids to be added; with `yes`, `{state: "imported", version, matches}`. A part answers what it held, the last one also the preview and `sha256` (see "Import in parts"). The client reads its source and converts other formats |
@@ -1314,7 +1351,10 @@ or `refused` answer of `publish_plan` says in `notes` which ids were not checked
 The Proposal tools answer pages as under "Projects and Proposals"; `sections` takes
 section numbers, or `{position}` for a section without one; `sections` or `ids` are
 sent again with the `cursor`. `proposal_edit` and
-`project_create` carry the writing rules (R14.8) in their descriptions. A confirmed
+`project_create` carry the writing rules (R14.8) in their descriptions, and
+`proposal_edit` how to fill in the impact: look at each repository before answering,
+and a repository must change when its code, tests, documentation or settings have to
+follow the rule, one that holds only the project's tests included. A confirmed
 change that does not read back is `PROJECT_NOT_CONFIRMED` or `PROPOSAL_NOT_CONFIRMED`.
 One message, and so one batch, is at most 64 KiB; only a message of `import_proposal`
 may be larger, enough for an export of the largest size.

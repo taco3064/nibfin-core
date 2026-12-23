@@ -102,6 +102,10 @@ export const manifestPrefix = "pman:";
 /** The hashes of a version's sections, in their order. */
 export const manifestKey = (project: string, n: number) =>
   `${manifestPrefix}${project}:${n}`;
+export const impactPrefix = "pimp:";
+/** The impact a version recorded: which repositories its changed rules affect. */
+export const impactKey = (project: string, n: number) =>
+  `${impactPrefix}${project}:${n}`;
 export const sectionPrefix = "psec:";
 /** One section's content, by the hash of it. */
 export const sectionKey = (project: string, hash: string) =>

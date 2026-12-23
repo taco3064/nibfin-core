@@ -55,6 +55,8 @@ test("every key keeps its stored text", () => {
   assert.equal(keys.versionKey("p", 7), "pver:p:0000000007");
   assert.equal(keys.manifestPrefix, "pman:");
   assert.equal(keys.manifestKey("p", 7), "pman:p:7");
+  assert.equal(keys.impactPrefix, "pimp:");
+  assert.equal(keys.impactKey("p", 7), "pimp:p:7");
   assert.equal(keys.sectionPrefix, "psec:");
   assert.equal(keys.sectionKey("p", "ab"), "psec:p:ab");
   assert.equal(keys.stagingKey("p"), "pstage:p");
@@ -89,6 +91,7 @@ test("no prefix or fixed key starts another", () => {
     [upToColon(keys.projectRepoKey(1)), ["projectRepoKey"]],
     [upToColon(keys.versionPrefix("p")), ["versionPrefix", "versionKey"]],
     [keys.manifestPrefix, ["manifestPrefix", "manifestKey"]],
+    [keys.impactPrefix, ["impactPrefix", "impactKey"]],
     [keys.sectionPrefix, ["sectionPrefix", "sectionKey"]],
     [upToColon(keys.stagingKey("p")), ["stagingKey"]],
     [keys.partPrefix, ["partPrefix", "partKey"]],

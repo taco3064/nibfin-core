@@ -13,6 +13,15 @@ import { isQuotaError, WorkerError } from "../http.ts";
 import { adminOf, caller, mayRead, mayWrite, type Reach } from "./access.ts";
 import type { Subrequests } from "../subrequests.ts";
 import { announce, counted } from "./announce.ts";
+import {
+  type Impact,
+  impactNeeded,
+  impactOf,
+  impactPage,
+  judgeImpact,
+  type Judgement,
+  refusals,
+} from "./impact.ts";
 import { exportMarkdown, parseMarkdown } from "./markdown.ts";
 import {
   applyBatch,
@@ -27,13 +36,21 @@ import {
   type Proposal,
   type RuleBlock,
 } from "./model.ts";
-import { diffTexts, type DiffText, matchesOf, type RulePlace, rulesIn } from "./pages.ts";
+import {
+  diffTexts,
+  type DiffText,
+  matchesOf,
+  parseCursor,
+  type RulePlace,
+  rulesIn,
+} from "./pages.ts";
 import {
   allProjects,
   type Editor,
   locked,
   type Project,
   projectOfRepo,
+  readImpact as storedImpact,
   readProject,
   readVersion,
   type Version,
@@ -344,6 +361,26 @@ export async function listVersions(
   return versionPage(context.storage, await readable(context, id), from);
 }
 
+/**
+ * What version `n` recorded of its impact, one page of its entries from the place the
+ * `cursor` of an earlier page names.
+ */
+export async function readImpact(
+  context: ProposalContext,
+  id: string,
+  n: number,
+  cursor?: string,
+) {
+  const project = await readable(context, id);
+  const start = cursor === undefined ? 0 : parseCursor(cursor, n).item;
+  const { impact, stored } = await storedImpact(context.storage, project, n);
+  return {
+    version: n,
+    impact,
+    ...(stored === undefined ? {} : impactPage(stored, n, start)),
+  };
+}
+
 export async function diffVersions(
   context: ProposalContext,
   id: string,
@@ -450,25 +487,48 @@ async function checked<T>(
 
 /**
  * Writes the checked change as one new version, which is announced after the answer;
- * otherwise nothing is written.
+ * otherwise nothing is written. With `asked`, a change that needs an impact must be
+ * given one that answers every pair, else the write is refused with every reason, and
+ * the impact is stored with the version. An impact given where none is needed is
+ * ignored. An import asks for none: it only goes into an empty project.
  */
+async function writeWith(
+  context: ProposalContext,
+  id: string,
+  base: number,
+  change: Change,
+  asked?: { given: unknown },
+): Promise<{ version: Version; recorded: Impact | null }> {
+  const { storage, config, installation, requests } = context;
+  const deps = counted(context.deps, requests);
+  const written = await checked({ ...context, deps }, id, base, change,
+    async ({ project, next, difference, by }) => {
+      // The project as read under the lock: its repositories are those of this write.
+      let recorded: Impact | undefined;
+      if (asked !== undefined && impactNeeded(project, difference)) {
+        const judgement = judgeImpact(asked.given, difference, project.repos);
+        if (!judgement.complete) {
+          throw invalid(refusals(judgement));
+        }
+        recorded = impactOf(judgement, project.repos);
+      }
+      const now = deps.now();
+      const version =
+        await writeVersion(storage, project, next, difference, by, now, recorded);
+      return { project, version, recorded: recorded ?? null };
+    });
+  const target = { storage, deps, config, installation, requests };
+  context.later(announce(target, written.project, written.version));
+  return { version: written.version, recorded: written.recorded };
+}
+
 export async function write(
   context: ProposalContext,
   id: string,
   base: number,
   change: Change,
 ): Promise<Version> {
-  const { storage, config, installation, requests } = context;
-  const deps = counted(context.deps, requests);
-  const written = await checked({ ...context, deps }, id, base, change,
-    async ({ project, next, difference, by }) => {
-      const now = deps.now();
-      const version = await writeVersion(storage, project, next, difference, by, now);
-      return { project, version };
-    });
-  const target = { storage, deps, config, installation, requests };
-  context.later(announce(target, written.project, written.version));
-  return written.version;
+  return (await writeWith(context, id, base, change)).version;
 }
 
 function batch(edits: readonly Edit[]): Change {
@@ -483,9 +543,15 @@ export async function applyEdits(
   id: string,
   base: number,
   edits: readonly Edit[],
-): Promise<Version> {
-  return write(context, id, base, batch(edits));
+  impact?: unknown,
+): Promise<Version & { recorded: Impact | null }> {
+  const { version, recorded } =
+    await writeWith(context, id, base, batch(edits), { given: impact });
+  return { ...version, recorded };
 }
+
+/** What a preview says of the impact of its batch. */
+export type ImpactPreview = { needed: false } | ({ needed: true } & Judgement);
 
 /** What `applyEdits` would write, and the rules it would add, change or delete. */
 export async function previewEdits(
@@ -493,11 +559,19 @@ export async function previewEdits(
   id: string,
   base: number,
   edits: readonly Edit[],
-): Promise<Difference & { base: number; rules: Array<Omit<RuleBlock, "kind">> }> {
-  return checked(context, id, base, batch(edits), ({ next, difference }) => {
+  impact?: unknown,
+): Promise<Difference & {
+  base: number;
+  rules: Array<Omit<RuleBlock, "kind">>;
+  impact: ImpactPreview;
+}> {
+  return checked(context, id, base, batch(edits), ({ project, next, difference }) => {
     const { added, changed, deleted } = difference;
     const { rules } = rulesIn(next, [...added, ...changed, ...deleted]);
-    return { base, ...difference, rules };
+    const judged: ImpactPreview = impactNeeded(project, difference)
+      ? { needed: true, ...judgeImpact(impact, difference, project.repos) }
+      : { needed: false };
+    return { base, ...difference, rules, impact: judged };
   });
 }
 

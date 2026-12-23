@@ -7,6 +7,7 @@
 import type { DurableObjectStorage } from "cloudflare:workers";
 import { WorkerError } from "../http.ts";
 import {
+  impactKey,
   projectKey,
   projectPrefix,
   projectRepoKey,
@@ -22,6 +23,7 @@ import {
   type Proposal,
   type Section,
 } from "./model.ts";
+import type { Impact } from "./impact.ts";
 import { readStaging, stagingDeletions } from "./staging.ts";
 
 /** A repository by its GitHub id, which a rename keeps, and the name it had. */
@@ -55,6 +57,11 @@ export interface Version {
   deleted: string[];
   /** Whether content without ids changed. */
   text: boolean;
+  /**
+   * Whether the version recorded an impact (the `pimp:` key) or needed none. A version
+   * written before impacts existed has neither mark.
+   */
+  impact?: "recorded" | "not_needed";
 }
 
 const tails = new WeakMap<DurableObjectStorage, Promise<unknown>>();
@@ -201,6 +208,7 @@ export async function writeVersion(
   difference: Difference,
   by: Editor,
   now: number,
+  impact?: Impact,
 ): Promise<Version> {
   const stored = new Set(await readManifest(storage, project, project.latest));
   const sections = next.sections.map(plainSection);
@@ -208,7 +216,16 @@ export async function writeVersion(
   const n = project.latest + 1;
   const { added, changed, deleted } = difference;
   const text = difference.sections.length > 0;
-  const version: Version = { n, by, at: now, added, changed, deleted, text };
+  const version: Version = {
+    n,
+    by,
+    at: now,
+    added,
+    changed,
+    deleted,
+    text,
+    impact: impact === undefined ? "not_needed" : "recorded",
+  };
   const staging = project.latest === 0
     ? await readStaging(storage, project.id)
     : undefined;
@@ -219,6 +236,7 @@ export async function writeVersion(
       : [storage.put(sectionKey(project.id, hash), sections[index])]),
     storage.put(manifestKey(project.id, n), hashes),
     storage.put(versionKey(project.id, n), version),
+    ...(impact === undefined ? [] : [storage.put(impactKey(project.id, n), impact)]),
     storage.put(projectKey(project.id), { ...project, latest: n }),
   ]);
   return version;
@@ -239,4 +257,35 @@ export async function versionPage(
   const versions = [...found.values()];
   const last = versions.at(-1)?.n ?? project.latest;
   return { versions, ...(last < project.latest ? { next: last + 1 } : {}) };
+}
+
+/**
+ * What version `n` recorded of its impact: `recorded` with the impact, `not_needed`,
+ * or `not_recorded` for a version written before impacts existed.
+ */
+export async function readImpact(
+  storage: DurableObjectStorage,
+  project: Project,
+  n: number,
+): Promise<{ impact: "recorded" | "not_needed" | "not_recorded"; stored?: Impact }> {
+  const version = Number.isInteger(n) && n > 0 && n <= project.latest
+    ? await storage.get<Version>(versionKey(project.id, n))
+    : undefined;
+  if (version === undefined) {
+    const message = `The project has no version ${n}`;
+    throw new WorkerError(404, "VERSION_UNKNOWN", message);
+  }
+  if (version.impact === undefined) {
+    return { impact: "not_recorded" };
+  }
+  if (version.impact === "not_needed") {
+    return { impact: "not_needed" };
+  }
+  const stored = await storage.get<Impact>(impactKey(project.id, n));
+  if (stored === undefined) {
+    // Only the removal of the installation deletes impacts.
+    const message = "The App has no such installation";
+    throw new WorkerError(404, "INSTALLATION_UNKNOWN", message);
+  }
+  return { impact: "recorded", stored };
 }
