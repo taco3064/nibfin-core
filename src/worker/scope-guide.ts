@@ -23,6 +23,16 @@ const chatSteps = [
     "duplicates, and find contradictions and open points.",
   "Ask every question the user must decide in one go, before any Issue is opened.",
   "Change the Proposal only through the Proposal tools, with the user's confirmation.",
+  "Compare the plan with the impact of every Proposal version it is based on (read a " +
+    "version's impact with `proposal_versions` and `version`, following `next`). Each " +
+    "repository the impact marks as having to change for a rule needs a planned Issue, " +
+    "a named existing Issue, or a note that its default branch already complies. A plan " +
+    "with an uncovered repository is not `PLAN_READY`. When the Proposal is not kept in " +
+    "the Worker, or a version has no recorded impact, go through every repository of " +
+    "the project, or every one the user names, and give the same answer for each.",
+  "Before writing a Proposal change in a project with two or more repositories, look " +
+    "at each repository, show the user the full impact in the preview, and write " +
+    "nothing until it is complete.",
   "State on the manifest the plan conclusion that corresponds to `PLAN_READY`: every " +
     "requirement has an Issue, each Issue can be developed, ownership and dependencies " +
     "are sound and no question is open. It is for the user to confirm, and is neither " +

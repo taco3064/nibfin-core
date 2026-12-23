@@ -28,8 +28,14 @@ Call `projects` to pick the project. Read the Proposal with `proposal_read` and
 `proposal_search`, following `next` as `cursor`, and note the version. If the Proposal
 lives outside the Worker, read it from the path or page the user names.
 
-Identify the target repositories. The current directory may be a local checkout of one
-of them.
+Name all repositories of the project from `projects` (`repos`), and identify the target
+repositories among them. The current directory may be a local checkout of one of them.
+
+Read the impact of each Proposal version the plan is based on: every version whose added,
+changed or deleted rules the plan delivers, which `proposal_versions` shows. Call it with
+`version`, following `next`. For a Proposal outside the Worker, or a version whose impact
+is `not_recorded` or `not_needed`, ask the user which repositories belong to the project
+and go through each one.
 
 ## 3. Plan id and inventory file
 
@@ -44,6 +50,10 @@ overwriting an existing file. Advise the user not to commit it.
 The file keeps:
 
 - the plan id at the top;
+- the project's repositories, and the impact comparison: for each rule and repository
+  marked as having to change, the planned Issue key, the existing Issue (`owner/repo#n`)
+  or the default-branch evidence that the repository already complies. Without a
+  recorded impact, the same answer for every repository the plan went through;
 - the Scope Plan inventory: per requirement or rule, the anchor, status, owning
   repository, existing implementation (with its default-branch evidence), duplicates
   found and the planned Issue;
@@ -94,7 +104,12 @@ Record the answers in the inventory file.
   show the preview, and call it again with `yes: true` only after the user confirms.
   On `PROPOSAL_VERSION_CONFLICT`, read the Proposal again, rebuild the batch from it and
   preview that; do not resend the old batch with a new `base`. Read the changed rules
-  back with `proposal_read`.
+  back with `proposal_read`. In a project with two or more repositories, look at each
+  repository (`repo_tree`, `repo_read`, `code_search`) before writing the impact; do not
+  guess from names. Show the user the full impact in the preview, with any missing
+  pairs and problems, and write nothing until it is complete. Impact reasons are stored
+  with the Proposal, so put no secrets or private source in them. Add the version just
+  written to the comparison.
 - **An external Proposal in a local file.** Show the exact change and write the file
   only after the user confirms. The user keeps the ids.
 - **Any other source.** Ask the user to make the change and to confirm it before
@@ -105,7 +120,9 @@ Record the answers in the inventory file.
 Show a manifest only when the plan meets the Scope skill's `PLAN_READY` meaning: every
 requirement has an Issue or is covered on the default branch, each Issue is feasible
 development, ownership and dependencies are sound, no decision is open and
-deduplication is verified.
+deduplication is verified, and every repository marked as having to change by the
+impact has a planned Issue, a named existing Issue or a note that its default branch
+already complies.
 
 Otherwise report the Scope verdict (`PLAN_BLOCKED` or `AUTHORITY_UPDATE_REQUIRED`) with
 its cause, and publish nothing.
@@ -141,8 +158,11 @@ inventory file.
 ## 9. Independent review
 
 Before publishing, give the manifest to a fresh, independent agent that did not take
-part in the plan, such as a new sub agent or session. Give it only the manifest, the
-Proposal version and the target repositories, and ask it to check each Issue against
+part in the plan, such as a new sub agent or session. Give it the manifest, the
+Proposal version or versions, their impact (or the inventory's answer when none was
+recorded), the comparison and all repositories of the project, not only the target
+repositories. Ask it also to check that no repository marked as having to change is left
+without coverage, and ask it to check each Issue against
 the Proposal and the default branch: whether the outcome can be built as written, what
 is missing or contradicts the Proposal, missing or wrong Blocked by edges, and checks
 that would stop other work too early. Fix what it finds, show the user the changes, and

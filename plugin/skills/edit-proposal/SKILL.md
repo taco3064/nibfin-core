@@ -30,6 +30,12 @@ The descriptions of the Nibfin tools are authoritative where they say more.
 Write one batch of at most 100 edits with `proposal_edit`, with `base` set to the version
 you read. It becomes one new version.
 
+In a project with two or more repositories, when the batch adds, changes or deletes
+rules, look at each repository of the project (`repo_tree`, `repo_read`, `code_search`)
+before writing the impact; do not guess from its name. Show the user the full impact in
+the preview, and write nothing until the preview says the impact is complete. Impact
+reasons are stored with the Proposal, so put no secrets or private source in them.
+
 Every Nibfin tool that changes something follows one rule: call it without `yes`, show
 the user the preview, and call it again with `yes: true` only after the user confirms.
 
@@ -40,9 +46,13 @@ batch from it and preview that. Do not resend the old batch with a new `base`.
 After the write, read the changed rules with `proposal_read` and tell the user the new
 version and the ids added, changed and deleted.
 
+If the impact marks any repository as having to change, tell the user that this work is
+not planned yet and offer the `plan-work` skill.
+
 ## History and export
 
-When the user asks, use `proposal_versions` to list who changed what, `proposal_diff` to
+When the user asks, use `proposal_versions` to list who changed what (with `version` it reads that
+version's impact), `proposal_diff` to
 compare two versions and `proposal_export` for the markdown, joining its slices in order
 by following `next`. Save it to a file only where the user says, and ask before
 overwriting one.

@@ -70,8 +70,10 @@ it to change. Leave out a change the evidence does not support.
   `nibfin-maint/<topic>` and open a pull request with the user's own `git` and `gh`, or
   in the browser. The user reviews and merges it.
 - **A Proposal in the Worker:** read it with `proposal_read`, write the change with
-  `proposal_edit` with `base` set to that version, show the preview and call it again
-  with `yes: true` only after the user confirms. On `PROPOSAL_VERSION_CONFLICT`, read it
+  `proposal_edit` with `base` set to that version, look at each repository of the
+  project before writing the impact, show the user the full impact in the preview, and
+  write nothing until it is complete. Call it again with `yes: true` only after the
+  user confirms. On `PROPOSAL_VERSION_CONFLICT`, read it
   again and rebuild the change.
 - **Any other Proposal:** show the exact change and let the user make it.
 

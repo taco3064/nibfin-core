@@ -31,6 +31,8 @@ describe("the planning guide", () => {
     assert.ok(skill("shape").includes(`${section}\n## Development eligibility`));
     assert.match(guide.writing_rules!, /never reuse or renumber/i);
     assert.match(guide.chat_steps!, /PLAN_READY/);
+    assert.match(guide.chat_steps!, /impact/);
+    assert.match(guide.chat_steps!, /every repository/);
     assert.equal(guide.build, null);
     globals.NIBFIN_BUILD = "abc";
     assert.equal((scopeGuide() as { build: string }).build, "abc");

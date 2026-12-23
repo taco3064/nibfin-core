@@ -53,8 +53,8 @@ API key or token and never touches your Claude login.
 | `projects` | The installation to list |
 | `project_create` | A project name and a repository name |
 | `proposal_read`, `proposal_search` | A project id, rule ids, sections or a search text |
-| `proposal_edit` | The rule, record and title text you confirmed |
-| `proposal_versions`, `proposal_diff`, `proposal_export` | A project id and versions |
+| `proposal_edit` | The rule, record and title text you confirmed, and the impact entries: rule ids, repository names, whether each must change, and the reason |
+| `proposal_versions`, `proposal_diff`, `proposal_export` | A project id and versions (a version whose impact is read) |
 | `import_proposal` | The markdown of the Proposal being imported, whole or in parts, or the SHA-256 of the staged file |
 | `scope_guide` | Nothing |
 | `next_steps` | The repositories to check, or none for all of yours |

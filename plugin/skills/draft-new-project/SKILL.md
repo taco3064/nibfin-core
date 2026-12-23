@@ -78,7 +78,10 @@ no other command for the sign-in, and never ask for a token.
    from 0.
 4. One batch holds at most 100 edits and one message at most 64 KiB, so split a large
    draft. Preview and confirm each batch, and use the version it wrote as the `base` of
-   the next one.
+   the next one. The first version needs no impact. From the second version on, when
+   the project has two or more repositories (see `projects`), each batch that adds,
+   changes or deletes rules needs an impact: look at each repository before writing it,
+   and show it in the preview.
 5. When a write is refused, fix every reason listed and preview again. On
    `PROPOSAL_VERSION_CONFLICT`, read the latest version and rebuild the batch.
 6. Read the result with `proposal_read`, following `next` as `cursor`, and tell the user
