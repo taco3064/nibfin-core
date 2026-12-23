@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
 import { body, call, harness, type Harness, rpc, signedIn } from "./fake-mcp.test.ts";
 
-const { cardStringsOf } = await import("./mcp-card-text.ts");
+const { cardStringsOf, labels } = await import("./mcp-card-text.ts");
 
 const url = "https://pages.example/gh-nibfin/mcp-app/dashboard.html";
 const meta = `<meta name="nibfin-mcp-app-contract" content="2">`;
@@ -54,8 +54,9 @@ describe("cardStringsOf", () => {
       Array.from({ length: 1001 }, (_, i) => [`k${i}`, "v"]));
     const bad: string[] = [
       "",
-      script("{}", `type="text/plain" id="nibfin-mcp-app-strings"`),
-      script("{}", `type="application/json" id="other"`),
+      script('{"a":"b"}', `type="text/plain" id="nibfin-mcp-app-strings"`),
+      script('{"a":"b"}', `type="application/json" id="other"`),
+      script("{}"),
       script("{not json"),
       script("[]"),
       script("null"),
@@ -111,12 +112,15 @@ describe("the card tools", () => {
       }[];
     }).tools;
 
-  it("lists the table once in view_person and refers the others to it", async () => {
+  const view = (tools: Awaited<ReturnType<typeof listed>>) =>
+    tools.map((tool) => [tool.name, tool.description]);
+
+  it("ends each card tool with the same note that points to card_text", async () => {
     const base = await make(undefined);
     const plain = await listed(base.h, base.access);
     const { h, access } = await make(() => new Response(good));
     const tools = await listed(h, access);
-    const listing = JSON.stringify(table);
+    const notes = new Set<string>();
     for (const tool of tools) {
       const before = plain.find((item) => item.name === tool.name)!;
       assert.deepEqual(tool.annotations, before.annotations, tool.name);
@@ -125,39 +129,52 @@ describe("the card tools", () => {
         continue;
       }
       assert.ok(tool.description.startsWith(before.description));
+      notes.add(tool.description.slice(before.description.length));
       assert.deepEqual(tool._meta, { ui: { resourceUri: "ui://nibfin/dashboard" } });
       assert.ok("labels" in tool.inputSchema.properties);
-      if (tool.name === "view_person") {
-        assert.equal(tool.description.split(listing).length, 2);
-        assert.match(tool.description, /language the user writes in/);
-        assert.match(tool.description, /Leave `labels` out/);
-        assert.match(tool.description, /Never translate data/);
-        assert.match(tool.description, /`\{…\}` placeholder/);
-      } else {
-        assert.match(tool.description, /`view_person`'s description/);
-        assert.ok(!tool.description.includes("header.refresh"));
-      }
     }
-    const all = tools.map((tool) => tool.description).join("\n");
-    assert.doesNotMatch(all, /Proposal R\d+\.\d+|\([^()]*\bR\d+\.\d+[^()]*\)/);
+    assert.equal(notes.size, 1);
+    const [note] = notes;
+    assert.match(note, /opens a card/);
+    assert.match(note, /does not write in English/);
+    assert.match(note, /`card_text`, once in a conversation/);
+    assert.match(note, /leave `labels` out for English/);
+    assert.match(JSON.stringify(labels), /keys `card_text` answers/);
   });
 
-  it("gives no list without a usable table, and still takes labels", async () => {
+  it("keeps a table as large as the published one out of the list", async () => {
+    const large = Object.fromEntries(Array.from({ length: 233 }, (_, i) =>
+      [`sample.key${i}`, `Sample text ${i} of the card, as long as a sentence`]));
+    assert.ok(Object.keys(large).length >= 233);
+    assert.ok(JSON.stringify(large).length >= 10_800);
+    const { h, access } = await make(
+      () => new Response(page(script(JSON.stringify(large)))));
+    const tools = await listed(h, access);
+    assert.ok(tools.find((t) => t.name === "view_person")!.description
+      .includes("card_text"));
+    for (const tool of tools) {
+      assert.ok(tool.description.length <= 3000,
+        `${tool.name} has ${tool.description.length} characters`);
+    }
+    assert.doesNotMatch(JSON.stringify(tools), /sample\.key|Sample text/);
+  });
+
+  it("gives no note without a usable table, and still takes labels", async () => {
     const base = await make(undefined);
     const plain = await listed(base.h, base.access);
+    assert.ok(plain.some((tool) => tool.name === "card_text"));
     for (
       const answer of [
         () => new Response(page("")),
         () => new Response(page(script("{not json"))),
+        () => new Response(page(script("{}"))),
         () => new Response(good.replace('content="2"', 'content="1"')),
         () => new Response("", { status: 500 }),
       ]
     ) {
       const { h, access } = await make(answer);
       const tools = await listed(h, access);
-      assert.deepEqual(
-        tools.map((tool) => [tool.name, tool.description]),
-        plain.map((tool) => [tool.name, tool.description]));
+      assert.deepEqual(view(tools), view(plain));
       for (const name of cards) {
         assert.ok("labels" in tools.find((t) => t.name === name)!.inputSchema.properties);
       }
