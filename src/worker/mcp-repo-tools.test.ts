@@ -275,6 +275,31 @@ describe("code_search", () => {
   const found = (total: number, ...items: object[]) =>
     ok({ total_count: total, incomplete_results: false, items });
 
+  it("notes an answer that does not prove the code is absent", async () => {
+    const note = "GitHub's search may have missed code, for example in a repository " +
+      "it has not indexed yet, so this answer does not prove the code is absent. " +
+      "`repo_tree` and `repo_read` read the files directly.";
+    for (const [total, incomplete, items, page, expected] of [
+      [0, false, [], 1, note],
+      [0, false, [], 2, note],
+      [3, false, [item("other/x")], 1, note],
+      [0, true, [], 1, note],
+      [60, true, [], 2, note],
+      [1, true, [item(repo)], 1, note],
+      [60, true, [item(repo)], 2, note],
+      [1, false, [item(repo)], 1, undefined],
+      [60, false, [item(repo)], 2, undefined],
+      [60, false, [], 2, undefined],
+    ] as const) {
+      const reply = ok({ total_count: total, incomplete_results: incomplete, items });
+      const { data } = await run(
+        { [search]: reply }, "code_search", { query: "a", page });
+      const message = JSON.stringify([total, incomplete, items.length, page]);
+      assert.equal(data.note, expected, message);
+      assert.equal("note" in data, expected !== undefined, message);
+    }
+  });
+
   it("searches the one repository and answers fragments", async () => {
     const { h, data } = await run({
       [search]: found(
