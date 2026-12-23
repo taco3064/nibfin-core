@@ -59,6 +59,8 @@ export function containerName(
 export interface ContainerState {
   running: boolean;
   exitCode: number;
+  /** Whether Podman recorded an OOM kill; absent when it gave neither true nor false. */
+  oomKilled?: boolean;
 }
 
 /** The kind of work a job's usage record counts; light jobs have none (R5.101). */
@@ -184,11 +186,15 @@ export class Podman {
       "container",
       "inspect",
       "--format",
-      "{{.State.Running}} {{.State.ExitCode}}",
+      "{{.State.Running}} {{.State.ExitCode}} {{.State.OOMKilled}}",
       name,
     ]);
-    const [running, code] = out.trim().split(" ");
-    return { running: running === "true", exitCode: Number(code) };
+    const [running, code, oom] = out.trim().split(" ");
+    const state: ContainerState = { running: running === "true", exitCode: Number(code) };
+    if (oom === "true" || oom === "false") {
+      state.oomKilled = oom === "true";
+    }
+    return state;
   }
 
   /**

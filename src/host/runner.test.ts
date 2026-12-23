@@ -197,12 +197,61 @@ describe("Host: running a job", () => {
   it("reports exit 137 as the memory budget running out", async () => {
     const h = await harness();
     h.world.exitCode = 137;
+    h.world.oomKilled = true;
     h.host.handle(agentJob);
     await h.host.idle();
     const cause = h.reports[0][3] as StageErrorLike;
     assert.equal(cause.code, "JOB_MEMORY_EXHAUSTED");
     assert.match(cause.message, /memory budget ran out.*--jobs.*--memory/);
     assert.deepEqual(h.done, [[jobId, "JOB_MEMORY_EXHAUSTED"]]);
+  });
+
+  it("reports exit 137 without an OOM kill as an ordinary failure", async () => {
+    const h = await harness();
+    h.world.exitCode = 137;
+    h.world.oomKilled = false;
+    h.host.handle(agentJob);
+    await h.host.idle();
+    assert.deepEqual(h.done, [[jobId, "JOB_FAILED"]]);
+    assert.doesNotMatch(JSON.stringify(h.reports), /memory budget/);
+  });
+
+  it("counts exit 137 as memory when the state cannot be read", async () => {
+    const h = await harness();
+    h.world.exitCode = 137;
+    h.world.oomKilled = false;
+    h.world.override = (args) =>
+      args[0] === "container" && args.includes("--format")
+        ? { exitCode: 125, stderr: "cannot connect to Podman\n" }
+        : undefined;
+    h.host.handle(agentJob);
+    await h.host.idle();
+    assert.deepEqual(h.done, [[jobId, "JOB_MEMORY_EXHAUSTED"]]);
+    assert.match(await h.log(jobId), /state could not be read/);
+  });
+
+  it("follows the OOM flag of a container found exited", async () => {
+    for (const [oomKilled, result] of [
+      [true, "JOB_MEMORY_EXHAUSTED"], [false, "JOB_FAILED"],
+    ] as const) {
+      const h = await harness();
+      h.world.containers.set(`nibfin-job-${jobId}`,
+        { running: false, exitCode: 137, oomKilled });
+      h.host.handle(agentJob);
+      await h.host.idle();
+      assert.deepEqual(h.done, [[jobId, result]]);
+    }
+  });
+
+  it("gives ISSUE_CLOSED for a 137 without an OOM kill on a closed Issue", async () => {
+    const h = await harness();
+    h.world.exitCode = 137;
+    h.world.oomKilled = false;
+    h.setIssueAnswer({ status: 200, data: { state: "closed" } });
+    h.host.handle(agentJob);
+    await h.host.idle();
+    assert.deepEqual(h.done, [[jobId, "ISSUE_CLOSED"]]);
+    assert.deepEqual(h.reports, []);
   });
 });
 

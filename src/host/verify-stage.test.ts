@@ -116,6 +116,7 @@ describe("Host: a verification stage's result", () => {
   it("writes the memory cause of exit 137", async () => {
     const h = await harness();
     h.world.exitCode = 137;
+    h.world.oomKilled = true;
     h.host.handle(stageJob);
     await h.host.idle();
     assert.deepEqual(h.statuses,

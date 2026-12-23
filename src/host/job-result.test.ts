@@ -66,6 +66,21 @@ describe("exitOutcome with a reported cause", () => {
     }
   });
 
+  it("takes 137 for memory only on an OOM kill or an unreadable state", () => {
+    for (const oom of [true, undefined]) {
+      assert.equal(exitOutcome(137, "shape", undefined, oom).result,
+        "JOB_MEMORY_EXHAUSTED");
+    }
+    const stopped = exitOutcome(137, "shape", undefined, false);
+    assert.deepEqual([stopped.result, stopped.failed, stopped.exit],
+      ["JOB_FAILED", true, 137]);
+    const reported = exitOutcome(137, "shape", "STAGE_BLOCKED", false);
+    assert.equal(reported.result, "STAGE_BLOCKED");
+    for (const oom of [true, false]) {
+      assert.equal(exitOutcome(137, "shape", "ISSUE_CLOSED", oom).result, "ISSUE_CLOSED");
+    }
+  });
+
   it("keeps success and the memory budget's code", () => {
     assert.equal(exitOutcome(0, "shape", "ISSUE_CLOSED").result, "success");
     const exhausted = exitOutcome(137, "shape", "STAGE_BLOCKED");

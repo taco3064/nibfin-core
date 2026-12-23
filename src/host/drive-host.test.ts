@@ -61,10 +61,13 @@ export async function harness(options: {
   // The image cleanup before an agent job reads the file again.
   await writeFile(join(dir, "settings.json"), json);
   const world = {
-    containers: new Map<string, { running: boolean; exitCode: number }>(),
+    containers: new Map<string,
+      { running: boolean; exitCode: number; oomKilled?: boolean }>(),
     pullFailures: 0,
     startFails: false,
     exitCode: 0,
+    // What Podman says of an exited container's OOM kill; undefined answers no value.
+    oomKilled: undefined as boolean | undefined,
     stateFails: false,
     waitFails: false,
     waitRejects: false,
@@ -125,7 +128,10 @@ export async function harness(options: {
         }
         {
           const c = world.containers.get(name)!;
-          return { exitCode: 0, stdout: `${c.running} ${c.exitCode}\n` };
+          return {
+            exitCode: 0,
+            stdout: `${c.running} ${c.exitCode} ${c.oomKilled ?? "<no value>"}\n`,
+          };
         }
       case "pull":
         if (world.pullFailures > 0) {
@@ -151,7 +157,9 @@ export async function harness(options: {
           return { exitCode: 125, stderr: "Error: crun: cgroup ghs_one\n" };
         }
         const container = args[args.indexOf("--name") + 1];
-        world.containers.set(container, { running: false, exitCode: world.exitCode });
+        world.containers.set(container, {
+          running: false, exitCode: world.exitCode, oomKilled: world.oomKilled,
+        });
         return { exitCode: 0, stdout: "abc\n" };
       }
       case "logs":
