@@ -313,10 +313,17 @@ async function answer(
         [...viewTools, deliveredTool].map((tool) => tool.definition.name));
       const link = { _meta: { ui: { resourceUri: mcpAppUri } } };
       return result(id, {
-        tools: tools.map(({ definition }) =>
-          view.html !== undefined && views.has(definition.name)
-            ? { ...withCardText(definition, view.strings), ...link }
-            : definition),
+        tools: tools.map(({ definition }) => {
+          // Some clients read a tool's title only from its annotations. The copy
+          // leaves the annotations constants that tools share unchanged.
+          const listed = {
+            ...definition,
+            annotations: { ...definition.annotations, title: definition.title },
+          };
+          return view.html !== undefined && views.has(listed.name)
+            ? { ...withCardText(listed, view.strings), ...link }
+            : listed;
+        }),
       });
     }
     case "resources/list":

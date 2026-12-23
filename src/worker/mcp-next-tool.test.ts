@@ -53,11 +53,17 @@ describe("next_steps: nothing to do", () => {
     const answer = await rpc(session.h, session.access, call("tools/list"));
     const { result } = await answer.json() as {
       result: {
-        tools: Array<{ name: string; description: string; annotations: object }>;
+        tools: Array<{
+          name: string;
+          title: string;
+          description: string;
+          annotations: object;
+        }>;
       };
     };
     const found = result.tools.find((item) => item.name === "next_steps")!;
-    assert.deepEqual(found.annotations, { readOnlyHint: true });
+    assert.deepEqual(found.annotations,
+      { readOnlyHint: true, title: found.title });
     assert.match(found.description, /^Read-only/);
     assert.equal(result.tools.at(-1)!.name, "next_steps");
   });

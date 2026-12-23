@@ -754,14 +754,15 @@ describe("the descriptions", () => {
     const answer = await rpc(session.h, session.access, call("tools/list"));
     const { result } = await answer.json() as { result: { tools: Array<{
       name: string;
+      title: string;
       description: string;
       annotations: object;
     }>; }; };
     const found = result.tools.filter(({ name }) => name.endsWith("_usage") ||
       name === "usage_summary");
     assert.equal(found.length, 2);
-    for (const { description, annotations } of found) {
-      assert.deepEqual(annotations, { readOnlyHint: true });
+    for (const { title, description, annotations } of found) {
+      assert.deepEqual(annotations, { readOnlyHint: true, title });
       for (const said of [
         /never money/,
         /only Nibfin's existing settings and the documented practice/,

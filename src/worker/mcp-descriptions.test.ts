@@ -1,7 +1,7 @@
 // What the MCP tools tell a user cites no rule id of Nibfin's own Proposal: a user
 // cannot look one up, and in their project it collides with their own rule ids.
-// The file also checks that every tool has a unique display title and a read-only or
-// destructive hint.
+// The file also checks that every tool has a unique display title, given both at the top
+// level and in its annotations, and a read-only or destructive hint.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import "./fake-cloudflare.test.ts";
@@ -41,7 +41,11 @@ describe("MCP tool descriptions", () => {
     const { result } = await body(answer) as { result: { tools: Array<{
       name: string;
       title?: unknown;
-      annotations?: { readOnlyHint?: unknown; destructiveHint?: unknown };
+      annotations?: {
+        title?: unknown;
+        readOnlyHint?: unknown;
+        destructiveHint?: unknown;
+      };
     }>; }; };
     const seen = new Map<string, string>();
     for (const tool of result.tools) {
@@ -52,6 +56,8 @@ describe("MCP tool descriptions", () => {
       assert.equal(seen.get(title), undefined,
         `${tool.name} repeats the title "${title}" of ${seen.get(title)}`);
       seen.set(title, tool.name);
+      assert.equal(annotations?.title, title,
+        `${tool.name} does not repeat its title in its annotations`);
       assert.ok(typeof annotations?.readOnlyHint === "boolean" ||
         typeof annotations?.destructiveHint === "boolean",
       `${tool.name} has neither readOnlyHint nor destructiveHint`);
