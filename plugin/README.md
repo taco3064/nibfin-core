@@ -1,6 +1,6 @@
 # Nibfin plugin for Claude Code
 
-[Nibfin](https://taco3064.github.io/gh-nibfin/) delivers software from a Proposal:
+[Nibfin](https://nibfin.com/) delivers software from a Proposal:
 numbered product rules. This plugin helps you start a project, write the first
 Proposal and keep it current, plan work from a discussion and publish it as Issues, and
 improve how Nibfin delivers it, through the Nibfin MCP server.
@@ -36,7 +36,7 @@ only after you confirm.
 
 ## What the plugin runs, sends and fetches
 
-**One remote MCP server**, `https://nibfin-worker.tabacotaco.workers.dev/mcp`, run by
+**One remote MCP server**, `https://mcp.nibfin.com/mcp`, run by
 Nibfin on Cloudflare Workers. The plugin connects to nothing else; the `gh` and `git`
 commands and browser steps above talk to GitHub as you. It has no hooks,
 scripts, local servers or packages.
@@ -89,7 +89,7 @@ it to.
 - A Notion page is read through your own Notion connector, not by this plugin.
 
 What the server stores, for how long and how to delete it is in the
-[privacy policy](https://taco3064.github.io/gh-nibfin/privacy/).
+[privacy policy](https://nibfin.com/privacy/).
 
 ## License
 

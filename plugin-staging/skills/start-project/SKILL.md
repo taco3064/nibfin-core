@@ -10,7 +10,7 @@ A few steps only the user can take; for those, give them the link and wait. Work
 the steps in order. A step that is already done, which you check first, is skipped. When
 the server offers `next_steps`, call it for the repository to see which steps are still
 open. The user can read the whole route at
-<https://taco3064.github.io/gh-nibfin/mcp/grow-your-helper/>.
+<https://nibfin.com/mcp/grow-your-helper/>.
 
 Build every file for this project from its own Proposal. Never start from a template
 repository, and do not offer one.
@@ -99,7 +99,7 @@ build and the checks) goes in the repository files of the next step.
 
 Draft only what this Proposal needs, after it is written. Read the formats with
 `docs_search` and `docs_read`, starting from
-<https://taco3064.github.io/gh-nibfin/setup/repository-settings/>:
+<https://nibfin.com/setup/repository-settings/>:
 
 - `.nibfin/settings.json`: the `checks` and `verify` the project runs, `tools`,
   `skills` extend files and `models`, as far as the project needs them;
@@ -124,7 +124,7 @@ run on a pull request, so the branch rules require those checks.
 
 Call `view_hosts` for the installation. Nibfin delivers an Issue only when its first
 Assignee has a machine serving the installation. If the user has none, send them to
-the Requirements and steps 1 to 3 of <https://taco3064.github.io/gh-nibfin/quick-start/>
+the Requirements and steps 1 to 3 of <https://nibfin.com/quick-start/>
 to set one up and sign in to Claude there. When they say it is done, call `view_hosts`
 again to confirm.
 
