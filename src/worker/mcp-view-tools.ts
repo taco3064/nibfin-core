@@ -164,6 +164,13 @@ const summaryNote = "`summary.blocked` counts the listed Issues that wait on at 
   "is waiting, not being worked on. When `blockedByComplete` is false, only the " +
   "first blockers were read, so the counts may be low.";
 
+const repeatedNote = "A job's `success` means only that the run ended normally, " +
+  "not that the Issue was delivered. `summary.repeated` lists the listed Issues " +
+  "without `delivered` whose Deliver jobs ended with `success` at least twice in " +
+  "the last 24 hours, with how often (`delivers`). It only counts: an entry does " +
+  "not mean that the user has to act, and the reason is in Nibfin's comments on " +
+  "the Issue.";
+
 const personNote = "`summary.stations` is null when no station status was read; " +
   "otherwise `count` is your own online stations, and `total` and `busy` are " +
   "job slots across those stations, not stations.";
@@ -187,7 +194,8 @@ export const viewTools: readonly Tool[] = [
       title: "View person's work",
       description: "Your view: your open Issues that have `scope` and are assigned " +
         "to you, by repository, and the repositories you use Nibfin in, under " +
-        `\`nibfinRepos\`. ${issueNote} ${summaryNote} ${personNote}`,
+        `\`nibfinRepos\`. ${issueNote} ${summaryNote} ${personNote} ` +
+        repeatedNote,
       inputSchema: inputs({ labels }),
       annotations: readOnly,
     },
@@ -200,7 +208,7 @@ export const viewTools: readonly Tool[] = [
       description: "A repository's view: its open Issues, their `blocked by` edges " +
         "(closed blockers included), whether Nibfin runs, whether the Worker " +
         "answers and the repositories you use Nibfin in, under `nibfinRepos`. " +
-        `${issueNote} ${summaryNote} ${repoNote}`,
+        `${issueNote} ${summaryNote} ${repoNote} ${repeatedNote}`,
       inputSchema: inputs(
         { repo: { type: "string", minLength: 1, description: "OWNER/REPO" }, labels },
         ["repo"]),

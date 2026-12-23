@@ -1,5 +1,6 @@
 // The counts and the short text of the MCP views (Proposal R9.1, R14.3). The text
 // holds counts and codes only, never an Issue's own words.
+import { repeatedLine, repeatedOf } from "./repeated.ts";
 import type { OpError } from "./view-errors.ts";
 import type { hostsView, Listed, Status } from "./views.ts";
 
@@ -28,6 +29,7 @@ export function issueCounts(issues: readonly Listed[]) {
     repairing: issues.filter(({ issue }) => issue.repair?.state === "repairing").length,
     // Issues waiting on at least one open Issue; they still count under their stage.
     blocked: issues.filter((item) => openBlockers(item) > 0).length,
+    repeated: repeatedOf(issues),
   };
 }
 
@@ -93,6 +95,7 @@ export function issueLines(
     `Latest Nibfin runs: ${runs.running} running, ${runs.succeeded} succeeded, ` +
       `${runs.failed} failed, ${runs.stopped} stopped (Issue closed)` +
       `${runs.complete ? "" : " (not all read)"}.`,
+    ...repeatedLine(counts.repeated),
   ];
 }
 
