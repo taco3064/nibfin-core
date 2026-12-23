@@ -439,6 +439,7 @@ describe("view_person", () => {
       needs_you: 2,
       repairing: 1,
       blocked: 1,
+      repeated: [],
       runs: {
         running: 1, succeeded: 1, failed: 1, stopped: 0, complete: false,
       },

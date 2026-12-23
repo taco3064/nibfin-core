@@ -1504,6 +1504,16 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`),
   `none` or, when its jobs were not read, `null`; `summary.runs` counts them.
   `nibfinRepos` is under "Nibfin repositories" below.
+- **Repeated Deliver.** `summary.repeated` of the person and repo views is always a list
+  of `{repo, number, url, delivers, lastDeliverEndedAt}`: the listed Issues without the
+  `delivered` label with at least two finished `deliver` jobs that ended `success` among
+  their `jobs` (the last 24 hours), whatever their stage. `delivers` counts those jobs
+  and `lastDeliverEndedAt` is when the newest of them ended. Most repetitions come
+  first, then by repository and number. The text summary names them with their counts in
+  one line, and has no such line when the list is empty. A `success` means only that the
+  run ended normally, not that the Issue was delivered. The list is only a count: it
+  names no cause, is not part of `needs_you`, and leaves out an Issue whose jobs were
+  not read.
 - **Repo.** All open Issues with the same data, `edges` (closed blockers too, told by
   their `state`), the newest visible job record as `lastJob`, and `health`: `runs`
   (`success`, `failed`, `stopped` for `ISSUE_CLOSED`, or `none in 24 h`) and `worker` (whether it answered, with the
