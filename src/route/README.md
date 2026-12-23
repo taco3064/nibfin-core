@@ -99,7 +99,9 @@ write permission before the target is woken:
 5. `status`: `{ sha }`; `push`: only to the default branch, `{ sha: after }`;
 6. any other event is not routed.
 
-A payload without a field its event always has is `STAGE_INPUT_INVALID`.
+A payload without a field its event always has, or with it of the wrong type, is
+`STAGE_INPUT_INVALID`; any other field of the wrong type is ignored (a `labels` that is
+not a list means no labels).
 
 ## Dispatch
 

@@ -91,7 +91,7 @@ function firstAssignee(
 
 /** The Issue's title, when the payload is about that very Issue and has one. */
 function issueTitle(payload: DeliveryPayload, subject: Subject): string | undefined {
-  const issue = payload.issue as { number?: unknown; title?: unknown } | undefined;
+  const issue = payload.issue;
   const own = "issue" in subject && issue?.number === subject.issue;
   return own ? usableTitle(issue?.title) : undefined;
 }
@@ -145,7 +145,8 @@ export function defaultBranchPush(eventName: string, value: unknown): string | u
  * with the code saying why. An `issues` payload with a first Assignee who did not
  * register the repository wakes nothing (R4.22); an empty Assignee list still wakes,
  * so the route reports the missing Assignee (R3.32). A payload without a field its
- * event always has is `400 STAGE_INPUT_INVALID`.
+ * event always has, or with it of the wrong type, is `400 STAGE_INPUT_INVALID`; any
+ * other field of the wrong type is ignored.
  */
 export async function decideDelivery(
   eventName: string,

@@ -934,7 +934,7 @@ Every failure answers `{code, message}` with its status, and every log line is
 | --- | --- | --- |
 | 400 | `BODY_INVALID`, `JOB_INVALID`, `HOST_NAME_INVALID`, `REPO_INVALID`, `QUERY_INVALID` | A malformed request |
 | 401 | `HOST_CODE_INVALID` | A registration code that is unknown, spent or expired |
-| 400 | `WEBHOOK_PAYLOAD_INVALID`, `STAGE_INPUT_INVALID` | A payload that is not JSON, or misses a field its event always has |
+| 400 | `WEBHOOK_PAYLOAD_INVALID`, `STAGE_INPUT_INVALID` | A payload that is not JSON, or misses a field its event always has, or has it of the wrong type (any other field of the wrong type is ignored) |
 | 401 | `WEBHOOK_SIGNATURE_INVALID` | A missing or wrong signature; nothing is queued |
 | 401 | `HOST_KEY_INVALID`, `USER_TOKEN_MISSING`, `USER_TOKEN_REQUIRED`, `USER_TOKEN_INVALID` | A credential that is missing, of the wrong kind or refused |
 | 403 | `NOT_IN_INSTALLATION`, `ORG_MEMBERSHIP_UNREADABLE` | The token's user does not reach the installation, or the App may not read the membership |

@@ -23,6 +23,8 @@ release yet; the previous implementation is kept at the tag `legacy-2026-11-23`.
 | `docs/`          | Development and Nibfin's own repositories |
 
 Tests sit next to the code as `src/**/*.test.ts`.
+Fuzz tests (fast-check) are the `*.fuzz.test.ts` files next to the code they cover; they
+run with `npm test` on a fixed seed and run count, with no separate schedule.
 
 Before a plugin change is submitted to the Claude plugin directory, check it with
 `claude plugin validate ./plugin --profile directory`. `plugin-staging/skills/` is a copy
