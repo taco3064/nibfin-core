@@ -262,3 +262,94 @@ describe("wakeTargetOf check_suite, status and push", () => {
     skips("pull_request", {}, "The pull_request event is not routed");
   });
 });
+
+describe("wakeTargetOf with fields of the wrong type", () => {
+  const invalid = (name: string, field: string) =>
+    `The ${name} event has no ${field}`;
+
+  it("ignores labels that are not a list or entries that are not named", () => {
+    skips(
+      "issues",
+      { ...issueEvent(), issue: { number: 1, labels: "scope" } },
+      "acme/app#1 has no scope or request label; not routed",
+    );
+    wakes(
+      "issues",
+      {
+        ...issueEvent(),
+        issue: { number: 1, labels: [null, 7, { name: 3 }, ...labels("scope")] },
+      },
+      { issue: 1 },
+      "ann",
+    );
+    skips(
+      "issues",
+      { action: "closed", issue: { number: 1, labels: [null] } },
+      "acme/app#1 has no scope or request label; not routed",
+    );
+  });
+
+  it("treats a field an event always has as missing", () => {
+    rejects(
+      () => decide(
+        "issues",
+        issueEvent({ issue: { number: "5", labels: labels("scope") } }),
+      ),
+      invalid("issues", "issue"),
+    );
+    rejects(
+      () => decide("issues", issueEvent({ sender: { login: 7 } })),
+      invalid("issues", "sender"),
+    );
+    rejects(
+      () => decide(
+        "pull_request_review",
+        { ...review("nibfin/issue-1"), sender: { login: 7 } },
+      ),
+      invalid("pull_request_review", "sender"),
+    );
+    rejects(() => decide("status", { sha: {} }), invalid("status", "sha"));
+    rejects(
+      () => decide("push", {
+        repository: { default_branch: "main" },
+        ref: "refs/heads/main",
+        after: 1,
+      }),
+      invalid("push", "after"),
+    );
+    rejects(
+      () => decide("workflow_run", { workflow_run: { event: "push", head_sha: 3 } }),
+      invalid("workflow_run", "head_sha"),
+    );
+  });
+
+  it("ignores any other field of the wrong type", () => {
+    skips(
+      "pull_request_review",
+      review(5 as unknown as string),
+      "A review on a pull request that is not Nibfin's; not routed",
+    );
+    wakes(
+      "workflow_run",
+      {
+        repository: { default_branch: null },
+        workflow_run: { event: "workflow_dispatch", head_branch: null, head_sha: sha },
+      },
+      { sha },
+    );
+    skips(
+      "push",
+      { repository: { default_branch: null }, ref: "refs/heads/null", after: sha },
+      "A push to a branch that is not the default branch; not routed",
+    );
+    skips(
+      "issues",
+      {
+        action: "labeled",
+        label: { name: 3 },
+        issue: { number: 1, state: 4, labels: [] },
+      },
+      "acme/app#1 has no scope or request label; not routed",
+    );
+  });
+});

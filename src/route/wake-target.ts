@@ -6,31 +6,35 @@ import { StageError } from "../stages/errors.ts";
 import type { RouteTarget } from "./event-issues.ts";
 
 interface Named {
-  name?: string;
+  name?: unknown;
 }
 
 interface FullName {
-  full_name?: string;
+  full_name?: unknown;
 }
 
-/** The fields of a GitHub event payload the wake reads; all others are ignored. */
+/**
+ * The fields of a GitHub event payload the wake reads; all others are ignored. A
+ * payload comes from outside, so every field is `unknown` and read through a type
+ * check: a field of the wrong type counts as missing.
+ */
 export interface WakePayload {
-  action?: string;
-  sender?: { login?: string };
-  repository?: { default_branch?: string };
-  issue?: { number?: number; state?: string; labels?: Named[] };
+  action?: unknown;
+  sender?: { login?: unknown };
+  repository?: { default_branch?: unknown };
+  issue?: { number?: unknown; state?: unknown; labels?: unknown };
   label?: Named;
-  pull_request?: { head?: { ref?: string; repo?: FullName | null } };
+  pull_request?: { head?: { ref?: unknown; repo?: FullName | null } };
   workflow_run?: {
-    event?: string;
-    head_branch?: string | null;
-    head_sha?: string;
+    event?: unknown;
+    head_branch?: unknown;
+    head_sha?: unknown;
     head_repository?: FullName | null;
   };
-  check_suite?: { app?: { slug?: string } | null; head_branch?: string | null };
-  sha?: string;
-  ref?: string;
-  after?: string;
+  check_suite?: { app?: { slug?: unknown } | null; head_branch?: unknown };
+  sha?: unknown;
+  ref?: unknown;
+  after?: unknown;
 }
 
 /**
@@ -58,6 +62,26 @@ function invalidEvent(eventName: string, field: string): StageError {
   return new StageError("STAGE_INPUT_INVALID", `The ${eventName} event has no ${field}`);
 }
 
+/** The value when it is text; any other type counts as missing. */
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
+/**
+ * The names of a payload's labels. A value that is not a list has none, and an entry
+ * that is not an object with a text name is left out.
+ */
+function labelNames(labels: unknown): string[] {
+  if (!Array.isArray(labels)) {
+    return [];
+  }
+  return labels.flatMap((entry: unknown) => {
+    const name = typeof entry === "object" && entry !== null
+      ? text((entry as Named).name)
+      : undefined;
+    return name === undefined ? [] : [name];
+  });
+}
+
 const skip = (reason: string): WakeTarget => ({ kind: "skip", reason });
 
 /**
@@ -72,27 +96,27 @@ const skip = (reason: string): WakeTarget => ({ kind: "skip", reason });
  */
 function deliveredByHand(payload: WakePayload): boolean {
   if (payload.action === "closed") {
-    return (payload.issue?.labels ?? []).some((label) => label.name === "delivered");
+    return labelNames(payload.issue?.labels).includes("delivered");
   }
   return (
     payload.action === "labeled" &&
-    payload.label?.name === "delivered" &&
+    text(payload.label?.name) === "delivered" &&
     payload.issue?.state !== "open"
   );
 }
 
 function issuesTarget(payload: WakePayload, name: string): WakeTarget {
   const number = payload.issue?.number;
-  if (number === undefined) {
+  if (typeof number !== "number") {
     throw invalidEvent("issues", "issue");
   }
-  const labels = (payload.issue?.labels ?? []).map((label) => label.name);
+  const labels = labelNames(payload.issue?.labels);
   const byHand = deliveredByHand(payload);
   if (!byHand && !labels.includes("scope") && !labels.includes("request")) {
     return skip(`${name}#${number} has no scope or request label; not routed`);
   }
   const { action } = payload;
-  const label = payload.label?.name;
+  const label = text(payload.label?.name);
   if (
     (action === "labeled" || action === "unlabeled") &&
     label !== undefined &&
@@ -101,7 +125,7 @@ function issuesTarget(payload: WakePayload, name: string): WakeTarget {
   ) {
     return skip(`Nibfin's own label change (${action} ${label}); not routed`);
   }
-  const writer = payload.sender?.login;
+  const writer = text(payload.sender?.login);
   if (writer === undefined) {
     throw invalidEvent("issues", "sender");
   }
@@ -118,11 +142,11 @@ export function reviewBranch(
   name: string,
 ): { branch: string } | { skip: string } {
   const head = payload.pull_request?.head;
-  const branch = head?.ref;
+  const branch = text(head?.ref);
   if (branch === undefined || !branch.startsWith(issueBranchPrefix)) {
     return { skip: "A review on a pull request that is not Nibfin's; not routed" };
   }
-  const headRepo = head?.repo?.full_name;
+  const headRepo = text(head?.repo?.full_name);
   if (headRepo !== name) {
     const from = headRepo ?? "an unknown repository";
     return { skip: `A review on a pull request from ${from}; not routed` };
@@ -132,7 +156,7 @@ export function reviewBranch(
 
 /** The review's sender, which must write before its branch is woken. */
 export function reviewWriter(payload: WakePayload): string {
-  const writer = payload.sender?.login;
+  const writer = text(payload.sender?.login);
   if (writer === undefined) {
     throw invalidEvent("pull_request_review", "sender");
   }
@@ -149,10 +173,10 @@ function reviewTarget(payload: WakePayload, name: string): WakeTarget {
 
 function workflowRunTarget(payload: WakePayload, name: string): EventTarget | string {
   const run = payload.workflow_run;
-  const branch = payload.repository?.default_branch;
+  const branch = text(payload.repository?.default_branch);
   // A verification stage is such a run; the verify job reads the mode itself.
-  if (run?.event === "workflow_dispatch" && branch !== undefined &&
-    run.head_branch === branch) {
+  if (text(run?.event) === "workflow_dispatch" && branch !== undefined &&
+    run?.head_branch === branch) {
     return { verify: true };
   }
   if (run?.event === "pull_request") {
@@ -160,13 +184,13 @@ function workflowRunTarget(payload: WakePayload, name: string): EventTarget | st
     if (typeof branch !== "string" || !branch.startsWith(issueBranchPrefix)) {
       return "A run of a pull request that is not Nibfin's; not routed";
     }
-    const headRepo = run.head_repository?.full_name;
+    const headRepo = text(run.head_repository?.full_name);
     if (headRepo !== name) {
       return `A pull request from ${headRepo ?? "an unknown repository"}; not routed`;
     }
     return { branch };
   }
-  const sha = run?.head_sha;
+  const sha = text(run?.head_sha);
   if (sha === undefined) {
     throw invalidEvent("workflow_run", "head_sha");
   }
@@ -183,14 +207,23 @@ function checkSuiteTarget(payload: WakePayload): RouteTarget | string {
 }
 
 function pushTarget(payload: WakePayload): RouteTarget | string {
-  const branch = payload.repository?.default_branch;
+  const branch = text(payload.repository?.default_branch);
   if (branch === undefined || payload.ref !== `refs/heads/${branch}`) {
     return "A push to a branch that is not the default branch; not routed";
   }
-  if (payload.after === undefined) {
+  const after = text(payload.after);
+  if (after === undefined) {
     throw invalidEvent("push", "after");
   }
-  return { sha: payload.after };
+  return { sha: after };
+}
+
+function statusSha(payload: WakePayload): string {
+  const sha = text(payload.sha);
+  if (sha === undefined) {
+    throw invalidEvent("status", "sha");
+  }
+  return sha;
 }
 
 /** The target of an event that wakes without a permission check, or why it skips. */
@@ -205,10 +238,7 @@ function unconditionalTarget(
     case "check_suite":
       return checkSuiteTarget(payload);
     case "status":
-      if (payload.sha === undefined) {
-        throw invalidEvent("status", "sha");
-      }
-      return { sha: payload.sha };
+      return { sha: statusSha(payload) };
     case "push":
       return pushTarget(payload);
     default:
@@ -235,7 +265,8 @@ function unconditionalTarget(
  * - `status`: `{ sha }`; `push`: only to the default branch, `{ sha: after }`;
  * - any other event is not routed.
  *
- * A payload without a field its event always has is `STAGE_INPUT_INVALID`.
+ * A payload without a field its event always has, or with it of the wrong type, is
+ * `STAGE_INPUT_INVALID`; any other field of the wrong type is ignored.
  */
 export function wakeTargetOf(
   eventName: string,

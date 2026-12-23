@@ -71,9 +71,14 @@ function onlyKeys(value: JsonRecord, allowed: readonly string[], where: string):
 }
 
 function isValidReset(value: string): boolean {
+  if (!resetPattern.test(value)) {
+    return false;
+  }
+  // A time like month 13 or hour 25 gives an invalid Date, and `toISOString` throws.
+  const time = new Date(value);
   return (
-    resetPattern.test(value) &&
-    new Date(value).toISOString().replace(/\.000Z$/, "Z") === value
+    !Number.isNaN(time.getTime()) &&
+    time.toISOString().replace(/\.000Z$/, "Z") === value
   );
 }
 

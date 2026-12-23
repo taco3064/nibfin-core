@@ -175,6 +175,11 @@ describe("parseScript", () => {
       /fail\.reset must be a UTC time/,
     ],
     [
+      "a reset in month 13",
+      scripted({ repair: { fail: limit("2026-13-01T00:00:00Z") } }),
+      /fail\.reset must be a UTC time/,
+    ],
+    [
       "a reset that is not text",
       scripted({ repair: { fail: limit(1) } }),
       /fail\.reset must be a UTC time/,
