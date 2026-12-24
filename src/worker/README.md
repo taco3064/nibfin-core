@@ -2443,8 +2443,8 @@ A code never changes its meaning. A later version may add codes, so a reader sho
 ## Host messages
 
 The host sends `{"type": "hello", "station": {"jobs": <n>, "providers": [...]}, "slots":
-{"<provider>": <n>}, "alive": true, "waiting": true}` after connecting and after every reconnect.
-`station.jobs` is the host's shared job count, an integer from 1 to 64, and
+{"<provider>": <n>}, "alive": true, "waiting": true}` after connecting and after every
+reconnect. `station.jobs` is the host's shared job count, an integer from 1 to 64, and
 `station.providers` its 1 to 16 providers, each once, in the host's order. Provider
 names match `^[a-z][a-z0-9-]{0,31}$`. An invalid `station` closes the socket like
 invalid `slots`.

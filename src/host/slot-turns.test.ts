@@ -115,6 +115,16 @@ describe("the turns of jobs that wait in a Worker", () => {
     assert.equal(p.declared("a", verificationKind), 1);
   });
 
+  it("starts a job behind a turn whose connection then reaches its limit", () => {
+    const p = pool(1, { a: 1 });
+    p.ask("c", "c1");
+    p.slots.setWaiting("a", [verificationKind]);
+    assert.equal(p.ask("a", "a1"), false);
+    assert.equal(p.ask("b", "b1", verificationKind), false);
+    p.slots.release("c", "c1");
+    assert.deepEqual(p.started, ["a1", "b1"]);
+  });
+
   it("shrinks the kept places when a started job claims one", () => {
     const p = pool();
     p.slots.setWaiting("b", [agentKind]);
