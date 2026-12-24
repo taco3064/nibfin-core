@@ -28,7 +28,7 @@ const bodyBatch = 10;
  */
 const maxBodyChars = 256 * 1024;
 /** The most comment URLs named for each reason a comment was skipped. */
-const maxSkippedUrls = 10;
+export const maxSkippedUrls = 10;
 
 const usageMarker = `<!-- nibfin:${usageCommentKey} -->`;
 /** The marker of the closing comment of a delivered Issue (R3.31). */
@@ -110,32 +110,57 @@ function pageOf(connection: unknown): Page {
   return { comments, hasNext: hasNextPage === true, end: String(endCursor) };
 }
 
+/**
+ * What one request has used of its limits: the pages of Issues listed and the characters
+ * of comment bodies read. The sources of several repositories share one.
+ */
+export interface Budget {
+  pages: number;
+  chars: number;
+}
+
+export const newBudget = (): Budget => ({ pages: 0, chars: 0 });
+
+/** Whether `budget` leaves no room to start on another repository. */
+export const budgetSpent = ({ pages, chars }: Budget) =>
+  pages >= maxListPages || chars >= maxBodyChars;
+
+/** Whether another read fits the request's subrequests, with all its retries. */
+export const hasUsageRoom = (count: Subrequests) =>
+  count.used <= subrequestLimit - (1 + maxRetries);
+
 /** The user's GitHub reads of one repository, counted against the request's limits. */
 export class UsageSource {
-  /** The characters of the comment bodies read so far. */
-  chars = 0;
+  readonly budget: Budget;
   readonly #deps: GitHubDeps;
   readonly #token: string;
   readonly #count: Subrequests;
   readonly #repo: { owner: string; name: string };
 
   /** `deps` counts its fetches in `count`. */
-  constructor(deps: GitHubDeps, token: string, count: Subrequests, repo: string) {
+  constructor(
+    deps: GitHubDeps,
+    token: string,
+    count: Subrequests,
+    repo: string,
+    budget: Budget = newBudget(),
+  ) {
     const [owner, name] = repo.split("/");
     this.#deps = deps;
     this.#token = token;
     this.#count = count;
     this.#repo = { owner, name };
+    this.budget = budget;
   }
 
   /** Whether another read fits, with all its retries. */
   room(): boolean {
-    return this.#count.used <= subrequestLimit - (1 + maxRetries);
+    return hasUsageRoom(this.#count);
   }
 
   /** Whether the bodies read so far leave room for more of them. */
   spent(): boolean {
-    return this.chars >= maxBodyChars;
+    return this.budget.chars >= maxBodyChars;
   }
 
   async #query(query: string, variables: object) {
@@ -211,7 +236,7 @@ export class UsageSource {
     const read = new Map<string, Body>();
     for (const node of nodesOf(data)) {
       const body = String(node.body);
-      this.chars += body.length;
+      this.budget.chars += body.length;
       read.set(String(node.id), {
         url: String(node.url),
         updatedAt: String(node.updatedAt),
@@ -421,20 +446,24 @@ export function isPast(
 /**
  * The usage of the Issues from `from` on whose usage comment by `botId` was last
  * updated in `period`, as far as one request reads; `next` when there is more.
+ * `progressed` says that the request already got further, in another repository, so no
+ * Issue is finished past the bytes' budget here.
  */
 export async function readRepoUsage(
   source: UsageSource,
   botId: number,
   period: Period,
   from: Position,
+  progressed = false,
 ): Promise<{ issues: CountedIssue[]; skipped: Skips; next?: Position }> {
   const issues: CountedIssue[] = [];
   const skipped = noSkips();
   const since = new Date(period.since).toISOString();
   let position = from;
-  let passed = false;
-  for (let pages = 0; pages < maxListPages && source.room(); pages += 1) {
+  let passed = progressed;
+  while (source.budget.pages < maxListPages && source.room()) {
     const listed = await source.issues(since, position.after);
+    source.budget.pages += 1;
     const todo = listed.issues.filter((issue) => isPast(issue, position));
     for (let at = 0; at < todo.length;) {
       const chunk: Work[] = [];

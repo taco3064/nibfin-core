@@ -1,12 +1,23 @@
 // The cursors the MCP tools hand to the client for an answer it may go on from:
-// base64url JSON with a version. The client carries it; the Worker keeps nothing.
+// base64url UTF-8 JSON with a version. The client carries it; the Worker keeps nothing.
 const maxCursor = 1024;
 /** A GraphQL connection cursor. */
 const afterPattern = /^[A-Za-z0-9+/=_-]{1,256}$/;
 
-export const cursorOf = (data: object) =>
-  btoa(JSON.stringify({ v: 1, ...data }))
+/** `btoa` takes one byte a character, so the text is turned into its UTF-8 bytes. */
+export function cursorOf(data: object): string {
+  const bytes = new TextEncoder().encode(JSON.stringify({ v: 1, ...data }));
+  return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))
     .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+/** The JSON of base64url `value`; it throws on bytes that are not UTF-8. */
+function decoded(value: string): unknown {
+  const bytes = atob(value.replaceAll("-", "+").replaceAll("_", "/"));
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  return JSON.parse(
+    decoder.decode(Uint8Array.from(bytes, (byte) => byte.charCodeAt(0))));
+}
 
 /**
  * The fields of the cursor `value`; `undefined` when it is none of this version or has
@@ -19,7 +30,7 @@ export function cursorFields(
   let data: unknown;
   try {
     if (value.length <= max && /^[A-Za-z0-9_-]+$/.test(value)) {
-      data = JSON.parse(atob(value.replaceAll("-", "+").replaceAll("_", "/")));
+      data = decoded(value);
     }
   } catch {
     return undefined;
