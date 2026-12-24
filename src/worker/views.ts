@@ -516,11 +516,11 @@ async function nibfinReposOf(
   }
 }
 
-/** The signed-in user's open `scope` Issues assigned to them (R9.14). */
+/** The signed-in user's open `scope` or `request` Issues assigned to them (R9.14). */
 export async function personView(context: ToolContext, token: string) {
   const deps = counted(context.deps, context.count);
   const { login } = await userOf(deps, token);
-  const search = `is:issue is:open label:scope assignee:${login}`;
+  const search = `is:issue is:open label:scope,request assignee:${login}`;
   const { issues, truncated, issuesError } =
     await issuePages(deps, token, personQuery, { search }, maxPersonPages);
   const byRepo = Map.groupBy(
