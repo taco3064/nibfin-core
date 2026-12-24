@@ -279,6 +279,42 @@ describe("access", () => {
 });
 
 describe("repositories", () => {
+  it("marks a repository that is not listed, and only that refusal", async () => {
+    const { as, id } = await seeded();
+    const context = as("bob", [[app, "write"]]);
+    for (const refusal of [
+      () => createProject(context, "x", lib.name),
+      () => attachRepo(context, id, lib.name, true),
+      () => detachRepo(context, id, lib.name),
+    ]) {
+      await assert.rejects(refusal(), (error: WorkerError) => {
+        assert.equal(error.code, "REPO_ADMIN_REQUIRED");
+        assert.deepEqual(error.details, { unlisted: lib.name });
+        assert.doesNotMatch(error.message, /admin/);
+        return true;
+      });
+    }
+    await assert.rejects(detachRepo(context, id, app.name), (error: WorkerError) => {
+      assert.equal(error.message, `You need admin access to ${app.name}`);
+      assert.equal(error.details, undefined);
+      return true;
+    });
+  });
+
+  it("marks an attach or detach that changes nothing", async () => {
+    const { owner, id } = await seeded();
+    assert.equal((await attachRepo(owner, id, app.name, true)).unchanged, true);
+    assert.equal((await detachRepo(owner, id, lib.name, true)).unchanged, true);
+    for (const preview of [true, false]) {
+      assert.equal("unchanged" in await attachRepo(owner, id, lib.name, preview),
+        false);
+    }
+    for (const preview of [true, false]) {
+      assert.equal("unchanged" in await detachRepo(owner, id, lib.name, preview),
+        false);
+    }
+  });
+
   it("keeps each repository in one project", async () => {
     const { owner, id } = await seeded();
     await assert.rejects(createProject(owner, "x", app.name), code("REPO_IN_PROJECT"));

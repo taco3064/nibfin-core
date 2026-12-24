@@ -37,8 +37,15 @@ interface ToolResult {
 
 type Tamper = (request: Request, answer: Response) => Promise<Response> | Response;
 
-/** `second` names an organization whose installation, 7, holds no project. */
-async function started(second?: string) {
+/**
+ * `second` names an organization whose installation, 7, holds no project; `refusal` is
+ * what that installation's object answers.
+ */
+async function started(
+  second?: string,
+  refusal: { code: string; message: string; unlisted?: string } =
+    { code: "PROJECT_UNKNOWN", message: "There is no such project" },
+) {
   const fake = fakeWorker({
     routes: {
       ...announceRoutes([app]),
@@ -76,9 +83,8 @@ async function started(second?: string) {
     second === undefined ? {} : { "GET /user/installations": listing };
   const h = harness(routes, {
     42: answer,
-    7: () => Promise.resolve(Response.json(
-      { code: "PROJECT_UNKNOWN", message: "There is no such project" },
-      { status: 404 })),
+    7: () => Promise.resolve(Response.json(refusal,
+      { status: refusal.code === "PROJECT_UNKNOWN" ? 404 : 403 })),
   });
   const { access } = await signedIn(h);
   return { h, access, object, fake };
@@ -184,6 +190,65 @@ describe("project tools", () => {
     assert.equal(admin.code, "REPO_ADMIN_REQUIRED");
     const unknown = await refused(h, access, "proposal_read", { project: "none" });
     assert.equal(unknown.code, "PROJECT_UNKNOWN");
+  });
+
+  it("says why a repository that is not listed is refused", async () => {
+    const { h, access, project } = await seeded();
+    const other = "someone/else";
+    const message = (repo: string, login: string) =>
+      `${repo} is not among the repositories you can access through the Nibfin App ` +
+      `on the account ${login}. The App must be installed on the repository on ` +
+      "that account, and you must have access to it.";
+    for (const [name, args] of [
+      ["project_create", { name: "x", repo: other }],
+      ["project_attach", { project, repo: other }],
+      ["project_detach", { project, repo: other }],
+    ] as const) {
+      for (const confirmed of [{}, { yes: true }]) {
+        const found = await refused(h, access, name, { ...args, ...confirmed });
+        assert.equal(found.code, "REPO_ADMIN_REQUIRED");
+        assert.equal(found.message, message(other, "ann"));
+        assert.equal("unlisted" in found, false);
+      }
+    }
+    const listed = await refused(h, access, "project_attach",
+      { project, repo: web.name });
+    assert.equal(listed.message, `You need admin access to ${web.name}`);
+
+    const org = await started("Acme", {
+      code: "REPO_ADMIN_REQUIRED", message: "not listed", unlisted: other,
+    });
+    const found = await refused(org.h, org.access, "project_create",
+      { name: "x", repo: other, org: "acme" });
+    assert.equal(found.message, message(other, "Acme"));
+  });
+
+  it("says in a preview that nothing will change", async () => {
+    const { h, access, project } = await seeded();
+    const attach = await run(h, access, "project_attach", { project, repo: app.name });
+    assert.equal(attach.preview,
+      `${app.name} is already in this project, so nothing will change.`);
+    assert.deepEqual(attach.repos, [app.name]);
+    const detach = await run(h, access, "project_detach", { project, repo: lib.name });
+    assert.equal(detach.preview,
+      `${lib.name} is not in this project, so nothing will change.`);
+    assert.deepEqual(detach.repos, [app.name]);
+  });
+
+  it("keeps the object's answer when it sends neither new field", async () => {
+    const { h, access, object, project } = await seeded();
+    object.tamper = async (_, answer) => {
+      const body = await answer.json() as Record<string, unknown>;
+      delete body.unlisted;
+      delete body.unchanged;
+      return Response.json(body, { status: answer.status });
+    };
+    const found = await refused(h, access, "project_attach",
+      { project, repo: "someone/else" });
+    assert.equal(found.code, "REPO_ADMIN_REQUIRED");
+    assert.match(found.message as string, /in this installation$/);
+    const preview = await run(h, access, "project_attach", { project, repo: app.name });
+    assert.match(preview.preview as string, /after acme\/app is attached/);
   });
 
   it("names the account it looked on for an unknown project", async () => {

@@ -36,10 +36,18 @@ export async function caller(
   };
 }
 
-/** The refusal of a check that failed, or that GitHub's list was too long to make. */
-function refused({ complete }: Reach, code: string, message: string): WorkerError {
+/**
+ * The refusal of a check that failed, or that GitHub's list was too long to make.
+ * `details` go only with the former: a list not read to its end says nothing about them.
+ */
+function refused(
+  { complete }: Reach,
+  code: string,
+  message: string,
+  details?: Record<string, unknown>,
+): WorkerError {
   return complete
-    ? new WorkerError(403, code, message)
+    ? new WorkerError(403, code, message, details)
     : new WorkerError(
         403,
         "PROJECT_ACCESS_UNREADABLE",
@@ -65,10 +73,19 @@ export function mayWrite(reach: Reach, project: Project): void {
   }
 }
 
-/** The asked repository `repo`, of which the user must be an admin. */
+/**
+ * The asked repository `repo`, of which the user must be an admin. One the user's list
+ * does not hold is refused with `unlisted`, so the MCP tools can tell it from one listed
+ * without admin rights. It may not exist, so the refusal does not claim that it does.
+ */
 export function adminOf(reach: Reach, repo: string): ReachedRepo {
   const found = reach.found.get(repo);
-  if (found?.admin !== true) {
+  if (found === undefined) {
+    const message =
+      `${repo} is not among the repositories you can access in this installation`;
+    throw refused(reach, "REPO_ADMIN_REQUIRED", message, { unlisted: repo });
+  }
+  if (!found.admin) {
     const message = `You need admin access to ${repo}`;
     throw refused(reach, "REPO_ADMIN_REQUIRED", message);
   }

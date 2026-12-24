@@ -530,7 +530,7 @@ of an import or of one of its parts is the markdown instead.
 | `GET /projects` | none | `projects` |
 | `POST /projects` | `name`, `repo`, `preview?` | the project |
 | `POST /projects/{id}/name` | `name`, `preview?` | the project |
-| `PUT` / `DELETE /projects/{id}/repos` | `repo`, `preview?` | attach or detach: the project, and `repo` |
+| `PUT` / `DELETE /projects/{id}/repos` | `repo`, `preview?` | attach or detach: the project, and `repo`; `unchanged: true` when the repository already is as asked |
 | `POST /projects/{id}/read` | `version?`, `sections?` or `ids?`, `cursor?` | a page of `sections` or `rules`, with `missing` |
 | `POST /projects/{id}/search` | `query`, `version?`, `cursor?` | a page of `matches` |
 | `POST /projects/{id}/edits` | `base`, `edits`, `impact?`, `preview?` | the version written with `recorded` (its impact or `null`), or what it would change with `impact` |
@@ -670,7 +670,10 @@ the user in the installation count, so public access does not.
 
 The refusals are `403 PROJECT_READ_DENIED`, `PROJECT_WRITE_DENIED` and
 `REPO_ADMIN_REQUIRED`, and `403 PROJECT_ACCESS_UNREADABLE` when the user's repositories
-were too many to read in full. Other errors: `404 PROJECT_UNKNOWN` and `VERSION_UNKNOWN`,
+were too many to read in full. `REPO_ADMIN_REQUIRED` covers two cases: a repository
+GitHub lists for the user without admin rights, and one it does not list in the
+installation, which the body also names in `unlisted`. Other errors:
+`404 PROJECT_UNKNOWN` and `VERSION_UNKNOWN`,
 `409 REPO_IN_PROJECT` and `PROJECT_LAST_REPO` (the last repository cannot be detached by
 hand).
 
@@ -1432,7 +1435,10 @@ may be larger, enough for an export of the largest size.
   takes `org` but `setup` answers `NOT_INSTALLED`, pointing to `setup`. A `project` is
   looked up on that one account only, so the message of `PROJECT_UNKNOWN` names the
   account searched, says that the project is not there or none of its repositories can be
-  read, and that a project of another account needs that account as `org`.
+  read, and that a project of another account needs that account as `org`. The message of
+  `REPO_ADMIN_REQUIRED` for a repository not listed to the user names that account too,
+  and says that the App must be installed on the repository there and the user must have
+  access to it.
 - **Host tools.** `installation` is the installation's id and `host` the name of one of
   the signed-in user's own hosts. `host_upgrade` and `host_jobs` take no `mode` and always
   send `apply`, with no preview (R14.15). The descriptions of `host_remove_provider` and

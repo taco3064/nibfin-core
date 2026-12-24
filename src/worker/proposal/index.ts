@@ -214,7 +214,7 @@ export async function attachRepo(
   id: string,
   repo: string,
   preview = false,
-): Promise<Project & { repo: ProjectRepo }> {
+): Promise<Project & { repo: ProjectRepo; unchanged?: true }> {
   const { found } = await against(context, id, repo);
   const added = adminOf(found, repo);
   return locked(context.storage, async () => {
@@ -222,7 +222,8 @@ export async function attachRepo(
     mayWrite(found, project);
     const holder = await projectOfRepo(context.storage, added.id);
     if (holder === id) {
-      return { ...project, repo: { id: added.id, name: added.fullName } };
+      const same = { id: added.id, name: added.fullName };
+      return { ...project, repo: same, unchanged: true };
     }
     if (holder !== undefined) {
       throw repoTaken(added.fullName);
@@ -245,14 +246,14 @@ export async function detachRepo(
   id: string,
   repo: string,
   preview = false,
-): Promise<Project & { repo: ProjectRepo }> {
+): Promise<Project & { repo: ProjectRepo; unchanged?: true }> {
   const { found } = await against(context, id, repo);
   const gone = adminOf(found, repo);
   const asked = { id: gone.id, name: gone.fullName };
   return locked(context.storage, async () => {
     const project = await current(context.storage, id);
     if (!project.repos.some((item) => item.id === gone.id)) {
-      return { ...project, repo: asked };
+      return { ...project, repo: asked, unchanged: true };
     }
     if (project.repos.length === 1) {
       const message = "A project keeps at least one repository";

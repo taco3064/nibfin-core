@@ -78,6 +78,21 @@ export function projectUnknown({ account }: UserInstallation): WorkerError {
 }
 
 /**
+ * The refusal of a repository missing from the user's list of the installation. The
+ * list does not tell a repository without the App from one the user cannot see or one
+ * that does not exist, so the message claims none of these.
+ */
+export function repoUnlisted(
+  { account }: UserInstallation,
+  repo: string,
+): WorkerError {
+  const message = `${repo} is not among the repositories you can access through the ` +
+    `Nibfin App on the account ${account.login}. The App must be installed on the ` +
+    "repository on that account, and you must have access to it.";
+  return new WorkerError(403, "REPO_ADMIN_REQUIRED", message);
+}
+
+/**
  * The repositories of the project `projectId` that the user can see, the project looked
  * up in `org`'s installation or the user's own.
  */
