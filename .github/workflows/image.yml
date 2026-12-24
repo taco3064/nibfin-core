@@ -247,6 +247,26 @@ jobs:
       digest: ${{ needs.merge.outputs.digest }}
     secrets: inherit
 
+  # The preview Worker follows main too (Proposal R8.45). It is a run of its own, and a failure
+  # to start it is only a warning, because this run is the verification of main's deploy and
+  # the preview Worker is no gate.
+  preview:
+    name: Start the preview Worker's deploy
+    needs: merge
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.merge.outputs.digest }}
+        run: |
+          gh workflow run worker.yml --repo "$GITHUB_REPOSITORY" --ref main -f target=preview -f digest="$DIGEST" \
+            || echo "::warning::The preview Worker's deploy could not be started"
+
   # The owner's host upgrades as soon as this deploy finished, instead of waiting
   # for someone to run gh nibfin upgrade. The key may only run the upgrade script
   # on that host (authorized_keys command=), which upgrades detached, so this job
