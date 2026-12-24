@@ -173,7 +173,7 @@ describe("nibfin host run", () => {
     assert.deepEqual(sent, [
       '{"type":"hello","station":{"jobs":3,"providers":["scripted","claude"]},' +
         '"slots":{"scripted":3,"claude":0},' +
-        '"verification":1,"alive":true}',
+        '"verification":1,"alive":true,"waiting":true}',
     ]);
     assert.equal((await status()).worker.state, "connected");
     assert.deepEqual((await status()).slots, {
@@ -409,7 +409,8 @@ describe("nibfin host run with a named connection", () => {
     const acme = links.get("key-acme")!;
     own.events.open();
     acme.events.open();
-    const hello = (extra: string) => `{"type":"hello",${extra},"alive":true`;
+    const hello = (extra: string) =>
+      `{"type":"hello",${extra},"alive":true,"waiting":true`;
     const station = '"station":{"jobs":3,"providers":["scripted","claude"]},' +
       '"slots":{"scripted":3,"claude":0}';
     assert.deepEqual(own.sent, [`${hello(`${station},"verification":1`)}}`]);
@@ -517,7 +518,7 @@ describe("nibfin host run with a named connection", () => {
       link.events.open();
     }
     const hello = (said: string) =>
-      `{"type":"hello",${said},"verification":1,"alive":true`;
+      `{"type":"hello",${said},"verification":1,"alive":true,"waiting":true`;
     const owned = [`${hello(
       '"station":{"jobs":3,"providers":["scripted","claude"]},' +
       '"slots":{"scripted":3,"claude":0}')}}`];

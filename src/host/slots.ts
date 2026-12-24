@@ -3,24 +3,43 @@
 // A job takes one place of its kind. When none is free, or its connection already holds
 // as many as its limit (R5.98), it waits here in arrival order across connections. The
 // pool also says how many places of each kind a connection's Worker is to be told, so
-// that no Worker sends work into a place another connection holds. It keeps nothing on
-// disk: after a restart, each Worker's replay sends its jobs again.
+// that no Worker sends work into a place another connection holds.
+//
+// A job that still waits in its Worker's queue is unknown to the pool, so the Worker
+// says for which kinds one waits. Each such kind is a turn in the same line: a free
+// place that reaches it is kept for its connection, so that the others cannot take
+// every place that frees. The pool keeps nothing on disk: after a restart, each
+// Worker's replay sends its jobs again, followed by what waits.
 
 /** The kind of an agent job's place, whatever its provider. */
 export const agentKind = "agent";
 /** The kind of a verification place. */
 export const verificationKind = "verification";
 
-/** One connection's job: `owner` is the connection's id, `""` for the default one. */
-interface Claim {
+/** A place one connection holds or wants: `owner` is its id, `""` for the default one. */
+interface Seat {
   owner: string;
-  id: string;
   kind: string;
 }
 
+/** One connection's job. */
+interface Claim extends Seat {
+  id: string;
+}
+
+/** A job on the host that waits for a place. */
 interface Waiter extends Claim {
   start(): void;
 }
+
+/** A job of this kind waits in the connection's Worker; it holds no job of its own. */
+interface Turn extends Seat {
+  id?: undefined;
+}
+
+type Entry = Waiter | Turn;
+
+const isJob = (entry: Entry): entry is Waiter => entry.id !== undefined;
 
 const keyOf = (owner: string, id: string) => `${owner}/${id}`;
 
@@ -28,9 +47,12 @@ export class SlotPool {
   readonly #totals: ReadonlyMap<string, number>;
   readonly #limits: ReadonlyMap<string, number>;
   readonly #held = new Map<string, Claim>();
-  /** In arrival order. */
-  #waiting: Waiter[] = [];
-  /** Called after every change of what is held or waiting. */
+  /**
+   * Waiting jobs and turns in the order the host learned of them. A connection has at
+   * most one turn of each kind, behind all of its own waiting jobs of that kind.
+   */
+  #line: Entry[] = [];
+  /** Called after every change of what is held, waiting or a turn. */
   onChange: () => void = () => undefined;
 
   /** `totals` are the places per kind, `limits` the `slotLimit` per owner. */
@@ -56,29 +78,71 @@ export class SlotPool {
     return (this.#limits.get(owner) ?? Infinity) - held.length;
   }
 
-  #fits({ owner, kind }: Claim): boolean {
-    return this.#busy(kind) < this.#total(kind) && this.#room(owner) > 0;
+  /** How many places of `kind` no job holds. */
+  #free(kind: string): number {
+    return this.#total(kind) - this.#busy(kind);
+  }
+
+  #turnAt(owner: string, kind: string): number {
+    return this.#line.findIndex(
+      (entry) => !isJob(entry) && entry.owner === owner && entry.kind === kind);
+  }
+
+  /**
+   * Walks the line in order: a job that fits takes its place, and a turn that fits
+   * keeps a free place from everything behind it. An entry whose connection is at its
+   * limit is passed over. A turn counts against no limit. Returns the jobs that took a
+   * place and the turns that keep one.
+   */
+  #walk(): { started: Waiter[]; kept: Turn[] } {
+    const started: Waiter[] = [];
+    const kept: Turn[] = [];
+    this.#line = this.#line.filter((entry) => {
+      const { owner, kind } = entry;
+      const free = this.#free(kind) - kept.filter((turn) => turn.kind === kind).length;
+      if (free <= 0 || this.#room(owner) <= 0) {
+        return true;
+      }
+      if (!isJob(entry)) {
+        kept.push(entry);
+        return true;
+      }
+      this.#held.set(keyOf(owner, entry.id), entry);
+      started.push(entry);
+      return false;
+    });
+    return { started, kept };
+  }
+
+  /** Starts the waiting jobs that now fit, except `asked`, whose caller starts it. */
+  #settle(asked?: Waiter): void {
+    for (const waiter of this.#walk().started) {
+      if (waiter !== asked) {
+        waiter.start();
+      }
+    }
+    this.onChange();
   }
 
   /**
    * Asks for a place for a new job. `true`: the job holds one, or the host has none
    * of its kind at all, so there is nothing to wait for. `false`: it waits, and `start`
-   * is called once it holds one. A job that can start passes no earlier one: a
-   * waiting job that could take a free place would have taken it already.
+   * is called once it holds one. It takes the position of its connection's turn of the
+   * kind, if there is one, and the turn moves to the end of the line.
    */
   request(owner: string, id: string, kind: string, start: () => void): boolean {
     if (this.#total(kind) === 0) {
       return true;
     }
-    const claim = { owner, id, kind };
-    const free = this.#fits(claim);
-    if (free) {
-      this.#held.set(keyOf(owner, id), claim);
+    const waiter = { owner, id, kind, start };
+    const at = this.#turnAt(owner, kind);
+    if (at < 0) {
+      this.#line.push(waiter);
     } else {
-      this.#waiting.push({ ...claim, start });
+      this.#line.push(...this.#line.splice(at, 1, waiter));
     }
-    this.onChange();
-    return free;
+    this.#settle(waiter);
+    return this.#held.has(keyOf(owner, id));
   }
 
   /**
@@ -91,12 +155,12 @@ export class SlotPool {
     }
     this.#drop(owner, id);
     this.#held.set(keyOf(owner, id), { owner, id, kind });
-    this.onChange();
+    this.#settle();
   }
 
   #drop(owner: string, id: string): void {
-    this.#waiting = this.#waiting.filter(
-      (waiter) => waiter.owner !== owner || waiter.id !== id);
+    this.#line = this.#line.filter(
+      (entry) => entry.owner !== owner || entry.id !== id);
   }
 
   /**
@@ -104,35 +168,49 @@ export class SlotPool {
    * A job the pool does not know changes nothing.
    */
   release(owner: string, id: string): void {
-    const before = this.#waiting.length;
+    const before = this.#line.length;
     this.#drop(owner, id);
-    if (!this.#held.delete(keyOf(owner, id)) && before === this.#waiting.length) {
+    if (!this.#held.delete(keyOf(owner, id)) && before === this.#line.length) {
       return;
     }
-    const started: Waiter[] = [];
-    this.#waiting = this.#waiting.filter((waiter) => {
-      if (!this.#fits(waiter)) {
-        return true;
+    this.#settle();
+  }
+
+  /**
+   * Replaces the kinds for which a job waits in `owner`'s Worker. A new kind gets a
+   * turn at the end of the line, a kind already named keeps its position, and a kind no
+   * longer named loses its turn. A kind the station has no place of is ignored.
+   */
+  setWaiting(owner: string, kinds: readonly string[]): void {
+    const wanted = new Set(kinds.filter((kind) => this.#total(kind) > 0));
+    const line = this.#line.filter(
+      (entry) => isJob(entry) || entry.owner !== owner || wanted.has(entry.kind));
+    let changed = line.length !== this.#line.length;
+    this.#line = line;
+    for (const kind of wanted) {
+      if (this.#turnAt(owner, kind) < 0) {
+        this.#line.push({ owner, kind });
+        changed = true;
       }
-      this.#held.set(keyOf(waiter.owner, waiter.id), waiter);
-      started.push(waiter);
-      return false;
-    });
-    for (const waiter of started) {
-      waiter.start();
     }
-    this.onChange();
+    if (changed) {
+      this.#settle();
+    }
   }
 
   /**
    * The places of `kind` to declare to `owner`'s Worker, which counts only its own jobs:
-   * those jobs, waiting ones included, plus what is still free for it, never more than
-   * the total. With one connection and no limit this is always the total.
+   * those jobs, waiting ones included, plus what is still free for it and not kept for
+   * another connection's turn, never more than the total. With one connection and no
+   * limit this is always the total.
    */
   declared(owner: string, kind: string): number {
-    const own = [...this.#held.values(), ...this.#waiting].filter(
+    const own = [...this.#held.values(), ...this.#line.filter(isJob)].filter(
       (claim) => claim.owner === owner && claim.kind === kind).length;
-    const free = Math.min(this.#total(kind) - this.#busy(kind), this.#room(owner));
+    // No job in the line fits after a change, so this walk only finds the kept places.
+    const others = this.#walk().kept.filter(
+      (turn) => turn.kind === kind && turn.owner !== owner).length;
+    const free = Math.min(this.#free(kind) - others, this.#room(owner));
     return Math.min(this.#total(kind), own + Math.max(0, free));
   }
 }

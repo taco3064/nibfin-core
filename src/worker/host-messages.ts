@@ -3,6 +3,7 @@
 import type { HostSocket } from "cloudflare:workers";
 import type { Runner } from "./command.ts";
 import { type HostView, type Job, type Station, subjectFields } from "./queue.ts";
+import type { WaitingNotice } from "./waiting-notices.ts";
 
 /** What a socket keeps across hibernation: its host and what its `hello` said. */
 export interface Attachment {
@@ -25,6 +26,13 @@ export interface Attachment {
   helloAt?: number;
   /** Whether the host said that it sends signs of life. */
   alive?: boolean;
+  /**
+   * Whether `hello` said that the host takes notices of waiting jobs. Absent on a
+   * socket whose `hello` older Worker code took: it is not known, so they are sent.
+   */
+  takesNotices?: boolean;
+  /** The notice of waiting jobs last sent on this socket; absent when not known. */
+  notified?: WaitingNotice;
 }
 
 const providerPattern = /^[a-z][a-z0-9-]{0,31}$/;
