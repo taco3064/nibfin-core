@@ -41,7 +41,7 @@ built from, the same value the bundle answers as `build` on `/live` (R5.93).
 
 ## Settings
 
-A deployment has these settings and no owner setting. A missing one is
+A deployment has these settings. A missing one is
 `500 WORKER_CONFIG_MISSING`, naming the variable but never its value. Every route needs
 the first three; only the MCP and OAuth routes (see "MCP") need the last two, so
 without them the Worker keeps dispatching.
@@ -54,14 +54,24 @@ without them the Worker keeps dispatching.
 | `NIBFIN_APP_CLIENT_SECRET` | secret | A client secret of the App, for the MCP sign-in |
 | `NIBFIN_MCP_GRANT_KEY` | secret | Random text of at least 32 characters that protects the stored MCP grants; a shorter one counts as missing |
 
-Generate the grant key with `openssl rand -base64 32`, one for each deployment. Changing
-it ends every MCP sign-in and every dynamic client registration.
+Generate the grant key with `openssl rand -base64 32`, one for staging and one for
+production. The preview Worker has production's key and client secret, because it reaches
+production's objects, which read their own Worker's. Changing a key ends every MCP
+sign-in and every dynamic client registration made with it.
 
 The binding `QUEUE` (class `NibfinQueue`, SQLite-backed) comes from `wrangler.jsonc`.
 The App key, the webhook secret, the client secret and the grant key exist only as
 Worker secrets (R1.17). The client ID is no
 secret, but it is set as one too: a deploy replaces a Worker's vars and never deletes its
 secrets, so no deploy drops a setting. "Deploying" has the commands.
+
+`NIBFIN_ONLY_USER` limits a deployment to one user: it is the GitHub user id of the only
+user served, on the MCP paths and `GET /live` alone (see "Deploying"). Only the preview
+Worker has it. It is not secret, and is a variable in `wrangler.jsonc`, so that every
+deploy sets it and none can leave it out. A value that is no user id (a positive integer
+of at most 16 digits), an empty one included, is `500 WORKER_CONFIG_MISSING` on every
+path, so that a mistake never opens the deployment to everyone. Without it every user and
+path is served.
 
 One more setting is optional and not secret: `NIBFIN_LIVE_INSTALLATION`, the id of the
 Owner's installation, whose slots `/live` summarizes (see "Live summary"). It is set as a
@@ -86,19 +96,40 @@ those of the installation's other users. An organization's installation gives no
 
 ## Deploying
 
-There are two deployments, environments of `wrangler.jsonc`, deployed as two Workers
-with different names in the Owner's Cloudflare account, each with its own Durable Object
-data (R8.39):
+There are three deployments, environments of `wrangler.jsonc`, deployed as three Workers
+with different names in the Owner's Cloudflare account. Staging and production each have
+their own Durable Object data (R8.39); the preview Worker has none and uses
+production's (R8.46):
 
 | Target | Worker name | Account |
 | --- | --- | --- |
 | `staging` | `nibfin-worker-staging` | The Owner's account |
 | `production` | `nibfin-worker` | The Owner's account |
+| `preview` | `nibfin-worker-preview` | The Owner's account |
 
 Production is served at `https://mcp.nibfin.com` through a Custom Domain declared under
 `env.production` in `wrangler.jsonc`, and its workers.dev URL stays on. Staging is on
 workers.dev only. The production `CLOUDFLARE_API_TOKEN` needs Cloudflare's Custom Domain
 permissions on the nibfin.com zone.
+
+**The preview Worker** lets the Owner try the MCP tools of `main` on real projects, jobs
+and Proposals before a release (R8.45). It does not replace the end-to-end gate, is on
+workers.dev only, and `gh nibfin`, the plugins and the website never name it.
+
+- **Its writes are real.** Its `QUEUE` binding is production's `NibfinQueue`
+  (`script_name`), so a change made through it is a change to production's data.
+- **Its objects run the released code.** Only the code in front of them is that of
+  `main`; a tool that calls an object route production does not have yet fails until the
+  release.
+- **One user** (R8.47): `NIBFIN_ONLY_USER` names them. Another user's sign-in returns to
+  the client with `access_denied` and stores no grant, their code or refresh token is
+  `invalid_grant`, and their token on `/mcp` is the `401` of an invalid token. A request
+  without a sign-in is answered as on any deployment.
+- **Its paths** are `/mcp`, the sign-in paths with their discovery documents (see "MCP")
+  and `GET /live`. Every other path, `/webhook` included, is `404 NOT_FOUND` before any
+  object is asked.
+- **It needs** its own callback URL on the production App and production's five required
+  settings (see "Setting up a deployment").
 
 The release flow deploys to staging first and to production after the end-to-end gate. It
 deploys what one image digest holds, so the released Worker is the one in the verified
@@ -117,8 +148,10 @@ the Release body names. The Owner can also run it for `production` by hand.
 The same Release also publishes `server.json` (next to this README) to the official MCP
 Registry as `io.github.taco3064/nibfin`, with the Release's version in place of the file's
 `version` (`.github/workflows/release-worker.yml`, signed in with the workflow's GitHub OIDC
-token). Change the listing's description, links or icon in that file. Each target is a GitHub Environment of
-the same name, holding `CLOUDFLARE_API_TOKEN` and the secret settings below as secrets, and
+token). Change the listing's description, links or icon in that file. `staging` and
+`production` each have a GitHub Environment of the same name, and the preview Worker is
+given production's values. The deploy script and the workflow do not take `preview` yet.
+Each Environment holds `CLOUDFLARE_API_TOKEN` and the secret settings below as secrets, and
 `CLOUDFLARE_ACCOUNT_ID`, `NIBFIN_APP_CLIENT_ID`, `NIBFIN_LIVE_INSTALLATION`,
 `NIBFIN_MCP_APP_URL` and `NIBFIN_DOCS_URL` as variables. After each deploy the workflow
 writes every setting the Environment holds to the Worker with `wrangler secret bulk`; one it
@@ -214,7 +247,9 @@ The one exception is a user revoking the App (see "Webhooks").
 
 `/webhook`, `/live`, `/installations`, `/installed`, `/usage` and `/exclusion` are at the
 root; every other path below comes after
-`/installations/{installation_id}`.
+`/installations/{installation_id}`. A deployment that names one user (the preview Worker)
+serves only `GET /live` and the paths of "MCP", and answers every other path
+`404 NOT_FOUND`.
 
 | Method and path | Credential | Answer |
 | --- | --- | --- |
@@ -1058,6 +1093,13 @@ Worker's is `403`.
 Every URL is made from the origin the request came to, so each deployment answers with
 its own.
 
+**One user only.** On a deployment with `NIBFIN_ONLY_USER` (the preview Worker), another
+user's sign-in ends at the client with `error=access_denied` and stores no grant;
+`/oauth/token` answers their code or refresh token `400 invalid_grant` and
+`/oauth/revoke` answers their token `200 {}`, neither asking an object; and `/mcp`
+answers their access token or user access token `401` with `error="invalid_token"`,
+before any tool runs.
+
 **Without a sign-in (R14.32).** A request with no `Authorization` header can use
 `initialize`, `ping`, `tools/list` (the same list as a signed-in user's), `resources/list`,
 `resources/templates/list`, `resources/read` (only the public in-chat view) and `tools/call`
@@ -1770,7 +1812,11 @@ Expired grants are removed at the user's next sign-in or token change.
 **Setting up a deployment** (the Owner, by hand): on both Nibfin Apps, register
 `<the Worker's origin>/oauth/callback` as a callback URL and create a client secret; set
 `NIBFIN_APP_CLIENT_SECRET` and `NIBFIN_MCP_GRANT_KEY` in staging and production (see
-"Deploying").
+"Deploying"). For the preview Worker, also register
+`<the preview Worker's origin>/oauth/callback` as a callback URL on the production App,
+and give it the five required settings of "Settings" with production's values. The webhook
+secret is among them only because every route requires it: the App's webhook still goes to
+production only.
 
 ## Cloudflare quota
 
