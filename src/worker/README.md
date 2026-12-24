@@ -2195,6 +2195,16 @@ over-counts. It is answered until the Nibfin release after the switch to the sha
   counted, and a chunk that loses some is written again without them. A record that an
   earlier build stored on its own is read and removed the same way.
 
+A host that serves several installations is told when a job waits for one of its places,
+so that it can give them in turn ("Host messages"). A queued job waits in that sense
+when only a free place is missing: it is the oldest of its subject, none of the subject
+runs, and every host that may run it is full. It marks each of those hosts. Light jobs
+never do. A job that could start already is not announced: after a registration or a
+released job, which start nothing by themselves, it starts with the next event that
+moves the queue. Nor is a kind announced to a host while a job of that kind started on it
+is held back ("Offline hosts"), because the host may not count it. While the installation
+is suspended nothing waits.
+
 ## Stopped verification stages
 
 A `verify` job that runs one stage of the verification line on a host carries
@@ -2433,7 +2443,7 @@ A code never changes its meaning. A later version may add codes, so a reader sho
 ## Host messages
 
 The host sends `{"type": "hello", "station": {"jobs": <n>, "providers": [...]}, "slots":
-{"<provider>": <n>}, "alive": true}` after connecting and after every reconnect.
+{"<provider>": <n>}, "alive": true, "waiting": true}` after connecting and after every reconnect.
 `station.jobs` is the host's shared job count, an integer from 1 to 64, and
 `station.providers` its 1 to 16 providers, each once, in the host's order. Provider
 names match `^[a-z][a-z0-9-]{0,31}$`. An invalid `station` closes the socket like
@@ -2472,6 +2482,19 @@ revoked or replaced key closes it with 4001, a silent socket with 4002.
 
 The Worker sends `{"type": "job", id, repo, issue | sha, stage, reason?, provider?,
 assignee?, writers, unconditional}`; a `verify` job has neither `issue` nor `sha`. The host answers with `POST /jobs/{id}/done`.
+
+`waiting` is optional; only `true` says that the host takes notices of waiting jobs. To
+such a host the Worker sends `{"type": "waiting", "agent": <boolean>, "verification":
+<boolean>}`: whether a job of this installation waits for one of its agent or
+verification places ("Queue"). It carries the whole state for that host and nothing about
+the jobs. Every `hello` is answered with it, both `false` included. After that it is sent
+only when it differs from the last one sent on the socket: after the job messages of an
+event that moves the queue, and after a registration change or a released job.
+
+A host of an earlier version sends no `waiting` and gets no notice. A newer host sends
+no new kind of message, so a Worker of an earlier version ignores the field and sends
+nothing. A socket whose `hello` was taken by such Worker code is sent notices by newer
+code, which cannot tell whether its host takes them; an older host ignores them.
 
 The Worker sends `{"type": "command", id, command, value, mode}` only to a host that
 declared a runner (see "Host commands"). The host answers with `POST
