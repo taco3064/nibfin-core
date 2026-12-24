@@ -5,10 +5,12 @@
 // AI. Whatever it could not read is named and never guessed: an unread registration, a
 // cut installation list or a failed read never leads to "set up a first station",
 // "start a project" or "nothing to do". A repository asked for by its name from before a
-// rename is checked under the name GitHub answers for it now. A call that does not fit
-// in one request's subrequests hands the rest to the client in one cursor: the
-// repositories still to check, the usage read under way and whether everything before
-// was clean.
+// rename is checked under the name GitHub answers for it now. The manual Issues that can
+// be done now are read once, after every repository and usage read, for all the
+// repositories checked. A call that does not fit in one request's subrequests hands the
+// rest to the client in one cursor: the repositories still to check, the usage read under
+// way, the repositories whose manual Issues are still to be read and whether everything
+// before was clean.
 import { noAnswerCode } from "./bounded-forward.ts";
 import { perPage } from "./github.ts";
 import {
@@ -27,6 +29,7 @@ import {
   cursorFor,
   maxTargets,
 } from "./mcp-next-cursor.ts";
+import { manualCheck, type ManualFound } from "./mcp-next-manual.ts";
 import {
   type Action,
   emptyTally,
@@ -132,39 +135,78 @@ function answer(
 const best = (actions: readonly Action[]) =>
   actions.toSorted((a, b) => a.rank - b.rank).slice(0, maxActions);
 
-/** Finishes or continues a usage read that an earlier part started. */
-async function continueSignals(
+/** Whether an action of `rank` could still enter an answer that holds `actions`. */
+function couldEnter(rank: number, actions: readonly Action[]): boolean {
+  // Only the actions that would be kept count: a worse one that is dropped anyway must
+  // not get a check read that cannot enter the answer.
+  const kept = best(actions);
+  return kept.length < maxActions || rank < kept[maxActions - 1].rank;
+}
+
+/** The names of both lists, each once whatever its case. */
+const together = (known: readonly string[], more: readonly string[]) =>
+  [...new Map([...known, ...more].map((name) => [name.toLowerCase(), name])).values()];
+
+/**
+ * Reads the manual Issues of `repos` into `found` when their action could still enter
+ * the answer. Returns the repositories that are left for a later part.
+ */
+async function readManual(
+  { deps, count }: ToolContext,
+  token: string,
+  repos: string[],
+  login: string | undefined,
+  found: ManualFound,
+): Promise<string[]> {
+  if (repos.length === 0 || !couldEnter(ranks.manual, found.actions)) {
+    return [];
+  }
+  const read = await manualCheck(deps, token, repos, login, count);
+  if (read === undefined) {
+    return repos;
+  }
+  found.actions.push(...read.actions);
+  found.unchecked.push(...read.unchecked);
+  return [];
+}
+
+/**
+ * Goes on with what needs no installation or registration: a usage read that an earlier
+ * part started, and the manual Issues once no repository is left to check.
+ */
+async function continueReads(
   context: ToolContext,
   token: string,
-  { remaining, clean, signals }: Required<Pick<Continuation, "signals">> &
-    Continuation,
+  { remaining, clean, signals, manual }: Continuation,
 ): Promise<object> {
-  const read = await readSignals(context, token, signals);
   const actions: Action[] = [];
   const unchecked: Unchecked[] = [];
-  let next: Continuation | undefined;
-  if (read.kind === "again") {
-    next = { remaining, clean, signals };
-  } else if (read.kind === "more") {
-    next = { remaining, clean, signals: read.signals };
-  } else if (read.kind === "error") {
-    unchecked.push({ repo: signals.repo, check: "signals", ...read.error });
-  } else {
-    const found = judgedOrGap(read.tally, signals.repo, unchecked);
-    actions.push(...found);
+  let unfinished: Signals | undefined;
+  if (signals !== undefined) {
+    const read = await readSignals(context, token, signals);
+    if (read.kind === "again") {
+      unfinished = signals;
+    } else if (read.kind === "more") {
+      unfinished = read.signals;
+    } else if (read.kind === "error") {
+      unchecked.push({ repo: signals.repo, check: "signals", ...read.error });
+    } else {
+      actions.push(...judgedOrGap(read.tally, signals.repo, unchecked));
+    }
   }
+  const left = unfinished === undefined && remaining.length === 0
+    ? await readManual(context, token, manual, undefined, { actions, unchecked })
+    : manual;
   const still = clean && actions.length === 0 && unchecked.length === 0;
-  if (next === undefined && remaining.length > 0) {
-    next = { remaining, clean: still };
-  } else if (next !== undefined) {
-    next = { ...next, clean: still };
-  }
+  const more = unfinished !== undefined || remaining.length > 0 || left.length > 0;
   return answer({
     actions: best(actions),
     unchecked,
     unreadable: [],
     clean: still,
-    next: next === undefined ? undefined : cursorFor(next),
+    next: more
+      ? cursorFor({ remaining, clean: still, signals: unfinished, manual: left })
+      : undefined,
   });
 }
 
@@ -192,6 +234,8 @@ interface Part {
   stations: Set<number>;
   /** Current names, lower case, that were checked in place of an old one. */
   renamed: Set<string>;
+  /** The checked repositories whose manual Issues are to be read. */
+  manual: string[];
 }
 
 const emptyPart = (): Part => ({
@@ -201,6 +245,7 @@ const emptyPart = (): Part => ({
   accounts: new Set(),
   stations: new Set(),
   renamed: new Set(),
+  manual: [],
 });
 
 /** The parts of a project that the Proposal check reads. */
@@ -223,8 +268,9 @@ async function nextSteps(
       throw invalid("`cursor` and `repos` cannot be given together");
     }
     carried = continuationOf(args.cursor);
-    if (carried.signals !== undefined) {
-      return continueSignals(context, token, { ...carried, signals: carried.signals });
+    const { remaining, signals, manual } = carried;
+    if (signals !== undefined || (remaining.length === 0 && manual.length > 0)) {
+      return continueReads(context, token, carried);
     }
   }
   const counting = counted(deps, count);
@@ -400,12 +446,8 @@ async function nextSteps(
     const owner = ownerOf(repo);
     const installation = on(owner);
     /** Whether an action of `rank` could still enter the answer. */
-    const open = (rank: number) => {
-      // Only the actions that would be kept count: a worse one that is dropped anyway
-      // must not get a check read that cannot enter the answer.
-      const kept = best([...part.actions, ...local.actions]);
-      return kept.length < maxActions || rank < kept[maxActions - 1].rank;
-    };
+    const open = (rank: number) =>
+      couldEnter(rank, [...part.actions, ...local.actions]);
     const push = (action: Omit<Action, "rank">) =>
       local.actions.push({ ...action, rank: ranks[action.kind] });
     const lack = (check: string, error: OpError, account?: string) =>
@@ -626,15 +668,23 @@ async function nextSteps(
       });
       return;
     }
-    // It has been through init.
+    // It has been through init. Only a repository the user registered counts for their
+    // manual Issues.
+    const registered = mine.get(installation.id);
+    const isMine = registered?.repos.some((name) => sameName(name, repo)) === true;
+    const unreadRegistrations = {
+      code: "REGISTRATIONS_UNREAD",
+      message: "Your registrations in this installation could not be read",
+    };
+    if (isMine) {
+      local.manual.push(repo);
+    } else if (registered === undefined && open(ranks.manual)) {
+      lack("manual", unreadRegistrations);
+    }
     if (open(ranks.init)) {
-      const registered = mine.get(installation.id);
       if (registered === undefined) {
-        lack("init", {
-          code: "REGISTRATIONS_UNREAD",
-          message: "Your registrations in this installation could not be read",
-        });
-      } else if (!registered.repos.some((name) => sameName(name, repo))) {
+        lack("init", unreadRegistrations);
+      } else if (!isMine) {
         push({
           kind: "init",
           repo,
@@ -741,6 +791,7 @@ async function nextSteps(
     local.accounts.forEach((item) => part.accounts.add(item));
     local.stations.forEach((item) => part.stations.add(item));
     local.renamed.forEach((item) => part.renamed.add(item));
+    part.manual.push(...local.manual);
     if (signals !== undefined) {
       stopped = at + 1;
       break;
@@ -748,10 +799,14 @@ async function nextSteps(
   }
 
   const rest = stopped < 0 ? [] : targets.slice(stopped);
+  let manual = together(carried?.manual ?? [], part.manual);
+  if (signals === undefined && rest.length === 0) {
+    manual = await readManual(context, token, manual, user.login, part);
+  }
   const clean = (carried?.clean ?? true) && part.actions.length === 0 &&
     part.unchecked.length === 0 && part.unreadable.length === 0;
-  const next = signals !== undefined || rest.length > 0
-    ? cursorFor({ remaining: rest, clean, signals })
+  const next = signals !== undefined || rest.length > 0 || manual.length > 0
+    ? cursorFor({ remaining: rest, clean, signals, manual })
     : undefined;
   return answer({
     actions: best(part.actions),
@@ -769,7 +824,9 @@ export const nextTool: Tool = {
     description: "Read-only: names at most 3 next actions for your Nibfin " +
       "repositories, most important first, each with a reason and a draft to use " +
       "as written, or says there is nothing to do now. Without `repos` it checks " +
-      "every repository you registered. It changes nothing and stores nothing. Show " +
+      "every repository you registered. Among what it checks are the manual Issues, " +
+      "which only you can do, that can be done now. It changes nothing and stores " +
+      "nothing. Show " +
       "each draft to the user as written; a sentence for Claude Code is one the " +
       "user says there. When `next_cursor` is returned, call again with " +
       "`cursor: next_cursor` until no cursor is returned. Merge the parts: keep the " +

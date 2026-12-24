@@ -1,6 +1,7 @@
 // The cursor of `next_steps`: one client-held cursor carries what a later part goes on
-// with (the repositories still to check, the usage read under way and whether everything
-// before was clean). The Worker keeps nothing; a cursor is checked field by field.
+// with (the repositories still to check, the usage read under way, the checked
+// repositories whose manual Issues are still to be read and whether everything before was
+// clean). The Worker keeps nothing; a cursor is checked field by field.
 import { isStage } from "./queue.ts";
 import { WorkerError } from "./http.ts";
 import { repository } from "./repo-name.ts";
@@ -17,8 +18,8 @@ import {
 /** The most repositories one call or cursor holds. */
 export const maxTargets = 100;
 /**
- * The longest cursor: 100 names of up to 140 characters, and the usage tallies of up to
- * `maxKeys` stage-and-role keys.
+ * The longest cursor: 100 names of up to 140 characters, split between the two lists of
+ * repositories, and the usage tallies of up to `maxKeys` stage-and-role keys.
  */
 const maxNextCursor = 26 * 1024;
 
@@ -26,6 +27,8 @@ export interface Continuation {
   remaining: string[];
   clean: boolean;
   signals?: Signals;
+  /** The checked repositories whose manual Issues are still to be read. */
+  manual: string[];
 }
 
 const badCursor = () => new WorkerError(
@@ -96,8 +99,13 @@ export function continuationOf(value: string): Continuation {
     throw badCursor();
   }
   const remaining = namesOf(fields.remaining);
+  // Required: read as empty, the repositories checked before would be left out.
+  const manual = namesOf(fields.manual);
+  if (remaining.length + manual.length > maxTargets) {
+    throw badCursor();
+  }
   if (fields.signals === undefined) {
-    return { remaining, clean: fields.clean };
+    return { remaining, clean: fields.clean, manual };
   }
   const found = fields.signals;
   if (!isRecord(found) || typeof found.repo !== "string") {
@@ -122,14 +130,17 @@ export function continuationOf(value: string): Continuation {
     from: { after, created, number },
     tally: tallyOf(found.tally),
   };
-  return { remaining, clean: fields.clean, signals };
+  return { remaining, clean: fields.clean, signals, manual };
 }
 
 /** The cursor that carries `continuation`; its position is written flat. */
-export function cursorFor({ remaining, clean, signals }: Continuation): string {
+export function cursorFor(
+  { remaining, clean, signals, manual }: Continuation,
+): string {
+  const lists = { remaining, clean, manual };
   if (signals === undefined) {
-    return cursorOf({ remaining, clean });
+    return cursorOf(lists);
   }
   const { repo, since, until, from, tally } = signals;
-  return cursorOf({ remaining, clean, signals: { repo, since, until, ...from, tally } });
+  return cursorOf({ ...lists, signals: { repo, since, until, ...from, tally } });
 }

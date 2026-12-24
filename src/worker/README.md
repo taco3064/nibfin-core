@@ -1201,13 +1201,14 @@ setting.
 nothing (R2.12): live reads with the user's token, no AI, nothing stored. For each target,
 the repositories asked for or all that the user registered, it checks the App installed on
 the owner (`rank` 1; an account that has none gets the install link once), the
-installation covering the repository (2, or 7 for one GitHub does not find), the
+installation covering the repository (2, or 8 for one GitHub does not find), the
 repository having been through `init` (3), an online station of the user's (4), a Proposal
-(5), a `pending` Issue assigned to the user that waits for them (6), and the usage
-signals of the last 7 days: the same stage and role retried on at least 3 Issues (8), retry
-tokens at least 30% of all tokens (9), one stage holding at least 60% of the tokens (10).
-The smaller the rank, the more important the action: a repository GitHub does not find
-comes after every Issue that waits for the user and before the usage signals. With nothing
+(5), a `pending` Issue assigned to the user that waits for them (6), a manual Issue that can
+be done now (7), and the usage signals of the last 7 days: the same stage and role retried
+on at least 3 Issues (9), retry tokens at least 30% of all tokens (10), one stage holding at
+least 60% of the tokens (11). The smaller the rank, the more important the action: a
+repository GitHub does not find comes after every Issue that waits for the user and every
+manual Issue ready now, and before the usage signals. With nothing
 registered anywhere it names `start` (rank 1). Each action has a reason and a draft built
 with `user-steps.ts`. Of the stage-and-role pairs retried on at least 3 Issues, the one
 with the most retries over the 7 days is named, the earlier stage in pipeline order when
@@ -1215,6 +1216,19 @@ equal, with that number of retries and 3 of its own Issues; the action for retry
 says how many retries there were in all. At most 3 actions are kept, those of the best
 rank, earlier targets first among equals; a check that could not enter the answer any more
 is not read and is not reported as unchecked.
+
+Manual Issues (`mcp-next-manual.ts`) are those of `view_person`'s `manualIssues` with
+`ready: true`: no open blocker, `pending` or `pause` (see "Views"). They count in the
+targets that the installation covers and the user registered, under their current names, so
+a target without `init` gets that action and is not searched. They are read once for the
+whole answer, in one search, after every target and usage read is finished, and only when
+the action could still enter the last part's answer. At most one `manual` action is given:
+it names the ready Issue that the most open Issues wait for (then by repository and number),
+how many wait and how many other ready ones there are, and its draft asks Claude to guide
+the user through it, without any secret pasted into the conversation. No title or body of
+an Issue is in the answer. A failed read of the user or the Issues is an `unchecked` entry
+`manual`; so is a cut read (`ISSUES_TRUNCATED`), whose action, when it found a ready Issue,
+says that more may exist, and a target whose registrations were not read.
 
 The list of the repositories an installation covers holds current names only. So when the
 list, read in full, does not hold a target and the `cover` action could still enter the
@@ -1244,10 +1258,13 @@ goes to `unchecked` with the code of the failure. A repository the user cannot r
 told only as `unreadable`.
 
 A request has at most 50 subrequests, and a read that does not fit is not made. The call
-then returns one `next_cursor` (base64url JSON, at most 26 KB, checked field by field): the
-targets still to check, the usage read under way (its position and fixed-size tallies, so a
-threshold is judged on the whole 7 days, never on a part), and `clean`, whether everything
-before was clean. The client calls again with `cursor: next_cursor` until none is
+then returns one `next_cursor` (base64url JSON, at most 26 KB, checked field by field):
+`remaining`, the targets still to check; `manual`, the checked repositories whose manual
+Issues are still to be read (the two lists hold at most 100 names together, and a cursor
+without either is invalid); the usage read under way (its position and fixed-size tallies,
+so a threshold is judged on the whole 7 days, never on a part); and `clean`, whether
+everything before was clean. A cursor with no target left is answered without asking the
+installations again. The client calls again with `cursor: next_cursor` until none is
 returned, keeps the 3 actions of the lowest `rank` (earlier parts first among equals) and
 says there is nothing to do only when the last part answers `nothing_to_do: true`, which
 the Worker sets only when no part found an action, an `unreadable` repository or an

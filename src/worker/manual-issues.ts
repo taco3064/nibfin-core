@@ -112,7 +112,7 @@ export async function manualIssuesOf(
   token: string,
   login: string,
   { nibfinRepos, nibfinReposError }: {
-    nibfinRepos: readonly NibfinRepo[] | null;
+    nibfinRepos: readonly Pick<NibfinRepo, "repo">[] | null;
     nibfinReposError?: OpError;
   },
 ): Promise<ManualRead> {
