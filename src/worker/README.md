@@ -1263,7 +1263,7 @@ token, so only repositories the user can see where the App is installed; the bot
 comes from `GET /app` (App JWT) and its id from `GET /users/<slug>[bot]` (the user's
 token). The Worker stores nothing and no timer runs (R2.12, R1.15).
 
-A summary lists the Issues updated since the period's start by GraphQL, in creation order,
+A summary of a repository lists the Issues updated since the period's start by GraphQL, in creation order,
 with each comment's author and times but no body. It then reads, ten a call, only Nibfin's
 comments of Issues where one of them was updated in the period, oldest first until the
 usage comment, and other authors' comments updated in the period, to count those that carry
@@ -1282,6 +1282,32 @@ up, and the top lists merge. `issue_usage` does the same across the pages of one
 comments. A bad cursor is `CURSOR_INVALID`; a period over 7 days, or `since` not before
 `until`, is `INVALID_ARGUMENT`; an unknown or invisible repository or Issue (a pull request
 included) is `NOT_FOUND`.
+
+With `project` (and `org?`, the account it is looked up in), `usage_summary` reads every
+repository of the project that the user can see where the App is installed, so the client
+adds nothing. The limits above hold for one request as a whole, not for each repository,
+and the App's bot is read once a request. A request continues the repository it was in,
+then takes the others by id. A part that is not the last holds no tables: `complete:
+false`, `progress` (`repos.finished` and `repos.total`, `issues_counted`, `tokens`),
+`unread` so far and `next_cursor`. The cursor (at most 24 KB, checked field by field, with
+a checksum) carries the sums: rows per stage and role, one line per repository, the
+Issues of the top lists with their titles, the `skipped` counts with at most 10 URLs a
+reason and the repositories whose read failed. The client only sends it back with
+`cursor`; `project` and `org` may be left out, and another project, account or cursor is
+`CURSOR_INVALID`, another period `INVALID_ARGUMENT`.
+
+The last part has the tables over the whole project, `repos` with each repository read,
+one without usage with zeros and a `null` share, and `complete: true` only when `unread` is
+empty; skipped comments do not affect it. Ties in the top lists go by Issue number, then
+repository. `unread` names each repository not fully read: `NOT_FOUND` or
+`GITHUB_UNAVAILABLE` (after the latter the request starts no further repository),
+`REPO_NOT_LISTED` when the user's list of the App's repositories does not hold it, which
+does not tell whether the App or the user's access is missing, `LISTING_CAPPED` when that
+list was cut, `LEFT_PROJECT` when it left the project while being read, and
+`CURSOR_CAPPED` for every repository not finished when the sums no longer fit a cursor.
+What was counted of such a repository stays in the sums. An unknown project is
+`PROJECT_UNKNOWN`. Giving both `repo` and `project`, or neither without a cursor, is
+`INVALID_ARGUMENT`, as is an `org` that is not the owner of `repo`.
 
 A comment marked as usage by another author, and a record that cannot be read, are not
 counted and are reported in `skipped` with up to 10 URLs each. Answers hold token counts
@@ -1340,7 +1366,7 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | `issue_search` | `repo`, `state?`, `labels?`, `query?`, `cursor?` | `issues` with labels, Assignees and `blocked_by`, `total_count`, `next_cursor` |
 | `docs_search` | `query` | `query`, `results`: at most 8 sections, best first, each with `title`, `heading` (`null` for a page's intro), `url` with its anchor, and `excerpt` |
 | `docs_read` | `path` (a page URL or its path on the docs site), `start_line?` | `url`, `title`, `start_line`, `end_line`, `total_lines`, `content` (at most 1,000 lines and 64 KiB), `next_start_line?`, `line_cut?` |
-| `usage_summary` | `repo`, `since?`, `until?` (`YYYY-MM-DD` or RFC 3339; at most 7 days, the last 7 by default), `cursor?` | `repo`, `since`, `until`, `complete`, `covered?`, `next_cursor?`, `issues_counted`, `rows` (per stage and role: `runs`, `retries`, `tokens` and `retry_tokens` in four columns, `retry_share`, `models`, `partial`), `stages`, `total`, `models`, `top_tokens` and `top_retry_share` (at most 5 Issues each, with URLs), `skipped`, `notes` |
+| `usage_summary` | exactly one of `repo` or `project` (neither with a `cursor`), `org?`, `since?`, `until?` (`YYYY-MM-DD` or RFC 3339; at most 7 days, the last 7 by default), `cursor?` | of a repository: `repo`, `since`, `until`, `complete`, `covered?`, `next_cursor?`, `issues_counted`, `rows` (per stage and role: `runs`, `retries`, `tokens` and `retry_tokens` in four columns, `retry_share`, `models`, `partial`), `stages`, `total`, `models`, `top_tokens` and `top_retry_share` (at most 5 Issues each, with URLs), `skipped`, `notes`. Of a project, the last part: `org`, `project`, `since`, `until`, `complete`, `issues_counted`, the same tables over the whole project (each top Issue also with `repo`), `repos` (`repo`, `issues_counted`, `tokens`, `retry_tokens`, `retry_share`), `unread` (`repo`, `code`, `message`), `skipped`, `notes`; an intermediate part: `org`, `project`, `since`, `until`, `complete`, `progress`, `unread`, `next_cursor` |
 | `issue_usage` | `repo`, `issue`, `cursor?` | `issue`, `usage` (`comment_url`, `updated_at`, `rows`, `stages`, `total`, `models`; `null` without a usage comment), `delivered` (of a `delivered` Issue: `comment_url` and `text`, the "Pull requests" and "Delivered" sections of its closing comment, `null` without those headings; else `null`), `skipped`, `complete`, `next_cursor?`, `notes` |
 | `next_steps` | `repos?` (up to 100 `OWNER/REPO`; every repository you registered without it), `cursor?` (not with `repos`) | `actions` (at most 3, each `kind`, `rank`, `repo?` or `account?`, `reason`, `draft`), `complete`, `unchecked` (`repo?` or `account?`, `check`, `code`, `message`), `unreadable`, `nothing_to_do`, `message?`, `next_cursor?` and `next?`; see "Next steps" |
 | `view_person` | `labels?` | your open `scope` or `request` Issues assigned to you by repository, with their jobs and counts; see "Views" |

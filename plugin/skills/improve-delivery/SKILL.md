@@ -27,7 +27,8 @@ each against the evidence below before drafting from it.
   that had `pending` and reopenings, against the previous period. Pass the user's time
   zone.
 - `usage_summary` for the same period: token use per stage and role, and the Issues
-  that used the most or retried the most.
+  that used the most or retried the most. It can be asked for a whole `project` as well
+  as for one `repo`.
 - The Issues closed in the period, which `quality_metrics` lists, and the open ones
   `issue_search` finds with `pending`. Read them with `issue_read`: Nibfin's comments say
   where an Issue stopped and why, what was repaired and what a person decided.

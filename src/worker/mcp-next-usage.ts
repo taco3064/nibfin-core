@@ -6,10 +6,10 @@ import { tokenColumns } from "../agent/token-counts.ts";
 import { type Entry, stageOrder } from "../stages/usage-record.ts";
 import { WorkerError } from "./http.ts";
 import type { ToolContext } from "./mcp-tools.ts";
-import { signedReader } from "./mcp-usage-tools.ts";
 import type { Stage } from "./queue.ts";
 import { OutOfRoom } from "./subrequests.ts";
 import { type CountedIssue, type Position, readRepoUsage } from "./token-usage-read.ts";
+import { signedReader } from "./usage-reader.ts";
 import { claudeCodeStep } from "./user-steps.ts";
 import { type OpError, unread } from "./view-errors.ts";
 

@@ -1,14 +1,14 @@
 // The read-only MCP tools that show the token usage Core records on Issues (Proposal
-// R14.25, R14.3): a repository's over a period of at most 7 days, and one Issue's. They
+// R14.25, R14.3): a repository's or a whole project's over a period of at most 7 days,
+// and one Issue's. They
 // read GitHub with the signed-in user's own token (R14.1), count only what the App's bot
 // wrote (R4.60) and keep nothing (R2.12). What the model is to say with the numbers is
 // in their descriptions (R14.26).
 import { parseUsageRecord } from "../stages/usage-record.ts";
-import { appSlug, botOf } from "./github-app.ts";
 import { WorkerError } from "./http.ts";
-import { inputs, type Tool, type ToolContext, toolResult } from "./mcp-tools.ts";
+import { type Arguments, inputs, org, type Tool, toolResult } from "./mcp-tools.ts";
+import { badProjectCursor, projectUsage } from "./mcp-usage-project.ts";
 import { repository } from "./repo-name.ts";
-import { counted } from "./subrequests.ts";
 import { cursorFields, cursorOf, isAfter, isTime } from "./tool-cursor.ts";
 import {
   type IssuePosition,
@@ -16,15 +16,15 @@ import {
   type Position,
   readOneUsage,
   readRepoUsage,
-  UsageSource,
 } from "./token-usage-read.ts";
 import { usageSummary, usageTables } from "./token-usage-sum.ts";
+import { heldPeriod, maxPeriod, notes, signedReader } from "./usage-reader.ts";
+import { maxProjectCursor } from "./usage-tally.ts";
 import { claudeCodeStep } from "./user-steps.ts";
 
 type Property = NonNullable<Parameters<typeof inputs>[0]>[string];
 
 const day = 24 * 60 * 60_000;
-const maxPeriod = 7 * day;
 
 const settingsStep = claudeCodeStep({
   what: "Changing `.nibfin/settings.json` or an `extend` file",
@@ -55,14 +55,6 @@ const guidance = "Token usage recorded by Nibfin on Issues (token counts only, n
   "set by the user on their own station and needs a nibfin-host restart. Nibfin " +
   "cannot read subscription quota left, pauses inside a Job or per-model token " +
   "counts; say so plainly and do not estimate them.";
-
-const notes = [
-  "Token counts only, no money.",
-  "A row sums every model of its runs, so per-model token counts are not available.",
-  "Numbers are each Issue's running totals; an Issue that ran again after the period " +
-    "counts in the later one.",
-  "Subscription quota left and pauses inside a Job cannot be read.",
-];
 
 const repo: Property = {
   type: "string",
@@ -146,16 +138,12 @@ function read(value: string, repoName: string): Record<string, unknown> {
 /** The period and place a summary's cursor holds. */
 function summaryCursor(value: string, repoName: string) {
   const { since, until, after, created, number } = read(value, repoName);
+  const period = heldPeriod(since, until);
   if (
-    !isTime(since) ||
-    !isTime(until) ||
+    period === undefined ||
     !(created === null || isTime(created)) ||
     !Number.isSafeInteger(number)
   ) {
-    throw badCursor();
-  }
-  const period = { since: Date.parse(since), until: Date.parse(until) };
-  if (period.since >= period.until || period.until - period.since > maxPeriod) {
     throw badCursor();
   }
   const from: Position = {
@@ -180,33 +168,6 @@ function issueCursor(value: string, repoName: string, issue: number): IssuePosit
 }
 
 /**
- * The reader of `repoName` for this request and the id of the App's bot, whose comments
- * alone count. The App names itself to its JWT only; the bot is read with the user's
- * token.
- */
-export async function signedReader(
-  { deps, app, count }: ToolContext,
-  token: string,
-  repoName: string,
-) {
-  const counting = counted(deps, count);
-  const source = new UsageSource(counting, token, count, repoName);
-  // Only a request that already used up its calls, as on a refreshed token, ends here.
-  const needRoom = () => {
-    if (!source.room()) {
-      const message = "This request has no GitHub call left; call again";
-      throw new WorkerError(503, "TRY_AGAIN", message);
-    }
-  };
-  needRoom();
-  const slug = await appSlug(counting, app);
-  needRoom();
-  const bot = await botOf(counting, token, slug, "user");
-  needRoom();
-  return { source, botId: bot.id };
-}
-
-/**
  * The "Pull requests" and "Delivered" sections of a closing comment as Core wrote them;
  * `null` when either heading is missing. Their wording is not read.
  */
@@ -223,27 +184,80 @@ function deliveredSections(body: string): string | null {
 
 const readOnly = { readOnlyHint: true };
 
+/** Refuses a period given with a cursor that is not the cursor's own. */
+function samePeriod(given: Given, period: Period): Period {
+  if (
+    (given.since ?? period.since) !== period.since ||
+    (given.until ?? period.until) !== period.until
+  ) {
+    throw invalid("`since` and `until` must be those of the cursor, or left out");
+  }
+  return period;
+}
+
+/**
+ * The repository or project a summary is asked about: the one given, else the one the
+ * cursor was made for. A project that only the cursor names is left for it to tell.
+ */
+function formOf({ repo, project, cursor }: Arguments) {
+  if (repo !== undefined && project !== undefined) {
+    throw invalid("Give `repo` or `project`, not both");
+  }
+  if (repo !== undefined) {
+    return { repo: repository(repo) };
+  }
+  if (project !== undefined) {
+    return { project };
+  }
+  if (cursor === undefined) {
+    throw invalid("Give `repo` or `project`");
+  }
+  const held = cursorFields(cursor, maxProjectCursor);
+  if (typeof held?.project === "string") {
+    return {};
+  }
+  try {
+    return { repo: repository(held?.repo as string) };
+  } catch {
+    throw badProjectCursor();
+  }
+}
+
 export const usageTools: readonly Tool[] = [
   {
     definition: {
       name: "usage_summary",
       title: "Summarize token usage",
-      description: "Sums per stage and role the token usage of a repository over a " +
-        "period of at most 7 days, by default the last 7, with the providers and " +
-        "models used and the Issues that used the most or had the highest retry " +
-        "share. When `complete` is false, call again with `cursor: next_cursor` and " +
-        "add the parts (counts and rows add up; merge the top lists and keep the top " +
-        `5), or narrow the period. ${guidance}`,
+      description: "Sums per stage and role the token usage of a repository or of a " +
+        "whole project over a period of at most 7 days, by default the last 7, with " +
+        "the providers and models used and the Issues that used the most or had the " +
+        "highest retry share. Give exactly one of `repo` or `project`. For `repo`, " +
+        "when `complete` is false, call again with `cursor: next_cursor` and add the " +
+        "parts (counts and rows add up; merge the top lists and keep the top 5), or " +
+        "narrow the period. For `project`, call again with `cursor: next_cursor` " +
+        "until an answer has none, use only that last answer's numbers and add " +
+        "nothing; when its `unread` is not empty, name those repositories and do not " +
+        `call the sum complete. ${guidance}`,
       inputSchema: inputs({
         repo,
+        project: {
+          type: "string",
+          pattern: "^[A-Za-z0-9-]+$",
+          description: "The project's id, as `projects` lists it",
+        },
+        org: {
+          ...org,
+          description: "The account `project` is looked up in, the signed-in user " +
+            "without it; with `repo` it must be its owner",
+        },
         since: time("The start of the period, 7 days before `until` without it"),
         until: time("The end of the period, a date included; now without it"),
         cursor,
-      }, ["repo"]),
+      }),
       annotations: readOnly,
     },
     run: async (context, token, args) => {
-      const name = repository(args.repo!);
+      const form = formOf(args);
       const given: Given = {
         ...(args.since === undefined
           ? {}
@@ -252,18 +266,24 @@ export const usageTools: readonly Tool[] = [
           ? {}
           : { until: instant("until", args.until, true) }),
       };
+      const name = form.repo;
+      if (name === undefined) {
+        const call = { project: form.project, org: args.org, cursor: args.cursor };
+        return projectUsage(context, token, call, (held) => held === undefined
+          ? periodOf(given, context.deps.now())
+          : samePeriod(given, held));
+      }
+      const owner = name.split("/")[0].toLowerCase();
+      if (args.org !== undefined && args.org.toLowerCase() !== owner) {
+        throw invalid("`org` is not the owner of `repo`");
+      }
       let period: Period;
       let from: Position = { after: null, created: null, number: 0 };
       if (args.cursor === undefined) {
         period = periodOf(given, context.deps.now());
       } else {
         ({ period, from } = summaryCursor(args.cursor, name));
-        if (
-          (given.since ?? period.since) !== period.since ||
-          (given.until ?? period.until) !== period.until
-        ) {
-          throw invalid("`since` and `until` must be those of the cursor, or left out");
-        }
+        samePeriod(given, period);
       }
       const { source, botId } = await signedReader(context, token, name);
       const { issues, skipped, next } =
