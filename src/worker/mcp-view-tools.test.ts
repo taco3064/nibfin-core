@@ -341,6 +341,7 @@ function validRepo(data: unknown): RepoData {
   return repo;
 }
 
+const queuedLine = "Issues whose next job is queued (ready to start or still waiting):";
 const code = (value: unknown) => (value as { code: string } | undefined)?.code;
 
 const errorsOf = (issues: Row[], field: string) =>
@@ -422,10 +423,7 @@ describe("view_person", () => {
     assert.equal((three.repair as Row).state, "choose");
     assert.equal((three.repair as { options: Row[] }).options[0].issueChange, "None.");
     assert.equal(two.repair, undefined);
-    assert.deepEqual(
-      (one.jobs as Row[]).map((job) => [job.result, job.endedAt]),
-      [["success", "1970-01-01T00:00:03.000Z"],
-        ["failed", "1970-01-01T00:00:02.000Z"]]);
+    assert.deepEqual((one.jobs as Row[]).map((job) => job.result), ["success"]);
     assert.deepEqual(two.jobs, []);
     assert.deepEqual(person.liveJobs.map((job) => job.issue), [2, 3]);
     assert.equal(code(person.repos[1].issues[0].jobsError), "NOT_INSTALLED");
@@ -440,26 +438,25 @@ describe("view_person", () => {
       repairing: 1,
       blocked: 1,
       repeated: [],
-      runs: {
-        running: 1, succeeded: 1, failed: 1, stopped: 0, complete: false,
-      },
+      runs: { running: 1, succeeded: 1, failed: 1, stopped: 0, complete: false },
       stations: { count: 1, total: 3, busy: 1 },
       issues: [
         {
           repo: "ann/app", number: 1, stage: "done", state: "repairing",
-          latestRun: "succeeded", blockedByComplete: false, openBlockers: 1,
+          latestRun: "succeeded",
+          nextJob: null, blockedByComplete: false, openBlockers: 1,
         },
         {
           repo: "ann/app", number: 2, stage: "deliver", state: null,
-          latestRun: "running", openBlockers: 0,
+          latestRun: "running", nextJob: "running", openBlockers: 0,
         },
         {
           repo: "ann/app", number: 3, stage: "shape", state: "choose",
-          latestRun: "failed", openBlockers: 0,
+          latestRun: "failed", nextJob: "waiting", openBlockers: 0,
         },
         {
           repo: "zed/lib", number: 5, stage: "shape", state: null, latestRun: null,
-          openBlockers: 0,
+          nextJob: null, openBlockers: 0,
         },
       ],
     });
@@ -468,6 +465,7 @@ describe("view_person", () => {
       "Needs you: 2; repairing: 1; blocked by an open Issue: 1.",
       "Latest Nibfin runs: 1 running, 1 succeeded, 1 failed, 0 stopped " +
         "(Issue closed) (not all read).",
+      `${queuedLine} 1 (not all read).`,
       "Your stations: 1 online, 1 of 3 job slots busy.",
       "not read: jobs (NOT_INSTALLED)",
     ].join("\n"));
@@ -774,6 +772,7 @@ describe("view_repo", () => {
       "Needs you: 0; repairing: 0; blocked by an open Issue: 1.",
       "Latest Nibfin runs: 1 running, 1 succeeded, 0 failed, " +
         "0 stopped (Issue closed).",
+      `${queuedLine} 0.`,
       "Worker: answered, 1 of 2 stations online, 1 queued, 1 running.",
       "Newest Nibfin run: failed.",
     ].join("\n"));

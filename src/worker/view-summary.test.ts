@@ -1,5 +1,5 @@
-// The counts and the next job of the view summaries, run through the MCP endpoint over
-// a fake GitHub and installation object.
+// The counts, the next job and what each listed Issue holds in the views, run through
+// the MCP endpoint over a fake GitHub and installation object.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import "./fake-cloudflare.test.ts";
@@ -69,8 +69,17 @@ type Row = Record<string, unknown>;
 
 interface Answer {
   content: Array<{ text: string }>;
-  structuredContent: { issues: Row[]; summary: Row & { issues: Row[] } };
+  structuredContent: {
+    /** Of `view_repo`; `view_person` groups its Issues by repository. */
+    issues?: Row[];
+    repos?: { issues: Row[] }[];
+    edges?: Row[];
+    summary: Row & { issues: Row[] };
+  };
 }
+
+const listedIssues = (data: Answer["structuredContent"]) =>
+  data.issues ?? data.repos!.flatMap((repo) => repo.issues);
 
 /** A view over `nodes`, with the installation's object answering `status`. */
 async function view(
@@ -155,19 +164,104 @@ describe("the next job", () => {
       ["none", null],
       ["none", "waiting"],
     ]);
-    assert.ok(data.issues.every((issue) => !("nextJob" in issue)));
+    assert.ok(data.issues!.every((issue) => !("nextJob" in issue)));
   });
 
   it("is null when the jobs were not read", async () => {
     const { data } = await view("view_repo", [node(1, "scope")],
       () => json(403, { code: "NOT_IN_INSTALLATION", message: "no" }));
     assert.deepEqual(states(data.summary.issues), [[null, null]]);
-    assert.equal((data.issues[0].jobsError as Row).code, "NOT_IN_INSTALLATION");
+    assert.equal((data.issues![0].jobsError as Row).code, "NOT_IN_INSTALLATION");
   });
 
-  it("is not in view_person", async () => {
-    const { data } = await view("view_person", nodes, () => json(200, status));
-    assert.ok(data.summary.issues.every((issue) => !("nextJob" in issue)));
+  it("is the same in view_person", async () => {
+    const repo = await view("view_repo", nodes, () => json(200, status));
+    const person = await view("view_person", nodes, () => json(200, status));
+    assert.deepEqual(states(person.data.summary.issues),
+      states(repo.data.summary.issues));
+  });
+
+  for (const name of ["view_repo", "view_person"] as const) {
+    it(`is counted in the text of ${name} when queued or waiting`, async () => {
+      const { text } = await view(name, nodes, () => json(200, status));
+      // Issues 1, 2 and 6; Issue 3 runs, although another job is queued behind.
+      assert.match(text,
+        /^Issues whose next job is queued \(ready to start or still waiting\): 3\.$/m);
+    });
+
+    it(`is not read in ${name} without the jobs`, async () => {
+      const { text, data } = await view(name, [node(1, "scope")],
+        () => json(403, { code: "NOT_IN_INSTALLATION", message: "no" }));
+      assert.deepEqual(states(data.summary.issues), [[null, null]]);
+      assert.match(text, /still waiting\): 0 \(not all read\)\.$/m);
+      const [issue] = listedIssues(data);
+      assert.ok(!("jobs" in issue));
+      assert.equal((issue.jobsError as Row).code, "NOT_IN_INSTALLATION");
+    });
+  }
+});
+
+describe("what a listed Issue holds", () => {
+  const blocker = (number: number, state: string) => ({
+    number, title: "b", state, url: "u",
+    repository: { nameWithOwner: "ann/app" },
+  });
+  const nodes = [
+    {
+      ...node(1, "scope"),
+      issueDependenciesSummary: { totalBlockedBy: 3 },
+      blockedBy: {
+        nodes: [blocker(7, "CLOSED"), blocker(8, "OPEN"), blocker(9, "CLOSED")],
+      },
+    },
+    node(2, "scope"),
+  ];
+  const status: Status = {
+    ...emptyStatus,
+    records: [3000, 9000, 5000, 4000].map((endedAt) =>
+      ({ ...finished(1, endedAt, "success"), stage: "deliver" })),
+    jobs: [queued(1, "NEXT_EVENT")],
+  };
+  const read = (name: "view_person" | "view_repo") =>
+    view(name, nodes, () => json(200, status));
+
+  for (const name of ["view_repo", "view_person"] as const) {
+    it(`is the newest finished job only in ${name}`, async () => {
+      const { data } = await read(name);
+      const [one, two] = listedIssues(data);
+      assert.deepEqual((one.jobs as Row[]).map((job) => job.endedAt),
+        ["1970-01-01T00:00:09.000Z"]);
+      assert.deepEqual(two.jobs, []);
+      // The count is still taken from every record.
+      assert.deepEqual(
+        (data.summary.repeated as Row[]).map((entry) => entry.delivers), [4]);
+      assert.equal(data.summary.blocked, 1);
+      assert.equal(data.summary.issues[0].openBlockers, 1);
+    });
+  }
+
+  const numbers = (issue: Row) => (issue.blockedBy as Row[]).map((one) => one.number);
+
+  it("is the open blockers only in view_person", async () => {
+    const { data } = await read("view_person");
+    assert.deepEqual(numbers(listedIssues(data)[0]), [8]);
+  });
+
+  it("keeps closed blockers in view_repo, in the edges too", async () => {
+    const { data } = await read("view_repo");
+    assert.deepEqual(numbers(data.issues![0]), [7, 8, 9]);
+    assert.equal(data.edges!.length, 3);
+  });
+
+  it("makes the answer shorter than with every job and blocker", async () => {
+    const { data } = await read("view_person");
+    const [one] = listedIssues(data);
+    const uncut = {
+      ...one,
+      jobs: status.records.map(() => (one.jobs as Row[])[0]),
+      blockedBy: nodes[0].blockedBy.nodes,
+    };
+    assert.ok(JSON.stringify(one).length < JSON.stringify(uncut).length);
   });
 });
 
@@ -214,15 +308,26 @@ describe("the view descriptions", () => {
     for (const name of ["view_person", "view_repo"]) {
       assert.match(of(name), /Each Issue's `runs` is always null/);
     }
-    for (const said of [
-      /`summary\.stages` counts the open Issues listed by stage/,
-      /`nextJob` in `summary\.issues` is `running`, `queued`/,
-      /`latestRun` is `running` while a job runs/,
-      /also while `nextJob` is `queued` or `waiting`/,
-      /`health\.runs` is the outcome of the repository's last Nibfin job/,
-    ]) {
-      assert.match(of("view_repo"), said);
+    for (const name of ["view_person", "view_repo"]) {
+      for (const said of [
+        /`nextJob` in `summary\.issues` is `running`, `queued`/,
+        /`latestRun` is `running` while a job runs/,
+        /also while `nextJob` is `queued` or `waiting`/,
+        /does not mean that the Issue's work is finished/,
+        /text summary counts the Issues whose next job is `queued` or `waiting`/,
+        /`jobs` holds only its newest finished job of the last 24 hours/,
+        /`view_hosts` with `repo`, and with `org` when another account owns/,
+        /lists all of them, 50 a page/,
+      ]) {
+        assert.match(of(name), said);
+      }
+      assert.ok(of(name).length <= 3000, `${name}: ${of(name).length}`);
     }
-    assert.doesNotMatch(of("view_person"), /nextJob|health\.runs/);
+    assert.match(of("view_repo"), /`summary\.stages` counts the open Issues/);
+    assert.match(of("view_repo"),
+      /`health\.runs` is the outcome of the repository's last Nibfin job/);
+    assert.match(of("view_person"), /`blockedBy` lists only open blockers/);
+    assert.match(of("view_repo"), /closed blockers included/);
+    assert.doesNotMatch(of("view_person"), /health\.runs/);
   });
 });

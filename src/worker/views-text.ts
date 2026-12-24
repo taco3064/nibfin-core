@@ -2,6 +2,7 @@
 // holds counts and codes only, never an Issue's own words.
 import { repeatedLine, repeatedOf } from "./repeated.ts";
 import type { OpError } from "./view-errors.ts";
+import { isOpenBlocker } from "./view-issue.ts";
 import type { hostsView, Listed, Status } from "./views.ts";
 
 /** Whether the Issue waits for the user: `pause`, or `pending` not being repaired. */
@@ -10,7 +11,7 @@ const needsYou = ({ issue }: Listed) =>
 
 /** How many of the Issue's blockers are still open. */
 export const openBlockers = ({ issue }: Listed) =>
-  issue.blockedBy.filter((blocker) => blocker.state === "OPEN").length;
+  issue.blockedBy.filter(isOpenBlocker).length;
 
 export function issueCounts(issues: readonly Listed[]) {
   const staged = (stage: string | null) =>
@@ -85,8 +86,13 @@ export function issueLines(
   counts: ReturnType<typeof issueCounts>,
   runs: ReturnType<typeof runCounts>,
   truncated: boolean,
+  issues: readonly Listed[],
 ): string[] {
   const { open, stages, needs_you: needs, repairing, blocked } = counts;
+  // A running Issue is not one of them, even with another job queued behind.
+  const queued = issues.filter(
+    ({ nextJob }) => nextJob === "queued" || nextJob === "waiting").length;
+  const unread = runs.complete ? "" : " (not all read)";
   return [
     `${open} open Issues${truncated ? " listed (more exist)" : ""}: scope ` +
       `${stages.scope}, shape ${stages.shape}, deliver ${stages.deliver}, done ` +
@@ -94,7 +100,9 @@ export function issueLines(
     `Needs you: ${needs}; repairing: ${repairing}; blocked by an open Issue: ${blocked}.`,
     `Latest Nibfin runs: ${runs.running} running, ${runs.succeeded} succeeded, ` +
       `${runs.failed} failed, ${runs.stopped} stopped (Issue closed)` +
-      `${runs.complete ? "" : " (not all read)"}.`,
+      `${unread}.`,
+    `Issues whose next job is queued (ready to start or still waiting): ${queued}` +
+      `${unread}.`,
     ...repeatedLine(counts.repeated),
   ];
 }
