@@ -467,6 +467,7 @@ describe("view_person", () => {
         "(Issue closed) (not all read).",
       `${queuedLine} 1 (not all read).`,
       "Your stations: 1 online, 1 of 3 job slots busy.",
+      "Manual Issues, which only you can do: 0 can be done now, 0 waiting.",
       "not read: jobs (NOT_INSTALLED)",
     ].join("\n"));
     const [search, asked] = h.deps.calls.filter((made) => made.url === "/graphql")

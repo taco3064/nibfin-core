@@ -1369,7 +1369,7 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | `usage_summary` | exactly one of `repo` or `project` (neither with a `cursor`), `org?`, `since?`, `until?` (`YYYY-MM-DD` or RFC 3339; at most 7 days, the last 7 by default), `cursor?` | of a repository: `repo`, `since`, `until`, `complete`, `covered?`, `next_cursor?`, `issues_counted`, `rows` (per stage and role: `runs`, `retries`, `tokens` and `retry_tokens` in four columns, `retry_share`, `models`, `partial`), `stages`, `total`, `models`, `top_tokens` and `top_retry_share` (at most 5 Issues each, with URLs), `skipped`, `notes`. Of a project, the last part: `org`, `project`, `since`, `until`, `complete`, `issues_counted`, the same tables over the whole project (each top Issue also with `repo`), `repos` (`repo`, `issues_counted`, `tokens`, `retry_tokens`, `retry_share`), `unread` (`repo`, `code`, `message`), `skipped`, `notes`; an intermediate part: `org`, `project`, `since`, `until`, `complete`, `progress`, `unread`, `next_cursor` |
 | `issue_usage` | `repo`, `issue`, `cursor?` | `issue`, `usage` (`comment_url`, `updated_at`, `rows`, `stages`, `total`, `models`; `null` without a usage comment), `delivered` (of a `delivered` Issue: `comment_url` and `text`, the "Pull requests" and "Delivered" sections of its closing comment, `null` without those headings; else `null`), `skipped`, `complete`, `next_cursor?`, `notes` |
 | `next_steps` | `repos?` (up to 100 `OWNER/REPO`; every repository you registered without it), `cursor?` (not with `repos`) | `actions` (at most 3, each `kind`, `rank`, `repo?` or `account?`, `reason`, `draft`), `complete`, `unchecked` (`repo?` or `account?`, `check`, `code`, `message`), `unreadable`, `nothing_to_do`, `message?`, `next_cursor?` and `next?`; see "Next steps" |
-| `view_person` | `labels?` | your open `scope` or `request` Issues assigned to you by repository, with their jobs and counts; see "Views" |
+| `view_person` | `labels?` | your open `scope` or `request` Issues assigned to you by repository, with their jobs and counts, and apart from them the manual Issues only you can do; see "Views" |
 | `view_repo` | `repo` as `OWNER/REPO`, `labels?` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?`, `labels?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
 | `view_delivered` | `from?`, `to?` (RFC 3339 with an offset, or a date), `time_zone?` (IANA; UTC by default), `org?`, `project?` or `repo?`, `labels?` | `from`, `to`, `time_zone`, `scope` (`org?`, `project?`, `repo?`), `total`, `repos` (`repo`, `total`), `days` (`date`, `total`, `repos` as `repo` and `count`, `complete`, `incomplete?` as `code` and `message`), `complete`; see "Delivered trend" |
@@ -1605,6 +1605,24 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`),
   `none` or, when its jobs were not read, `null`; `summary.runs` counts them.
   `nibfinRepos` is under "Nibfin repositories" below.
+- **Manual issues** (R14.38, R3.75). The person view also answers `manualIssues`, the
+  open Issues that Nibfin never runs and the user does: assigned to the user, in one of
+  `nibfinRepos`, without the labels `scope`, `request` and `delivered`, and either with
+  at least one open Issue waiting for them through GitHub's native Blocked by or with all
+  of the headings "What to do", "Why a person" and "When done" in their body. Each entry
+  has `repo`, `number`, `title`, `url`, `labels`, `pause`, `pending`, `openBlockers`,
+  `blocking` (the open Issues that wait for it) and `ready` (no open blocker, `pending`
+  or `pause`), and nothing of the body. Ready ones come first; within both groups the ones
+  that more Issues wait for, then by repository and number. They are not part of
+  `repos` or of any count in `summary`; the text summary counts those that can be done
+  now and those waiting. They are read in one GraphQL search after the Nibfin
+  repositories, which must use `type: ISSUE_ADVANCED`: the `ISSUE` type finds nothing
+  for `is:blocking` and gives no error. At most 100 candidates are read, and
+  `manualIssuesTruncated` says that GitHub has more, so that more may exist, also
+  beside an empty list. Otherwise `[]` means that there is none. When they were not
+  read, `manualIssues` is `null` with `manualIssuesError`: the search failed, no
+  subrequest was left, or `nibfinRepos` was not read (then the error is
+  `nibfinReposError`'s).
 - **Jobs of an Issue.** In the person and repo views, `jobs` holds at most one entry:
   the finished job of the last 24 hours that ended last, also while another job runs. It
   is `[]` when none finished, and absent beside `jobsError` when the jobs were not read.
@@ -1693,7 +1711,7 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `status.WorkerQueue`, and the whole `view_hosts` data a `status.WorkerReport`.
   `nibfinRepos[*]` is a `status.NibfinRepo`, `repos[*]` of `view_hosts` a
   `status.Registration`. The additions that the schema does not have (R14.17) are
-  `summary`, `recent`, `recordsTotal` and `next` of `view_hosts`; `issueUrl`,
+  `manualIssues` with its error and truncation flag, `summary`, `recent`, `recordsTotal` and `next` of `view_hosts`; `issueUrl`,
   `issueState`, `issueStateReason` and `issueStateError` of its records, those of
   `recent` included; `stage` of an Issue; and
   `waitingNote`. `records` is a page, not every record
@@ -1705,14 +1723,15 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   they are in `liveJobs`, not in `jobs`.
 - **Caps.** 100 Issues of the person and 200 of a repository (`truncated` marks more), 20
   `pending` states, 50 records a page and 20 recent ones, 10 Issue state calls (for the
-  Issues of those at most 70 records) and, for the person, 3 installations. The
-  Issue states of `view_hosts`, and the Nibfin repositories of the other views, are
-  read last, so they take no room from the rest; each installation reached costs a call
-  to its object, each organization a membership read and each installation with
-  registrations a listing page or more.
+  Issues of those at most 70 records) and, for the person, 3 installations and 100
+  candidates for manual Issues. The Issue states of `view_hosts`, and the Nibfin
+  repositories of the other views, are read after the rest, so they take no room from
+  it; the person view's manual Issues come after its Nibfin repositories. Each
+  installation reached costs a call to its object, each organization a membership read
+  and each installation with registrations a listing page or more.
 - **Partial results.** What could not be read carries an error (`issuesError`,
   `pendingCommentError`, `jobsError`, `lastJobError`, `statusError`, `reposError`,
-  `nibfinReposError`, `issueStateError`) and the rest is answered. `SUBREQUESTS_LIMITED` is a cap or the request's 50 subrequests;
+  `nibfinReposError`, `manualIssuesError`, `issueStateError`) and the rest is answered. `SUBREQUESTS_LIMITED` is a cap or the request's 50 subrequests;
   `ISSUE_HISTORY_TOO_LONG` is a history beyond what one read holds (100 comments, 50
   label removals), which `exclusion` reads. Only a failed first read of the user or of
   the Issues, a repository the user cannot see and, for `view_hosts`, an account without
