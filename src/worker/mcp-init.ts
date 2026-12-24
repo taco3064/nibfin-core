@@ -26,8 +26,10 @@ export const initTool: Tool["definition"] = {
     "Nibfin labels; changes repository settings (pull requests only from " +
     "collaborators, head branches kept after merge, only rebase merge); turns off " +
     "\"require branches to be up to date\" and creates or completes a ruleset on the " +
-    "default branch (pull request required, no force push or deletion, and in the " +
-    "traditional delivery mode the CI jobs as required checks); and opens a PR that " +
+    "default branch (pull request required, a new push dismisses earlier approvals, " +
+    "all conversations must be resolved before merging, no force push or deletion, " +
+    "and in the traditional delivery mode the CI jobs as required checks); and opens " +
+    "a PR that " +
     "deletes old Nibfin workflow files. It changes nothing on your machines. Call " +
     "without `hash` for the plan, show it to the user and ask; only after they " +
     "agree, call again with the plan's `hash`.",

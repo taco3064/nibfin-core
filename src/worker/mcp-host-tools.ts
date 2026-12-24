@@ -120,7 +120,13 @@ export const hostTools: readonly Tool[] = [
     "host_remove_provider",
     "Remove host provider",
     "remove_provider",
-    "Removes a provider from your own host; removing the last one stops nibfin-host.",
+    "Removes a provider from your own host. Removing the last one takes the station " +
+      "out of service: it waits for running jobs, stops nibfin-host and removes its " +
+      "service, revokes and deletes the host's keys, removes hosting connections (only " +
+      "a new code renews them) and the relay that runs commands from here, and removes " +
+      "the shared resource limit and autostart entry when no other station on the " +
+      "machine needs them. The provider's login stays. To use the host again, the user " +
+      "runs gh nibfin station add claude on it.",
     { name: "provider", schema: { type: "string", description: "claude" } },
   ),
   commandTool(

@@ -34,6 +34,31 @@ describe("MCP tool descriptions", () => {
     }
   });
 
+  it("name the further changes of the tools that make them", async () => {
+    const h = harness();
+    const answer = await h.send("/mcp",
+      { method: "POST", body: JSON.stringify(call("tools/list")) });
+    const { result } = await body(answer) as
+      { result: { tools: Array<{ name: string; description: string }> } };
+    const event = [/repository_dispatch event nibfin-proposal-updated/,
+      /every repository of the project/];
+    for (const [name, patterns] of [
+      ["init", [/new push dismisses earlier approvals/,
+        /conversations must be resolved before merging/]],
+      ["host_remove_provider", [/waits for running jobs/, /removes its service/,
+        /deletes the host's keys/, /hosting connections/, /relay/,
+        /resource limit and autostart entry/, /provider's login stays/,
+        /gh nibfin station add claude/]],
+      ["proposal_edit", event],
+      ["import_proposal", [...event, /only staged/]],
+    ] as const) {
+      const found = result.tools.find((tool) => tool.name === name)!;
+      for (const pattern of patterns) {
+        assert.match(found.description, pattern, name);
+      }
+    }
+  });
+
   it("give every tool a unique title and a hint, without a rule id", async () => {
     const h = harness();
     const answer = await h.send("/mcp",

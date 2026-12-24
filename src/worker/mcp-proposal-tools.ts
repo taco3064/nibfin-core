@@ -22,7 +22,7 @@ import type { Impact } from "./proposal/impact.ts";
 import type { ImportCheck, Project, Version } from "./proposal/index.ts";
 import { limits } from "./proposal/model.ts";
 import type { RulePlace } from "./proposal/pages.ts";
-import { projectUnknown } from "./tool-scope.ts";
+import { projectUnknown, repoUnlisted } from "./tool-scope.ts";
 
 /** Asks the chosen installation about its projects. */
 type Ask =
@@ -45,9 +45,15 @@ async function chosen(
       return await askInstallation(
         env, origin, shown.id, token, `/projects${path}`, method, body);
     } catch (error) {
-      // The object's refusal names no account; the account it was asked for is here.
-      if (error instanceof WorkerError && error.code === "PROJECT_UNKNOWN") {
-        throw projectUnknown(shown);
+      // The object's refusals name no account; the account it was asked for is here.
+      if (error instanceof WorkerError) {
+        if (error.code === "PROJECT_UNKNOWN") {
+          throw projectUnknown(shown);
+        }
+        const unlisted = error.details?.unlisted;
+        if (error.code === "REPO_ADMIN_REQUIRED" && typeof unlisted === "string") {
+          throw repoUnlisted(shown, unlisted);
+        }
       }
       throw error;
     }
@@ -125,7 +131,8 @@ async function projectRename(context: ToolContext, token: string, args: Argument
   return toolResult({ installation, project: shownProject(found) });
 }
 
-type Moved = Project & { repo: Project["repos"][number] };
+/** `unchanged` says that the repository already is as asked. */
+type Moved = Project & { repo: Project["repos"][number]; unchanged?: true };
 
 /** `project_attach` and `project_detach`. */
 const projectRepos = (attach: boolean) =>
@@ -140,8 +147,11 @@ const projectRepos = (attach: boolean) =>
         installation,
         project: next.id,
         repos: next.repos.map((repo) => repo.name),
-        preview: `The project will have these repositories after ${next.repo.name} ` +
-          `is ${attach ? "attached" : "detached"}.`,
+        preview: next.unchanged === true
+          ? `${next.repo.name} is ${attach ? "already" : "not"} in this project, ` +
+            "so nothing will change."
+          : `The project will have these repositories after ${next.repo.name} ` +
+            `is ${attach ? "attached" : "detached"}.`,
       });
     }
     const { repo } = await ask(path, method, body) as Moved;
@@ -387,6 +397,10 @@ const impactRules = "When the project has two or more repositories and the batch
   "refused until it is complete. No impact is needed for a project with one " +
   "repository, for a batch that changes no rule, or for the first version.";
 
+const announced = "After a version is saved, Nibfin sends the repository_dispatch " +
+  "event nibfin-proposal-updated to every repository of the project, which can start " +
+  "workflows there that listen for it.";
+
 const reading = { readOnlyHint: true } as const;
 const changing = { readOnlyHint: false, destructiveHint: false } as const;
 const removing = { readOnlyHint: false, destructiveHint: true } as const;
@@ -506,7 +520,8 @@ export const proposalTools: readonly Tool[] = [
       name: "proposal_edit",
       title: "Edit Proposal",
       description: "Writes one batch of changes to a Proposal as one new version. " +
-        `${writingRules} ${idRules} ${editShapes} ${impactRules} ${confirmRule}`,
+        `${writingRules} ${idRules} ${editShapes} ${impactRules} ${announced} ` +
+        confirmRule,
       inputSchema: inputs({
         project,
         base: {
@@ -621,7 +636,7 @@ export const proposalTools: readonly Tool[] = [
         "ends at a line end, a part is only staged and the project is unchanged, and " +
         "the last part answers the preview and the `sha256` of the whole file. (3) " +
         "After that preview, `yes: true` with that `sha256` and no `markdown` " +
-        `imports the staged file. ${confirmRule}`,
+        `imports the staged file. ${announced} ${confirmRule}`,
       inputSchema: inputs({
         org,
         project: {
