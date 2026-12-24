@@ -449,6 +449,57 @@ describe("nibfin host run with a named connection", () => {
     assert.doesNotMatch(h.out(), /key-own|key-acme/);
   });
 
+  it("gives a turn for what a Worker says waits, until its link is lost", async () => {
+    const dir = await hostDirWith({
+      "settings.json": JSON.stringify({
+        ...settingsJson,
+        connections: [
+          { id: "acme", worker: "https://acme.example", installation: 5, user: 7 },
+        ],
+      }),
+      "host-key": "key-own\n",
+      "host-keys/acme": "key-acme\n",
+    });
+    const podman = fakePodman(() => ({ exitCode: 0, stdout: "[]" }));
+    const links = new Map<string, { events: ConnectionEvents; sent: string[] }>();
+    let stop: (() => void) | undefined;
+    const running = runHost(["run"], io().io, deps(dir, {
+      podman: podman.run,
+      after: manualTimers().after,
+      dial: (_url, key, events) => {
+        const sent: string[] = [];
+        links.set(key, { events, sent });
+        return { send: (text) => sent.push(text), ping: () => {}, terminate: () => {} };
+      },
+      onSignal: (resolve) => {
+        stop = resolve;
+      },
+      exit: () => undefined,
+    }));
+    for (let i = 0; i < 100 && links.size < 2; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const own = links.get("key-own")!;
+    const acme = links.get("key-acme")!;
+    own.events.open();
+    acme.events.open();
+    const last = () => JSON.parse(own.sent.at(-1)!) as
+      { station?: { jobs: number }; verification: number };
+    // The hosting connection takes no agent job, so only its stage gets a turn.
+    acme.events.message(
+      JSON.stringify({ type: "waiting", agent: true, verification: true }));
+    assert.deepEqual([last().station?.jobs, last().verification], [3, 0]);
+    acme.events.close(1006, undefined, undefined);
+    assert.deepEqual([last().station?.jobs, last().verification], [3, 1]);
+    // An own connection's agent job does get a turn; it changes nothing of its own.
+    const sent = own.sent.length;
+    own.events.message(
+      JSON.stringify({ type: "waiting", agent: true, verification: false }));
+    assert.equal(own.sent.length, sent);
+    stop!();
+    assert.equal(await running, 0);
+  });
+
   it("declares the slots to own connections and sweeps each to its Worker", async () => {
     const connection = (id: string, installation: number, extra: object) => ({
       id, worker: `https://${id}.example`, installation, user: 42, ...extra,

@@ -176,16 +176,31 @@ container is removed; a held job keeps its place. A job of a kind the station ha
 place of at all does not wait. Nothing about waiting jobs is stored: after a restart the
 Worker's replay sends them again.
 
+A job that still waits in its Worker's queue has not reached the station, so each Worker
+says for which kinds of place one waits (see "Worker link"). Waiting jobs and these
+**turns** form one line, in the order the station learned of them; a connection has at
+most one turn of each kind. After every change the station walks the line: a job that
+fits takes its place, and a turn that fits **keeps** a free place for its connection.
+An entry of a connection at its `slotLimit` is passed over and keeps its position. A
+turn is no job: it counts against no limit, holds back none of its own connection's jobs
+and is not shown in the status, where a kept place counts as free. A job that arrives
+from a connection with a turn of its kind takes the turn's position, and the turn moves
+to the end of the line, so a busy connection cannot stay ahead of a waiting one. A turn
+ends when its Worker says that nothing of the kind waits, or when its link is no longer
+connected. A hosting connection gets no agent turn.
+
 Each Worker counts only its own jobs, so each is told its connection's running, held and
-waiting jobs plus what is still free for it, never more than the total. When that count
-changes, the link sends `hello` again. With one connection and no limit it never does.
+waiting jobs plus what is still free for it and not kept for another connection's turn,
+never more than the total. When that count changes, the link sends `hello` again. With
+one connection and no limit it never does.
 
 ## Worker link
 
 - One per connection. Connects to
   `wss://<worker>/installations/<installation>/hosts/connect` and sends `hello` with
   `"station": {"jobs": <n>, "providers": [...]}`, `"slots"`, `"verification": <places>`,
-  `"alive": true` and, for a hosting connection, `"verifyOnly": true`; the counts are
+  `"alive": true`, `"waiting": true` (it takes notices of waiting jobs) and, for a
+  hosting connection, `"verifyOnly": true`; the counts are
   those of "Shared places" above. `slots` gives the first provider `<n>` and the others
   0, so a Worker that does not read `station` sends no more than `<n>` jobs. When the
   connection may take no agent job there is no `station` and `slots` is `{}`.
@@ -209,6 +224,10 @@ changes, the link sends `hello` again. With one connection and no limit it never
   Worker's patterns for `reason` and `provider`. Only a `verify` job may carry
   `verifyStage: {stage, target}`, with `stage` `test` or `e2e` and a 40-hex `target`.
   An invalid job is acked with `JOB_INVALID`.
+- A `{"type": "waiting", "agent": <boolean>, "verification": <boolean>}` message says
+  for which kinds of place a job waits in that Worker. It replaces the one before; a
+  value counts only when it is `true`. A new connection starts with neither. A Worker of
+  an earlier version sends none, and its jobs get no turn.
 - With a runner, `hello` on the default and own connections also has
   `"runner": {"version"}`, with `"starts": true` when the runner writes start files and
   only one connection takes commands, and a `{"type": "command", id, command, value, mode}`
