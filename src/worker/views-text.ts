@@ -48,24 +48,27 @@ export function runCounts(issues: readonly Listed[], truncated: boolean) {
 
 /**
  * The number, concurrent jobs and busy jobs of the user's own online stations. A
- * station serving several installations is one: counted once, its job count once, its
- * busy jobs from each.
+ * station serving several installations is counted once. Each installation is told only
+ * its own jobs and the places still free for it, so the busy jobs are added up over the
+ * installations, and the free places, which they share, are counted once: the largest
+ * number any of them was told. An installation with more busy jobs than places has none
+ * free.
  */
 export function ownStations(statuses: readonly Status[], login: string) {
-  const found = new Map<string, { total: number; busy: number }>();
+  const found = new Map<string, { busy: number; free: number }>();
   for (const host of statuses.flatMap((status) => status.hosts)) {
     if (host.online && host.login.toLowerCase() === login.toLowerCase()) {
-      const known = found.get(host.name) ?? { total: 0, busy: 0 };
+      const known = found.get(host.name) ?? { busy: 0, free: 0 };
       found.set(host.name, {
-        total: Math.max(known.total, host.shared.total),
         busy: known.busy + host.shared.busy,
+        free: Math.max(known.free, host.shared.total - host.shared.busy),
       });
     }
   }
   const stations = [...found.values()];
   return {
     count: found.size,
-    total: stations.reduce((sum, { total }) => sum + total, 0),
+    total: stations.reduce((sum, { busy, free }) => sum + busy + free, 0),
     busy: stations.reduce((sum, { busy }) => sum + busy, 0),
   };
 }
