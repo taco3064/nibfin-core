@@ -12,6 +12,7 @@ import {
   formatRepairRecord,
   pendingDigest,
 } from "../stages/repair-record.ts";
+import { parseRecordText } from "./exclusion-text.ts";
 import { FakeGitHub } from "./fake-exclusion.test.ts";
 import {
   origin,
@@ -801,12 +802,18 @@ describe("MCP exclusion", () => {
   it("reads, previews and answers after the user confirms", async () => {
     const { h, access, github, ask } = await waiting();
     const list = await body(await rpc(h, access, call("tools/list")));
-    const { tools } = list.result as { tools: Array<{ name: string }> };
-    assert.ok(tools.some((t) => t.name === "exclusion"));
+    const { tools } = list.result as {
+      tools: Array<{ name: string; description: string }>;
+    };
+    const tool = tools.find((t) => t.name === "exclusion");
+    assert.match(tool!.description, /confirmed answer .* removes `pending`/);
 
     const found = (await ask(issue)).result.structuredContent;
     assert.equal(found.state, "waiting-for-choice");
-    assert.equal(found.next, undefined);
+    assert.match(found.next as string, /advice is for answering on GitHub/);
+    assert.match(found.next as string, /removes `pending` itself/);
+    const record = github.comments.at(-1)!.body as string;
+    assert.equal(found.advice, parseRecordText(record).advice);
 
     const preview = (await ask({ ...issue, option: 2 })).result.structuredContent;
     assert.match(preview.next as string, /^Nothing was changed/);
@@ -883,6 +890,28 @@ describe("MCP exclusion", () => {
     assert.match(found.next as string, /comment on the Issue on GitHub/);
     assert.match(found.next as string, new RegExp(record.url));
     assert.match(found.next as string, /then runs resume/);
+  });
+
+  it("adds nothing for a user who cannot answer", async () => {
+    const { github, ask } = await waiting();
+    github.push = false;
+    const found = (await ask(issue)).result.structuredContent;
+    assert.equal(found.state, "waiting-for-choice");
+    assert.equal(found.next, undefined);
+  });
+
+  it("adds nothing while Nibfin is repairing", async () => {
+    const { github, ask } = await waiting();
+    github.comments.pop();
+    const cause = "<!-- nibfin:pending -->\nStop.";
+    github.core(`<!-- nibfin:repair -->\n${formatRepairRecord(
+      { for: pendingDigest(cause), status: "repairing", action: "retry",
+        handled: [] },
+      { category: "A", reason: "r", evidence: "e", done: "d", advice: "a" },
+    )}`);
+    const found = (await ask(issue)).result.structuredContent;
+    assert.equal(found.state, "repairing");
+    assert.equal(found.next, undefined);
   });
 
   it("says a closed Issue has nothing to answer", async () => {
