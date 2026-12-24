@@ -22,6 +22,7 @@ import { answered, nodesOf, notFoundOnly, readIssues, repoOf }
   from "./issue-search.ts";
 import { withIssueStates } from "./issue-states.ts";
 import { type JobOutcome, outcomeOf } from "./job-outcome.ts";
+import { manualIssuesOf } from "./manual-issues.ts";
 import { chosenInstallation, type ToolContext } from "./mcp-tools.ts";
 import { type NibfinRepo, nibfinRepos, registeredIn } from "./nibfin-repos.ts";
 import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
@@ -517,7 +518,10 @@ async function nibfinReposOf(
   }
 }
 
-/** The signed-in user's open `scope` or `request` Issues assigned to them (R9.14). */
+/**
+ * The signed-in user's open `scope` or `request` Issues assigned to them (R9.14), and
+ * apart from them the manual Issues only they can do (R14.38).
+ */
 export async function personView(context: ToolContext, token: string) {
   const deps = counted(context.deps, context.count);
   const { login } = await userOf(deps, token);
@@ -565,10 +569,13 @@ export async function personView(context: ToolContext, token: string) {
     statuses.push(answer.status);
     liveJobs.push(...items.flatMap((item) => addJobs(item, answer.status)));
   }
-  // Read last, so that it takes no room from the rest of the view.
+  // Read after the rest, so that these take no room from it. The manual Issues come
+  // last, as they are limited to the Nibfin repositories.
   const used = await nibfinReposOf(context, deps, token, listedInstallations);
+  const manual = await manualIssuesOf(deps, token, login, used);
   return {
     ...used,
+    ...manual,
     login,
     repos: repos.map(([repo, items]) => ({
       repo,
