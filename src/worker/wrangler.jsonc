@@ -2,7 +2,8 @@
 // image ships it beside the bundled entry, with .github/scripts/deploy-worker.sh, to
 // the environment `staging` or `production`: two Workers with different names in the
 // Owner's one Cloudflare account (CLOUDFLARE_ACCOUNT_ID names it, so no account is
-// written here). README.md lists the
+// written here). A third environment, `preview`, serves only the MCP paths of one user
+// over production's data. README.md lists the
 // three App settings a deployment needs and the two more of the MCP sign-in.
 {
   "name": "nibfin-worker",
@@ -33,6 +34,23 @@
       "workers_dev": true,
       "durable_objects": {
         "bindings": [{ "name": "QUEUE", "class_name": "NibfinQueue" }]
+      }
+    },
+    // The code of `main` in front of production's data, for one user to try.
+    "preview": {
+      "name": "nibfin-worker-preview",
+      "workers_dev": true,
+      // Empty, to override the inherited list: this Worker owns no Durable Object data,
+      // so it must create no class of its own.
+      "migrations": [],
+      // The GitHub user id of the one user served. Not secret, and kept here so that no
+      // deploy can leave it out.
+      "vars": { "NIBFIN_ONLY_USER": "127829492" },
+      // `script_name` binds to the production Worker's objects, which run its code.
+      "durable_objects": {
+        "bindings": [
+          { "name": "QUEUE", "class_name": "NibfinQueue", "script_name": "nibfin-worker" }
+        ]
       }
     }
   }

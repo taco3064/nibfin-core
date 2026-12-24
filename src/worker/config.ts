@@ -1,7 +1,8 @@
 // The Worker's settings: the three values of the shared Nibfin App and, optionally, the
 // installation `/live` summarizes, set as Worker secrets by whoever deploys the shared
 // Worker (README.md), and optionally the addresses of the in-chat view and of the docs
-// site's text. Two more secrets serve only the MCP sign-in.
+// site's text. Two more secrets serve only the MCP sign-in. One more, optional, limits a
+// deployment to one user; the Worker config sets it as a plain variable.
 import type { DurableObjectNamespace } from "cloudflare:workers";
 import { log, WorkerError } from "./http.ts";
 
@@ -24,6 +25,11 @@ export interface WorkerEnv {
    * site's `llms-full.txt`, which the docs tools read (Proposal R14.24, R9.77).
    */
   NIBFIN_DOCS_URL?: string;
+  /**
+   * Not secret; a variable of the Worker config. The GitHub user id of the one user a
+   * deployment serves, on its MCP paths and `/live` only.
+   */
+  NIBFIN_ONLY_USER?: string;
 }
 
 export interface Config {
@@ -55,6 +61,29 @@ export function liveInstallationOf(env: WorkerEnv): number | undefined {
     log("LIVE_INSTALLATION_INVALID");
   }
   return undefined;
+}
+
+/**
+ * The GitHub user a deployment is limited to; undefined when the setting is absent. A
+ * present value that is no user id, an empty one included, is
+ * `500 WORKER_CONFIG_MISSING`: counting it as unset would serve everyone.
+ */
+export function onlyUserOf(env: WorkerEnv): number | undefined {
+  if (env.NIBFIN_ONLY_USER === undefined) {
+    return undefined;
+  }
+  const found = env.NIBFIN_ONLY_USER.trim();
+  if (!/^[1-9]\d{0,15}$/.test(found)) {
+    const message = "NIBFIN_ONLY_USER is not set to a GitHub user id";
+    throw new WorkerError(500, "WORKER_CONFIG_MISSING", message);
+  }
+  return Number(found);
+}
+
+/** Whether this deployment serves the user `id`: every user, unless it names one. */
+export function servesUser(env: WorkerEnv, id: number): boolean {
+  const only = onlyUserOf(env);
+  return only === undefined || only === id;
 }
 
 /**

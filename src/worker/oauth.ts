@@ -3,7 +3,7 @@
 // of the Nibfin App's user authorization, the token endpoint and revocation, which is
 // sign-out. Nothing is stored before the user has signed in with GitHub: what an
 // authorization needs on the way travels sealed in the form and in `state`.
-import type { Config, McpConfig, WorkerEnv } from "./config.ts";
+import { type Config, type McpConfig, servesUser, type WorkerEnv } from "./config.ts";
 import { userOf, userTokens } from "./github-user.ts";
 import type { GitHubDeps } from "./github.ts";
 import { failure, json, WorkerError } from "./http.ts";
@@ -214,6 +214,10 @@ async function callback(context: Context): Promise<Response> {
     code_verifier: asked.verifier,
   });
   const user = await userOf(deps, github.accessToken);
+  // A user the deployment does not serve gets no grant, and their tokens are dropped.
+  if (!servesUser(env, user.id)) {
+    return toClient(url, asked, { error: "access_denied" }, clear);
+  }
   const answer = await askGrants(env, user.id, "grants", {
     userId: user.id,
     clientId: asked.clientId,
@@ -226,10 +230,20 @@ async function callback(context: Context): Promise<Response> {
   return toClient(url, asked, { code }, clear);
 }
 
-/** The user whose object holds `token`, when it is one of `kinds`. */
-function ownerOf(token: string, ...kinds: TokenKind[]): number | undefined {
+/**
+ * The user whose object holds `token`, when it is one of `kinds` and the deployment
+ * serves that user.
+ */
+function ownerOf(
+  env: WorkerEnv,
+  token: string,
+  ...kinds: TokenKind[]
+): number | undefined {
   const parsed = parseToken(token);
-  return parsed !== undefined && kinds.includes(parsed.kind) ? parsed.userId : undefined;
+  return parsed !== undefined && kinds.includes(parsed.kind) &&
+      servesUser(env, parsed.userId)
+    ? parsed.userId
+    : undefined;
 }
 
 /** `POST /oauth/token`: a code or a refresh token for new tokens. */
@@ -246,7 +260,7 @@ async function token({ env, request }: Context): Promise<Response> {
   if (given === null || ["client_id", ...needed].some((name) => !asked.has(name))) {
     throw new WorkerError(400, "invalid_request", "A parameter is missing");
   }
-  const userId = ownerOf(given, code ? "nbf_code" : "nbf_refresh");
+  const userId = ownerOf(env, given, code ? "nbf_code" : "nbf_refresh");
   if (userId === undefined) {
     throw new WorkerError(400, "invalid_grant", "The code or token is not valid");
   }
@@ -265,7 +279,7 @@ async function revoke({ env, request }: Context): Promise<Response> {
   if (given === null) {
     throw new WorkerError(400, "invalid_request", "token is missing");
   }
-  const userId = ownerOf(given, "nbf_access", "nbf_refresh");
+  const userId = ownerOf(env, given, "nbf_access", "nbf_refresh");
   if (userId !== undefined) {
     await askGrants(env, userId, "revoke", { token: given });
   }
