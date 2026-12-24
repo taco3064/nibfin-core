@@ -102,8 +102,10 @@ export async function hasWriteSource(
 /**
  * The consent step under the Worker route (Proposal R4.26), when the Issue's job
  * starts on its first Assignee's host: a first Assignee who does not own the Issue's
- * repository and was not asked yet gets `pause` and one consent comment, and the job
- * stops (returns true). Other Assignees are never asked.
+ * repository, was assigned by someone else and was not asked yet gets `pause` and one
+ * consent comment, and the job stops (returns true). An Issue split from a `request`
+ * assigned to them does not count as assigned by someone else. Other Assignees are
+ * never asked.
  */
 export async function askWorkerConsent(
   scope: WorkerScope,

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { rejection } from "../github/fake-github.test.ts";
 import { type Actor, GitHubError } from "../github/index.ts";
-import { fakeIssue, fakeIssues, seedComment } from "../stages/fake-job.test.ts";
+import {
+  assigned,
+  fakeIssue,
+  fakeIssues,
+  seedComment,
+} from "../stages/fake-job.test.ts";
 import { fakeWorker } from "../stages/fake-worker.test.ts";
 import { askForConsent, consentBody, consentCommentKey } from "./consent.ts";
 
@@ -11,9 +16,10 @@ const owner = { id: 5, login: "taco" };
 const ann = { id: 7, login: "ann" };
 const bob = { id: 8, login: "bob" };
 
-/** An Issue with `assignees` and `labels`, in a repository owned by user 5. */
+/** An Issue another person assigned, in a repository owned by user 5. */
 function world(assignees: Actor[], labels = ["scope", "shaped"]) {
-  const issues = fakeIssues(fakeIssue({ assignees, labels }));
+  const events = assignees.map((user) => assigned(user.id, owner.id));
+  const issues = fakeIssues(fakeIssue({ assignees, labels, events }));
   const runner = fakeWorker(issues.github.client);
   const ask = () => askForConsent(runner.scope, issue, assignees, owner.id);
   return { issues, runner, ask };
@@ -38,6 +44,24 @@ describe("askForConsent", () => {
     assert.deepEqual(issues.github.writes(), []);
     assert.ok(!issues.github.calls.some((call) => call.path === "/graphql"));
     assert.deepEqual(runner.logs, []);
+  });
+
+  const readsWho = (issues: ReturnType<typeof world>["issues"]) =>
+    issues.github.calls.some((call) => /\/issues\/1(\/events)?$/.test(call.path));
+
+  it("asks nothing of a collaborator who assigned themself", async () => {
+    const { issues, runner, ask } = world([ann]);
+    issues.main.events?.push(assigned(ann.id, ann.id));
+    assert.equal(await ask(), false);
+    assert.deepEqual(issues.github.writes(), []);
+    assert.deepEqual(runner.logs, []);
+  });
+
+  it("reads no events for the owner or a collaborator already asked", async () => {
+    const { issues, ask } = world([owner, ann]);
+    markAsked(issues, ann);
+    assert.equal(await ask(), false);
+    assert.ok(!readsWho(issues));
   });
 
   it("adds pause, then asks a collaborator in a marked comment", async () => {

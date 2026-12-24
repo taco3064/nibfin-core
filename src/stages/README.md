@@ -114,8 +114,10 @@ its value, before any GitHub call. Core:
 - sends the next stage and every wake to the Worker (`POST /jobs`, R4.32; see
   `src/route`);
 - asks for consent when the job starts (R4.26): a first Assignee who does not own the
-  Issue's repository and has no Nibfin `consent-<id>` comment gets `pause` and that
-  one comment, and the job exits 0 without running the stage.
+  Issue's repository, has no Nibfin `consent-<id>` comment and was assigned by someone
+  else gets `pause` and that one comment, and the job exits 0 without running the
+  stage. Assigning oneself, and an Issue the Scope stage split from a `request`
+  assigned to the same person, start at once (see `src/route`).
 
 A failure Core cannot report, such as a crash, is reported by nibfin-host with
 `job <id>` (R5.7).

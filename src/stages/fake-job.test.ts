@@ -40,6 +40,20 @@ export interface FakeEvent {
   event: string;
   created_at: string;
   label?: { name: string };
+  id?: number;
+  /** An `assigned` event's person assigned and who assigned them. */
+  assignee?: { id: number };
+  assigner?: { id: number };
+}
+
+/** An `assigned` event, made now: `assigner` assigned `assignee` (user ids). */
+export function assigned(assignee: number, assigner: number): FakeEvent {
+  return {
+    event: "assigned",
+    created_at: fakeTime(),
+    assignee: { id: assignee },
+    assigner: { id: assigner },
+  };
 }
 
 let fakeSeconds = 0;
@@ -62,6 +76,8 @@ export interface FakeIssue {
   assignees: Array<{ id: number; login: string }>;
   title: string;
   body: string | null;
+  /** The author's user id; without it the Issue has no author. */
+  author?: number;
   comments: FakeComment[];
   /** Its events, oldest first; removing a label adds an `unlabeled` event. */
   events?: FakeEvent[];
@@ -109,6 +125,7 @@ function issueData(issue: FakeIssue, blockedBy: number) {
     }),
     title: issue.title,
     body: issue.body,
+    ...(issue.author === undefined ? {} : { user: { id: issue.author } }),
   };
 }
 

@@ -36,6 +36,11 @@ export {
   readLastUnlabeled,
 } from "./issue-events.ts";
 export {
+  type IssueOrigin,
+  readAssigner,
+  readIssueOrigin,
+} from "./issue-assignment.ts";
+export {
   type IssueRecord,
   namesNoIssue,
   readIssueRecord,

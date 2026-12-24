@@ -130,12 +130,22 @@ Every dispatch is a wake of the Nibfin Worker through the job socket's
   send none. It returns whether the Worker queued the job.
 - Consent (`askForConsent`): when the Issue's job starts on its first Assignee's host,
   it asks about that Assignee only (R4.26, `askWorkerConsent` in `src/cli`). An
-  Assignee other than the repository's owner who has no Nibfin comment `consent-<user id>` on the Issue (`findMarkedComment`; other authors
-  never count) is unasked. With any unasked, it adds `pause` (confirmed by the
-  read-back labels, else `GITHUB_WRITE_UNCONFIRMED`), then writes one marked
+  Assignee other than the repository's owner who has no Nibfin comment
+  `consent-<user id>` on the Issue (`findMarkedComment`; other authors never count) and
+  whom someone else assigned is unasked. With any unasked, it adds `pause` (confirmed
+  by the read-back labels, else `GITHUB_WRITE_UNCONFIRMED`), then writes one marked
   `consent-<user id>` comment per unasked Assignee in GitHub's order, mentioning them,
   and the job stops. Removing `pause` is the go-ahead; the comment says this is a
   consent step, not a security control. Each Assignee is asked once per Issue.
+- Who assigned (`assignedOwnWork`), read only for an Assignee who is not the owner and
+  has no consent comment. The assignment in force is the latest `assigned` event for
+  them; users are compared by id. No question is needed when its assigner is the
+  Assignee, or when the Nibfin App is both the Issue's author and the assigner and a
+  body line `Origin: <Issue URL>` names a `request`, open or closed, that has the same
+  Assignee (an Issue the Scope stage split from it). Anything else is asked. So is a
+  case GitHub cannot answer (no event, no assigner, or a read that fails after its
+  retries, such as a request in a repository the job's token does not cover): the job
+  log names the Issue and the cause, and the job does not fail.
 - `rerouteIssue`: after the repair stage removed `pending` (in the route job or the
   repair job), reads the route again and dispatches it through `dispatchStage`, or
   logs that nothing runs.
