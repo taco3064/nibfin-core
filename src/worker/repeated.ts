@@ -1,7 +1,8 @@
 // The Issues that Deliver keeps redoing, for the person and repo views: open, not
-// delivered, with repeated successful Deliver jobs among the finished ones shown. A
-// successful job only ran to its end, so it may have sent the Issue back. This is a
-// count only: it names no cause and does not say that the user has to act.
+// delivered, with repeated successful Deliver jobs among all their finished ones of the
+// last 24 hours, not only the newest one that a view's answer gives. A successful job
+// only ran to its end, so it may have sent the Issue back. This is a count only: it
+// names no cause and does not say that the user has to act.
 import type { Listed } from "./views.ts";
 
 export function repeatedOf(issues: readonly Listed[]) {

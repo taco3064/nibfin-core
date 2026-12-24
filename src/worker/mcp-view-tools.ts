@@ -6,6 +6,7 @@ import { labels } from "./mcp-card-text.ts";
 import { inputs, org, type Tool, type ToolContext } from "./mcp-tools.ts";
 import { stages } from "./queue.ts";
 import { repository } from "./repo-name.ts";
+import { personIssue, withNewestJob } from "./view-issue.ts";
 import {
   hostsText,
   issueCounts,
@@ -35,6 +36,7 @@ const perIssue = (item: Listed) => ({
   stage: item.issue.stage,
   state: item.issue.repair?.state ?? null,
   latestRun: item.latestRun,
+  nextJob: item.nextJob,
   ...(item.blockedByComplete ? {} : { blockedByComplete: item.blockedByComplete }),
   openBlockers: openBlockers(item),
 });
@@ -49,7 +51,7 @@ async function viewPerson(context: ToolContext, token: string): Promise<object> 
     ? null
     : ownStations(view.statuses, view.login);
   const text = [
-    ...issueLines(counts, runs, truncated),
+    ...issueLines(counts, runs, truncated, issues),
     ...(stations === null
       ? []
       : [`Your stations: ${stations.count} online, ${stations.busy} of ` +
@@ -62,7 +64,8 @@ async function viewPerson(context: ToolContext, token: string): Promise<object> 
   ].join("\n");
   return viewResult(text, {
     user: view.login,
-    repos: view.repos,
+    repos: view.repos.map((group) =>
+      ({ ...group, issues: group.issues.map(personIssue) })),
     liveJobs,
     ...waitingNoteOf(liveJobs),
     truncated,
@@ -100,7 +103,7 @@ async function viewRepo(
     : { answered: false, error };
   const text = [
     `${view.repo}.`,
-    ...issueLines(counts, runCounts(issues, truncated), truncated),
+    ...issueLines(counts, runCounts(issues, truncated), truncated, issues),
     queue === undefined
       ? "Worker: no status."
       : `Worker: answered, ${queue.hostsOnline} of ${queue.hostsTotal} stations ` +
@@ -115,7 +118,7 @@ async function viewRepo(
   ].join("\n");
   return viewResult(text, {
     repo: view.repo,
-    issues: issues.map(({ issue }) => issue),
+    issues: issues.map(({ issue }) => withNewestJob(issue)),
     permission: view.permission,
     liveJobs,
     ...waitingNoteOf(liveJobs),
@@ -131,10 +134,7 @@ async function viewRepo(
     health: { runs, worker },
     summary: {
       ...counts,
-      issues: issues.map((item) => ({
-        ...perIssue(item),
-        nextJob: item.nextJob,
-      })),
+      issues: issues.map(perIssue),
     },
   });
 }
@@ -150,13 +150,13 @@ const closedNote = "A job result of `ISSUE_CLOSED` means the job stopped because
 const issueNote = "Each Issue's `stage` is decided by its labels alone: without " +
   "`scope`, it is `scope` with `request` and null otherwise; with `scope`, it is " +
   "`done` with `delivered`, else `deliver` with `shaped`, else `shape`. Each " +
-  "Issue's `runs` is always null, as workflow runs are not read; Nibfin's jobs " +
-  "are under `jobs`: finished ones under the Issue's `jobs`, running and waiting " +
-  "ones under " +
-  "`liveJobs`. A `pending` Issue is answered with the `answer` tool, or with the " +
-  "`exclusion` tool when it has an exclusion record; the `pause` and `resume` tools " +
-  `pause and resume Issues. ${closedNote} The Issue's \`latestRun\` is then ` +
-  `\`stopped\`. ${dataNote}`;
+  "Issue's `runs` is always null, as workflow runs are not read. Running and " +
+  "waiting Nibfin jobs are under `liveJobs`. An Issue's `jobs` holds only its newest " +
+  "finished job of the last 24 hours; `view_hosts` with `repo`, and with `org` when " +
+  "another account owns the repository, lists all of them, 50 a page. A `pending` " +
+  "Issue is answered with the `answer` tool, or with the `exclusion` tool when it " +
+  "has an exclusion record; the `pause` and `resume` tools pause and resume Issues. " +
+  `${closedNote} The Issue's \`latestRun\` is then \`stopped\`. ${dataNote}`;
 
 const summaryNote = "`summary.blocked` counts the listed Issues that wait on at least " +
   "one open Issue, and each Issue in `summary.issues` has `openBlockers`, the " +
@@ -173,16 +173,20 @@ const repeatedNote = "A job's `success` means only that the run ended normally, 
 
 const personNote = "`summary.stations` is null when no station status was read; " +
   "otherwise `count` is your own online stations, and `total` and `busy` are " +
-  "job slots across those stations, not stations.";
+  "job slots across those stations, not stations. An Issue's `blockedBy` lists only " +
+  "open blockers.";
 
-const repoNote = "`summary.stages` counts the open Issues listed by stage, with " +
-  "`none` for those without a stage. `nextJob` in `summary.issues` is `running`, " +
+const nextNote = "`nextJob` in `summary.issues` is `running`, " +
   "`queued` (the Issue's next job starts next, nothing blocks it), `waiting` " +
   "(something blocks it; the reason is under `liveJobs`) or null (there is no " +
   "running or queued job, or the jobs were not read, and then `latestRun` is null " +
   "too). `latestRun` is `running` while a job runs. Otherwise it is the outcome of " +
   "the last finished job, also while `nextJob` is `queued` or `waiting`, so it " +
-  "does not mean that the Issue's work is finished. `health.runs` is the outcome " +
+  "does not mean that the Issue's work is finished. The text summary counts the " +
+  "Issues whose next job is `queued` or `waiting`.";
+
+const repoNote = "`summary.stages` counts the open Issues listed by stage, with " +
+  "`none` for those without a stage. `health.runs` is the outcome " +
   "of the repository's last Nibfin job in the last 24 hours that you may see: " +
   "`success`, `failed`, `stopped`, `none in 24 h`, or null when the status was " +
   "not read.";
@@ -195,7 +199,7 @@ export const viewTools: readonly Tool[] = [
       description: "Your view: your open Issues that have `scope` or `request` and " +
         "are assigned to you, by repository, and the repositories you use Nibfin in, " +
         "under " +
-        `\`nibfinRepos\`. ${issueNote} ${summaryNote} ${personNote} ` +
+        `\`nibfinRepos\`. ${issueNote} ${summaryNote} ${nextNote} ${personNote} ` +
         repeatedNote,
       inputSchema: inputs({ labels }),
       annotations: readOnly,
@@ -209,7 +213,7 @@ export const viewTools: readonly Tool[] = [
       description: "A repository's view: its open Issues, their `blocked by` edges " +
         "(closed blockers included), whether Nibfin runs, whether the Worker " +
         "answers and the repositories you use Nibfin in, under `nibfinRepos`. " +
-        `${issueNote} ${summaryNote} ${repoNote} ${repeatedNote}`,
+        `${issueNote} ${summaryNote} ${nextNote} ${repoNote} ${repeatedNote}`,
       inputSchema: inputs(
         { repo: { type: "string", minLength: 1, description: "OWNER/REPO" }, labels },
         ["repo"]),

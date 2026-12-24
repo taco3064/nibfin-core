@@ -115,6 +115,7 @@ export interface ViewIssue {
   blockedBy: Blocker[];
   /** Workflow runs are not read; Nibfin's jobs are under `jobs`. */
   runs: null;
+  /** Every finished job, newest first; a view's answer gives only the newest. */
   jobs?: IssueJob[];
   jobsError?: OpError;
 }
