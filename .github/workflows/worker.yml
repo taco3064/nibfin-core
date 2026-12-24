@@ -6,9 +6,12 @@ name: Worker
 # passed e2e gate verified: the release workflow of nibfin-e2e publishes this repository's
 # Release `vX.Y.Z` with that digest in its body, and release-worker.yml starts the
 # production deploy from it. It can still be run by hand, for example for the gate of a switch.
+# image.yml also starts it for the preview Worker after every image of main (R8.45).
 # Each target is a GitHub Environment of this repository holding that Cloudflare account's
 # token and the Worker's settings; after the deploy those settings are written to the
-# Worker as secrets, so a deploy never drops one and no value is printed (R1.17).
+# Worker as secrets, so a deploy never drops one and no value is printed (R1.17). The preview
+# Worker uses production's settings (R8.46), so its job runs in the production Environment,
+# without a deployment record there.
 
 on:
   workflow_call:
@@ -22,9 +25,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: staging or production
+        description: staging, production or preview
         type: choice
-        options: [staging, production]
+        options: [staging, production, preview]
         required: true
       digest:
         description: The image digest to deploy (sha256:<64 hex>), verified by an e2e gate for production
@@ -42,7 +45,9 @@ jobs:
     name: deploy (${{ inputs.target }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: ${{ inputs.target }}
+    environment:
+      name: ${{ inputs.target == 'preview' && 'production' || inputs.target }}
+      deployment: ${{ inputs.target != 'preview' }}
     permissions:
       contents: read
       packages: read

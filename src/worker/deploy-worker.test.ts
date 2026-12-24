@@ -116,7 +116,7 @@ const leftovers = () => {
 };
 
 describe("deploy-worker.sh", () => {
-  for (const target of ["staging", "production"]) {
+  for (const target of ["staging", "production", "preview"]) {
     it(`deploys the image's bundle and config to ${target}`, () => {
       const result = deploy([target, digest]);
       assert.equal(result.status, 0, result.stderr);
@@ -136,7 +136,7 @@ describe("deploy-worker.sh", () => {
 
   for (const [name, args] of [
     ["no arguments", []],
-    ["another target", ["preview", digest]],
+    ["another target", ["testing", digest]],
     ["a tag without a digest", ["staging", "ghcr.io/acme/nibfin:main"]],
     ["a short digest", ["staging", "ghcr.io/acme/nibfin@sha256:0000"]],
     ["an option as the image", ["staging", `--x@sha256:${"0".repeat(64)}`]],

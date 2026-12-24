@@ -1,15 +1,15 @@
 #!/bin/sh
 # Deploys the shared Nibfin Worker as it ships in one Nibfin image: the bundle and
 # config in /opt/nibfin/worker of that image digest, unchanged, to the environment
-# staging or production of the config. The Owner's release flow calls it with the digest
-# it verified, so the released Worker is the one in the verified image.
+# staging, production or preview of the config. The Owner's release flow calls it with the
+# digest it verified, so the released Worker is the one in the verified image.
 # The Cloudflare account and token come from CLOUDFLARE_ACCOUNT_ID and
 # CLOUDFLARE_API_TOKEN, which only wrangler reads; wrangler is the repository's own
 # (npm ci). It needs docker and node. Everything is written under .wrangler/ and removed.
-# Usage: deploy-worker.sh <staging|production> <image>@sha256:<64 hex>
+# Usage: deploy-worker.sh <staging|production|preview> <image>@sha256:<64 hex>
 set -eu
 
-usage="usage: deploy-worker.sh <staging|production> <image>@sha256:<64 hex>"
+usage="usage: deploy-worker.sh <staging|production|preview> <image>@sha256:<64 hex>"
 
 fail() {
   echo "deploy-worker: $*" >&2
@@ -20,7 +20,7 @@ fail() {
 target="$1"
 image="$2"
 case "$target" in
-  staging | production) ;;
+  staging | production | preview) ;;
   *) fail "$usage" ;;
 esac
 # One line only, as grep matches line by line; no leading "-", which docker would read

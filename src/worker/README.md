@@ -137,20 +137,22 @@ image (R8.36):
 
 ```sh
 npm ci
-npm run deploy:worker -- <staging|production> <image>@sha256:<digest>
+npm run deploy:worker -- <staging|production|preview> <image>@sha256:<digest>
 ```
 
 In this repository the workflow `worker.yml` runs it: `image.yml` calls it for `staging`
 after every image of `main`, and a Release `vX.Y.Z` of the release flow starts it for
 `production` with the digest an e2e gate verified (the evidence run of that release), which
-the Release body names. The Owner can also run it for `production` by hand.
+the Release body names. `image.yml` also starts it for `preview` after every image of
+`main`, as a run of its own, so that a failed preview deploy does not fail the Image run.
+The Owner can also run it by hand.
 
 The same Release also publishes `server.json` (next to this README) to the official MCP
 Registry as `io.github.taco3064/nibfin`, with the Release's version in place of the file's
 `version` (`.github/workflows/release-worker.yml`, signed in with the workflow's GitHub OIDC
 token). Change the listing's description, links or icon in that file. `staging` and
-`production` each have a GitHub Environment of the same name, and the preview Worker is
-given production's values. The deploy script and the workflow do not take `preview` yet.
+`production` each have a GitHub Environment of the same name; the job for `preview` runs in
+`production`'s, without a deployment record, so the preview Worker gets production's values.
 Each Environment holds `CLOUDFLARE_API_TOKEN` and the secret settings below as secrets, and
 `CLOUDFLARE_ACCOUNT_ID`, `NIBFIN_APP_CLIENT_ID`, `NIBFIN_LIVE_INSTALLATION`,
 `NIBFIN_MCP_APP_URL` and `NIBFIN_DOCS_URL` as variables. After each deploy the workflow
