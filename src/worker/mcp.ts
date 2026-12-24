@@ -12,8 +12,15 @@
 // (`mcp-docs-tools.ts`) only read the public docs site and use no token or user, and
 // `card_text` uses no token either: it only reads the in-chat view's public file. The
 // in-chat view (`mcp-app.ts`) is a `ui://` resource the Worker takes from the file
-// gh-nibfin publishes (R9.37).
-import { type Config, mcpAppUrlOf, readMcpConfig, type WorkerEnv } from "./config.ts";
+// gh-nibfin publishes (R9.37). A deployment that names one user refuses every other
+// user's token as an invalid one.
+import {
+  type Config,
+  mcpAppUrlOf,
+  readMcpConfig,
+  servesUser,
+  type WorkerEnv,
+} from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
 import { bearer, failure, json, WorkerError } from "./http.ts";
 import { hasUserToken } from "./identify.ts";
@@ -176,6 +183,10 @@ async function serve(context: Context): Promise<Response> {
   ) {
     return unauthorized(url, token !== undefined);
   }
+  // An access token names its user, so another one's is refused before anything is asked.
+  if (grant !== undefined && !servesUser(context.env, grant.userId)) {
+    return unauthorized(url, true);
+  }
   const text = await request.text();
   const message = parse(text);
   const oversized = text.length > maxMessage;
@@ -251,6 +262,9 @@ async function answerUserToken(
   token: string,
 ): Promise<Response> {
   const user = await appUserOf(counted(context.deps, count), context.config, token);
+  if (!servesUser(context.env, user.id)) {
+    throw new WorkerError(401, "USER_TOKEN_INVALID", "This user is not served here");
+  }
   const refresh = () => Promise.reject(
     new WorkerError(401, "USER_TOKEN_INVALID", "GitHub did not accept the token"));
   const signOut = () => Promise.resolve();

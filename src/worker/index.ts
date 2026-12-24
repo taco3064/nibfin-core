@@ -5,8 +5,14 @@
 // `/installed` and `/exclusion` and the Owner's `/usage` itself, serves `/mcp` with its
 // sign-in paths (`mcp.ts`) and hands every other request to the object of the
 // installation it names, with the count of its subrequests so far, which `init` keeps
-// within the limit.
-import { liveInstallationOf, readConfig, type WorkerEnv } from "./config.ts";
+// within the limit. A deployment that names one user serves only the MCP paths and
+// `GET /live`, and answers 404 to the rest before asking any object.
+import {
+  liveInstallationOf,
+  onlyUserOf,
+  readConfig,
+  type WorkerEnv,
+} from "./config.ts";
 import { exclusionAnswer, exclusionRead } from "./exclusion.ts";
 import { realDeps } from "./github.ts";
 import { failure, json, log, WorkerError } from "./http.ts";
@@ -130,10 +136,14 @@ async function liveSummaryOf(request: Request, env: WorkerEnv): Promise<object> 
 async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   const { pathname } = new URL(request.url);
   const config = readConfig(env);
+  const live = request.method === "GET" && pathname === "/live";
+  if (onlyUserOf(env) !== undefined && !live && !isMcpPath(pathname)) {
+    throw notFound();
+  }
   if (pathname === "/webhook") {
     return webhook(request, env, config.webhookSecret);
   }
-  if (request.method === "GET" && pathname === "/live") {
+  if (live) {
     const summary = await liveSummaryOf(request, env);
     return json(200, { build: bundleBuild(), ...summary });
   }
