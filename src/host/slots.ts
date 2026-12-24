@@ -89,34 +89,57 @@ export class SlotPool {
   }
 
   /**
+   * Whether `entry` can have a place beside the ones `kept` for turns ahead of it: one
+   * of its kind is free and its connection is under its limit.
+   */
+  #open({ owner, kind }: Seat, kept: readonly Turn[]): boolean {
+    const ahead = kept.filter((turn) => turn.kind === kind).length;
+    return this.#free(kind) > ahead && this.#room(owner) > 0;
+  }
+
+  /** The turns that keep a free place now. Changes nothing. */
+  #kept(): Turn[] {
+    const kept: Turn[] = [];
+    for (const entry of this.#line) {
+      if (!isJob(entry) && this.#open(entry, kept)) {
+        kept.push(entry);
+      }
+    }
+    return kept;
+  }
+
+  /**
    * Walks the line in order: a job that fits takes its place, and a turn that fits
    * keeps a free place from everything behind it. An entry whose connection is at its
-   * limit is passed over. A turn counts against no limit. Returns the jobs that took a
-   * place and the turns that keep one.
+   * limit is passed over. A turn counts against no limit. A job that starts can take
+   * its connection to its limit and so free a place that an earlier turn of it kept,
+   * so the walk repeats until nothing more starts. Returns the jobs that took a place.
    */
-  #walk(): { started: Waiter[]; kept: Turn[] } {
+  #walk(): Waiter[] {
     const started: Waiter[] = [];
-    const kept: Turn[] = [];
-    this.#line = this.#line.filter((entry) => {
-      const { owner, kind } = entry;
-      const free = this.#free(kind) - kept.filter((turn) => turn.kind === kind).length;
-      if (free <= 0 || this.#room(owner) <= 0) {
-        return true;
-      }
-      if (!isJob(entry)) {
-        kept.push(entry);
-        return true;
-      }
-      this.#held.set(keyOf(owner, entry.id), entry);
-      started.push(entry);
-      return false;
-    });
-    return { started, kept };
+    let before: number;
+    do {
+      before = started.length;
+      const kept: Turn[] = [];
+      this.#line = this.#line.filter((entry) => {
+        if (!this.#open(entry, kept)) {
+          return true;
+        }
+        if (!isJob(entry)) {
+          kept.push(entry);
+          return true;
+        }
+        this.#held.set(keyOf(entry.owner, entry.id), entry);
+        started.push(entry);
+        return false;
+      });
+    } while (started.length > before);
+    return started;
   }
 
   /** Starts the waiting jobs that now fit, except `asked`, whose caller starts it. */
   #settle(asked?: Waiter): void {
-    for (const waiter of this.#walk().started) {
+    for (const waiter of this.#walk()) {
       if (waiter !== asked) {
         waiter.start();
       }
@@ -207,8 +230,7 @@ export class SlotPool {
   declared(owner: string, kind: string): number {
     const own = [...this.#held.values(), ...this.#line.filter(isJob)].filter(
       (claim) => claim.owner === owner && claim.kind === kind).length;
-    // No job in the line fits after a change, so this walk only finds the kept places.
-    const others = this.#walk().kept.filter(
+    const others = this.#kept().filter(
       (turn) => turn.kind === kind && turn.owner !== owner).length;
     const free = Math.min(this.#free(kind) - others, this.#room(owner));
     return Math.min(this.#total(kind), own + Math.max(0, free));

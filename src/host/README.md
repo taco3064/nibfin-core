@@ -179,15 +179,15 @@ Worker's replay sends them again.
 A job that still waits in its Worker's queue has not reached the station, so each Worker
 says for which kinds of place one waits (see "Worker link"). Waiting jobs and these
 **turns** form one line, in the order the station learned of them; a connection has at
-most one turn of each kind. After every change the station walks the line: a job that
-fits takes its place, and a turn that fits **keeps** a free place for its connection.
-An entry of a connection at its `slotLimit` is passed over and keeps its position. A
-turn is no job: it counts against no limit, holds back none of its own connection's jobs
-and is not shown in the status, where a kept place counts as free. A job that arrives
-from a connection with a turn of its kind takes the turn's position, and the turn moves
-to the end of the line, so a busy connection cannot stay ahead of a waiting one. A turn
-ends when its Worker says that nothing of the kind waits, or when its link is no longer
-connected. A hosting connection gets no agent turn.
+most one turn of each kind. After every change the station walks the line, again until
+nothing more starts: a job that fits takes its place, and a turn that fits **keeps** a
+free place for its connection. An entry of a connection at its `slotLimit` is passed
+over and keeps its position. A turn is no job: it counts against no limit, holds back
+none of its own connection's jobs and is not shown in the status, where a kept place
+counts as free. A job that arrives from a connection with a turn of its kind takes the
+turn's position, and the turn moves to the end of the line, so a busy connection cannot
+stay ahead of a waiting one. A turn ends when its Worker says that nothing of the kind
+waits, or when its link is no longer connected. A hosting connection gets no agent turn.
 
 Each Worker counts only its own jobs, so each is told its connection's running, held and
 waiting jobs plus what is still free for it and not kept for another connection's turn,
