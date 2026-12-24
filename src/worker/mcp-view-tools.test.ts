@@ -473,7 +473,8 @@ describe("view_person", () => {
     ].join("\n"));
     const [search, asked] = h.deps.calls.filter((made) => made.url === "/graphql")
       .map((made) => made.body as { variables: Row });
-    assert.equal(search.variables.search, "is:issue is:open label:scope assignee:ann");
+    assert.equal(search.variables.search,
+      "is:issue is:open label:scope,request assignee:ann");
     assert.deepEqual(
       [asked.variables.number0, asked.variables.number1], [1, 3]);
   });

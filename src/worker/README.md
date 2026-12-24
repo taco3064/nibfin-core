@@ -1287,7 +1287,7 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | `usage_summary` | `repo`, `since?`, `until?` (`YYYY-MM-DD` or RFC 3339; at most 7 days, the last 7 by default), `cursor?` | `repo`, `since`, `until`, `complete`, `covered?`, `next_cursor?`, `issues_counted`, `rows` (per stage and role: `runs`, `retries`, `tokens` and `retry_tokens` in four columns, `retry_share`, `models`, `partial`), `stages`, `total`, `models`, `top_tokens` and `top_retry_share` (at most 5 Issues each, with URLs), `skipped`, `notes` |
 | `issue_usage` | `repo`, `issue`, `cursor?` | `issue`, `usage` (`comment_url`, `updated_at`, `rows`, `stages`, `total`, `models`; `null` without a usage comment), `delivered` (of a `delivered` Issue: `comment_url` and `text`, the "Pull requests" and "Delivered" sections of its closing comment, `null` without those headings; else `null`), `skipped`, `complete`, `next_cursor?`, `notes` |
 | `next_steps` | `repos?` (up to 100 `OWNER/REPO`; every repository you registered without it), `cursor?` (not with `repos`) | `actions` (at most 3, each `kind`, `rank`, `repo?` or `account?`, `reason`, `draft`), `complete`, `unchecked` (`repo?` or `account?`, `check`, `code`, `message`), `unreadable`, `nothing_to_do`, `message?`, `next_cursor?` and `next?`; see "Next steps" |
-| `view_person` | `labels?` | your open `scope` Issues assigned to you by repository, with their jobs and counts; see "Views" |
+| `view_person` | `labels?` | your open `scope` or `request` Issues assigned to you by repository, with their jobs and counts; see "Views" |
 | `view_repo` | `repo` as `OWNER/REPO`, `labels?` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?`, `labels?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
 | `view_delivered` | `from?`, `to?` (RFC 3339 with an offset, or a date), `time_zone?` (IANA; UTC by default), `org?`, `project?` or `repo?`, `labels?` | `from`, `to`, `time_zone`, `scope` (`org?`, `project?`, `repo?`), `total`, `repos` (`repo`, `total`), `days` (`date`, `total`, `repos` as `repo` and `count`, `complete`, `incomplete?` as `code` and `message`), `complete`; see "Delivered trend" |
@@ -1505,8 +1505,8 @@ that user may see it (R2.13, R5.43, R5.60). Data only a station has (the image v
 memory) is not shown. A job result of `ISSUE_CLOSED` (the job's Issue was closed while
 it ran, R4.58) is not a failure: the views tell it apart as stopped.
 
-- **Person.** The open Issues with `scope` assigned to the user, as `repos`. Each Issue
-  has its `stage`, its blockers, its finished Nibfin jobs under `jobs` and, with
+- **Person.** The open Issues with `scope` or `request` assigned to the user, as
+  `repos`. Each Issue has its `stage`, its blockers, its finished Nibfin jobs under `jobs` and, with
   `pending`, its state under `repair` (`repairing`, `choose` or `act`), by the same rule
   as `exclusion`. `summary` holds the counts by stage (from labels alone: `scope`,
   `shape`, `deliver`, `done` and `none` for no stage, which add up to `open`),

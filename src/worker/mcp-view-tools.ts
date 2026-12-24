@@ -192,8 +192,9 @@ export const viewTools: readonly Tool[] = [
     definition: {
       name: "view_person",
       title: "View person's work",
-      description: "Your view: your open Issues that have `scope` and are assigned " +
-        "to you, by repository, and the repositories you use Nibfin in, under " +
+      description: "Your view: your open Issues that have `scope` or `request` and " +
+        "are assigned to you, by repository, and the repositories you use Nibfin in, " +
+        "under " +
         `\`nibfinRepos\`. ${issueNote} ${summaryNote} ${personNote} ` +
         repeatedNote,
       inputSchema: inputs({ labels }),

@@ -171,6 +171,36 @@ describe("the next job", () => {
   });
 });
 
+describe("requests in view_person", () => {
+  const nodes = [
+    node(1, "request", "pending"),
+    node(2, "request", "pause"),
+    node(3, "request"),
+    node(4, "request", "scope", "shaped"),
+  ];
+
+  it("are listed once, staged and counted as other Issues are", async () => {
+    const { data } = await view("view_person", nodes);
+    assert.deepEqual(data.summary.issues.map((issue) => issue.number), [1, 2, 3, 4]);
+    assert.equal(data.summary.open, 4);
+    assert.deepEqual(data.summary.stages,
+      { scope: 3, shape: 0, deliver: 1, done: 0, none: 0 });
+    assert.equal(data.summary.needs_you, 2);
+  });
+
+  it("are named by the description", async () => {
+    const h = harness();
+    const { access } = await signedIn(h);
+    const answer = await rpc(h, access, call("tools/list"));
+    const { result } = await answer.json() as {
+      result: { tools: Array<{ name: string; description: string }> };
+    };
+    const { description } = result.tools.find((item) => item.name === "view_person")!;
+    assert.match(description, /open Issues that have `scope` or `request`/);
+    assert.ok(description.length <= 3000);
+  });
+});
+
 describe("the view descriptions", () => {
   it("say what the run fields mean", async () => {
     const h = harness();
