@@ -36,7 +36,47 @@ describe("own stations", () => {
       ],
     };
     assert.deepEqual(
-      ownStations([first, second], "Ann"), { count: 1, total: 3, busy: 3 });
+      ownStations([first, second], "Ann"), { count: 1, total: 5, busy: 3 });
+  });
+
+  // One station, told to one installation after another as [busy, total].
+  const served = (...told: [number, number][]) => ownStations(told.map(
+    ([busy, total]) =>
+      ({ ...emptyStatus, hosts: [station("box", "ann", total, busy)] })), "ann");
+
+  it("adds up the busy places and counts the shared free places once", () => {
+    assert.deepEqual(served([2, 5], [1, 4]), { count: 1, total: 6, busy: 3 });
+  });
+
+  it("counts all places busy across two installations", () => {
+    assert.deepEqual(served([3, 3], [3, 3]), { count: 1, total: 6, busy: 6 });
+  });
+
+  it("takes the largest number of free places, in either order", () => {
+    assert.deepEqual(served([2, 5], [1, 3]), { count: 1, total: 6, busy: 3 });
+    assert.deepEqual(served([1, 3], [2, 5]), { count: 1, total: 6, busy: 3 });
+  });
+
+  it("keeps the numbers of a station serving one installation", () => {
+    assert.deepEqual(served([1, 3]), { count: 1, total: 3, busy: 1 });
+  });
+
+  it("never counts more busy places than places", () => {
+    assert.deepEqual(served([3, 1]), { count: 1, total: 3, busy: 3 });
+    assert.deepEqual(served([3, 1], [0, 2]), { count: 1, total: 5, busy: 3 });
+  });
+
+  it("adds up two stations serving two installations", () => {
+    const first = {
+      ...emptyStatus,
+      hosts: [station("box", "ann", 5, 2), station("rig", "ann", 2, 2)],
+    };
+    const second = {
+      ...emptyStatus,
+      hosts: [station("box", "ann", 4, 1), station("rig", "ann", 1, 1)],
+    };
+    assert.deepEqual(
+      ownStations([first, second], "ann"), { count: 2, total: 9, busy: 6 });
   });
 
   it("counts each of the user's online stations", () => {

@@ -1616,8 +1616,10 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `needs_you`, `repairing`, `blocked` (the listed Issues waiting on at least one open
   Issue, which still count under their stage), the latest conclusions and the user's own
   online stations: `stations.count` is the stations, `total` and `busy` the job slots
-  across them. Each Issue of `summary.issues` has `openBlockers`, its open blockers, and
-  `nextJob` (see "Next job").
+  across them. For a station that serves several installations, `busy` adds up their
+  jobs and `total` is that plus the largest number of free places one of them was told.
+  Each Issue of `summary.issues` has `openBlockers`, its open blockers, and `nextJob`
+  (see "Next job").
   An Issue's `latestRun` is
   `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`),
   `none` or, when its jobs were not read, `null`; `summary.runs` counts them.
