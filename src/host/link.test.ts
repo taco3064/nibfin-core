@@ -32,6 +32,7 @@ function harness() {
   const jobs: HostJob[] = [];
   const invalid: InvalidJob[] = [];
   const stops: string[] = [];
+  const waiting: object[] = [];
   let events = 0;
   const link = new WorkerLink({
     base: "https://w.example",
@@ -61,13 +62,14 @@ function harness() {
     onJob: (job) => jobs.push(job),
     onInvalidJob: (error) => invalid.push(error),
     onStop: (id) => stops.push(id),
+    onWaiting: (said) => waiting.push(said),
     onHostEvent: () => {
       events += 1;
     },
   });
   const last = () => connections[connections.length - 1];
   return {
-    link, timers, connections, lines, states, jobs, invalid, stops, last,
+    link, timers, connections, lines, states, jobs, invalid, stops, waiting, last,
     events: () => events,
   };
 }
@@ -87,7 +89,7 @@ describe("WorkerLink", () => {
     h.last().events.open();
     assert.deepEqual(h.last().sent, [
       '{"type":"hello","station":{"jobs":2,"providers":["scripted","claude"]},' +
-        '"slots":{"scripted":2,"claude":0},"verification":1,"alive":true}',
+        '"slots":{"scripted":2,"claude":0},"verification":1,"alive":true,"waiting":true}',
     ]);
     assert.equal(h.link.state, "connected");
     assert.deepEqual(h.states, ["connecting", "connected"]);
@@ -225,6 +227,25 @@ describe("WorkerLink", () => {
     assert.equal(h.lines.filter((l) => /stop without a valid job id/.test(l)).length, 2);
   });
 
+  it("hands over a notice of waiting jobs, taking only `true` as true", () => {
+    const h = harness();
+    h.link.start();
+    h.last().events.open();
+    for (const said of [
+      { agent: true, verification: false },
+      { agent: "true", verification: true },
+      {},
+    ]) {
+      h.last().events.message(JSON.stringify({ type: "waiting", ...said }));
+    }
+    assert.deepEqual(h.waiting, [
+      { agent: true, verification: false },
+      { agent: false, verification: true },
+      { agent: false, verification: false },
+    ]);
+    assert.equal(h.events(), 1);
+  });
+
   it("ignores a stopped link's late events and dials no more", () => {
     const h = harness();
     h.link.start();
@@ -250,7 +271,7 @@ describe("WorkerLink told to declare other counts", () => {
     ({ jobs, providers: ["claude" as const], verificationSlots: 1 });
   const said = (jobs: number) =>
     `{"type":"hello","station":{"jobs":${jobs},"providers":["claude"]},` +
-    `"slots":{"claude":${jobs}},"verification":1,"alive":true}`;
+    `"slots":{"claude":${jobs}},"verification":1,"alive":true,"waiting":true}`;
 
   it("sends hello again only when connected and something changed", () => {
     const h = harness();
@@ -262,7 +283,7 @@ describe("WorkerLink told to declare other counts", () => {
     assert.equal(h.last().sent.length, 1);
     h.link.redeclare(one(0));
     assert.equal(h.last().sent[1],
-      '{"type":"hello","slots":{},"verification":1,"alive":true}');
+      '{"type":"hello","slots":{},"verification":1,"alive":true,"waiting":true}');
     h.last().events.close(1006, undefined, undefined);
     h.link.redeclare(one(1));
     h.timers.advance(1_000);
@@ -281,7 +302,8 @@ describe("WorkerLink told to declare other counts", () => {
 
   it("says verifyOnly for a connection that takes only stages", () => {
     assert.equal(helloMessage({ jobs: 0, providers: [], verificationSlots: 2 }, true),
-      '{"type":"hello","slots":{},"verification":2,"alive":true,"verifyOnly":true}');
+      '{"type":"hello","slots":{},"verification":2,"alive":true,"waiting":true,' +
+        '"verifyOnly":true}');
   });
 });
 
@@ -292,7 +314,7 @@ describe("helloMessage", () => {
       { jobs: 2, providers: [] },
     ]) {
       assert.equal(helloMessage({ ...declared, verificationSlots: 1 }),
-        '{"type":"hello","slots":{},"verification":1,"alive":true}');
+        '{"type":"hello","slots":{},"verification":1,"alive":true,"waiting":true}');
     }
   });
 });

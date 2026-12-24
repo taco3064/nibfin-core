@@ -67,6 +67,11 @@ export interface LinkDeps {
   onInvalidJob(error: InvalidJob): void;
   /** The Worker took the job `id` back from this host, which must stop it. */
   onStop(id: string): void;
+  /**
+   * For which kinds of place a job waits in the Worker's queue for this host; it
+   * replaces what the Worker said before.
+   */
+  onWaiting(waiting: { agent: boolean; verification: boolean }): void;
   /** After each `hello` and each job message: a moment to continue held jobs. */
   onHostEvent(): void;
 }
@@ -123,8 +128,9 @@ export interface Declared {
 /**
  * The `hello` message: `station` with the shared job count and the providers in the
  * settings' order (R5.79), the number of verification places (R5.94), that this
- * host can send signs of life and, for a connection that takes only verification
- * stages, `verifyOnly` (R5.102), and the host's runner when it has one. `slots` says the
+ * host can send signs of life and takes notices of waiting jobs and, for a connection
+ * that takes only verification stages, `verifyOnly` (R5.102), and the host's runner when
+ * it has one. `slots` says the
  * same to a Worker that does not read `station`: it adds up the providers' counts, so
  * only the first one has the count. Without a job to take there is no `station`, whose
  * count must be at least 1.
@@ -141,7 +147,7 @@ export function helloMessage(
   );
   return JSON.stringify({
     type: "hello", station, slots, verification: verificationSlots, alive: true,
-    verifyOnly, runner,
+    waiting: true, verifyOnly, runner,
   });
 }
 
@@ -307,6 +313,12 @@ export class WorkerLink {
     }
     if (record?.type === "stop") {
       this.#stopJob(record.id);
+      return;
+    }
+    if (record?.type === "waiting") {
+      const { agent, verification } = record;
+      this.#deps.onWaiting(
+        { agent: agent === true, verification: verification === true });
       return;
     }
     if (record?.type === "command" && this.#deps.commands !== undefined) {

@@ -9,14 +9,20 @@ import { knownLimitMs, readLimitsOf, smallestLimitMs } from "./offline-limit.ts"
 import {
   isOfflinePastLimit,
   isStarted,
+  type HostView,
   type Job,
   merged,
   mergeTarget,
   plan,
+  type Registrants,
   takenBack,
   type Wake,
 } from "./queue.ts";
 import { registrantsOf } from "./registry.ts";
+import { nothingWaits, waitingNotices } from "./waiting-notices.ts";
+
+const queuedRepos = (jobs: readonly Job[]) =>
+  jobs.filter((job) => !isStarted(job)).map((job) => job.repo);
 
 export class Dispatch {
   private readonly storage: DurableObjectStorage;
@@ -52,18 +58,53 @@ export class Dispatch {
     return { state: "queued", id: job.id };
   }
 
+  private async suspended(): Promise<boolean> {
+    return (await this.storage.get(suspendedKey)) !== undefined;
+  }
+
+  /** Tells the hosts whether jobs wait for their places (see `waiting-notices.ts`). */
+  private sendNotices(
+    jobs: readonly Job[],
+    hosts: readonly HostView[],
+    registrants: Registrants,
+  ): void {
+    const notices = waitingNotices(jobs, hosts, registrants);
+    this.sockets.notify((hostId) => notices.get(hostId));
+  }
+
   /**
-   * Starts what `plan` allows: each job is marked started in storage, then sent.
-   * Nothing starts while the installation is suspended.
+   * Tells the hosts what waits after an event that can change that without moving the
+   * queue. Nothing is read when no host takes notices.
    */
-  async pump(): Promise<void> {
-    if ((await this.storage.get(suspendedKey)) !== undefined) {
+  async tellWaiting(): Promise<void> {
+    if (!this.sockets.wantsNotices()) {
+      return;
+    }
+    if (await this.suspended()) {
+      this.sockets.notify(() => nothingWaits);
       return;
     }
     const jobs = await this.jobs();
     const hosts = await this.sockets.connected();
-    const queued = jobs.filter((job) => !isStarted(job)).map((job) => job.repo);
-    const starts = plan(jobs, hosts, await registrantsOf(this.storage, queued));
+    const registrants = await registrantsOf(this.storage, queuedRepos(jobs));
+    this.sendNotices(jobs, hosts, registrants);
+  }
+
+  /**
+   * Starts what `plan` allows: each job is marked started in storage, then sent. Then
+   * the hosts are told what still waits. Nothing starts and nothing waits for a place
+   * while the installation is suspended.
+   */
+  async pump(): Promise<void> {
+    if (await this.suspended()) {
+      this.sockets.notify(() => nothingWaits);
+      return;
+    }
+    const jobs = await this.jobs();
+    const hosts = await this.sockets.connected();
+    const registrants = await registrantsOf(this.storage, queuedRepos(jobs));
+    const starts = plan(jobs, hosts, registrants);
+    const started = new Map<string, Job>();
     for (const start of starts) {
       const job: Job = { ...start.job, host: start.host, startedAt: this.now() };
       if (start.provider !== undefined) {
@@ -72,7 +113,10 @@ export class Dispatch {
       await this.storage.put(jobKey(job.id), job);
       log("JOB_STARTED", { id: job.id, stage: job.stage });
       this.sockets.sendTo(start.host, job);
+      started.set(job.id, job);
     }
+    const now = jobs.map((job) => started.get(job.id) ?? job);
+    this.sendNotices(now, hosts, registrants);
   }
 
   /**
@@ -92,6 +136,7 @@ export class Dispatch {
     const limits = await this.limitsOf(jobs);
     const now = this.now();
     let taken = false;
+    let freed = false;
     for (const job of jobs.filter(isStarted)) {
       // A started job always names its host.
       const host = job.host!;
@@ -114,6 +159,7 @@ export class Dispatch {
         delete next.away;
       }
       const released = job.away !== undefined && next.away === undefined;
+      freed ||= released;
       if (released && connected) {
         // No `await` between the send and the write: at worst the job is sent again,
         // which the host ignores.
@@ -125,6 +171,8 @@ export class Dispatch {
     }
     if (taken) {
       await this.pump();
+    } else if (freed) {
+      await this.tellWaiting();
     }
   }
 
@@ -159,6 +207,7 @@ export class Dispatch {
     const online = await this.sockets.onlineIds();
     const jobs = await this.jobs();
     const limits = await this.limitsOf(jobs);
+    let sent = false;
     for (const job of jobs) {
       const held = job.away !== undefined && online.has(job.host!) && wanted(job);
       if (held && knownLimitMs(limits, job.repo, this.now()) === undefined) {
@@ -166,7 +215,11 @@ export class Dispatch {
         delete next.away;
         this.sockets.sendTo(job.host!, next);
         await this.storage.put(jobKey(job.id), next);
+        sent = true;
       }
+    }
+    if (sent) {
+      await this.tellWaiting();
     }
   }
 

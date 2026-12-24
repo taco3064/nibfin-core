@@ -200,6 +200,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       log: say,
     });
     const owner = id ?? null;
+    const slotOwner = id ?? "";
     commands.add(owner, worker);
     // A hosting connection's installation is a customer's: it never commands the host.
     const takes = runner === undefined || isHosting(settings, id)
@@ -243,6 +244,10 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       onState: (state) => {
         status.state = state;
         status.since = new Date(deps.now()).toISOString();
+        // What waited on a lost link is not known; its Worker says it again.
+        if (state !== "connected") {
+          pool.setWaiting(slotOwner, []);
+        }
         write();
         if (state === "connected") {
           void commands.deliver();
@@ -252,6 +257,11 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       onInvalidJob: (error) => void host.rejectInvalid(error),
       onStop: (jobId) => void host.stop(jobId),
       onHostEvent: () => host.continueHeld(),
+      onWaiting: ({ agent, verification }) => pool.setWaiting(slotOwner, [
+        // A hosting connection takes no agent job, so it gets no turn for one.
+        ...(agent && !isHosting(settings, id) ? [agentKind] : []),
+        ...(verification ? [verificationKind] : []),
+      ]),
     });
     served.push({ connection, host, link, status });
   }

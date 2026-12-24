@@ -15,6 +15,7 @@ import type { HostRecord } from "./hosts.ts";
 import { log } from "./http.ts";
 import { hostKey, jobKey, jobPrefix } from "./keys.ts";
 import { type HostView, isStarted, type Job } from "./queue.ts";
+import type { WaitingNotice } from "./waiting-notices.ts";
 
 /** The close code for a silent socket; a host that is alive after all dials again. */
 const silentCode = 4002;
@@ -179,6 +180,38 @@ export class HostSockets {
   stop(hostId: string, id: string): void {
     for (const socket of this.counted(hostId)) {
       this.sendStop(socket, id);
+    }
+  }
+
+  /** Whether any counted socket may be owed a notice of waiting jobs. */
+  wantsNotices(): boolean {
+    return this.attached().some(({ attachment }) =>
+      attachment.slots !== undefined && attachment.takesNotices !== false);
+  }
+
+  /**
+   * Sends each counted socket its host's notice of waiting jobs, when it differs from
+   * the last one sent there. There is no `await` between reading a socket's attachment
+   * and storing it again, so nothing else can be overwritten.
+   */
+  notify(noticeOf: (hostId: string) => WaitingNotice | undefined): void {
+    for (const { socket, attachment } of this.attached()) {
+      const { hostId, slots, takesNotices, notified } = attachment;
+      const notice = noticeOf(hostId);
+      if (
+        slots === undefined || takesNotices === false || notice === undefined ||
+        (notified?.agent === notice.agent &&
+          notified.verification === notice.verification)
+      ) {
+        continue;
+      }
+      try {
+        socket.send(JSON.stringify({ type: "waiting", ...notice }));
+      } catch {
+        log("WAITING_SEND_FAILED", { host: hostId });
+        continue;
+      }
+      socket.serializeAttachment({ ...attachment, notified: notice });
     }
   }
 

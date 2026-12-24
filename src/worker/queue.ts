@@ -237,7 +237,7 @@ export function ownersJob(job: Job, owner: number, registrants: Registrants): bo
  * runs only on a host of a user who registered its repository, so that its token covers
  * nothing of a user of other repositories only (R5.59).
  */
-function eligible(job: Job, host: HostView, registrants: Registrants): boolean {
+export function eligible(job: Job, host: HostView, registrants: Registrants): boolean {
   const registered = () =>
     registrants.get(job.repo.toLowerCase())?.has(host.userId) === true;
   if (job.verifyStage !== undefined) {

@@ -335,8 +335,9 @@ export class Service {
       await this.storage.put(suspendedKey, true);
     } else {
       await this.storage.delete(suspendedKey);
-      await this.pump();
     }
+    // While suspended this starts nothing and tells the hosts that nothing waits.
+    await this.pump();
     log(suspended ? "INSTALLATION_SUSPENDED" : "INSTALLATION_RESUMED");
     return json(200, { state: suspended ? "suspended" : "resumed" });
   }
@@ -736,7 +737,8 @@ export class Service {
    * A host message. `hello` declares the runner that takes the owner's commands, if
    * the host has one, and the host's shared job count with its providers
    * (`station`; an older host sends only its slots per provider), its verification
-   * slots and, with `verifyOnly`, that it takes only verification stages; a host sends
+   * slots and, with `verifyOnly`, that it takes only verification stages, and, with
+   * `waiting`, that it takes notices of waiting jobs; a host sends
    * it again when its slots change. Jobs offline past
    * their known limit are taken back first, while this socket does not count yet, so
    * that a late reconnect does not continue them; the host's remaining jobs are no
@@ -745,7 +747,8 @@ export class Service {
    * or sent. Then the host's other (half-open) sockets are closed, a host that can send
    * signs of life is told that this Worker takes them, it is told to stop every job
    * taken back from it (R4.62), every other job started on it and not done is sent
-   * again once (R4.56), and the queue moves on. A host revoked meanwhile or any other
+   * again once (R4.56), and the queue moves on, which tells the host what waits. A host
+   * revoked meanwhile or any other
    * message closes the socket; the signs themselves are answered by Cloudflare and
    * never get here.
    */
@@ -772,6 +775,7 @@ export class Service {
       alive?: unknown;
       verifyOnly?: unknown;
       runner?: unknown;
+      waiting?: unknown;
     };
     const slots = message.type === "hello" ? slotsOf(message.slots) : undefined;
     const station = stationOf(message.station);
@@ -793,6 +797,9 @@ export class Service {
     const alive = message.alive === true;
     const helloAt = this.deps.now();
     const said: Attachment = { ...attachment, slots, verification, helloAt, alive };
+    said.takesNotices = message.waiting === true;
+    // So that the pump below answers every `hello` with what waits now.
+    delete said.notified;
     delete said.station;
     if (station !== null) {
       said.station = station;
@@ -845,6 +852,8 @@ export class Service {
     const user = await reachingUser(this.deps, token, installation);
     await this.checkRepo(installation, token, repo);
     await register(this.storage, repo, user, this.deps.now());
+    // Who may run a queued job changed. Nothing is started here.
+    await this.dispatch.tellWaiting();
     this.readLimitsLater({ repo }, false);
     return json(200, { state: "registered", repo });
   }
@@ -878,7 +887,14 @@ export class Service {
     const { storage, config, deps } = this;
     const readLimits = (repo: string) => this.readLimitsLater({ repo }, false);
     const context = { storage, config, deps, readLimits, installation, request };
-    return initAnswer(context, repoName(owner, name), step);
+    try {
+      return await initAnswer(context, repoName(owner, name), step);
+    } finally {
+      // An apply registers, also one that fails afterwards.
+      if (step === "apply") {
+        await this.dispatch.tellWaiting();
+      }
+    }
   }
 
   /**
@@ -897,6 +913,7 @@ export class Service {
     if (!(await unregister(this.storage, repo, user.id))) {
       await forgetLimit(this.storage, repo);
     }
+    await this.dispatch.tellWaiting();
     log("REPO_UNREGISTERED", { repo });
     return json(200, { state: "unregistered", repo });
   }
