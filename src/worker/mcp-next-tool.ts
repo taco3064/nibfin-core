@@ -401,9 +401,10 @@ async function nextSteps(
     const installation = on(owner);
     /** Whether an action of `rank` could still enter the answer. */
     const open = (rank: number) => {
-      const ranked = [...part.actions, ...local.actions];
-      return ranked.length < maxActions ||
-        rank < Math.max(...ranked.map((item) => item.rank));
+      // Only the actions that would be kept count: a worse one that is dropped anyway
+      // must not get a check read that cannot enter the answer.
+      const kept = best([...part.actions, ...local.actions]);
+      return kept.length < maxActions || rank < kept[maxActions - 1].rank;
     };
     const push = (action: Omit<Action, "rank">) =>
       local.actions.push({ ...action, rank: ranks[action.kind] });
@@ -568,6 +569,7 @@ async function nextSteps(
       }
       // The list holds current names only, so a renamed repository is missing from it
       // under its old one. GitHub redirects that name to the current one.
+      let unfound = false;
       if (!renamed) {
         need(2);
         const access = await attempt(() => repoAccess(counting, token, repo));
@@ -575,6 +577,7 @@ async function nextSteps(
           lack("cover", access.error);
           return;
         }
+        unfound = access.value === undefined;
         const current = access.value?.fullName;
         if (current !== undefined && !sameName(current, repo)) {
           const key = current.toLowerCase();
@@ -594,6 +597,23 @@ async function nextSteps(
         message: `The Nibfin App's installation on ${owner} does not cover it, or ` +
           "you have no access to it",
       });
+      if (unfound) {
+        // A 404 does not tell a deleted repository from a private one that cannot be
+        // reached, so every case is named and adding it is asked only if it applies.
+        push({
+          kind: "missing",
+          repo,
+          reason: `GitHub does not find ${repo} for you: it was deleted, or it is ` +
+            "private and either outside the Nibfin App's installation on " +
+            `${owner} or not open to you.`,
+          draft: userOnlyStep({
+            what: `add ${repo} to the installation, only if it still exists and should ` +
+              "be covered",
+            link: installation.htmlUrl,
+          }),
+        });
+        return;
+      }
       push({
         kind: "cover",
         repo,

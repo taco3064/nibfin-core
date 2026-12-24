@@ -8,6 +8,7 @@ import {
   host,
   type Obj,
   node,
+  nowNamed,
   search,
   pendingBody,
   record,
@@ -24,6 +25,7 @@ import {
   parts,
   kinds,
   checks,
+  type World,
 } from "./fake-next.test.ts";
 
 let logMock: ReturnType<typeof mock.method>;
@@ -103,7 +105,10 @@ describe("next_steps: each check, most important first", () => {
   });
 
   it("points to the installation's page for a repository it does not cover", async () => {
-    const session = await started({ covered: { 42: ["ann/other"] } });
+    const session = await started({
+      covered: { 42: ["ann/other"] },
+      reads: { "ann/app": nowNamed("ann/app") },
+    });
     const found = await next(session, { repos: ["ann/app"] });
     assert.deepEqual(kinds(found), ["cover"]);
     assert.equal(found.actions[0].rank, 2);
@@ -347,7 +352,7 @@ describe("next_steps: usage signals", () => {
     const found = await next(session);
     assert.deepEqual(kinds(found), ["repeat"]);
     const [action] = found.actions;
-    assert.equal(action.rank, 7);
+    assert.equal(action.rank, 8);
     assert.match(action.draft, new RegExp(
       "\"Read the deliver retries of #2, #4 and #7 in ann/app, and open a " +
       "maintenance pull request that adds the lesson to the extend file of the " +
@@ -365,10 +370,12 @@ describe("next_steps: usage signals", () => {
     const session = await started({ usage: issues([1, 2], entries) });
     const found = await next(session);
     assert.deepEqual(kinds(found), ["retries"]);
-    assert.equal(found.actions[0].rank, 8);
+    assert.equal(found.actions[0].rank, 9);
     assert.match(found.actions[0].reason, /33%/);
-    assert.match(
-      found.actions[0].draft, /Look at why Nibfin retried so often in ann\/app/);
+    assert.equal(found.actions[0].reason,
+      "Retries used 33% of the tokens of the last 7 days: 2 retries in all.");
+    assert.equal(found.actions[0].draft, "Say to Claude: \"Look at the 2 retries in " +
+      "ann/app over the last 7 days, and suggest what to change.\"");
   });
 
   it("names the stage that costs the most", async () => {
@@ -379,7 +386,7 @@ describe("next_steps: usage signals", () => {
     const session = await started({ usage: issues([1], entries) });
     const found = await next(session);
     assert.deepEqual(kinds(found), ["cost"]);
-    assert.equal(found.actions[0].rank, 9);
+    assert.equal(found.actions[0].rank, 10);
     assert.match(found.actions[0].draft,
       /sets the models for deliver in \.nibfin\/settings\.json/);
     assert.match(found.actions[0].draft, /maintenance pull request that you review/);
@@ -680,5 +687,67 @@ describe("next_steps: what is never guessed", () => {
     assert.doesNotMatch(drafts, /Say to (it|Claude Code)[^"]*"[^"]*\bgh\b/);
     assert.doesNotMatch(drafts, /token|secret/i);
     assert.doesNotMatch(JSON.stringify(await next(session)), /\bR\d+\.\d+\b/);
+  });
+});
+
+describe("next_steps: the retry that repeats most", () => {
+  const scope = { stage: "scope", role: "scoper", output: 100, retry: 1 };
+  const writer = { stage: "deliver", role: "writer", output: 100, retry: 1 };
+  const other = { stage: "review", role: "reviewer", output: 5000 };
+  const repeated = async (usage: World["usage"]) => {
+    const all = await parts(await started({ usage }));
+    const found = all.flatMap((part) => part.actions)
+      .find(({ kind }) => kind === "repeat")!;
+    return { ...found, parts: all.length };
+  };
+
+  it("names the stage and role with the most retries, with its Issues", async () => {
+    const usage = [1, 2, 3, 4, 5, 6].map((number) => ({
+      number,
+      body: usageBody(
+        [number < 4 ? scope : { ...writer, retries: 5 }, other]),
+    }));
+    const { reason, draft } = await repeated(usage);
+    assert.equal(reason, "The deliver stage's writer role was retried on at least 3 " +
+      "Issues in the last 7 days, 15 retries in all, so the same kind of fix may be " +
+      "repeating and a lesson may be missing.");
+    assert.match(draft, /Read the deliver retries of #4, #5 and #6 in ann\/app/);
+  });
+
+  it("adds up the retries of Issues read in different parts", async () => {
+    const usage = Array.from({ length: 12 }, (_, i) => {
+      const number = i + 1;
+      return {
+        number,
+        body: usageBody([
+          ...(number <= 3 ? [scope] : []),
+          ...([1, 11, 12].includes(number) ? [{ ...writer, retries: 4 }] : []),
+          other,
+        ], 30_000),
+      };
+    });
+    const found = await repeated(usage);
+    assert.ok(found.parts > 1);
+    assert.match(found.reason, /deliver stage's writer role .* 12 retries in all/);
+    assert.match(found.draft, /retries of #1, #11 and #12/);
+  });
+
+  it("does not name a role retried on fewer than 3 Issues", async () => {
+    const usage = [1, 2, 3].map((number) => ({
+      number,
+      body: usageBody(
+        [scope, ...(number < 3 ? [{ ...writer, retries: 20 }] : []), other]),
+    }));
+    assert.match((await repeated(usage)).reason, /scope stage's scoper role/);
+  });
+
+  it("says one retry in the singular", async () => {
+    const usage = [{
+      number: 1,
+      body: usageBody([{ ...writer, output: 100, retry: 100, runs: 5 }]),
+    }];
+    const found = await next(await started({ usage }));
+    assert.match(found.actions[0].reason, /: 1 retry in all\.$/);
+    assert.match(found.actions[0].draft, /Look at the 1 retry in ann\/app/);
   });
 });

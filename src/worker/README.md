@@ -1199,17 +1199,22 @@ setting.
 **Next steps.** `next_steps` (`mcp-next-tool.ts`, with `mcp-next-usage.ts` and
 `mcp-next-cursor.ts`) reads what the user should do next (R14.33, R14.3) and writes
 nothing (R2.12): live reads with the user's token, no AI, nothing stored. For each target,
-the repositories asked for or all that the user registered, it checks in this order, which
-is also the `rank` of its action: the App installed on the owner (1; an account that has
-none gets the install link once), the installation covering the repository (2), the
+the repositories asked for or all that the user registered, it checks the App installed on
+the owner (`rank` 1; an account that has none gets the install link once), the
+installation covering the repository (2, or 7 for one GitHub does not find), the
 repository having been through `init` (3), an online station of the user's (4), a Proposal
 (5), a `pending` Issue assigned to the user that waits for them (6), and the usage
-signals of the last 7 days: the same stage and role retried on at least 3 Issues (7), retry
-tokens at least 30% of all tokens (8), one stage holding at least 60% of the tokens (9).
-With nothing registered anywhere it names `start` (rank 1). Each action has a reason and a
-draft built with `user-steps.ts`. At most 3 actions are kept, those of the best rank,
-earlier targets first among equals; a check that could not enter the answer any more is not
-read and is not reported as unchecked.
+signals of the last 7 days: the same stage and role retried on at least 3 Issues (8), retry
+tokens at least 30% of all tokens (9), one stage holding at least 60% of the tokens (10).
+The smaller the rank, the more important the action: a repository GitHub does not find
+comes after every Issue that waits for the user and before the usage signals. With nothing
+registered anywhere it names `start` (rank 1). Each action has a reason and a draft built
+with `user-steps.ts`. Of the stage-and-role pairs retried on at least 3 Issues, the one
+with the most retries over the 7 days is named, the earlier stage in pipeline order when
+equal, with that number of retries and 3 of its own Issues; the action for retry tokens
+says how many retries there were in all. At most 3 actions are kept, those of the best
+rank, earlier targets first among equals; a check that could not enter the answer any more
+is not read and is not reported as unchecked.
 
 The list of the repositories an installation covers holds current names only. So when the
 list, read in full, does not hold a target and the `cover` action could still enter the
@@ -1218,8 +1223,12 @@ the redirect of a renamed repository). When GitHub answers another `full_name`, 
 repository is checked under that name, starting with the installation of its owner, and
 nothing in the answer names the old one. Within one call it is checked once, also when
 both names, or two old ones, are asked for or registered; a later part may check it again,
-and a cursor holds the current name of a target whose check did not fit. When GitHub does
-not find the repository or answers the same name, it is told as not covered. When the name
+and a cursor holds the current name of a target whose check did not fit. When GitHub
+answers the same name, the repository is told as not covered (`cover`). When GitHub does
+not find it (404), the action is `missing` instead: a 404 does not separate a deleted
+repository from a private one that is outside the installation or not open to the user, so
+the text names these cases and asks to add it only if it still exists and should be
+covered. Both stay in `unreadable`. When the name
 cannot be read, the repository goes to `unchecked` under the name asked for, with no
 `cover` action. No name is read for an owner without a reachable installation. A project
 counts for a repository when it holds the repository's id or name, so one that stored the
@@ -1235,7 +1244,7 @@ goes to `unchecked` with the code of the failure. A repository the user cannot r
 told only as `unreadable`.
 
 A request has at most 50 subrequests, and a read that does not fit is not made. The call
-then returns one `next_cursor` (base64url JSON, at most 24 KB, checked field by field): the
+then returns one `next_cursor` (base64url JSON, at most 26 KB, checked field by field): the
 targets still to check, the usage read under way (its position and fixed-size tallies, so a
 threshold is judged on the whole 7 days, never on a part), and `clean`, whether everything
 before was clean. The client calls again with `cursor: next_cursor` until none is

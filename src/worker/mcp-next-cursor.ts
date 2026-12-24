@@ -16,8 +16,11 @@ import {
 
 /** The most repositories one call or cursor holds. */
 export const maxTargets = 100;
-/** The longest cursor: 100 names of up to 140 characters, and the usage tallies. */
-const maxNextCursor = 24 * 1024;
+/**
+ * The longest cursor: 100 names of up to 140 characters, and the usage tallies of up to
+ * `maxKeys` stage-and-role keys.
+ */
+const maxNextCursor = 26 * 1024;
 
 export interface Continuation {
   remaining: string[];
@@ -70,15 +73,16 @@ function tallyOf(value: unknown): Tally {
   if (keys.length > maxKeys) {
     throw badCursor();
   }
-  for (const [key, numbers] of keys) {
+  for (const [key, item] of keys) {
     const [stage, role, ...more] = key.split("/");
     if (
-      !isStage(stage) || !role || more.length > 0 || !Array.isArray(numbers) ||
-      numbers.length > repeatIssues || !numbers.every(isCount)
+      !isStage(stage) || !role || more.length > 0 || !isRecord(item) ||
+      !Array.isArray(item.issues) || item.issues.length > repeatIssues ||
+      !item.issues.every(isCount) || !isCount(item.retries)
     ) {
       throw badCursor();
     }
-    tally.lists[key] = numbers;
+    tally.lists[key] = { issues: item.issues, retries: item.retries };
   }
   tally.retryTokens = retryTokens;
   tally.gap = gap;

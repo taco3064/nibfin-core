@@ -164,23 +164,28 @@ export interface Entry {
   role: string;
   output: number;
   retry?: number;
+  /** 1 when `retry` counts tokens, unless given. */
+  retries?: number;
   runs?: number;
 }
 
 /** A usage comment holding one entry per `Entry`. */
 export function usageBody(entries: Entry[], padding = 0): string {
-  const record = entries.map(({ stage, role, output, retry = 0, runs = 1 }, i) => ({
-    job: `j${i}`,
-    stage,
-    role,
-    runs,
-    total: { output },
-    retries: retry > 0 ? 1 : 0,
-    retry: retry > 0 ? { output: retry } : {},
-    used: [{ provider: "claude", model: "m1" }],
-    partial: false,
-    keys: [`s${i}:1`],
-  }));
+  const record = entries.map((entry, i) => {
+    const { stage, role, output, retry = 0, runs = 1 } = entry;
+    return {
+      job: `j${i}`,
+      stage,
+      role,
+      runs,
+      total: { output },
+      retries: retry > 0 ? entry.retries ?? 1 : 0,
+      retry: retry > 0 ? { output: retry } : {},
+      used: [{ provider: "claude", model: "m1" }],
+      partial: false,
+      keys: [`s${i}:1`],
+    };
+  });
   const encoded = Buffer.from(JSON.stringify(record)).toString("base64url");
   return `<!-- nibfin:usage -->\n${"x".repeat(padding)}\n<!-- usage-data:${encoded} -->`;
 }
