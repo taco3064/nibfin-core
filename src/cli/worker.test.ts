@@ -11,7 +11,12 @@ import {
 } from "../github/fake-github.test.ts";
 import type { ActingClient } from "../github/index.ts";
 import { consentBody, consentCommentKey } from "../route/consent.ts";
-import { fakeIssue, fakeIssues, jobContext } from "../stages/fake-job.test.ts";
+import {
+  assigned,
+  fakeIssue,
+  fakeIssues,
+  jobContext,
+} from "../stages/fake-job.test.ts";
 import {
   fakeHost,
   fakeTokens,
@@ -110,9 +115,11 @@ describe("hasWriteSource", () => {
   });
 });
 
-/** An Issue on a fake GitHub whose repository is owned by user 5. */
+/** An Issue user 5 assigned, on a fake GitHub whose repository that user owns. */
 function consentWorld(assignees: Array<{ id: number; login: string }>) {
-  const issues = fakeIssues(fakeIssue({ assignees, labels: ["scope", "shaped"] }));
+  const events = assignees.map((user) => assigned(user.id, 5));
+  const labels = ["scope", "shaped"];
+  const issues = fakeIssues(fakeIssue({ assignees, labels, events }));
   issues.github.routes.set("GET /repos/acme/app", {
     data: { default_branch: "main", owner: { id: 5, login: "taco" } },
   });

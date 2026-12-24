@@ -8,6 +8,7 @@ import {
   upsertMarkedComment,
 } from "../github/index.ts";
 import type { WorkerScope } from "./dispatch.ts";
+import { assignedOwnWork } from "./self-assigned.ts";
 
 /** The key of Nibfin's comment that asked Assignee `id` for consent (#721). */
 export function consentCommentKey(id: number): string {
@@ -29,11 +30,11 @@ export function consentBody(login: string): string {
 
 /**
  * Asks the Assignees other than `owner`, the user id of the owner of the Issue's
- * repository, whom Nibfin has not asked on this Issue yet: adds `pause`, confirmed by
- * the read-back labels, then writes one marked comment `consent-<user id>` per such
- * Assignee in GitHub's order. Only Nibfin's own comments count as asked, so each
- * Assignee is asked once; removing `pause` is the go-ahead. Returns whether it asked,
- * in which case the job stops.
+ * repository, whom Nibfin has not asked on this Issue yet and whom someone else
+ * assigned (`assignedOwnWork`): adds `pause`, confirmed by the read-back labels, then
+ * writes one marked comment `consent-<user id>` per such Assignee in GitHub's order.
+ * Only Nibfin's own comments count as asked, so each Assignee is asked once; removing
+ * `pause` is the go-ahead. Returns whether it asked, in which case the job stops.
  */
 export async function askForConsent(
   scope: WorkerScope,
@@ -47,7 +48,10 @@ export async function askForConsent(
       continue;
     }
     const key = consentCommentKey(assignee.id);
-    if ((await findMarkedComment(scope.client, issue, key)) === undefined) {
+    if ((await findMarkedComment(scope.client, issue, key)) !== undefined) {
+      continue;
+    }
+    if (!(await assignedOwnWork(scope, issue, assignee.id))) {
       unasked.push(assignee);
     }
   }
