@@ -17,9 +17,13 @@ import {
   checks,
   direct,
   fieldsOf,
+  nowNamed,
 } from "./fake-next.test.ts";
 
 const { cursorOf } = await import("./tool-cursor.ts");
+const { continuationOf, cursorFor } = await import("./mcp-next-cursor.ts");
+const { maxKeys } = await import("./mcp-next-usage.ts");
+const { stageOrder } = await import("../stages/usage-record.ts");
 
 let logMock: ReturnType<typeof mock.method>;
 beforeEach(() => {
@@ -106,8 +110,9 @@ describe("next_steps: parts and the cursor", () => {
   const cursorWith = (signals: unknown, over: object = {}) =>
     cursorOf({ remaining: [], clean: true, signals, ...over });
   const deliver = { tokens: 1, runs: 1, retries: 1 };
+  const listed = (issues: unknown, retries: unknown = 1) => ({ issues, retries });
   const many = Object.fromEntries(
-    Array.from({ length: 31 }, (_, i) => [`deliver/r${i}`, [1]]));
+    Array.from({ length: 31 }, (_, i) => [`deliver/r${i}`, listed([1])]));
 
   it("refuses a bad cursor, and a cursor with repos", async () => {
     const session = await started();
@@ -138,12 +143,16 @@ describe("next_steps: parts and the cursor", () => {
         tallied({ stages: { nope: deliver } }),
         tallied({ stages: { deliver: { ...deliver, tokens: -1 } } }),
         tallied({ stages: { deliver: 3 } }),
-        tallied({ lists: { "nope/writer": [1] } }),
-        tallied({ lists: { "deliver/": [1] } }),
-        tallied({ lists: { "deliver/a/b": [1] } }),
-        tallied({ lists: { "deliver/a": [1, 2, 3, 4] } }),
-        tallied({ lists: { "deliver/a": [-1] } }),
-        tallied({ lists: { "deliver/a": "1" } }),
+        tallied({ lists: { "nope/writer": listed([1]) } }),
+        tallied({ lists: { "deliver/": listed([1]) } }),
+        tallied({ lists: { "deliver/a/b": listed([1]) } }),
+        tallied({ lists: { "deliver/a": listed([1, 2, 3, 4]) } }),
+        tallied({ lists: { "deliver/a": listed([-1]) } }),
+        tallied({ lists: { "deliver/a": listed("1") } }),
+        tallied({ lists: { "deliver/a": listed([1], -1) } }),
+        tallied({ lists: { "deliver/a": { issues: [1] } } }),
+        // The shape of a cursor from before retries were counted per role.
+        tallied({ lists: { "deliver/a": [1] } }),
         tallied({ lists: many }),
       ].map((signals) => cursorWith(signals)),
     ];
@@ -161,6 +170,33 @@ describe("next_steps: parts and the cursor", () => {
       repos: Array.from({ length: 101 }, () => "ann/app"),
     });
     assert.match(wrong.error!.message, /Invalid argument/);
+  });
+
+  it("accepts the largest cursor it writes for 100 repositories", () => {
+    const name = (i: number) =>
+      `${"o".repeat(39)}/${String(i).padStart(100, "n")}`;
+    const big = 9_999_999;
+    const stage = { tokens: 999_999_999_999, runs: big, retries: big };
+    const continuation = {
+      remaining: Array.from({ length: 100 }, (_, i) => name(i)),
+      clean: false,
+      signals: {
+        repo: name(100),
+        since,
+        until,
+        from: { after: "a".repeat(256), created: until, number: big },
+        tally: {
+          stages: Object.fromEntries(stageOrder.map((key) => [key, stage])),
+          retryTokens: 999_999_999_999,
+          lists: Object.fromEntries(Array.from({ length: maxKeys }, (_, i) => [
+            `deliver/${String(i).padStart(64, "r")}`,
+            listed([big, big - 1, big - 2], big) as { issues: number[]; retries: number },
+          ])),
+          gap: true,
+        },
+      },
+    };
+    assert.deepEqual(continuationOf(cursorFor(continuation)), continuation);
   });
 
   it("finishes a signal read from a good cursor, in parts and with an error",
@@ -290,7 +326,11 @@ describe("next_steps: more of the limit and the signals", () => {
     assert.deepEqual(
       four.actions.map(({ account }) => account), ["acme", "beta", "gamma"]);
     assert.deepEqual(four.unchecked, []);
-    const covers = await started({ covered: { 42: [] } });
+    const covers = await started({
+      covered: { 42: [] },
+      reads: Object.fromEntries(["ann/x", "ann/y", "ann/z"].map((name) =>
+        [name, nowNamed(name)])),
+    });
     const some = await next(covers, {
       repos: ["acme/a", "ann/x", "ann/y", "ann/z"],
     });
@@ -298,7 +338,7 @@ describe("next_steps: more of the limit and the signals", () => {
     assert.deepEqual(some.unchecked, []);
   });
 
-  it("names the first of several roles that repeat", async () => {
+  it("names the earlier stage among roles with equally many retries", async () => {
     const entries = [
       { stage: "review", role: "reviewer", output: 250, retry: 1 },
       { stage: "deliver", role: "writer", output: 250, retry: 1 },

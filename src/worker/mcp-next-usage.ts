@@ -41,9 +41,11 @@ export const ranks = {
   station: 4,
   proposal: 5,
   pending: 6,
-  repeat: 7,
-  retries: 8,
-  cost: 9,
+  /** A repository GitHub does not find: less urgent than any Issue that waits. */
+  missing: 7,
+  repeat: 8,
+  retries: 9,
+  cost: 10,
 } as const;
 
 type Kind = keyof typeof ranks;
@@ -70,8 +72,11 @@ export interface Tally {
   /** Per stage, only those that ran. */
   stages: Record<string, { tokens: number; runs: number; retries: number }>;
   retryTokens: number;
-  /** Per `<stage>/<role>`, up to `repeatIssues` numbers of Issues that had retries. */
-  lists: Record<string, number[]>;
+  /**
+   * Per `<stage>/<role>`: its retries, and up to `repeatIssues` numbers of Issues that
+   * had some.
+   */
+  lists: Record<string, { issues: number[]; retries: number }>;
   /** Some usage was left out of the tally: unreadable records, or too many roles. */
   gap: boolean;
 }
@@ -107,9 +112,10 @@ function added(tally: Tally, issues: readonly CountedIssue[], gap: boolean): Tal
           next.gap = true;
           continue;
         }
-        const list = (next.lists[key] ??= []);
-        if (list.length < repeatIssues && !list.includes(number)) {
-          list.push(number);
+        const list = (next.lists[key] ??= { issues: [], retries: 0 });
+        list.retries += entry.retries;
+        if (list.issues.length < repeatIssues && !list.issues.includes(number)) {
+          list.issues.push(number);
         }
       }
     }
@@ -117,28 +123,32 @@ function added(tally: Tally, issues: readonly CountedIssue[], gap: boolean): Tal
   return next;
 }
 
+const retriesOf = (count: number) => `${count} ${count === 1 ? "retry" : "retries"}`;
+
 /** The signals the whole 7 days of `tally` give, in the order of their checks. */
 function judged(tally: Tally, repo: string): Action[] {
   const found: Action[] = [];
   const key = Object.keys(tally.lists)
-    .filter((name) => tally.lists[name].length >= repeatIssues)
+    .filter((name) => tally.lists[name].issues.length >= repeatIssues)
     .toSorted((a, b) => {
       const order = (name: string) => stageOrder.indexOf(name.split("/")[0] as Stage);
-      return order(a) - order(b) || a.localeCompare(b);
+      return tally.lists[b].retries - tally.lists[a].retries ||
+        order(a) - order(b) || a.localeCompare(b);
     })[0];
   if (key !== undefined) {
     const [stage, role] = key.split("/");
     // Only these stages have a role skill whose extend file the settings accept.
     const skill = extendable.includes(stage) ? stage : "matching";
-    const numbers = tally.lists[key].toSorted((a, b) => a - b);
+    const { issues, retries } = tally.lists[key];
+    const numbers = issues.toSorted((a, b) => a - b);
     const [a, b, c] = numbers.map((number) => `#${number}`);
     found.push({
       kind: "repeat",
       rank: ranks.repeat,
       repo,
       reason: `The ${stage} stage's ${role} role was retried on at least ` +
-        `${repeatIssues} Issues in the last 7 days, so the same kind of fix may be ` +
-        "repeating and a lesson may be missing.",
+        `${repeatIssues} Issues in the last 7 days, ${retriesOf(retries)} in all, so ` +
+        "the same kind of fix may be repeating and a lesson may be missing.",
       draft: claudeCodeStep({
         what: "Adding a lesson to an extend file",
         say: `Read the ${stage} retries of ${a}, ${b} and ${c} in ${repo}, and open ` +
@@ -153,13 +163,15 @@ function judged(tally: Tally, repo: string): Action[] {
   const runs = stages.reduce((sum, [, item]) => sum + item.runs, 0);
   if (runs >= retryRuns && tokens > 0 && tally.retryTokens >= retryShare * tokens) {
     const percent = Math.round(100 * tally.retryTokens / tokens);
+    const retries = retriesOf(stages.reduce((sum, [, item]) => sum + item.retries, 0));
     found.push({
       kind: "retries",
       rank: ranks.retries,
       repo,
-      reason: `Retries used ${percent}% of the tokens of the last 7 days.`,
-      draft: "Say to Claude: \"Look at why Nibfin retried so often in " +
-        `${repo} over the last 7 days, and suggest what to change."`,
+      reason: `Retries used ${percent}% of the tokens of the last 7 days: ${retries} ` +
+        "in all.",
+      draft: `Say to Claude: "Look at the ${retries} in ${repo} over the last 7 days, ` +
+        'and suggest what to change."',
     });
   }
   const top = stages.toSorted(([, a], [, b]) => b.tokens - a.tokens)[0];

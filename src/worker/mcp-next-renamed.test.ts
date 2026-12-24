@@ -106,15 +106,12 @@ describe("next_steps: a renamed repository", () => {
     assert.deepEqual(readsOf(session.made), ["GET /repos/ann/old"]);
   });
 
-  it("keeps the answer for a name GitHub does not find or answers as it is", async () => {
-    const same: World["reads"][] = [{}, { "ann/gone": nowNamed("Ann/Gone") }];
-    for (const read of same) {
-      const session = await started({ reads: read });
-      const found = await next(session, { repos: ["ann/gone"] });
-      assert.deepEqual(kinds(found), ["cover"]);
-      assert.equal(found.actions[0].repo, "ann/gone");
-      assert.deepEqual(found.unreadable.map(({ repo }) => repo), ["ann/gone"]);
-    }
+  it("keeps the answer for a name GitHub answers as it is", async () => {
+    const session = await started({ reads: { "ann/gone": nowNamed("Ann/Gone") } });
+    const found = await next(session, { repos: ["ann/gone"] });
+    assert.deepEqual(kinds(found), ["cover"]);
+    assert.equal(found.actions[0].repo, "ann/gone");
+    assert.deepEqual(found.unreadable.map(({ repo }) => repo), ["ann/gone"]);
   });
 
   it("reports a name it could not read as unread, never guessed", async () => {
