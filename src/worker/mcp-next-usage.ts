@@ -41,11 +41,13 @@ export const ranks = {
   station: 4,
   proposal: 5,
   pending: 6,
+  /** Work only the user can do, ready now: after the Issues that wait for an answer. */
+  manual: 7,
   /** A repository GitHub does not find: less urgent than any Issue that waits. */
-  missing: 7,
-  repeat: 8,
-  retries: 9,
-  cost: 10,
+  missing: 8,
+  repeat: 9,
+  retries: 10,
+  cost: 11,
 } as const;
 
 type Kind = keyof typeof ranks;

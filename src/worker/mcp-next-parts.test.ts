@@ -108,7 +108,7 @@ describe("next_steps: parts and the cursor", () => {
   });
   const tallied = (over: object) => state({ tally: { ...noTally, ...over } });
   const cursorWith = (signals: unknown, over: object = {}) =>
-    cursorOf({ remaining: [], clean: true, signals, ...over });
+    cursorOf({ remaining: [], clean: true, manual: [], signals, ...over });
   const deliver = { tokens: 1, runs: 1, retries: 1 };
   const listed = (issues: unknown, retries: unknown = 1) => ({ issues, retries });
   const many = Object.fromEntries(
@@ -119,12 +119,21 @@ describe("next_steps: parts and the cursor", () => {
     const bad = [
       "not a cursor",
       "x".repeat(25_000),
-      cursorOf({ remaining: [], clean: "yes" }),
-      cursorOf({ remaining: "ann/app", clean: true }),
-      cursorOf({ remaining: ["not a repo"], clean: true }),
+      cursorOf({ remaining: [], clean: "yes", manual: [] }),
+      cursorOf({ remaining: "ann/app", clean: true, manual: [] }),
+      cursorOf({ remaining: ["not a repo"], clean: true, manual: [] }),
       cursorOf({
         remaining: Array.from({ length: 101 }, () => "ann/app"),
         clean: true,
+        manual: [],
+      }),
+      // The shape of a cursor from before manual Issues were checked.
+      cursorOf({ remaining: [], clean: true }),
+      cursorOf({ remaining: [], clean: true, manual: ["not a repo"] }),
+      cursorOf({
+        remaining: Array.from({ length: 50 }, () => "ann/app"),
+        clean: true,
+        manual: Array.from({ length: 51 }, () => "ann/app"),
       }),
       ...[
         "x",
@@ -161,7 +170,7 @@ describe("next_steps: parts and the cursor", () => {
       const text = result?.content[0].text ?? error?.message ?? "";
       assert.match(text, /CURSOR_INVALID|Invalid argument/, cursor.slice(0, 40));
     }
-    const good = cursorOf({ remaining: [], clean: true });
+    const good = cursorOf({ remaining: [], clean: true, manual: [] });
     const mixed = await refusal(session, { repos: ["ann/app"], cursor: good });
     assert.match(mixed, /INVALID_ARGUMENT/);
     assert.match(await refusal(session, { repos: [3] }), /INVALID_ARGUMENT/);
@@ -178,7 +187,8 @@ describe("next_steps: parts and the cursor", () => {
     const big = 9_999_999;
     const stage = { tokens: 999_999_999_999, runs: big, retries: big };
     const continuation = {
-      remaining: Array.from({ length: 100 }, (_, i) => name(i)),
+      remaining: Array.from({ length: 50 }, (_, i) => name(i)),
+      manual: Array.from({ length: 50 }, (_, i) => name(50 + i)),
       clean: false,
       signals: {
         repo: name(100),
@@ -263,9 +273,11 @@ describe("next_steps: the room of one request", () => {
       assert.deepEqual(found.actions, [], `used ${used}`);
       if (found.next_cursor !== undefined) {
         const fields = fieldsOf(found.next_cursor);
-        // Either the repository is still to check, or its usage read goes on.
+        // The repository is still to check, its usage read goes on, or only its manual
+        // Issues are still to be read.
         assert.ok(
-          fields.remaining.includes("ann/app") || fields.signals?.repo === "ann/app");
+          fields.remaining.includes("ann/app") || fields.signals?.repo === "ann/app" ||
+          fields.manual.includes("ann/app"));
         assert.equal(fields.clean, true);
         assert.equal(found.nothing_to_do, false);
       } else {

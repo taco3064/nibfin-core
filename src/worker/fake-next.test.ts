@@ -201,6 +201,8 @@ export interface World {
   /** The repositories each installation covers; all it is asked about by default. */
   covered?: Record<number, string[]>;
   search?: Answer | Answer[];
+  /** The answer to the search for manual Issues; none found by default. */
+  manual?: Answer | Answer[];
   history?: Answer | Answer[];
   usage?: UsageIssue[];
   slug?: Answer;
@@ -311,6 +313,7 @@ export async function started(world: World = {}) {
   const made: string[] = [];
   const answer = h.deps.fetch;
   const searches = sequence(world.search ?? search([]));
+  const manuals = sequence(world.manual ?? search([]));
   const histories_ = sequence(world.history ?? histories([]));
   const listings = world.listing === undefined ? undefined : sequence(world.listing);
   h.deps.fetch = (input, init) => {
@@ -340,7 +343,9 @@ export async function started(world: World = {}) {
     };
     made.push("graphql");
     let reply: Answer;
-    if (sent.query.includes("search(type: ISSUE")) {
+    if (sent.query.includes("ISSUE_ADVANCED")) {
+      reply = manuals();
+    } else if (sent.query.includes("search(type: ISSUE")) {
       reply = searches();
     } else if (sent.query.includes("fragment history")) {
       reply = histories_();
@@ -444,6 +449,7 @@ export async function direct(session: Session, used: number, args: object = {}) 
 export interface CursorFields {
   remaining: string[];
   clean: boolean;
+  manual: string[];
   signals?: { repo: string; number: number; created: string | null };
 }
 

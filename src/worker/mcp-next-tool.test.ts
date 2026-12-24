@@ -352,7 +352,7 @@ describe("next_steps: usage signals", () => {
     const found = await next(session);
     assert.deepEqual(kinds(found), ["repeat"]);
     const [action] = found.actions;
-    assert.equal(action.rank, 8);
+    assert.equal(action.rank, 9);
     assert.match(action.draft, new RegExp(
       "\"Read the deliver retries of #2, #4 and #7 in ann/app, and open a " +
       "maintenance pull request that adds the lesson to the extend file of the " +
@@ -370,7 +370,7 @@ describe("next_steps: usage signals", () => {
     const session = await started({ usage: issues([1, 2], entries) });
     const found = await next(session);
     assert.deepEqual(kinds(found), ["retries"]);
-    assert.equal(found.actions[0].rank, 9);
+    assert.equal(found.actions[0].rank, 10);
     assert.match(found.actions[0].reason, /33%/);
     assert.equal(found.actions[0].reason,
       "Retries used 33% of the tokens of the last 7 days: 2 retries in all.");
@@ -386,7 +386,7 @@ describe("next_steps: usage signals", () => {
     const session = await started({ usage: issues([1], entries) });
     const found = await next(session);
     assert.deepEqual(kinds(found), ["cost"]);
-    assert.equal(found.actions[0].rank, 10);
+    assert.equal(found.actions[0].rank, 11);
     assert.match(found.actions[0].draft,
       /sets the models for deliver in \.nibfin\/settings\.json/);
     assert.match(found.actions[0].draft, /maintenance pull request that you review/);
