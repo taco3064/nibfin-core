@@ -40,6 +40,8 @@ interface FakeIssue {
   title?: string;
   body: string;
   author?: number;
+  /** Large comments of Nibfin's written before the usage comment, without its marker. */
+  earlier?: number;
 }
 
 const issue = (number: number, spec: Usage, over: Partial<FakeIssue> = {}) =>
@@ -91,7 +93,9 @@ function graphql(
         id,
         url: `https://github.com/${repo.name}/issues/${found.number}#c`,
         updatedAt: written,
-        body: found.body,
+        body: id.split("-").length > 2
+          ? `<!-- nibfin:shape -->${"x".repeat(60_000)}`
+          : found.body,
       };
     }) } });
   }
@@ -113,13 +117,17 @@ function graphql(
         .toISOString(),
       comments: {
         pageInfo: { hasNextPage: false, endCursor: "m" },
-        nodes: [{
-          id: `${repo.id}-${found.number}`,
-          fullDatabaseId: String(found.number),
+        nodes: [
+          ...Array.from({ length: found.earlier ?? 0 }, (_, i) =>
+            `${repo.id}-${found.number}-${i}`),
+          `${repo.id}-${found.number}`,
+        ].map((id, i) => ({
+          id,
+          fullDatabaseId: String(i),
           createdAt: written,
           updatedAt: written,
           author: { databaseId: found.author ?? bot },
-        }],
+        })),
       },
     })),
   } } } });
@@ -348,6 +356,36 @@ describe("usage_summary of a project", () => {
     }
     assert.equal(part.top_tokens[0].title, "加總整個專案的用量 🧮");
     assert.equal(part.issues_counted, 42);
+  });
+
+  it("holds one request's bytes' budget over all repositories", async () => {
+    const padded = (count: number) => Array.from({ length: count }, (_, i) =>
+      ({ number: i + 1, body: usage({ output: 1 }, 20_000) }));
+    // The first repository takes 160,000 characters, so ten more bodies pass 256 KiB.
+    const session = await started({
+      repos: [repoOf(1, "app", padded(8)), repoOf(2, "web", padded(30))],
+    });
+    const first = await ok(session, { project: "p1" });
+    assert.equal(first.progress!.issues_counted, 18);
+
+    // A repository that alone passes the budget leaves the next one unstarted.
+    const spent = await started({
+      repos: [repoOf(1, "app", padded(14)), repoOf(2, "web", padded(1))],
+    });
+    const part = await ok(spent, { project: "p1" });
+    assert.equal(part.progress!.repos.finished, 1);
+    assert.equal(spent.made.filter(({ name }) => name === "web").length, 0);
+  });
+
+  it("finishes no Issue past the budget once the request got further", async () => {
+    const session = await started({ repos: [
+      repoOf(1, "app", [issue(1, { output: 1 })]),
+      repoOf(2, "web", [issue(1, { output: 2 }, { earlier: 12 })]),
+    ] });
+    const [first, last] = await parts(session);
+    assert.deepEqual(
+      [first.progress!.repos.finished, first.progress!.issues_counted], [1, 1]);
+    assert.deepEqual([last.complete, last.issues_counted], [true, 2]);
   });
 
   it("stops after 4 pages of Issues over all repositories", async () => {
