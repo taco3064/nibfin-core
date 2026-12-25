@@ -187,13 +187,14 @@ const manualNote = "`manualIssues` lists open Issues Nibfin never runs; you do "
   "No `summary` count includes them. Null means not read (`manualIssuesError`); " +
   "with `manualIssuesTruncated`, more may exist.";
 
-const nextNote = "`nextJob` in `summary.issues` is `running`, " +
-  "`queued` (the next job starts next, nothing blocks it), `waiting` " +
-  "(something blocks it; the reason is under `liveJobs`) or null (no running or " +
-  "queued job, or the jobs were not read, and then `latestRun` is null too). " +
+const nextNote = "`nextJob` in `summary.issues` is `running`, `queued` (nothing " +
+  "blocks its start), `waiting` (something does: see `liveJobs`) or null (no " +
+  "running or queued job, or jobs not read, and then `latestRun` is null too). " +
   "`latestRun` is `running` while a job runs. Otherwise it is the outcome of " +
   "the last finished job, except successful `route` jobs, also while `nextJob` is " +
-  "`queued` or `waiting`, so it does not mean that the Issue's work is finished.";
+  "`queued` or `waiting`, so it does not mean that the Issue's work is finished. " +
+  "`none` means no running job and no such finished job in the last 24 hours that " +
+  "you may see.";
 
 const repoNote = "`summary.stages` counts the open Issues listed by stage, with " +
   "`none` for those without a stage. `health.runs` is the outcome " +
@@ -255,10 +256,14 @@ export const viewTools: readonly Tool[] = [
         "it can run at once for this installation now (0 while it is offline or " +
         "takes only verifications), `busy` how many it has. `slots` is an older form " +
         "of that total, by provider: read `shared` instead. `verification` is its " +
-        "places for verifications, apart from `shared`, and `busy` all its jobs, " +
-        "verifications and short jobs without an agent included. In `queue`, " +
-        "`shared` and `verification` are the `total` and `busy` places over the " +
-        "online stations listed.",
+        "places for verifications, apart from `shared`, and `busy` its running jobs " +
+        "of every kind, verifications and short jobs without an agent included. A " +
+        "station's jobs and both `busy` counts are only those of the installation " +
+        "asked for. `shared.total` can be lower, even 0, while the station works for " +
+        "another installation it serves, so it can look idle here while it is busy " +
+        "there: a call with that account as `org` can show that work, if the user " +
+        "has access to that account. In `queue`, `shared` and `verification` are " +
+        "the `total` and `busy` places over the online stations listed.",
       inputSchema: inputs({
         org,
         labels,

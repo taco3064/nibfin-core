@@ -358,6 +358,8 @@ describe("the view descriptions", () => {
         /`latestRun` is `running` while a job runs/,
         /also while `nextJob` is `queued` or `waiting`/,
         /does not mean that the Issue's work is finished/,
+        /`none` means no running job and no such finished job in the last 24 hours/,
+        /in the last 24 hours that you may see\./,
         /the last finished job, except successful `route` jobs/,
         /24 hours, except successful `route` jobs;/,
         /`summary\.needs_you` counts Issues with `pending`/,
@@ -378,6 +380,13 @@ describe("the view descriptions", () => {
       /also hold closed blockers, told by their `state`; `view_person` lists only open/);
     for (const field of ["shared", "slots", "verification", "busy"]) {
       assert.match(of("view_hosts"), new RegExp(`\\b${field}\\b`));
+    }
+    for (const said of [
+      /jobs and both `busy` counts are only those of the installation asked for/,
+      /`shared\.total` can be lower, even 0, while the station works for another/,
+      /a call with that account as `org` can show that work, if the user has access/,
+    ]) {
+      assert.match(of("view_hosts"), said);
     }
     assert.ok(of("view_hosts").length <= 3000);
     assert.doesNotMatch(of("view_person"), /health\.runs/);
