@@ -1225,8 +1225,8 @@ more than 3 actions were found in that part, or a check of it was not made becau
 not enter the answer. `message` then says, unless it is one of the two "nothing to do"
 texts below, that only the 3 most important are named and more may exist: of the whole
 check when one call, without a `cursor`, answered it (no `next_cursor`), and otherwise of
-that part only, not of the whole check, the last part included. No number is given, since what was not read is not known. A check that
-would not have been made anyway (an account or station already checked, no repository whose
+that part only, not of the whole check, the last part included. No number is given, since
+what was not read is not known. A check that would not have been made anyway (an account or station already checked, no repository whose
 manual Issues are to be read) does not count. A client that merges parts says that more may
 exist when any part has it true or when merging left out an action. It does not change
 `complete` or `nothing_to_do`.
