@@ -100,10 +100,14 @@ function answer(
     unchecked: Unchecked[];
     unreadable: Unreadable[];
     clean: boolean;
+    /** A check was not made because its action could not enter the answer. */
+    skipped: boolean;
     next?: string;
   },
 ): object {
-  const { actions, unchecked, unreadable, clean, next } = parts;
+  const { actions, unchecked, unreadable, clean, skipped, next } = parts;
+  // What was skipped was never read, so only that there may be more can be said.
+  const more = actions.length > maxActions || skipped;
   const nothing = next === undefined && actions.length === 0 &&
     unchecked.length === 0 && unreadable.length === 0 && clean;
   let message: string | undefined;
@@ -113,9 +117,14 @@ function answer(
   } else if (next === undefined && actions.length === 0) {
     message = "This part found nothing to do, but that does not mean there is " +
       "nothing to do: see `unchecked`, `unreadable` and the earlier parts.";
+  } else if (more) {
+    message = `Only the ${maxActions} most important actions are named. More may ` +
+      "exist: others were left out, or were not checked because they could not be " +
+      `among these ${maxActions}.`;
   }
   return toolResult({
-    actions,
+    actions: best(actions),
+    more_may_exist: more,
     complete: next === undefined && unchecked.length === 0,
     unchecked,
     unreadable,
@@ -149,16 +158,21 @@ const together = (known: readonly string[], more: readonly string[]) =>
 
 /**
  * Reads the manual Issues of `repos` into `found` when their action could still enter
- * the answer. Returns the repositories that are left for a later part.
+ * the answer, and otherwise marks `found` as having skipped a check. Returns the
+ * repositories that are left for a later part.
  */
 async function readManual(
   { deps, count }: ToolContext,
   token: string,
   repos: string[],
   login: string | undefined,
-  found: ManualFound,
+  found: ManualFound & { skipped: boolean },
 ): Promise<string[]> {
-  if (repos.length === 0 || !couldEnter(ranks.manual, found.actions)) {
+  if (repos.length === 0) {
+    return [];
+  }
+  if (!couldEnter(ranks.manual, found.actions)) {
+    found.skipped = true;
     return [];
   }
   const read = await manualCheck(deps, token, repos, login, count);
@@ -179,8 +193,8 @@ async function continueReads(
   token: string,
   { remaining, clean, signals, manual }: Continuation,
 ): Promise<object> {
-  const actions: Action[] = [];
-  const unchecked: Unchecked[] = [];
+  const found = emptyPart();
+  const { actions, unchecked } = found;
   let unfinished: Signals | undefined;
   if (signals !== undefined) {
     const read = await readSignals(context, token, signals);
@@ -195,15 +209,16 @@ async function continueReads(
     }
   }
   const left = unfinished === undefined && remaining.length === 0
-    ? await readManual(context, token, manual, undefined, { actions, unchecked })
+    ? await readManual(context, token, manual, undefined, found)
     : manual;
   const still = clean && actions.length === 0 && unchecked.length === 0;
   const more = unfinished !== undefined || remaining.length > 0 || left.length > 0;
   return answer({
-    actions: best(actions),
+    actions,
     unchecked,
     unreadable: [],
     clean: still,
+    skipped: found.skipped,
     next: more
       ? cursorFor({ remaining, clean: still, signals: unfinished, manual: left })
       : undefined,
@@ -236,6 +251,8 @@ interface Part {
   renamed: Set<string>;
   /** The checked repositories whose manual Issues are to be read. */
   manual: string[];
+  /** A check was not made because its action could not enter the answer. */
+  skipped: boolean;
 }
 
 const emptyPart = (): Part => ({
@@ -246,6 +263,7 @@ const emptyPart = (): Part => ({
   stations: new Set(),
   renamed: new Set(),
   manual: [],
+  skipped: false,
 });
 
 /** The parts of a project that the Proposal check reads. */
@@ -445,9 +463,15 @@ async function nextSteps(
   ): Promise<void> {
     const owner = ownerOf(repo);
     const installation = on(owner);
-    /** Whether an action of `rank` could still enter the answer. */
-    const open = (rank: number) =>
-      couldEnter(rank, [...part.actions, ...local.actions]);
+    /**
+     * Whether an action of `rank` could still enter the answer. Ask only for a check
+     * that would otherwise be made: a no is recorded as a skipped check.
+     */
+    const open = (rank: number) => {
+      const can = couldEnter(rank, [...part.actions, ...local.actions]);
+      local.skipped ||= !can;
+      return can;
+    };
     const push = (action: Omit<Action, "rank">) =>
       local.actions.push({ ...action, rank: ranks[action.kind] });
     const lack = (check: string, error: OpError, account?: string) =>
@@ -542,16 +566,15 @@ async function nextSteps(
       }
     };
 
-    // The App is installed.
-    if (!open(ranks.install)) {
+    // The App is installed. One answer per account, whatever number of its repositories
+    // are checked.
+    const key = owner.toLowerCase();
+    const answered = installation === undefined &&
+      (part.accounts.has(key) || local.accounts.has(key));
+    if (answered || !open(ranks.install)) {
       return;
     }
     if (installation === undefined) {
-      // One answer per account, whatever number of its repositories are checked.
-      const key = owner.toLowerCase();
-      if (part.accounts.has(key) || local.accounts.has(key)) {
-        return;
-      }
       if (listCut) {
         local.accounts.add(key);
         lack("install", {
@@ -681,10 +704,10 @@ async function nextSteps(
     } else if (registered === undefined && open(ranks.manual)) {
       lack("manual", unreadRegistrations);
     }
-    if (open(ranks.init)) {
+    if (!isMine && open(ranks.init)) {
       if (registered === undefined) {
         lack("init", unreadRegistrations);
-      } else if (!isMine) {
+      } else {
         push({
           kind: "init",
           repo,
@@ -701,8 +724,8 @@ async function nextSteps(
     // The user has an online station.
     const account = installation.account.login;
     if (
-      open(ranks.station) && !part.stations.has(installation.id) &&
-      !local.stations.has(installation.id)
+      !part.stations.has(installation.id) && !local.stations.has(installation.id) &&
+      open(ranks.station)
     ) {
       const hosts = await hostsOf(installation.id);
       if ("error" in hosts) {
@@ -711,6 +734,20 @@ async function nextSteps(
         local.stations.add(installation.id);
         stationAction(hosts.value, account);
       }
+    }
+    // A pending Issue waits for the user.
+    if (open(ranks.pending)) {
+      if (pending === undefined) {
+        need(maxPersonPages + 1 + maxHistoryBatches);
+        const search = `is:issue is:open label:pending assignee:${user.login}`;
+        pending = await attempt(async () => {
+          const found = await issuePages(
+            counting, token, personQuery, { search }, maxPersonPages);
+          await pendingStates(context, counting, token, found.issues);
+          return found;
+        });
+      }
+      pendingChecks(pending);
     }
     // The repository has a Proposal.
     if (open(ranks.proposal)) {
@@ -729,20 +766,6 @@ async function nextSteps(
           draft: `Say to Claude: "Help me write the Proposal for ${repo} in Nibfin."`,
         });
       }
-    }
-    // A pending Issue waits for the user.
-    if (open(ranks.pending)) {
-      if (pending === undefined) {
-        need(maxPersonPages + 1 + maxHistoryBatches);
-        const search = `is:issue is:open label:pending assignee:${user.login}`;
-        pending = await attempt(async () => {
-          const found = await issuePages(
-            counting, token, personQuery, { search }, maxPersonPages);
-          await pendingStates(context, counting, token, found.issues);
-          return found;
-        });
-      }
-      pendingChecks(pending);
     }
     // Usage signals, judged on the whole 7 days.
     if (open(ranks.repeat)) {
@@ -792,6 +815,7 @@ async function nextSteps(
     local.stations.forEach((item) => part.stations.add(item));
     local.renamed.forEach((item) => part.renamed.add(item));
     part.manual.push(...local.manual);
+    part.skipped ||= local.skipped;
     if (signals !== undefined) {
       stopped = at + 1;
       break;
@@ -809,10 +833,11 @@ async function nextSteps(
     ? cursorFor({ remaining: rest, clean, signals, manual })
     : undefined;
   return answer({
-    actions: best(part.actions),
+    actions: part.actions,
     unchecked: part.unchecked,
     unreadable: part.unreadable,
     clean,
+    skipped: part.skipped,
     next,
   });
 }
@@ -826,12 +851,16 @@ export const nextTool: Tool = {
       "as written, or says there is nothing to do now. Without `repos` it checks " +
       "every repository you registered. Among what it checks are the manual Issues, " +
       "which only you can do, that can be done now. It changes nothing and stores " +
-      "nothing. Show " +
+      "nothing. `more_may_exist: true` means that only the 3 most important actions " +
+      "are named and more may exist: others were left out, or were not checked " +
+      "because they could not be among these 3. Show " +
       "each draft to the user as written; a sentence for Claude Code is one the " +
       "user says there. When `next_cursor` is returned, call again with " +
       "`cursor: next_cursor` until no cursor is returned. Merge the parts: keep the " +
       "3 actions with the lowest `rank` (earlier parts first when equal), and tell " +
-      "the user what any part left unchecked or could not read. Tell the user there " +
+      "the user what any part left unchecked or could not read. Tell the user that " +
+      "more may exist when any part has `more_may_exist: true` or when merging left " +
+      "out an action. Tell the user there " +
       "is nothing to do only when the last part answers `nothing_to_do: true`; the " +
       "tool carries the earlier parts' results forward in the cursor.",
     inputSchema: inputs({

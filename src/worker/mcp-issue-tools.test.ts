@@ -311,6 +311,14 @@ describe("the answer tool", () => {
     }
   });
 
+  it("names the state as the views do when it refuses a covered stop", async () => {
+    const deps = fakeDeps(routes([comment(record)]));
+    await assert.rejects(
+      async () => answerTool.run(context(deps), "ghu_x", argumentsOf(args)),
+      ({ message }: Error) => message.includes("in the state `act`") &&
+        !/needs-person|waiting-for-choice/.test(message));
+  });
+
   it("answers a stop newer than every record", async () => {
     const later = "2026-02-01T00:00:00Z";
     for (const comments of [

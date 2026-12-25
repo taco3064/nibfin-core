@@ -210,7 +210,7 @@ describe("next_steps: each check, most important first", () => {
       for (const session of [empty, never]) {
         const found = await next(session);
         assert.deepEqual(kinds(found), ["proposal"]);
-        assert.equal(found.actions[0].rank, 5);
+        assert.equal(found.actions[0].rank, 7);
         assert.match(found.actions[0].draft, /Help me write the Proposal for ann\/app/);
         assert.match(
           found.actions[0].reason, /skip this when the product spec is kept elsewhere/);
@@ -251,7 +251,7 @@ describe("next_steps: each check, most important first", () => {
       // Issue 2 is repairing; oldest first among the rest.
       assert.deepEqual(
         found.actions.map(({ draft }) => /#(\d+)/.exec(draft)![1]), ["1", "3", "5"]);
-      assert.equal(found.actions[0].rank, 6);
+      assert.equal(found.actions[0].rank, 5);
       assert.match(found.actions[0].draft, /"Show me why ann\/app#1 stopped and help me/);
       assert.doesNotMatch(JSON.stringify(found), /Secret title/);
     });
@@ -326,9 +326,10 @@ describe("next_steps: the 3-action limit and the order", () => {
     });
     const found = await next(session, { repos: ["ann/a", "ann/b", "ann/c", "ann/d"] });
     assert.deepEqual(kinds(found), ["init", "init", "init"]);
-    // The first target's station read serves them all; no search or usage read is made.
+    // The first target's station read serves them all. The pending search is made while
+    // the first target still has room for it, and no usage read is made.
     assert.equal(session.asked[42].filter((path) => path === "/hosts").length, 1);
-    assert.equal(session.made.filter((path) => path === "graphql").length, 0);
+    assert.equal(session.made.filter((path) => path === "graphql").length, 1);
   });
 
   it("puts a first station before a Proposal and a Proposal before signals", async () => {

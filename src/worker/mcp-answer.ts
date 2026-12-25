@@ -197,7 +197,7 @@ function refuseCovered(comments: readonly IssueComment[]): void {
   }
   const message =
     "Nibfin's exclusion record covers this stop: use the exclusion tool to choose an " +
-    "option or answer the record; for needs-person, follow its advice and then " +
+    "option or answer the record; in the state `act`, follow its advice and then " +
     `resume, which removes pending. Record: ${record.url}`;
   throw new WorkerError(409, "EXCLUSION_RECORD", message);
 }

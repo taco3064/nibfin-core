@@ -1,8 +1,9 @@
 // The planning guide the MCP tool `scope_guide` answers (Proposal R14.18): the Scope
 // skill and the Shape skill's "Investigation for Scope" section of the commit the Worker
 // bundle is built from, the Proposal writing rules (R14.8) and the steps of planning in a
-// chat. The Scope skill's parts for the unattended stage (Core, the stage's output
-// format and `request` handling, R3.4, R3.6, R3.8 and R3.9) do not apply in a chat.
+// chat. What the two texts ask that a chat cannot do, or that only the unattended stage
+// has (R3.4, R3.6, R3.8, R3.9 and R14.18), is named in the chat steps, since the texts
+// themselves are answered as they are.
 import { WorkerError } from "./http.ts";
 
 const writingRules = [
@@ -15,6 +16,24 @@ const writingRules = [
 ].join("\n");
 
 const chatSteps = [
+  // What the two skill texts ask that no tool here can do, or that only the unattended
+  // stage has; these come first because they limit the texts.
+  "Nibfin manages its own pull requests: where the skill texts ask to read or compare " +
+    "them, do not look at them, mention them or send the user to look at them. Compare " +
+    "duplicates and overlaps with existing Issues only.",
+  "No tool reads releases or commit history: leave them out, and judge by the default " +
+    "branch's present code and the Issues.",
+  "No Nibfin tool reads the official documentation of other services. Use this chat's " +
+    "own web access when it has one; otherwise name the fact as unconfirmed. A plan " +
+    "that depends on such a fact is still not `PLAN_READY`.",
+  "Nothing about requests applies: not the Scope skill's Requests part, the " +
+    "Investigation's feasibility part, the origin line or results supplied by a " +
+    "stage. The user in this chat confirms the plan.",
+  "The notes on runs without a later turn, on background work and on output formats a " +
+    "stage supplies do not apply: ask the user and go on.",
+  "The publish tools cannot edit an existing Issue, make a small amendment or its " +
+    "comment, or add labels, Assignees or blockers to an existing Issue: give the user " +
+    "the exact change to make on GitHub.",
   "Judge feasibility and do the whole Plan in this chat, following the Scope skill.",
   "Give every automatic Issue body its `Proposal rules:` line (Scope skill, Issue " +
     "body); `publish_plan` refuses it missing, malformed or naming an id the " +

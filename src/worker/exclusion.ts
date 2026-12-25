@@ -45,6 +45,17 @@ export const maxCommentPages = 4;
 const noRecordReason =
   "No repair record covers this stop yet; see the pending comment";
 
+/** For a stop without a current comment of Nibfin's, so that there is none to read. */
+const noCauseReason =
+  "No current Nibfin comment explains this stop. To let Nibfin go on, use resume.";
+
+/** The names the MCP tools give the record's states. */
+export const repairStates = {
+  repairing: "repairing",
+  "waiting-for-choice": "choose",
+  "needs-person": "act",
+} as const;
+
 /** Where an Issue is. */
 export interface Target {
   /** `owner/name`. */
@@ -302,7 +313,7 @@ export async function exclusionState(
     !recordCovers(input, await causeDigest(cause!.body))
   ) {
     view.state = "needs-person";
-    view.reason = noRecordReason;
+    view.reason = cause === null ? noCauseReason : noRecordReason;
     return found;
   }
   const text = parseRecordText(record.body);
@@ -405,8 +416,10 @@ function checkAnswer(view: Exclusion, decision: Decision, ref?: string): void {
     throw new WorkerError(403, "WRITE_PERMISSION_REQUIRED", message);
   }
   if (view.state !== "waiting-for-choice") {
-    const message = `The Issue is ${view.state}, not waiting for a choice: ` +
-      view.reason;
+    const doing = view.state === "repairing"
+      ? "being repaired by Nibfin"
+      : "waiting for a person to act";
+    const message = `The Issue is ${doing}, not waiting for a choice: ${view.reason}`;
     throw new WorkerError(409, "NOT_WAITING_FOR_CHOICE", message);
   }
   if (ref !== undefined && ref !== view.record!.ref) {

@@ -49,6 +49,8 @@ const pendingMarker = "<!-- nibfin:pending -->";
 const recordMarker = "<!-- nibfin:repair -->";
 const pendingBody = `${pendingMarker}\nNibfin stopped and needs a person.\n`;
 const noRecord = "No repair record covers this stop yet; see the pending comment";
+const noCause =
+  "No current Nibfin comment explains this stop. To let Nibfin go on, use resume.";
 
 function recordBody(forBody: string, status = "waiting-for-choice", action = "options") {
   return `${recordMarker}\n<!-- nibfin:repair-state for=${pendingDigest(forBody)} ` +
@@ -269,7 +271,9 @@ describe("reading an exclusion", () => {
       const found = await read(github);
       assert.deepEqual(
         [found.state, found.reason, found.record, found.category, found.newest],
-        ["needs-person", noRecord, null, "", null], name);
+        ["needs-person",
+          name === "a stale cause" || name === "no comment" ? noCause : noRecord,
+          null, "", null], name);
     }
   });
 
@@ -589,7 +593,10 @@ describe("answering", () => {
         { code: "WRITE_PERMISSION_REQUIRED" }],
       ["advice", { option: 1 }, (g) => {
         g.comments[1].body = recordBody(pendingBody, "needs-person", "advice");
-      }, { code: "NOT_WAITING_FOR_CHOICE", message: /needs-person.*Two merges/ }],
+      }, {
+        code: "NOT_WAITING_FOR_CHOICE",
+        message: /waiting for a person to act.*Two merges/,
+      }],
       ["a new stop", { option: 1 }, (g) => {
         g.comments[0].body = `${pendingBody}again`;
       }, { code: "NOT_WAITING_FOR_CHOICE" }],

@@ -13,6 +13,7 @@ import {
   isNumber,
   previewExclusion,
   readExclusion,
+  repairStates,
   repoOf,
 } from "./exclusion.ts";
 import {
@@ -368,7 +369,9 @@ async function stationRevoke(
 
 const exclusionDescription =
   "Why a `pending` Issue stopped and how to answer it. Call it without `option` and " +
-  "`reply` to read the state. To answer, first call it with one of them and without " +
+  "`reply` to read the state: `repairing` (Nibfin is working on it), `choose` (it " +
+  "waits for the user's choice) or `act` (the user has to do something), and null " +
+  "without `pending`. To answer, first call it with one of them and without " +
   "`yes`: that writes nothing and returns a preview with a `ref`. Show the preview to " +
   "the user, and call again with `yes: true` and that `ref` only after the user " +
   "confirms. A confirmed answer posts the comment and removes `pending` (and `pause`, " +
@@ -425,10 +428,13 @@ export function nextOf(found: Exclusion): string | undefined {
     return "Follow the steps yourself, then run resume.";
   }
   if (found.record === null) {
-    const comment = found.cause?.url ?? found.url;
+    if (found.cause === null) {
+      return "No current Nibfin comment explains this stop. When the user wants " +
+        "Nibfin to go on, run resume.";
+    }
     return "No repair record covers this stop, so there are no steps to follow. " +
       "Ask the user for their answer in their own words and send it with the " +
-      `answer tool; the comment that stopped the Issue is ${comment}. ` +
+      `answer tool; the comment that stopped the Issue is ${found.cause.url}. ` +
       "If answer refuses because of a repair record, the user writes the same " +
       "answer as a comment on the Issue on GitHub, then runs resume.";
   }
@@ -448,7 +454,10 @@ async function exclusion(
   if (decision === undefined) {
     const found = await readExclusion(deps, app, token, target);
     const next = nextOf(found);
-    return toolResult(next === undefined ? found : { ...found, next });
+    // The MCP tools name a state as the views do; the HTTP route keeps the record's.
+    const state = found.state === null ? null : repairStates[found.state];
+    const shown = { ...found, state };
+    return toolResult(next === undefined ? shown : { ...shown, next });
   }
   if (args.yes !== true) {
     const preview = await previewExclusion(deps, app, token, target, decision);
@@ -488,8 +497,10 @@ export const tools: readonly Tool[] = [
       name: "stations",
       title: "List stations",
       description: "Your stations in an installation, or all of them for its admin, " +
-        "each with the installations it serves. A user with no station at all also " +
-        "gets `next`: the steps to set up a first one.",
+        "each with the installations it serves. `created_at` is when the station was " +
+        "first registered with this installation, and registering it again keeps " +
+        "it. A user with no station at all also gets `next`: the steps to set up a " +
+        "first one.",
       inputSchema: inputs({ org }),
       annotations: { readOnlyHint: true },
     },

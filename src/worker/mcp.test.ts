@@ -809,7 +809,7 @@ describe("MCP exclusion", () => {
     assert.match(tool!.description, /confirmed answer .* removes `pending`/);
 
     const found = (await ask(issue)).result.structuredContent;
-    assert.equal(found.state, "waiting-for-choice");
+    assert.equal(found.state, "choose");
     assert.match(found.next as string, /advice is for answering on GitHub/);
     assert.match(found.next as string, /removes `pending` itself/);
     const record = github.comments.at(-1)!.body as string;
@@ -831,7 +831,7 @@ describe("MCP exclusion", () => {
     const { github, ask } = await waiting();
     github.comments.pop();
     const found = (await ask(issue)).result.structuredContent;
-    assert.equal(found.state, "needs-person");
+    assert.equal(found.state, "act");
     assert.equal(found.record, null);
     const next = found.next as string;
     assert.match(next, /answer tool/);
@@ -849,17 +849,17 @@ describe("MCP exclusion", () => {
     const record = github.comments.pop()!;
     github.add(6, "mallory", `<!-- nibfin:repair -->\n${record.body as string}`);
     const found = (await ask(issue)).result.structuredContent;
-    assert.equal(found.state, "needs-person");
+    assert.equal(found.state, "act");
     assert.equal(found.record, null);
     assert.match(found.next as string, /then runs resume/);
   });
 
-  it("gives the Issue's link when no comment stopped it", async () => {
+  it("does not give the Issue's link as a comment when none stopped it", async () => {
     const { github, ask } = await waiting();
     github.comments.length = 0;
     const found = (await ask(issue)).result.structuredContent;
     assert.equal(found.cause, null);
-    assert.match(found.next as string, /https:\/\/github\.com\/o\/r\/issues\/7\./);
+    assert.doesNotMatch(found.next as string, /https:/);
   });
 
   it("keeps the steps text for a record with steps", async () => {
@@ -870,7 +870,7 @@ describe("MCP exclusion", () => {
         new URL(`testdata/exclusion/${name}`, import.meta.url), "utf8"));
     }
     const found = (await ask(issue)).result.structuredContent;
-    assert.equal(found.state, "needs-person");
+    assert.equal(found.state, "act");
     assert.equal(found.next, "Follow the steps yourself, then run resume.");
   });
 
@@ -885,7 +885,7 @@ describe("MCP exclusion", () => {
         advice: "a", details: formatOptions(options.slice(0, 1)) },
     )}`);
     const found = (await ask(issue)).result.structuredContent;
-    assert.equal(found.state, "needs-person");
+    assert.equal(found.state, "act");
     const record = found.record as { url: string };
     assert.match(found.next as string, /comment on the Issue on GitHub/);
     assert.match(found.next as string, new RegExp(record.url));
@@ -896,7 +896,7 @@ describe("MCP exclusion", () => {
     const { github, ask } = await waiting();
     github.push = false;
     const found = (await ask(issue)).result.structuredContent;
-    assert.equal(found.state, "waiting-for-choice");
+    assert.equal(found.state, "choose");
     assert.equal(found.next, undefined);
   });
 
