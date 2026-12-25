@@ -39,10 +39,14 @@ export const ranks = {
   cover: 2,
   init: 3,
   station: 4,
-  proposal: 5,
-  pending: 6,
+  pending: 5,
   /** Work only the user can do, ready now: after the Issues that wait for an answer. */
-  manual: 7,
+  manual: 6,
+  /**
+   * After the waiting and manual Issues: a product spec may be kept outside Nibfin, so
+   * this suggestion can be skipped.
+   */
+  proposal: 7,
   /** A repository GitHub does not find: less urgent than any Issue that waits. */
   missing: 8,
   repeat: 9,

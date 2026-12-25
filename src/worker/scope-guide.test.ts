@@ -38,6 +38,23 @@ describe("the planning guide", () => {
     assert.equal((scopeGuide() as { build: string }).build, "abc");
   });
 
+  it("names first what the skill texts ask that a chat cannot do", () => {
+    globals.NIBFIN_SCOPE_SKILL = base64(skill("scope"));
+    globals.NIBFIN_SHAPE_SKILL = base64(skill("shape"));
+    const steps = (scopeGuide() as { chat_steps: string }).chat_steps.split("\n");
+    for (const [at, pattern] of [
+      /pull requests.*do not look at them, mention them or send the user.*Issues only/,
+      /releases or commit history/,
+      /official documentation.*own web access.*unconfirmed.*not `PLAN_READY`/,
+      /requests applies.*Requests part.*feasibility.*origin line.*stage/,
+      /without a later turn.*background work.*output formats/,
+      /cannot edit an existing Issue.*amendment.*labels, Assignees or blockers.*GitHub/,
+    ].entries()) {
+      assert.match(steps[at], pattern);
+    }
+    assert.doesNotMatch(steps.join("\n"), /R\d+\.\d+/);
+  });
+
   it("takes a section that ends the text", () => {
     globals.NIBFIN_SCOPE_SKILL = base64("規劃");
     globals.NIBFIN_SHAPE_SKILL = base64("# S\n## Investigation for Scope\n查");

@@ -42,7 +42,7 @@ describe("next_steps: a repository GitHub does not find", () => {
       const session = await started(await waiting("ann/app"));
       const found = await next(session, { repos });
       assert.deepEqual(kinds(found), ["pending", "missing"]);
-      assert.deepEqual(found.actions.map(({ rank }) => rank), [6, 8]);
+      assert.deepEqual(found.actions.map(({ rank }) => rank), [5, 8]);
       const [, action] = found.actions;
       assert.equal(action.repo, "ann/gone");
       assert.equal(action.reason, "GitHub does not find ann/gone for you: it was " +

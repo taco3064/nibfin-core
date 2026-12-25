@@ -379,6 +379,7 @@ export interface Next {
   unchecked: Array<{ repo?: string; account?: string; check: string; code: string }>;
   unreadable: Array<{ repo: string; message: string }>;
   nothing_to_do: boolean;
+  more_may_exist: boolean;
   message?: string;
   next_cursor?: string;
   next?: string;

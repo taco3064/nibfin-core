@@ -6,7 +6,7 @@
 // its error and never guessed. Nothing is stored (R2.12).
 import { pendingCommentKey, repairCommentKey, scopeRequestCommentKey }
   from "../stages/repair-format.ts";
-import { type Comment, exclusionState } from "./exclusion.ts";
+import { type Comment, exclusionState, repairStates } from "./exclusion.ts";
 import { appSlug } from "./github-app.ts";
 import { type UserInstallation, userInstallations, userOf } from "./github-user.ts";
 import { call, type GitHubDeps, record, textOf, unavailable } from "./github.ts";
@@ -210,12 +210,6 @@ export interface Repair {
   bugReport?: object;
   record?: string;
 }
-
-const repairStates = {
-  repairing: "repairing",
-  "waiting-for-choice": "choose",
-  "needs-person": "act",
-} as const;
 
 function repairOf(view: Awaited<ReturnType<typeof exclusionState>>["view"]): Repair {
   const { category, done, advice, options, steps, bug_report: bugReport } = view;

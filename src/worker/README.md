@@ -388,7 +388,11 @@ newest, you}`:
 - `state` is null without `pending`, otherwise by Core's reader rule `repairing`,
   `waiting-for-choice` or `needs-person`. A record that does not cover the current stop,
   or whose options are not 2–4 numbered ones with exactly one recommended, is
-  `needs-person`;
+  `needs-person`. These are the names of this route, which `gh nibfin` reads; the MCP
+  tool `exclusion` answers them as the views do, `repairing`, `choose` and `act`;
+- `reason` of a stop that no record covers points to the pending comment. Without a
+  current comment (`cause` is null: none, or one older than the last removal of
+  `pending`) it says that no current comment explains the stop and names `resume`;
 - `options` (`{number, title, consequence, issue_change, recommended}`) only for
   `waiting-for-choice`; `steps` (`{text, link?, command?}`) and `bug_report`
   (`{url, title, body}`) only for `needs-person`. Nothing is run for the user, who
@@ -1202,9 +1206,10 @@ nothing (R2.12): live reads with the user's token, no AI, nothing stored. For ea
 the repositories asked for or all that the user registered, it checks the App installed on
 the owner (`rank` 1; an account that has none gets the install link once), the
 installation covering the repository (2, or 8 for one GitHub does not find), the
-repository having been through `init` (3), an online station of the user's (4), a Proposal
-(5), a `pending` Issue assigned to the user that waits for them (6), a manual Issue that can
-be done now (7), and the usage signals of the last 7 days: the same stage and role retried
+repository having been through `init` (3), an online station of the user's (4), a
+`pending` Issue assigned to the user that waits for them (5), a manual Issue that can be
+done now (6), a Proposal (7; it comes after the two because a product spec may be kept
+outside Nibfin, so it can be skipped), and the usage signals of the last 7 days: the same stage and role retried
 on at least 3 Issues (9), retry tokens at least 30% of all tokens (10), one stage holding at
 least 60% of the tokens (11). The smaller the rank, the more important the action: a
 repository GitHub does not find comes after every Issue that waits for the user and every
@@ -1215,7 +1220,14 @@ with the most retries over the 7 days is named, the earlier stage in pipeline or
 equal, with that number of retries and 3 of its own Issues; the action for retry tokens
 says how many retries there were in all. At most 3 actions are kept, those of the best
 rank, earlier targets first among equals; a check that could not enter the answer any more
-is not read and is not reported as unchecked.
+is not read and is not reported as unchecked. Every answer has `more_may_exist`: true when
+more than 3 actions were found in that part, or a check of it was not made because it could
+not enter the answer, and `message` then says that only the 3 most important are named
+and more may exist. No number is given, since what was not read is not known. A check that
+would not have been made anyway (an account or station already checked, no repository whose
+manual Issues are to be read) does not count. A client that merges parts says that more may
+exist when any part has it true or when merging left out an action. It does not change
+`complete` or `nothing_to_do`.
 
 Manual Issues (`mcp-next-manual.ts`) are those of `view_person`'s `manualIssues` with
 `ready: true`: no open blocker, `pending` or `pause` (see "Views"). They count in the
@@ -1358,11 +1370,11 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | --- | --- | --- |
 | `whoami` | none | the GitHub login and the Nibfin App installations the user can access, with `complete: false` when GitHub's list was cut at 300 |
 | `setup` | `org?` | `install_url`, this deployment's App install link, and what `GET /installed` answers for the account without repositories: `installed`, and when installed `installation`, `pending` and, with something still to accept, `accept_url` |
-| `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete`; `next` (the steps to set up a first station: the gh install link, then the terminal commands, ending with `gh nibfin init` in a repository of the shown installation) only when the user has no station in any installation and `complete` is true |
+| `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete`; a host's `created_at` is when the station was first registered with this installation, and registering it again keeps it; `next` (the steps to set up a first station: the gh install link, then the terminal commands, ending with `gh nibfin init` in a repository of the shown installation) only when the user has no station in any installation and `complete` is true |
 | `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only. The code registers a verification-only station; a user's own station is added with `gh nibfin station add` |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?`, `discovery?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
-| `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"); with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back; a confirmed answer removes `pending` itself. A read adds `next` for a closed Issue (nothing to answer), for `waiting-for-choice` when the user can answer (the record's advice is for answering on GitHub; a confirmed answer here posts it and removes `pending`, so the user removes nothing) and for `needs-person`: follow the steps, else answer with `answer` (and, if it refuses, a GitHub comment then `resume`) |
+| `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"), named `repairing`, `choose` or `act`; with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back; a confirmed answer removes `pending` itself. A read adds `next` for a closed Issue (nothing to answer), for `choose` when the user can answer (the record's advice is for answering on GitHub; a confirmed answer here posts it and removes `pending`, so the user removes nothing) and for `act`: follow the steps; else, with a current comment, answer with `answer` (and, if it refuses, a GitHub comment then `resume`), and without one, `resume` when the user wants Nibfin to go on |
 | `publish_plan` | `manifest` | "Publishing a plan": `ready` with the `writes`, the steps `left` and the `hash`; `refused` with every reason; or `partial` without a hash. Writes nothing |
 | `publish_apply` | `manifest`, `hash` | `published` with every key and URL; `partial`, `refused` or `unconfirmed` with the URLs created and the steps `left` |
 | `projects` | `org?` | the readable projects: `id`, `name`, `repos`, `latest` version |
@@ -1385,7 +1397,7 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | `docs_read` | `path` (a page URL or its path on the docs site), `start_line?` | `url`, `title`, `start_line`, `end_line`, `total_lines`, `content` (at most 1,000 lines and 64 KiB), `next_start_line?`, `line_cut?` |
 | `usage_summary` | exactly one of `repo` or `project` (neither with a `cursor`), `org?`, `since?`, `until?` (`YYYY-MM-DD` or RFC 3339; at most 7 days, the last 7 by default), `cursor?` | of a repository: `repo`, `since`, `until`, `complete`, `covered?`, `next_cursor?`, `issues_counted`, `rows` (per stage and role: `runs`, `retries`, `tokens` and `retry_tokens` in four columns, `retry_share`, `models`, `partial`), `stages`, `total`, `models`, `top_tokens` and `top_retry_share` (at most 5 Issues each, with URLs), `skipped`, `notes`. Of a project, the last part: `org`, `project`, `since`, `until`, `complete`, `issues_counted`, the same tables over the whole project (each top Issue also with `repo`), `repos` (`repo`, `issues_counted`, `tokens`, `retry_tokens`, `retry_share`), `unread` (`repo`, `code`, `message`), `skipped`, `notes`; an intermediate part: `org`, `project`, `since`, `until`, `complete`, `progress`, `unread`, `next_cursor` |
 | `issue_usage` | `repo`, `issue`, `cursor?` | `issue`, `usage` (`comment_url`, `updated_at`, `rows`, `stages`, `total`, `models`; `null` without a usage comment), `delivered` (of a `delivered` Issue: `comment_url` and `text`, the "Pull requests" and "Delivered" sections of its closing comment, `null` without those headings; else `null`), `skipped`, `complete`, `next_cursor?`, `notes` |
-| `next_steps` | `repos?` (up to 100 `OWNER/REPO`; every repository you registered without it), `cursor?` (not with `repos`) | `actions` (at most 3, each `kind`, `rank`, `repo?` or `account?`, `reason`, `draft`), `complete`, `unchecked` (`repo?` or `account?`, `check`, `code`, `message`), `unreadable`, `nothing_to_do`, `message?`, `next_cursor?` and `next?`; see "Next steps" |
+| `next_steps` | `repos?` (up to 100 `OWNER/REPO`; every repository you registered without it), `cursor?` (not with `repos`) | `actions` (at most 3, each `kind`, `rank`, `repo?` or `account?`, `reason`, `draft`), `more_may_exist`, `complete`, `unchecked` (`repo?` or `account?`, `check`, `code`, `message`), `unreadable`, `nothing_to_do`, `message?`, `next_cursor?` and `next?`; see "Next steps" |
 | `view_person` | `labels?` | your open `scope` or `request` Issues assigned to you by repository, with their jobs and counts, and apart from them the manual Issues only you can do; see "Views" |
 | `view_repo` | `repo` as `OWNER/REPO`, `labels?` | the repository's open Issues, their dependency edges and health; see "Views" |
 | `view_hosts` | `org?`, `repo?`, `jobStage?`, `result?`, `cursor?`, `labels?` | the installation's stations and queue, the counts of the 24 h records, the newest ones and a page of the matching ones; see "Views" |
@@ -1541,7 +1553,7 @@ confirmed call checks everything again, writes and reads back.
 `answer` refuses with `EXCLUSION_RECORD`, writing nothing, an Issue whose stop Nibfin's
 exclusion record covers: a `repair` comment as new as the latest `pending` or
 `scope-request` note of a Bot, or one without such a note. Use the `exclusion` tool
-there; for `needs-person`, follow the advice, then `resume`.
+there; in the state `act`, follow the advice, then `resume`.
 
 `pause` and `resume` ask for no confirmation (R5.52): one GraphQL query, one mutation
 and one read-back query. They answer `{issues: [{repo, issue, paused, pending, code?}]}`,
@@ -1570,7 +1582,10 @@ skipped or, for `NOT_CONFIRMED`, not read back as changed.
 - **Guide.** `scope_guide` answers `skills/scope/SKILL.md` and the "Investigation for
   Scope" section of `skills/shape/SKILL.md` from the commit the bundle is built from (the
   image build inserts both with `--define`), the Proposal writing rules (R14.8) and the
-  steps of planning in a chat. It calls no GitHub API. A bundle built without them, as
+  steps of planning in a chat. Those steps name first what the two texts ask that a chat
+  cannot do or that only the unattended stage has, and what to do instead: pull requests,
+  releases and commit history, other services' documentation, requests, runs without a
+  later turn and changes to existing Issues. It calls no GitHub API. A bundle built without them, as
   under `wrangler dev`, answers `503 GUIDE_NOT_BUNDLED`.
 - **Tree.** Without `path`, the whole tree at `ref` or the default branch, 1,000 entries a
   page. When GitHub truncates it, the answer holds the root entries only with

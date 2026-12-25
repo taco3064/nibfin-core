@@ -108,7 +108,7 @@ describe("next_steps: manual Issues", () => {
     const found = await next(session);
     assert.deepEqual(found.actions, [{
       kind: "manual",
-      rank: 7,
+      rank: 6,
       repo: "ann/app",
       reason: "ann/app#5 is work only you can do, and it can be done now. " +
         "3 open Issues wait for it.",
