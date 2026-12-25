@@ -1222,8 +1222,10 @@ says how many retries there were in all. At most 3 actions are kept, those of th
 rank, earlier targets first among equals; a check that could not enter the answer any more
 is not read and is not reported as unchecked. Every answer has `more_may_exist`: true when
 more than 3 actions were found in that part, or a check of it was not made because it could
-not enter the answer, and `message` then says that only the 3 most important are named
-and more may exist. No number is given, since what was not read is not known. A check that
+not enter the answer. `message` then says, unless it is one of the two "nothing to do"
+texts below, that only the 3 most important are named and more may exist: of the whole
+check when one call, without a `cursor`, answered it (no `next_cursor`), and otherwise of
+that part only, not of the whole check, the last part included. No number is given, since what was not read is not known. A check that
 would not have been made anyway (an account or station already checked, no repository whose
 manual Issues are to be read) does not count. A client that merges parts says that more may
 exist when any part has it true or when merging left out an action. It does not change
@@ -1641,7 +1643,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   An Issue's `latestRun` is
   `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`;
   successful `route` jobs are left out, see "Jobs of an Issue"),
-  `none` or, when its jobs were not read, `null`; `summary.runs` counts them.
+  `none` (no running job and no such finished job in the last 24 hours that the user may
+  see) or, when its jobs were not read, `null`; `summary.runs` counts them.
   `nibfinRepos` is under "Nibfin repositories" below.
 - **Manual issues** (R14.38, R3.75). The person view also answers `manualIssues`, the
   open Issues that Nibfin never runs and the user does: assigned to the user, in one of
@@ -1666,8 +1669,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `route` job that ended `success` is left out, here and in `latestRun`, as it only
   chooses the next step and would hide an earlier result; with any other result it
   counts. `jobs` is `[]` (and `latestRun` `none`, or `running` while a job runs) when no
-  job finished or only such jobs did, and absent beside `jobsError` when the jobs were not
-  read.
+  job that the user may see finished in the last 24 hours or only such jobs did, and
+  absent beside `jobsError` when the jobs were not read.
   Running and queued jobs are under `liveJobs`. `view_hosts` with `repo`, and with
   `org` when another account owns the repository, lists all finished jobs of the last 24
   hours, successful `route` jobs included, 50 a page.
@@ -1705,8 +1708,13 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   jobs: `total` is how many it can run at once for this installation now (0 while it is
   offline or takes only verification stages) and `busy` how many it has. `slots` is the
   older per-provider form of that total, which `shared` replaces. `verification` is its
-  number of places for verification stages, apart from `shared`, and its `busy` is every
-  job on it, verification stages and light jobs (which use no agent) included. In
+  number of places for verification stages, apart from `shared`, and its `busy` is its
+  running jobs of every kind, verification stages and light jobs (which use no agent)
+  included. A station's jobs and both `busy` counts are only those of the installation
+  asked for. A station tells each installation it serves the places free for it, so
+  `shared.total` can be lower, even 0, while it works for another one: it can look idle
+  here while it is busy there, and a call with that account as `org` can show that work,
+  if the user has access to that account. In
   `queue`, `shared` and `verification` are the `total` and `busy` places over the
   visible online stations. The text summary counts the records
   that succeeded, failed and stopped (`ISSUE_CLOSED`) apart, from `summary`.

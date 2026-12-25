@@ -102,10 +102,12 @@ function answer(
     clean: boolean;
     /** A check was not made because its action could not enter the answer. */
     skipped: boolean;
+    /** The call had a `cursor`, so earlier parts hold actions not weighed here. */
+    continued: boolean;
     next?: string;
   },
 ): object {
-  const { actions, unchecked, unreadable, clean, skipped, next } = parts;
+  const { actions, unchecked, unreadable, clean, skipped, continued, next } = parts;
   // What was skipped was never read, so only that there may be more can be said.
   const more = actions.length > maxActions || skipped;
   const nothing = next === undefined && actions.length === 0 &&
@@ -118,9 +120,13 @@ function answer(
     message = "This part found nothing to do, but that does not mean there is " +
       "nothing to do: see `unchecked`, `unreadable` and the earlier parts.";
   } else if (more) {
-    message = `Only the ${maxActions} most important actions are named. More may ` +
-      "exist: others were left out, or were not checked because they could not be " +
-      `among these ${maxActions}.`;
+    // In an answer of several parts, each one ranks only its own actions.
+    const named = next === undefined && !continued
+      ? `Only the ${maxActions} most important actions are named.`
+      : `Only the ${maxActions} most important actions of this part are named, not ` +
+        "of the whole check.";
+    message = `${named} More may exist: others were left out, or were not checked ` +
+      `because they could not be among these ${maxActions}.`;
   }
   return toolResult({
     actions: best(actions),
@@ -219,6 +225,7 @@ async function continueReads(
     unreadable: [],
     clean: still,
     skipped: found.skipped,
+    continued: true,
     next: more
       ? cursorFor({ remaining, clean: still, signals: unfinished, manual: left })
       : undefined,
@@ -838,6 +845,7 @@ async function nextSteps(
     unreadable: part.unreadable,
     clean,
     skipped: part.skipped,
+    continued: carried !== undefined,
     next,
   });
 }
@@ -853,7 +861,9 @@ export const nextTool: Tool = {
       "which only you can do, that can be done now. It changes nothing and stores " +
       "nothing. `more_may_exist: true` means that only the 3 most important actions " +
       "are named and more may exist: others were left out, or were not checked " +
-      "because they could not be among these 3. Show " +
+      "because they could not be among these 3. When " +
+      "the check is answered in parts, the actions named are the most important " +
+      "ones of that part, the last part included, not of the whole check. Show " +
       "each draft to the user as written; a sentence for Claude Code is one the " +
       "user says there. When `next_cursor` is returned, call again with " +
       "`cursor: next_cursor` until no cursor is returned. Merge the parts: keep the " +

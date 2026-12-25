@@ -59,14 +59,18 @@ const uninstalled = ["acme/a", "beta/a", "gamma/a"];
 const notice = "Only the 3 most important actions are named. More may exist: others " +
   "were left out, or were not checked because they could not be among these 3.";
 
+const partNotice = "Only the 3 most important actions of this part are named, not of " +
+  "the whole check. More may exist: others were left out, or were not checked because " +
+  "they could not be among these 3.";
+
 function assertNoNotice(found: Next) {
   assert.equal(found.more_may_exist, false);
   assert.notEqual(found.message, notice);
 }
 
-function assertNotice(found: Next) {
+function assertNotice(found: Next, message = notice) {
   assert.equal(found.more_may_exist, true);
-  assert.equal(found.message, notice);
+  assert.equal(found.message, message);
 }
 
 describe("next_steps: what waits for the user before a missing Proposal", () => {
@@ -159,8 +163,33 @@ describe("next_steps: saying that more may exist", () => {
     const all = await parts(session);
     assert.ok(all.length > 1, "several parts");
     assert.deepEqual(kinds(all.at(-1)!), ["manual", "repeat", "retries"]);
-    assertNotice(all.at(-1)!);
+    assertNotice(all.at(-1)!, partNotice);
     all.slice(0, -1).forEach(assertNoNotice);
+  });
+
+  it("limits it to the part in a part that goes on", async () => {
+    let full = true;
+    const session = await started({
+      ...await waiting(4),
+      installs: [[42, "ann"], [43, "acme"]],
+      objects: { 42: everything(), 43: {} },
+      outOfRoom: (path) => full && path === "/user/installations/43/repositories",
+    });
+    const found = await next(session, { repos: ["ann/app", "acme/app"] });
+    full = false;
+    assert.ok(found.next_cursor, "goes on");
+    assertNotice(found, partNotice);
+  });
+
+  it("keeps the whole-check sentence in one call with something unchecked", async () => {
+    const session = await started({
+      ...await waiting(4),
+      objects: { 42: { ...everything(), hosts: "failed" } },
+    });
+    const found = await next(session, { repos: ["ann/app"] });
+    assert.equal(found.next_cursor, undefined);
+    assert.equal(found.complete, false);
+    assertNotice(found);
   });
 
   it("tells a client how to treat it, also when parts are merged", async () => {
@@ -173,5 +202,7 @@ describe("next_steps: saying that more may exist", () => {
     assert.match(description, /`more_may_exist: true` means/);
     assert.match(description,
       /any part has `more_may_exist: true` or when merging left out an action/);
+    assert.match(description,
+      /most important ones of that part, the last part included, not of the whole check/);
   });
 });
