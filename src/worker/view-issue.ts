@@ -7,11 +7,24 @@ export const isOpenBlocker = (blocker: ViewIssue["blockedBy"][number]) =>
   blocker.state === "OPEN";
 
 /**
- * The Issue with only its newest finished job: `jobs` is newest first, and stays absent
- * when the jobs were not read.
+ * The newest job of a newest-first list that says how the Issue's work went. A `route`
+ * job ending `success` only chooses the next step, so it must not hide an earlier result.
  */
-export const withNewestJob = (issue: ViewIssue): ViewIssue =>
-  issue.jobs === undefined ? issue : { ...issue, jobs: issue.jobs.slice(0, 1) };
+export const newestResultJob = <T extends { stage: string; result: string }>(
+  jobs: readonly T[],
+) => jobs.find((job) => job.stage !== "route" || job.result !== "success");
+
+/**
+ * The Issue with only its newest finished job (see `newestResultJob`): `jobs` is newest
+ * first, and stays absent when the jobs were not read.
+ */
+export const withNewestJob = (issue: ViewIssue): ViewIssue => {
+  if (issue.jobs === undefined) {
+    return issue;
+  }
+  const newest = newestResultJob(issue.jobs);
+  return { ...issue, jobs: newest === undefined ? [] : [newest] };
+};
 
 /** The Issue of the person view, which also lists only its open blockers. */
 export const personIssue = (issue: ViewIssue): ViewIssue =>

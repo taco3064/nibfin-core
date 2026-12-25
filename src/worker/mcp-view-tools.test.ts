@@ -434,7 +434,7 @@ describe("view_person", () => {
     assert.deepEqual(person.summary, {
       open: 4,
       stages: { scope: 0, shape: 2, deliver: 1, done: 1, none: 0 },
-      needs_you: 2,
+      needs_you: 1, paused: 1,
       repairing: 1,
       blocked: 1,
       repeated: [],
@@ -462,7 +462,7 @@ describe("view_person", () => {
     });
     assert.equal(text, [
       "4 open Issues: scope 0, shape 2, deliver 1, done 1, no stage 0.",
-      "Needs you: 2; repairing: 1; blocked by an open Issue: 1.",
+      "Needs you: 1; paused: 1; repairing: 1; blocked by an open Issue: 1.",
       "Latest Nibfin runs: 1 running, 1 succeeded, 1 failed, 0 stopped " +
         "(Issue closed) (not all read).",
       `${queuedLine} 1 (not all read).`,
@@ -770,7 +770,7 @@ describe("view_repo", () => {
     assert.equal(text, [
       "ann/app.",
       "2 open Issues: scope 1, shape 0, deliver 0, done 0, no stage 1.",
-      "Needs you: 0; repairing: 0; blocked by an open Issue: 1.",
+      "Needs you: 0; paused: 0; repairing: 0; blocked by an open Issue: 1.",
       "Latest Nibfin runs: 1 running, 1 succeeded, 0 failed, " +
         "0 stopped (Issue closed).",
       `${queuedLine} 0.`,

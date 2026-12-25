@@ -5,9 +5,12 @@ import type { OpError } from "./view-errors.ts";
 import { isOpenBlocker } from "./view-issue.ts";
 import type { hostsView, Listed, Status } from "./views.ts";
 
-/** Whether the Issue waits for the user: `pause`, or `pending` not being repaired. */
+/** Whether the Issue waits for the user: `pending` and not being repaired. */
 const needsYou = ({ issue }: Listed) =>
-  issue.pause || (issue.pending && issue.repair?.state !== "repairing");
+  issue.pending && issue.repair?.state !== "repairing";
+
+/** Whether the Issue is paused and not already counted as waiting for the user. */
+const isPaused = (item: Listed) => item.issue.pause && !needsYou(item);
 
 /** How many of the Issue's blockers are still open. */
 export const openBlockers = ({ issue }: Listed) =>
@@ -27,6 +30,7 @@ export function issueCounts(issues: readonly Listed[]) {
       none: staged(null),
     },
     needs_you: issues.filter(needsYou).length,
+    paused: issues.filter(isPaused).length,
     repairing: issues.filter(({ issue }) => issue.repair?.state === "repairing").length,
     // Issues waiting on at least one open Issue; they still count under their stage.
     blocked: issues.filter((item) => openBlockers(item) > 0).length,
@@ -91,7 +95,7 @@ export function issueLines(
   truncated: boolean,
   issues: readonly Listed[],
 ): string[] {
-  const { open, stages, needs_you: needs, repairing, blocked } = counts;
+  const { open, stages, needs_you: needs, paused, repairing, blocked } = counts;
   // A running Issue is not one of them, even with another job queued behind.
   const queued = issues.filter(
     ({ nextJob }) => nextJob === "queued" || nextJob === "waiting").length;
@@ -100,7 +104,8 @@ export function issueLines(
     `${open} open Issues${truncated ? " listed (more exist)" : ""}: scope ` +
       `${stages.scope}, shape ${stages.shape}, deliver ${stages.deliver}, done ` +
       `${stages.done}, no stage ${stages.none}.`,
-    `Needs you: ${needs}; repairing: ${repairing}; blocked by an open Issue: ${blocked}.`,
+    `Needs you: ${needs}; paused: ${paused}; repairing: ${repairing}; ` +
+      `blocked by an open Issue: ${blocked}.`,
     `Latest Nibfin runs: ${runs.running} running, ${runs.succeeded} succeeded, ` +
       `${runs.failed} failed, ${runs.stopped} stopped (Issue closed)` +
       `${unread}.`,

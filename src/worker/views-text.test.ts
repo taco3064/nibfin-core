@@ -1,8 +1,8 @@
-// The station count of the person view: the user's own online stations.
+// The Issue counts of the views and the station count of the person view.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ownStations } from "./views-text.ts";
-import type { Status } from "./views.ts";
+import { issueCounts, issueLines, ownStations, runCounts } from "./views-text.ts";
+import type { Listed, Repair, Status } from "./views.ts";
 
 const emptyStatus: Status = {
   hosts: [],
@@ -86,5 +86,60 @@ describe("own stations", () => {
         station("other", "bob", 9, 9)],
     };
     assert.deepEqual(ownStations([status], "ann"), { count: 2, total: 5, busy: 3 });
+  });
+});
+
+describe("waiting for the user and paused", () => {
+  const listed = (
+    pause: boolean,
+    pending: boolean,
+    state?: Repair["state"],
+  ): Listed => ({
+    repo: "ann/app",
+    permission: "ADMIN",
+    blockedByComplete: true,
+    latestRun: "none",
+    nextJob: null,
+    issue: {
+      number: 1,
+      title: "t",
+      url: "u",
+      labels: [],
+      stage: null,
+      pause,
+      pending,
+      ...(state === undefined ? {} : { repair: { state, reason: "r" } }),
+      createdAt: "2026-12-01T00:00:00Z",
+      blockedBy: [],
+      runs: null,
+    },
+  });
+  const counted = (item: Listed) => {
+    const { needs_you: needs, paused, repairing } = issueCounts([item]);
+    return [needs, paused, repairing];
+  };
+
+  const cases: [string, Listed, number[]][] = [
+    ["pause only", listed(true, false), [0, 1, 0]],
+    ["pending only", listed(false, true, "choose"), [1, 0, 0]],
+    ["pending with an unread state", listed(false, true), [1, 0, 0]],
+    ["pending and pause", listed(true, true, "act"), [1, 0, 0]],
+    ["pending and pause with an unread state", listed(true, true), [1, 0, 0]],
+    ["pending being repaired", listed(false, true, "repairing"), [0, 0, 1]],
+    ["pending and pause while repaired", listed(true, true, "repairing"), [0, 1, 1]],
+    ["neither label", listed(false, false), [0, 0, 0]],
+  ];
+  for (const [name, item, expected] of cases) {
+    it(`counts an Issue with ${name}`, () => {
+      assert.deepEqual(counted(item), expected);
+    });
+  }
+
+  it("names both numbers in the text", () => {
+    const issues = [listed(true, false), listed(false, true), listed(true, false)];
+    const lines = issueLines(
+      issueCounts(issues), runCounts(issues, false), false, issues);
+    assert.ok(lines.includes(
+      "Needs you: 1; paused: 2; repairing: 0; blocked by an open Issue: 0."));
   });
 });

@@ -201,6 +201,49 @@ describe("the next job", () => {
   }
 });
 
+describe("the newest job beside successful route jobs", () => {
+  const job = (issue: number, endedAt: number, stage: string, result: string) =>
+    ({ ...finished(issue, endedAt, result), stage });
+  const nodes = [1, 2, 3, 4].map((number) => node(number, "scope"));
+  const status: Status = {
+    ...emptyStatus,
+    records: [
+      job(1, 2000, "shape", "ISSUE_CLOSED"),
+      job(1, 3000, "route", "success"),
+      job(2, 2000, "shape", "failed"),
+      job(2, 3000, "route", "success"),
+      job(3, 2000, "shape", "success"),
+      job(3, 3000, "route", "failed"),
+      job(4, 2000, "route", "success"),
+      job(4, 3000, "route", "success"),
+    ],
+  };
+
+  for (const name of ["view_repo", "view_person"] as const) {
+    it(`leaves them out of jobs and latestRun in ${name}`, async () => {
+      const { data } = await view(name, nodes, () => json(200, status));
+      assert.deepEqual(listedIssues(data).map((issue) =>
+        (issue.jobs as Row[]).map((one) => [one.stage, one.result])), [
+        [["shape", "ISSUE_CLOSED"]],
+        [["shape", "failed"]],
+        [["route", "failed"]],
+        [],
+      ]);
+      assert.deepEqual(data.summary.issues.map((issue) => issue.latestRun),
+        ["stopped", "failed", "failed", "none"]);
+    });
+  }
+
+  it("is running while a job runs after only successful route jobs", async () => {
+    const running: LiveJob =
+      { repo: "ann/app", issue: 4, stage: "shape", state: "running", host: "box" };
+    const { data } = await view("view_repo", [node(4, "scope")],
+      () => json(200, { ...status, jobs: [running] }));
+    assert.deepEqual(data.issues![0].jobs, []);
+    assert.equal(data.summary.issues[0].latestRun, "running");
+  });
+});
+
 describe("what a listed Issue holds", () => {
   const blocker = (number: number, state: string) => ({
     number, title: "b", state, url: "u",
@@ -279,7 +322,8 @@ describe("requests in view_person", () => {
     assert.equal(data.summary.open, 4);
     assert.deepEqual(data.summary.stages,
       { scope: 3, shape: 0, deliver: 1, done: 0, none: 0 });
-    assert.equal(data.summary.needs_you, 2);
+    assert.equal(data.summary.needs_you, 1);
+    assert.equal(data.summary.paused, 1);
   });
 
   it("are named by the description", async () => {
@@ -314,7 +358,10 @@ describe("the view descriptions", () => {
         /`latestRun` is `running` while a job runs/,
         /also while `nextJob` is `queued` or `waiting`/,
         /does not mean that the Issue's work is finished/,
-        /text summary counts the Issues whose next job is `queued` or `waiting`/,
+        /the last finished job, except successful `route` jobs/,
+        /24 hours, except successful `route` jobs;/,
+        /`summary\.needs_you` counts Issues with `pending`/,
+        /`summary\.paused` other Issues with `pause`/,
         /`jobs` holds only its newest finished job of the last 24 hours/,
         /`view_hosts` with `repo`, and with `org` when another account owns/,
         /lists all of them, 50 a page/,
@@ -327,7 +374,12 @@ describe("the view descriptions", () => {
     assert.match(of("view_repo"),
       /`health\.runs` is the outcome of the repository's last Nibfin job/);
     assert.match(of("view_person"), /`blockedBy` lists only open blockers/);
-    assert.match(of("view_repo"), /closed blockers included/);
+    assert.match(of("view_repo"),
+      /also hold closed blockers, told by their `state`; `view_person` lists only open/);
+    for (const field of ["shared", "slots", "verification", "busy"]) {
+      assert.match(of("view_hosts"), new RegExp(`\\b${field}\\b`));
+    }
+    assert.ok(of("view_hosts").length <= 3000);
     assert.doesNotMatch(of("view_person"), /health\.runs/);
   });
 });
