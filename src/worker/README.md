@@ -1613,15 +1613,19 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   with `pending`, its state under `repair` (`repairing`, `choose` or `act`), by the same
   rule as `exclusion`. `summary` holds the counts by stage (from labels alone: `scope`,
   `shape`, `deliver`, `done` and `none` for no stage, which add up to `open`),
-  `needs_you`, `repairing`, `blocked` (the listed Issues waiting on at least one open
-  Issue, which still count under their stage), the latest conclusions and the user's own
+  `needs_you` (with `pending` and not being repaired, also when the state was not read),
+  `paused` (the other Issues with `pause`; an Issue with both labels is in `needs_you`,
+  or in `paused` while Nibfin repairs it), `repairing`, `blocked` (the listed Issues
+  waiting on at least one open Issue, which still count under their stage), the latest
+  conclusions and the user's own
   online stations: `stations.count` is the stations, `total` and `busy` the job slots
   across them. For a station that serves several installations, `busy` adds up their
   jobs and `total` is that plus the largest number of free places one of them was told.
   Each Issue of `summary.issues` has `openBlockers`, its open blockers, and `nextJob`
   (see "Next job").
   An Issue's `latestRun` is
-  `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`),
+  `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`;
+  successful `route` jobs are left out, see "Jobs of an Issue"),
   `none` or, when its jobs were not read, `null`; `summary.runs` counts them.
   `nibfinRepos` is under "Nibfin repositories" below.
 - **Manual issues** (R14.38, R3.75). The person view also answers `manualIssues`, the
@@ -1643,17 +1647,21 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   subrequest was left, or `nibfinRepos` was not read (then the error is
   `nibfinReposError`'s).
 - **Jobs of an Issue.** In the person and repo views, `jobs` holds at most one entry:
-  the finished job of the last 24 hours that ended last, also while another job runs. It
-  is `[]` when none finished, and absent beside `jobsError` when the jobs were not read.
+  the finished job of the last 24 hours that ended last, also while another job runs. A
+  `route` job that ended `success` is left out, here and in `latestRun`, as it only
+  chooses the next step and would hide an earlier result; with any other result it
+  counts. `jobs` is `[]` (and `latestRun` `none`, or `running` while a job runs) when no
+  job finished or only such jobs did, and absent beside `jobsError` when the jobs were not
+  read.
   Running and queued jobs are under `liveJobs`. `view_hosts` with `repo`, and with
   `org` when another account owns the repository, lists all finished jobs of the last 24
-  hours, 50 a page.
+  hours, successful `route` jobs included, 50 a page.
 - **Next job.** Each Issue of `summary.issues` in both views has `nextJob`: `running`;
   `queued` (its next job has nothing blocking it); `waiting` (something does; the reason
   is under `liveJobs`); or `null` (no running or queued job, or the jobs were not read,
   and then `latestRun` is `null` too). `latestRun` is `running` while a job runs and
-  otherwise the last finished job's outcome, also beside a queued or waiting `nextJob`,
-  so a `succeeded` one does not mean that the Issue's work is finished. The text summary
+  otherwise the last finished job's outcome (successful `route` jobs left out), also beside a queued or waiting
+  `nextJob`, so a `succeeded` one does not mean that the Issue's work is finished. The text summary
   counts the listed Issues whose `nextJob` is `queued` or `waiting`.
 - **Repeated Deliver.** `summary.repeated` of the person and repo views is always a list
   of `{repo, number, url, delivers, lastDeliverEndedAt}`: the listed Issues without the
@@ -1670,14 +1678,22 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `lastJob`, and `health`: `runs`
   (`success`, `failed`, `stopped` for `ISSUE_CLOSED`, or `none in 24 h`) and `worker` (whether it answered, with the
   queue counts). `health.runs` is the outcome of the repository's last Nibfin job in the
-  last 24 hours that the user may see, and `null` when the status was not read. `summary.blocked` and
+  last 24 hours that the user may see, and `null` when the status was not read. It and
+  `lastJob` take a job of any stage, a successful `route` included. `summary.blocked` and
   `openBlockers` and `nextJob` are as for the person view. It answers `nibfinRepos`
   too.
 - **Hosts.** The installation's stations, queue, running and waiting jobs with why they
   wait, the diagnostics and the records of the last 24 hours (see "Records"). `repos`
   holds the installation's registrations as `{repo, worker}`, `worker` being the Worker's origin,
   in the scope below, with no listing from GitHub; a failed read is `repos: null` with
-  `reposError`, whether or not the status was read. The text summary counts the records
+  `reposError`, whether or not the status was read. Of a station, `shared` is its agent
+  jobs: `total` is how many it can run at once for this installation now (0 while it is
+  offline or takes only verification stages) and `busy` how many it has. `slots` is the
+  older per-provider form of that total, which `shared` replaces. `verification` is its
+  number of places for verification stages, apart from `shared`, and its `busy` is every
+  job on it, verification stages and light jobs (which use no agent) included. In
+  `queue`, `shared` and `verification` are the `total` and `busy` places over the
+  visible online stations. The text summary counts the records
   that succeeded, failed and stopped (`ISSUE_CLOSED`) apart, from `summary`.
 - **Waiting note.** When a job listed in the answer of any of the three views waits with
   `NO_FREE_SLOT`, the answer has a top-level `waitingNote`, a short text for the model

@@ -157,30 +157,29 @@ const closedNote = "A job result of `ISSUE_CLOSED` means the job stopped because
 const issueNote = "Each Issue's `stage` comes from its labels alone: without " +
   "`scope`, it is `scope` with `request` and null otherwise; with `scope`, it is " +
   "`done` with `delivered`, else `deliver` with `shaped`, else `shape`. Each " +
-  "Issue's `runs` is always null, as workflow runs are not read. Running and " +
-  "waiting jobs are under `liveJobs`. An Issue's `jobs` holds only its newest " +
-  "finished job of the last 24 hours; `view_hosts` with `repo`, and with `org` when " +
-  "another account owns the repository, lists all of them, 50 a page. A `pending` " +
-  "Issue is answered with the `answer` tool, or `exclusion` when it has an exclusion " +
-  "record; `pause` and `resume` pause and resume Issues. " +
+  "Issue's `runs` is always null. Running and waiting jobs are under `liveJobs`. An " +
+  "Issue's `jobs` holds only its newest finished job of the last 24 hours, except " +
+  "successful `route` jobs; `view_hosts` with `repo`, and with `org` when another " +
+  "account owns the repository, lists all of them, 50 a page. Answer a `pending` " +
+  "Issue with `answer`, or `exclusion` when it has an exclusion record; `pause` and " +
+  "`resume` pause and resume Issues. " +
   `${closedNote} The Issue's \`latestRun\` is then \`stopped\`. ${dataNote}`;
 
-const summaryNote = "`summary.blocked` counts the listed Issues with an open " +
-  "blocker; each Issue in `summary.issues` has their number, `openBlockers`. " +
-  "A blocked Issue still counts under its stage, but is waiting, not being worked on. " +
-  "When `blockedByComplete` is false, only the first blockers were read, so the counts " +
-  "may be low.";
+const summaryNote = "`summary.needs_you` counts Issues with `pending` that Nibfin is " +
+  "not repairing itself, `summary.paused` other Issues with `pause`. " +
+  "`summary.blocked` counts Issues with an open blocker (`openBlockers`); they still " +
+  "count under their stage, but are waiting. When `blockedByComplete` is false, only " +
+  "the first blockers were read, so counts may be low.";
 
 const repeatedNote = "A job's `success` means only that the run ended normally, " +
   "not that the Issue was delivered. `summary.repeated` lists the listed Issues " +
   "without `delivered` whose Deliver jobs ended with `success` at least twice in " +
-  "the last 24 hours, with how often (`delivers`). It only counts: an entry does " +
-  "not mean that the user has to act, and the reason is in Nibfin's comments on " +
-  "the Issue.";
+  "the last 24 hours, with how often (`delivers`); an entry does not mean that the " +
+  "user has to act, and the reason is in Nibfin's comments on the Issue.";
 
 const personNote = "`summary.stations` is null without a station status; else " +
-  "`count` is your online stations, `total` and `busy` their job slots, not " +
-  "stations. An Issue's `blockedBy` lists only open blockers.";
+  "`count` is your online stations, `total` and `busy` their job slots. An Issue's " +
+  "`blockedBy` lists only open blockers.";
 
 const manualNote = "`manualIssues` lists open Issues Nibfin never runs; you do " +
   "them: assigned to you, in `nibfinRepos`, without `scope`, with open Issues " +
@@ -193,9 +192,8 @@ const nextNote = "`nextJob` in `summary.issues` is `running`, " +
   "(something blocks it; the reason is under `liveJobs`) or null (no running or " +
   "queued job, or the jobs were not read, and then `latestRun` is null too). " +
   "`latestRun` is `running` while a job runs. Otherwise it is the outcome of " +
-  "the last finished job, also while `nextJob` is `queued` or `waiting`, so it " +
-  "does not mean that the Issue's work is finished. The text summary counts the " +
-  "Issues whose next job is `queued` or `waiting`.";
+  "the last finished job, except successful `route` jobs, also while `nextJob` is " +
+  "`queued` or `waiting`, so it does not mean that the Issue's work is finished.";
 
 const repoNote = "`summary.stages` counts the open Issues listed by stage, with " +
   "`none` for those without a stage. `health.runs` is the outcome " +
@@ -221,9 +219,10 @@ export const viewTools: readonly Tool[] = [
     definition: {
       name: "view_repo",
       title: "View repository status",
-      description: "A repository's view: its open Issues, their `blocked by` edges " +
-        "(closed blockers included), whether Nibfin runs, whether the Worker " +
-        "answers and the repositories you use Nibfin in, under `nibfinRepos`. " +
+      description: "A repository's view: its open Issues, their `blocked by` edges, " +
+        "whether Nibfin runs, whether the Worker answers and the repositories you " +
+        "use Nibfin in, under `nibfinRepos`. `blockedBy` and `edges` also hold " +
+        "closed blockers, told by their `state`; `view_person` lists only open ones. " +
         `${issueNote} ${summaryNote} ${nextNote} ${repoNote} ${repeatedNote}`,
       inputSchema: inputs(
         { repo: { type: "string", minLength: 1, description: "OWNER/REPO" }, labels },
@@ -252,7 +251,14 @@ export const viewTools: readonly Tool[] = [
         `${closedNote} Each record of an Issue job has the Issue's current state ` +
         "as `issueState` (`open` or `closed`, with `issueStateReason` when closed), " +
         "or `issueStateError` when it was not read. A record of a closed Issue is " +
-        "not stuck work.",
+        "not stuck work. Of a station, `shared` is its agent jobs: `total` how many " +
+        "it can run at once for this installation now (0 while it is offline or " +
+        "takes only verifications), `busy` how many it has. `slots` is an older form " +
+        "of that total, by provider: read `shared` instead. `verification` is its " +
+        "places for verifications, apart from `shared`, and `busy` all its jobs, " +
+        "verifications and short jobs without an agent included. In `queue`, " +
+        "`shared` and `verification` are the `total` and `busy` places over the " +
+        "online stations listed.",
       inputSchema: inputs({
         org,
         labels,

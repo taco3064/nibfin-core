@@ -27,6 +27,7 @@ import { chosenInstallation, type ToolContext } from "./mcp-tools.ts";
 import { type NibfinRepo, nibfinRepos, registeredIn } from "./nibfin-repos.ts";
 import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
 import { type OpError, outOfRoom, unread } from "./view-errors.ts";
+import { newestResultJob } from "./view-issue.ts";
 
 const pageSize = 50;
 /** Pages of the person's Issues read: 100 Issues. */
@@ -466,7 +467,7 @@ function addJobs(item: Listed, status: Status): LiveJob[] {
     startedAt: iso(job.startedAt),
     endedAt: iso(job.endedAt),
   }));
-  const last = records.at(0)?.result;
+  const last = newestResultJob(records)?.result;
   const running = live.some((job) => job.state === "running");
   item.latestRun = running
     ? "running"
