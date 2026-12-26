@@ -1,7 +1,7 @@
 // Shared test support: a fake publisher behind `fetch` and a fake process runner.
 // It holds no tests of its own.
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { CapturedResult, ProcessRequest } from "../agent/process.ts";
 import type { FetchLike, RunTool } from "./install-context.ts";
@@ -73,12 +73,23 @@ export type RunHandler = (
 export interface FakeRun {
   run: RunTool;
   requests: ProcessRequest[];
+  /** The folders whose removal the installs asked for. */
+  removals: string[];
 }
 
-/** Records every request; `handler` may write files and shape the result. */
+/**
+ * Records every request; `handler` may write files and shape the result. A removal is
+ * carried out and listed apart.
+ */
 export function fakeRun(handler: RunHandler = () => undefined): FakeRun {
   const requests: ProcessRequest[] = [];
+  const removals: string[] = [];
   const run: RunTool = async (request) => {
+    if (request.command.command === "/bin/rm") {
+      removals.push(request.args[0]);
+      await rm(request.args[0], { recursive: true, force: true });
+      return { status: { exitCode: 0, signal: null }, stdout: "", stderr: "" };
+    }
     requests.push(request);
     const result = (await handler(request)) ?? {};
     return {
@@ -88,7 +99,7 @@ export function fakeRun(handler: RunHandler = () => undefined): FakeRun {
       ...result,
     };
   };
-  return { run, requests };
+  return { run, requests, removals };
 }
 
 /** Writes `files` (relative path to text) below `dir`. */

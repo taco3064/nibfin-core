@@ -28,10 +28,22 @@ export interface GuardPaths {
   var: string;
 }
 
-const imagePaths: GuardPaths = {
+export const imageGuardPaths: GuardPaths = {
   dir: "/usr/lib/nibfin-guard",
   var: "/var/lib/nibfin-guard",
 };
+
+/** How one of the guard's scripts starts: the copied loader, then the copied bash. */
+export function loaderArguments(paths: GuardPaths): { command: string; args: string[] } {
+  const system = join(paths.dir, "system");
+  const libraries = ["x86_64-linux-gnu", "aarch64-linux-gnu"]
+    .map((arch) => join(system, "lib", arch))
+    .join(":");
+  const command = join(system, "ld.so");
+  const bash = join(system, "bin", "bash");
+  const args = ["--inhibit-cache", "--library-path", libraries, bash, "-p"];
+  return { command, args };
+}
 
 export interface GuardRunInput {
   workspace: string;
@@ -461,8 +473,8 @@ async function runSettings(
   };
 }
 
-/** How much of a failed start check's output its error keeps. */
-const checkOutputLimit = 4000;
+/** How much of the output of a failed start its error keeps. */
+export const checkOutputLimit = 4000;
 
 function protectionFailed(detail: string, cause?: unknown): AgentError {
   const message =
@@ -475,12 +487,9 @@ function protectionFailed(detail: string, cause?: unknown): AgentError {
  * The guard of the image. The linked skills are listed once per workspace, at the
  * first run of the Job, so a link an agent adds later never loads.
  */
-export function createLoginGuard(paths: GuardPaths = imagePaths): LoginGuard {
+export function createLoginGuard(paths: GuardPaths = imageGuardPaths): LoginGuard {
   const skillLists = new Map<string, readonly string[]>();
-  const system = join(paths.dir, "system");
-  const libraries = ["x86_64-linux-gnu", "aarch64-linux-gnu"]
-    .map((arch) => join(system, "lib", arch))
-    .join(":");
+  const loader = loaderArguments(paths);
   const prepare = async (input: GuardRunInput): Promise<GuardedRun> => {
     const skills =
       skillLists.get(input.workspace) ?? (await linkedRootSkills(input.workspace));
@@ -505,11 +514,7 @@ export function createLoginGuard(paths: GuardPaths = imagePaths): LoginGuard {
     ): Promise<ProcessRequest> => {
       const cli = await resolveCommand(request.command, request.cwd, lookupPath);
       const args = [
-        "--inhibit-cache",
-        "--library-path",
-        libraries,
-        join(system, "bin", "bash"),
-        "-p",
+        ...loader.args,
         join(paths.dir, "run"),
         ...mode,
         ...(files.certificates === undefined ? [] : ["--certificates"]),
@@ -529,7 +534,7 @@ export function createLoginGuard(paths: GuardPaths = imagePaths): LoginGuard {
       ];
       return {
         ...request,
-        command: { command: join(system, "ld.so"), args },
+        command: { command: loader.command, args },
         env: { ...request.env, ...files.env },
         inputs,
       };

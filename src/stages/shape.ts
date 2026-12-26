@@ -14,7 +14,12 @@ import {
   type StageJob,
 } from "./agent.ts";
 import type { JobContext } from "./context.ts";
-import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
+import {
+  type NextAction,
+  noNextAction,
+  writeNextAction,
+  writeNextActionAfterFailure,
+} from "./next.ts";
 import { trackProgress } from "./progress.ts";
 import type { PromptSection, StageRole } from "./prompt.ts";
 import { pendingChoice, readChoice } from "./choice.ts";
@@ -210,7 +215,8 @@ export async function runShapeStage(
   try {
     next = await shapeStage(context, progress.client, deps);
   } catch (error) {
-    await writeNextAction(context, noNextAction, progress.progressed);
+    const { progressed } = progress;
+    await writeNextActionAfterFailure(context, noNextAction, progressed, deps.log);
     throw error;
   }
   await writeNextAction(context, next, progress.progressed);

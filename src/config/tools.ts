@@ -1,5 +1,6 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { removeTree } from "../agent/commands.ts";
 import { runCaptured } from "../agent/process.ts";
 import { installGo, installNode } from "./archives.ts";
 import { ConfigError, messageOf } from "./errors.ts";
@@ -104,7 +105,9 @@ export async function prepareTools(
     const version = tools[tool];
     if (version !== undefined) {
       const install = (dir: string) => installers[tool](context, version, dir);
-      entries.push(join(await installOnce(root, tool, version, install), "bin"));
+      const remove = (dir: string) => removeTree(context.run, dir);
+      const installed = await installOnce(root, tool, version, install, remove);
+      entries.push(join(installed, "bin"));
     }
   }
   return entries;

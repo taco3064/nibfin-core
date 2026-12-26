@@ -1,5 +1,6 @@
-import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename } from "node:fs/promises";
 import { join } from "node:path";
+import { AgentError } from "../agent/errors.ts";
 import { isDirectory } from "../agent/fs.ts";
 import { ConfigError, messageOf } from "./errors.ts";
 
@@ -12,13 +13,15 @@ function installFailure(tool: string, version: string, cause: unknown): ConfigEr
  * Installs `<cacheRoot>/<tool>/<version>` once. `install` fills a unique temporary
  * directory that is then renamed into place, so only a finished directory counts
  * as installed. When another Job renamed first, its result is used. The temporary
- * directory is removed on any failure or collision. Returns the final directory.
+ * directory is removed with `remove` on any failure or collision. A login protection
+ * that could not start is passed on as it is. Returns the final directory.
  */
 export async function installOnce(
   cacheRoot: string,
   tool: string,
   version: string,
   install: (dir: string) => Promise<void>,
+  remove: (dir: string) => Promise<void>,
 ): Promise<string> {
   const toolDir = join(cacheRoot, tool);
   const final = join(toolDir, version);
@@ -32,20 +35,24 @@ export async function installOnce(
   } catch (error) {
     throw installFailure(tool, version, error);
   }
-  const removeTemp = () => rm(temp, { recursive: true, force: true });
+  // A failed removal never replaces the error that made it necessary.
+  const removeAfterFailure = () => remove(temp).catch(() => undefined);
   try {
     await install(temp);
   } catch (error) {
-    await removeTemp();
-    throw installFailure(tool, version, error);
+    await removeAfterFailure();
+    const unprotected = error instanceof AgentError &&
+      error.code === "AGENT_LOGIN_PROTECTION_FAILED";
+    throw unprotected ? error : installFailure(tool, version, error);
   }
   try {
     await rename(temp, final);
   } catch (error) {
-    await removeTemp();
     if (isDirectory(final)) {
+      await remove(temp);
       return final;
     }
+    await removeAfterFailure();
     throw installFailure(tool, version, error);
   }
   return final;

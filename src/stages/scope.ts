@@ -29,7 +29,12 @@ import {
 import type { JobContext } from "./context.ts";
 import { PersonAskedError } from "./errors.ts";
 import { runReference } from "./job-route.ts";
-import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
+import {
+  type NextAction,
+  noNextAction,
+  writeNextAction,
+  writeNextActionAfterFailure,
+} from "./next.ts";
 import {
   describeFailure,
   pendingBody,
@@ -129,7 +134,8 @@ export async function runScopeStage(
   try {
     next = await scopeStage(context, progress.client, deps);
   } catch (error) {
-    await writeNextAction(context, noNextAction, progress.progressed);
+    const { progressed } = progress;
+    await writeNextActionAfterFailure(context, noNextAction, progressed, deps.log);
     throw error;
   }
   await writeNextAction(context, next, progress.progressed);

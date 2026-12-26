@@ -1,5 +1,5 @@
+import type { CommandRunner } from "../agent/commands.ts";
 import { childEnvironment } from "../agent/index.ts";
-import { runCaptured } from "../agent/process.ts";
 import { StageError } from "./errors.ts";
 
 /**
@@ -16,8 +16,12 @@ export interface WorkspaceState {
   entries: string[];
 }
 
-async function git(workspace: string, args: readonly string[]): Promise<string> {
-  const { status, stdout, stderr } = await runCaptured({
+async function git(
+  commands: CommandRunner,
+  workspace: string,
+  args: readonly string[],
+): Promise<string> {
+  const { status, stdout, stderr } = await commands.captured({
     command: { command: "git", args: [] },
     args,
     cwd: workspace,
@@ -30,9 +34,13 @@ async function git(workspace: string, args: readonly string[]): Promise<string> 
   return stdout;
 }
 
-export async function readWorkspaceState(workspace: string): Promise<WorkspaceState> {
-  const head = (await git(workspace, ["rev-parse", "--verify", "HEAD"])).trim();
-  const status = await git(workspace, [
+export async function readWorkspaceState(
+  workspace: string,
+  commands: CommandRunner,
+): Promise<WorkspaceState> {
+  const verify = ["rev-parse", "--verify", "HEAD"];
+  const head = (await git(commands, workspace, verify)).trim();
+  const status = await git(commands, workspace, [
     "status",
     "--porcelain",
     "--untracked-files=all",

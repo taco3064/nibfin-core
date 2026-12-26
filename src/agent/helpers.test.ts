@@ -5,6 +5,7 @@ import { after, before, describe, it } from "node:test";
 import { AgentError } from "./errors.ts";
 import { makeTempDir, makeWorkspace } from "./fake-cli.test.ts";
 import { isDirectory, readOptionalFile } from "./fs.ts";
+import { plainRunner } from "./commands.ts";
 import { gitPath } from "./git-path.ts";
 import { isRecord, parseJsonRecord, stringField } from "./json.ts";
 import { describeExit } from "./process.ts";
@@ -82,7 +83,7 @@ describe("gitPath", () => {
   it("resolves a path inside the repository's git directory", async () => {
     const workspace = await makeWorkspace(root);
     assert.equal(
-      await gitPath(workspace, "info/exclude"),
+      await gitPath(workspace, "info/exclude", plainRunner),
       resolve(workspace, ".git/info/exclude"),
     );
   });
@@ -92,5 +93,15 @@ describe("describeExit", () => {
   it("names the exit code, or the signal when there is none", () => {
     assert.equal(describeExit({ exitCode: 3, signal: null }), "exit code 3");
     assert.equal(describeExit({ exitCode: null, signal: "SIGKILL" }), "signal SIGKILL");
+  });
+});
+
+describe("gitPath outside a repository", () => {
+  it("fails with Git's error", async () => {
+    const dir = await makeTempDir("no-git-");
+    await writeFile(join(dir, ".git"), "gitdir: missing\n");
+    await assert.rejects(gitPath(dir, "info/exclude", plainRunner), {
+      message: /^git rev-parse --git-path failed: fatal/,
+    });
   });
 });

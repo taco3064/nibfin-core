@@ -10,6 +10,7 @@ import {
   parentSecrets,
   withParentEnvironment,
 } from "./fake-cli.test.ts";
+import { plainRunner } from "./commands.ts";
 import { excludeFromGit, excludePattern, generateAgentConfig } from "./rulesync.ts";
 
 let root: string;
@@ -53,6 +54,7 @@ describe("generateAgentConfig", () => {
       workspace,
       target: "claudecode",
       rulesync: fake.command,
+      commands: plainRunner,
     });
     assert.deepEqual(paths, []);
     assert.deepEqual(await fake.calls(), []);
@@ -66,6 +68,7 @@ describe("generateAgentConfig", () => {
       workspace,
       target: "claudecode",
       rulesync: fake.command,
+      commands: plainRunner,
     });
     assert.deepEqual(paths, generated);
     const [call] = await fake.calls();
@@ -94,7 +97,12 @@ describe("generateAgentConfig", () => {
     const stderr = '{"success":false,"error":{"code":"GENERATION_FAILED"}}\n';
     const fake = await createFakeCli(root, { stdout: "partial\n", stderr, exit: 2 });
     await assert.rejects(
-      generateAgentConfig({ workspace, target: "claudecode", rulesync: fake.command }),
+      generateAgentConfig({
+        workspace,
+        target: "claudecode",
+        rulesync: fake.command,
+        commands: plainRunner,
+      }),
       {
         code: "AGENT_CONFIG_GENERATION_FAILED",
         message: "rulesync generate failed with exit code 2",
@@ -109,7 +117,12 @@ describe("generateAgentConfig", () => {
       const workspace = await rulesyncWorkspace();
       const fake = await createFakeCli(root, { stdout });
       await assert.rejects(
-        generateAgentConfig({ workspace, target: "claudecode", rulesync: fake.command }),
+        generateAgentConfig({
+          workspace,
+          target: "claudecode",
+          rulesync: fake.command,
+          commands: plainRunner,
+        }),
         {
           code: "AGENT_CONFIG_GENERATION_FAILED",
           message: "rulesync generate printed no file plan",
@@ -129,6 +142,7 @@ describe("generateAgentConfig", () => {
         workspace,
         target: "claudecode",
         rulesync: fake.command,
+        commands: plainRunner,
       });
       const [env] = await fake.environments();
       assert.equal(env?.GITHUB_TOKEN, undefined);
@@ -145,29 +159,29 @@ describe("excludeFromGit", () => {
     const workspace = await makeWorkspace(root);
     const file = excludeFile(workspace);
     const original = await readFile(file, "utf8");
-    await excludeFromGit(workspace, ["a.md", "dir/b c.md"]);
-    await excludeFromGit(workspace, ["a.md", "dir/b c.md"]);
+    await excludeFromGit(workspace, ["a.md", "dir/b c.md"], plainRunner);
+    await excludeFromGit(workspace, ["a.md", "dir/b c.md"], plainRunner);
     assert.equal(await readFile(file, "utf8"), `${original}/a.md\n/dir/b\\ c.md\n`);
   });
 
   it("creates the exclude file when it is missing", async () => {
     const workspace = await makeWorkspace(root);
     await rm(join(workspace, ".git", "info"), { recursive: true, force: true });
-    await excludeFromGit(workspace, ["a.md"]);
+    await excludeFromGit(workspace, ["a.md"], plainRunner);
     assert.equal(await readFile(excludeFile(workspace), "utf8"), "/a.md\n");
   });
 
   it("starts a new line after a file without a trailing newline", async () => {
     const workspace = await makeWorkspace(root);
     await writeFile(excludeFile(workspace), "# local");
-    await excludeFromGit(workspace, ["a.md"]);
+    await excludeFromGit(workspace, ["a.md"], plainRunner);
     assert.equal(await readFile(excludeFile(workspace), "utf8"), "# local\n/a.md\n");
   });
 
   it("leaves the file alone when nothing was generated", async () => {
     const workspace = await makeWorkspace(root);
     await writeFile(excludeFile(workspace), "# local");
-    await excludeFromGit(workspace, []);
+    await excludeFromGit(workspace, [], plainRunner);
     assert.equal(await readFile(excludeFile(workspace), "utf8"), "# local");
   });
 });
@@ -175,5 +189,16 @@ describe("excludeFromGit", () => {
 describe("excludePattern", () => {
   it("escapes gitignore wildcards, backslashes and spaces", () => {
     assert.equal(excludePattern("a*b?[c]\\d e"), "/a\\*b\\?\\[c\\]\\\\d\\ e");
+  });
+});
+
+describe("excludeFromGit behind a runner", () => {
+  it("fails when the exclude file cannot be read", async () => {
+    const workspace = await makeWorkspace(root);
+    await rm(excludeFile(workspace), { force: true });
+    await mkdir(excludeFile(workspace), { recursive: true });
+    await assert.rejects(excludeFromGit(workspace, ["a.md"], plainRunner), {
+      message: /^Could not update the Git exclude file: .+/,
+    });
   });
 });

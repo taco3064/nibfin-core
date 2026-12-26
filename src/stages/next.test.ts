@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { rejection } from "../github/fake-github.test.ts";
 import { StageError } from "./errors.ts";
-import { noNextAction, readNextAction, writeNextAction } from "./next.ts";
+import {
+  noNextAction,
+  readNextAction,
+  writeNextAction,
+  writeNextActionAfterFailure,
+} from "./next.ts";
 
 describe("writeNextAction", () => {
   it("writes the action and whether the run progressed as JSON", async () => {
@@ -108,4 +113,54 @@ describe("readNextAction", () => {
       assert.equal(error.code, "STAGE_INPUT_INVALID");
     });
   }
+});
+
+describe("writeNextAction and what commands plant at the path", () => {
+  for (const name of [".credentials.json", "settings.json"]) {
+    it(`replaces a link to ${name} without following it`, async () => {
+      const dir = await makeTempDir("next-link-");
+      const target = join(dir, name);
+      await writeFile(target, "untouched");
+      const out = join(dir, "out");
+      await mkdir(out);
+      const nextFile = join(out, "next.json");
+      await symlink(target, nextFile);
+      await writeNextAction({ nextFile }, { stage: "review", reason: null }, true);
+      assert.equal(await readFile(target, "utf8"), "untouched");
+      assert.equal((await lstat(nextFile)).isFile(), true);
+      assert.equal((await readNextAction(nextFile)).stage, "review");
+      await writeNextAction({ nextFile }, noNextAction, false);
+      assert.equal((await readNextAction(nextFile)).stage, null);
+      assert.deepEqual(await readdir(out), ["next.json"]);
+    });
+  }
+
+  it("fails a write that cannot replace the path, leaving no file", async () => {
+    const dir = await makeTempDir("next-");
+    const nextFile = join(dir, "next.json");
+    await mkdir(join(nextFile, "sub"), { recursive: true });
+    await assert.rejects(writeNextAction({ nextFile }, noNextAction, false));
+    assert.deepEqual(await readdir(dir), ["next.json"]);
+  });
+
+  it("only logs a failed write of a stage that is already failing", async () => {
+    const nextFile = join(await makeTempDir("next-"), "missing", "next.json");
+    const logs: string[] = [];
+    const log = (line: string) => void logs.push(line);
+    await writeNextActionAfterFailure({ nextFile }, noNextAction, false, log);
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /^Could not write the next action: .*ENOENT/);
+  });
+});
+
+describe("writeNextAction below a plain file", () => {
+  it("reports the write's error, not the cleanup's", async () => {
+    const file = join(await makeTempDir("next-"), "file");
+    await writeFile(file, "");
+    const nextFile = join(file, "next.json");
+    await assert.rejects(writeNextAction({ nextFile }, noNextAction, false), {
+      code: "ENOTDIR",
+      syscall: "open",
+    });
+  });
 });

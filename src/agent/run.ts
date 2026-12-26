@@ -1,4 +1,5 @@
 import { delimiter } from "node:path";
+import { type CommandRunner, coveredRunner } from "./commands.ts";
 import { childEnvironment } from "./environment.ts";
 import { AgentError } from "./errors.ts";
 import { type JsonRecord, parseJsonRecord } from "./json.ts";
@@ -67,6 +68,8 @@ export interface RunAgentOptions {
   executables?: Partial<AgentExecutables>;
   /** Hides the login from what the CLI runs; only tests replace it. */
   guard?: LoginGuard;
+  /** How rulesync and Git start around the CLI's run; covered by default. */
+  commands?: CommandRunner;
   /**
    * The Job log: `stdout` gets Core's summary of the CLI's event stream (never tool
    * results), `stderr` the CLI's stderr unchanged. The process streams by default.
@@ -89,7 +92,7 @@ export interface AgentResult {
 
 export const defaultExecutables: AgentExecutables = {
   claude: { command: providerSpecs.claude.executable, args: [] },
-  rulesync: { command: "rulesync", args: [] },
+  rulesync: { command: "/usr/local/bin/rulesync", args: [] },
 };
 
 interface Observation {
@@ -261,6 +264,7 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
       workspace,
       target: spec.rulesyncTarget,
       rulesync: executables.rulesync,
+      commands: options.commands ?? coveredRunner,
     });
     await spec.prepareHome(home);
   }

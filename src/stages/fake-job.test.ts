@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
+import { plainRunner } from "../agent/commands.ts";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
 import type { RunAgentOptions } from "../agent/run.ts";
 import type { RunUsage } from "../agent/index.ts";
@@ -385,6 +386,7 @@ export function fakeDeps(steps: AgentStep[], config?: NibfinConfig): FakeDeps {
     sleeps: [],
   };
   const deps: StageDeps = {
+    commands: plainRunner,
     runAgent: async (options) => {
       // Like runAgent: the hook runs right before the CLI would start, on a first run.
       if (options.resume === undefined) {

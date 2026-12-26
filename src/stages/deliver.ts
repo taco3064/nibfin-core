@@ -1,5 +1,5 @@
 import { watch } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,6 +16,7 @@ import {
   type Stage,
   upsertMarkedComment,
 } from "../github/index.ts";
+import { removedAfter } from "../agent/commands.ts";
 import {
   defaultStageDeps,
   issueOf,
@@ -55,6 +56,7 @@ import {
   acceptedHead,
   checkedOutBranch,
   commitsAhead,
+  coveredGitRunner,
   diffAgainstBase,
   fetchWorkspaceBranch,
   Git,
@@ -65,10 +67,14 @@ import {
   refDirectory,
   refreshBase,
   refFormat,
-  runGitProcess,
   unchangedSince,
 } from "./git.ts";
-import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
+import {
+  type NextAction,
+  noNextAction,
+  writeNextAction,
+  writeNextActionAfterFailure,
+} from "./next.ts";
 import { type Progress, trackProgress } from "./progress.ts";
 import { fenced } from "./prompt.ts";
 import {
@@ -112,7 +118,7 @@ export interface DeliverDeps extends StageDeps {
 
 export const defaultDeliverDeps: DeliverDeps = {
   ...defaultStageDeps,
-  runGit: runGitProcess,
+  runGit: coveredGitRunner,
   remoteUrl: githubRemoteUrl,
   watch,
   coreRepoParent: tmpdir(),
@@ -256,7 +262,9 @@ class DeliverRun {
       new StageError("STAGE_BLOCKED", `${title} returned blocked${where}:\n${reason}`);
     const comment = await reporting(blocked(""), () =>
       upsertMarkedComment(client, this.issue, key, body));
-    await writeNextAction(this.context, noNextAction, this.progressed);
+    const { progressed } = this;
+    const { log } = this.deps;
+    await writeNextActionAfterFailure(this.context, noNextAction, progressed, log);
     throw blocked(` (${comment.url})`);
   }
 
@@ -707,7 +715,8 @@ export async function runDeliverStage(
   try {
     redo = await finishShapeReport(scope, eligibility);
   } catch (error) {
-    await writeNextAction(context, noNextAction, progress.progressed);
+    const { progressed } = progress;
+    await writeNextActionAfterFailure(context, noNextAction, progressed, deps.log);
     throw error;
   }
   if (redo !== undefined) {
@@ -721,21 +730,21 @@ export async function runDeliverStage(
     return 0;
   }
   const coreRepo = await mkdtemp(join(deps.coreRepoParent, "nibfin-push-"));
-  let run: DeliverRun | undefined;
-  try {
-    run = await startRun(context, progress, deps, eligibility, coreRepo);
-    const reported = await run.rounds();
-    const next = reported ?? (await run.publish());
-    await writeNextAction(context, next, run.progressed);
-  } catch (error) {
-    if (!(error instanceof Ineligible)) {
-      throw error;
+  await removedAfter(deps.commands, coreRepo, async () => {
+    let run: DeliverRun | undefined;
+    try {
+      run = await startRun(context, progress, deps, eligibility, coreRepo);
+      const reported = await run.rounds();
+      const next = reported ?? (await run.publish());
+      await writeNextAction(context, next, run.progressed);
+    } catch (error) {
+      if (!(error instanceof Ineligible)) {
+        throw error;
+      }
+      const next = await ineligibleNextAction(scope, error.eligibility, false);
+      // Only a started run re-checks eligibility, so `run` is set here.
+      await writeNextAction(context, next, run!.progressed);
     }
-    const next = await ineligibleNextAction(scope, error.eligibility, false);
-    // Only a started run re-checks eligibility, so `run` is set here.
-    await writeNextAction(context, next, run!.progressed);
-  } finally {
-    await rm(coreRepo, { recursive: true, force: true });
-  }
+  });
   return 0;
 }

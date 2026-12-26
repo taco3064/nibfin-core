@@ -1,4 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { type FixReason, fixReasons, type JobContext } from "./context.ts";
 import { StageError } from "./errors.ts";
 
@@ -34,7 +36,12 @@ export interface NextActionRecord extends NextAction {
 
 export const noNextAction: NextAction = { stage: null, reason: null };
 
-/** Writes `action` as JSON to `NIBFIN_NEXT_FILE`; does nothing when it is not set. */
+/**
+ * Writes `action` as JSON to `NIBFIN_NEXT_FILE`; does nothing when it is not set. The
+ * repository's commands can write to that folder, so a link they planted at the path
+ * is never followed: the JSON goes to a new file, which then replaces whatever is at
+ * the path.
+ */
 export async function writeNextAction(
   context: Pick<JobContext, "nextFile">,
   action: NextAction,
@@ -51,7 +58,33 @@ export async function writeNextAction(
       : { wake: action.wake.map(({ repo, issue }) => ({ repo, issue })) }),
     progressed,
   };
-  await writeFile(context.nextFile, `${JSON.stringify(json)}\n`);
+  const file = context.nextFile;
+  const temporary = join(dirname(file), `.nibfin-next-${randomUUID()}`);
+  try {
+    await writeFile(temporary, `${JSON.stringify(json)}\n`, { flag: "wx" });
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * `writeNextAction` for a stage that is already failing: a failed write only goes to
+ * the Job log, so the stage's own error is what the Job reports. The next action is
+ * read only after a stage that ended with 0.
+ */
+export async function writeNextActionAfterFailure(
+  context: Pick<JobContext, "nextFile">,
+  action: NextAction,
+  progressed: boolean,
+  log: (line: string) => void,
+): Promise<void> {
+  try {
+    await writeNextAction(context, action, progressed);
+  } catch (error) {
+    log(`Could not write the next action: ${String(error)}`);
+  }
 }
 
 const stages = ["scope", "shape", "deliver", "review", "finish", null];

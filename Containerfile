@@ -174,8 +174,8 @@ RUN guard=/usr/lib/nibfin-guard \
   && mkdir -p /var/lib/nibfin-guard/private /var/lib/nibfin-guard/skills \
     /var/lib/nibfin-guard/ns /var/lib/nibfin-guard/view \
   && chmod 0755 "$guard/exec" "$guard/run" "$guard/check" "$guard/start" "$guard/supervise" \
-    "$guard/copy-skill" "$guard/shell/bash" "$guard/bin/git" "$guard/bin/gh" \
-    "$guard/bin/node"
+    "$guard/copy-skill" "$guard/core-command" "$guard/shell/bash" "$guard/bin/git" \
+    "$guard/bin/gh" "$guard/bin/node"
 
 COPY --from=build /src/package.json /opt/nibfin/package.json
 COPY --from=build /src/node_modules /opt/nibfin/node_modules

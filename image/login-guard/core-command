@@ -1,0 +1,25 @@
+#!/usr/lib/nibfin-guard/system/bin/bash -p
+# Starts one program Core runs itself in an agent job (`core-command <program>
+# <args>...`), such as a declared check or Git, with the login folder covered. Core
+# already runs in the job's normal view, so no namespace is entered. Nothing is bound
+# back into the login folder: these programs need no part of it.
+#
+# A failed cover and a failed program can end with the same exit code, so a step behind
+# the cover (`core-command --covered <program> <args>...`) reports on descriptor 3 that
+# the program is about to start, and closes the descriptor before it starts it.
+source /usr/lib/nibfin-guard/lib.sh
+
+if [[ ${1-} == --covered ]]; then
+  shift
+  # The mark only the cover has.
+  [[ -e $guard_var/ns/inside ]] || exit 126
+  echo started >&3 || exit 126
+  exec 3>&-
+  exec "$@"
+fi
+
+guard_cover
+exec "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
+  "$guard_system/bin/bwrap" "${guard_cover_first[@]}" "${guard_cover_last[@]}" -- \
+  "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
+  "$guard_system/bin/bash" -p "$guard_dir/core-command" --covered "$@"

@@ -2,7 +2,8 @@
 // of the round's target and no GitHub token or Provider login (Proposal R3.69). The
 // `verify` and `checks` commands are the only commands `.nibfin/settings.json` may be a
 // source of (R7.1).
-import { type ByteSink, runStreaming } from "../agent/process.ts";
+import { type CommandRunner, plainRunner } from "../agent/commands.ts";
+import type { ByteSink } from "../agent/process.ts";
 import { childEnvironment } from "../agent/environment.ts";
 import { deliveryOf } from "../config/delivery.ts";
 import { prepareTools, readNibfinConfig } from "../config/index.ts";
@@ -59,7 +60,9 @@ export async function runStageCommand(
     workspace,
     cacheDir: toolCache,
   });
-  return runDeclaredCommand({ command, workspace, entries, env, stdout, stderr });
+  const commands = plainRunner;
+  const declared = { command, workspace, entries, env, stdout, stderr, commands };
+  return runDeclaredCommand(declared);
 }
 
 /** One command `.nibfin/settings.json` declares, and where it runs. */
@@ -71,16 +74,19 @@ export interface DeclaredCommand {
   env: NodeJS.ProcessEnv;
   stdout: ByteSink;
   stderr: ByteSink;
+  /** Covered in an agent job, plain in a verification job. */
+  commands: CommandRunner;
 }
 
 /**
  * Runs a declared command with `/bin/sh` in the checkout, with empty stdin and only
- * the allowlisted variables. Returns its exit code; a command a signal ended gives 1.
+ * the allowlisted variables. Returns its exit code. A command a signal ended gives 1,
+ * or 128 plus the signal's number when it ran behind the cover over the login.
  */
 export async function runDeclaredCommand(input: DeclaredCommand): Promise<number> {
   const { command, workspace, entries, env, stdout, stderr } = input;
   const path = [...entries, env.PATH].filter(Boolean).join(":");
-  const { exitCode } = await runStreaming({
+  const { exitCode } = await input.commands.streamed({
     command: { command: "/bin/sh", args: ["-c"] },
     args: [command],
     cwd: workspace,

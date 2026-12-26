@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
+import { type CommandRunner, coveredRunner, plainRunner } from "../agent/commands.ts";
 import { childEnvironment } from "../agent/index.ts";
-import { runCaptured } from "../agent/process.ts";
 import type { Actor, Repo } from "../github/index.ts";
 import { StageError } from "./errors.ts";
 import type { TokenSource } from "./job-token.ts";
@@ -21,15 +21,23 @@ export interface GitOutput {
 /** Runs one Git process; tests wrap it to record the calls. */
 export type GitRunner = (call: GitCall) => Promise<GitOutput>;
 
-export const runGitProcess: GitRunner = async (call) => {
-  const { status, stdout, stderr } = await runCaptured({
-    command: { command: "git", args: [] },
-    args: call.args,
-    cwd: call.cwd,
-    env: call.env,
-  });
-  return { exitCode: status.exitCode, stdout, stderr };
-};
+function gitRunner(commands: CommandRunner): GitRunner {
+  return async (call) => {
+    const { status, stdout, stderr } = await commands.captured({
+      command: { command: "git", args: [] },
+      args: call.args,
+      cwd: call.cwd,
+      env: call.env,
+    });
+    return { exitCode: status.exitCode, stdout, stderr };
+  };
+}
+
+/** Git as it is, for the host, which has no login in reach. */
+export const runGitProcess = gitRunner(plainRunner);
+
+/** Git behind the cover over the login, for the stages of an agent job. */
+export const coveredGitRunner = gitRunner(coveredRunner);
 
 /** The URL Core fetches from and pushes to. */
 export function githubRemoteUrl(repo: Repo): string {

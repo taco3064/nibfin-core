@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type ActingClient,
@@ -9,13 +9,19 @@ import {
   readPullRequest,
   readReviewComments,
 } from "../github/index.ts";
+import { removedAfter } from "../agent/commands.ts";
 import { issueOf, prepareStageJob, runStageAgent } from "./agent.ts";
 import { closedAsDelivered, settleMerged } from "./closing.ts";
 import { type FinishContext, isAgentContext, type JobContext } from "./context.ts";
 import { currentReview, describeStage } from "./deliver-eligibility.ts";
 import { readDeliverSources } from "./deliver-prompts.ts";
 import { checkoutReviewedHead, Git } from "./git.ts";
-import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
+import {
+  type NextAction,
+  noNextAction,
+  writeNextAction,
+  writeNextActionAfterFailure,
+} from "./next.ts";
 import { mergeReviewed } from "./review-merge.ts";
 import {
   defaultReviewerResult,
@@ -106,7 +112,7 @@ async function review(
   }
   const job = await prepareStageJob(context, client, deps, [reviewerRole.skill]);
   const coreRepo = await mkdtemp(join(deps.coreRepoParent, "nibfin-review-"));
-  try {
+  return removedAfter(deps.commands, coreRepo, async () => {
     const git = new Git({
       workspace: context.workspace,
       coreRepo,
@@ -130,9 +136,7 @@ async function review(
     const check = (value: unknown) => parseReviewerResult(value, head);
     const verdict = await runStageAgent(job, reviewerRole, sections, defaults, check);
     return { verdict, shapeVersion: requirements.shapeVersion };
-  } finally {
-    await rm(coreRepo, { recursive: true, force: true });
-  }
+  });
 }
 
 /**
@@ -302,7 +306,8 @@ async function runStage(
   try {
     next = await dispatch(scope);
   } catch (error) {
-    await writeNextAction(context, noNextAction, progress.progressed);
+    const { progressed } = progress;
+    await writeNextActionAfterFailure(context, noNextAction, progressed, deps.log);
     throw error;
   }
   await writeNextAction(context, next, progress.progressed);

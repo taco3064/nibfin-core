@@ -509,3 +509,16 @@ describe("runShapeStage with the scripted provider", () => {
     assert.deepEqual(t.issues.marked("shape"), []);
   });
 });
+
+describe("runShapeStage with a next-action file it cannot write", () => {
+  it("still reports the stage's own error", async () => {
+    const t = setup([agentResult({ outcome: "blocked", reason: "Needs Scope." })]);
+    const nextFile = join(await makeTempDir("shape-next-"), "missing", "next.json");
+    const context = { ...jobContext(workspace), nextFile };
+    await assert.rejects(
+      runShapeStage(context, t.issues.github.client, t.fake.deps),
+      { code: "STAGE_BLOCKED" },
+    );
+    assert.match(t.fake.logs.join("\n"), /Could not write the next action: .*ENOENT/);
+  });
+});

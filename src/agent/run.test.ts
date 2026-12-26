@@ -13,6 +13,7 @@ import {
   parentSecrets,
   withParentEnvironment,
 } from "./fake-cli.test.ts";
+import { plainRunner } from "./commands.ts";
 import type { CliProvider } from "./provider.ts";
 import { runAgent, type RunAgentOptions } from "./run.ts";
 
@@ -409,6 +410,7 @@ describe("runAgent agent config", () => {
     const seenBeforeStart: string[][] = [];
     await runAgent({
       guard: noGuard,
+      commands: plainRunner,
       provider: "claude",
       workspace: t.workspace,
       home: t.home,

@@ -9,6 +9,7 @@ import {
   runAgent,
   type RunUsage,
 } from "../agent/index.ts";
+import { type CommandRunner, coveredRunner } from "../agent/commands.ts";
 import type { JsonRecord } from "../agent/json.ts";
 import {
   type NibfinConfig,
@@ -47,6 +48,11 @@ export const loginCommentKey = "agent-login";
 /** What the stages call out to; tests replace each with a fake. */
 export interface StageDeps {
   runAgent: typeof runAgent;
+  /**
+   * How Core's own programs start in the Job, such as Git and rulesync. The default
+   * covers the login; only tests replace it.
+   */
+  commands: CommandRunner;
   readNibfinConfig: typeof readNibfinConfig;
   resolveRoleSkill: typeof resolveRoleSkill;
   prepareTools: (
@@ -65,9 +71,11 @@ export interface StageDeps {
 
 export const defaultStageDeps: StageDeps = {
   runAgent,
+  commands: coveredRunner,
   readNibfinConfig,
   resolveRoleSkill,
-  prepareTools,
+  prepareTools: (tools, options) =>
+    prepareTools(tools, { ...options, run: coveredRunner.captured }),
   readMeminfo,
   log: (line) => process.stdout.write(`${line}\n`),
   runScripted,
@@ -213,6 +221,7 @@ async function runCli(
     prompt: turn.prompt,
     schema: turn.schema,
     home: context.agentHome,
+    commands: job.deps.commands,
     ...(model === undefined ? {} : { model }),
     pathEntries: job.pathEntries,
     environment: job.environment,
@@ -325,7 +334,7 @@ export async function runStageAgent<T>(
   // For a CLI, recorded after rulesync generated its files, right before it starts.
   let before: WorkspaceState | undefined;
   const recordWorkspace = async () => {
-    before = await readWorkspaceState(context.workspace);
+    before = await readWorkspaceState(context.workspace, deps.commands);
     requireClean(before, role.title);
   };
   // Names this call's runs where the CLI's session id cannot: a job run again must
@@ -382,7 +391,7 @@ export async function runStageAgent<T>(
         const message = `The workspace was not recorded before ${role.title} started`;
         throw new StageError("STAGE_WORKSPACE_MODIFIED", message);
       }
-      const after = await readWorkspaceState(context.workspace);
+      const after = await readWorkspaceState(context.workspace, deps.commands);
       requireSame(before, after, role.title);
     }
     return output;
