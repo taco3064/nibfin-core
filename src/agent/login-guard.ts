@@ -277,6 +277,39 @@ interface RunFiles {
   certificates: string | undefined;
   /** The `--mcp-config` file of the run. */
   mcpConfig: string;
+  /** The `--disallowedTools` rules of the run. */
+  denied: string[];
+}
+
+/**
+ * The image's managed rules again, as the run's own. Settings that an organization
+ * delivers from its server replace the image's managed file, except `env`, so the run
+ * must not depend on it. The rules go on the command line, which also holds when such
+ * a policy allows managed permission rules only.
+ */
+async function ownRules(
+  paths: GuardPaths,
+  home: string,
+  owner: JsonRecord,
+): Promise<{ settings: JsonRecord; denied: string[] }> {
+  const managed = await readSettings(join(paths.dir, "managed-settings.json"));
+  const permissions = isRecord(managed.permissions) ? managed.permissions : {};
+  const denied = Array.isArray(permissions.deny) ? permissions.deny.map(String) : [];
+  if (denied.length === 0) {
+    throw protectionFailed("The image's managed settings deny nothing.");
+  }
+  // The plugins the owner installed: without the managed marketplace list their
+  // language servers would start again, outside the commands' view.
+  const file = join(home, "plugins", "installed_plugins.json");
+  const installed = (await readSettings(file)).plugins;
+  const plugins = [installed, owner.enabledPlugins]
+    .flatMap((value) => (isRecord(value) ? Object.keys(value) : []));
+  const settings = {
+    disableAllHooks: true,
+    autoMemoryEnabled: false,
+    enabledPlugins: Object.fromEntries(plugins.map((name) => [name, false])),
+  };
+  return { settings, denied };
 }
 
 async function runSettings(
@@ -318,14 +351,17 @@ async function runSettings(
     credentials: await readNames(join(paths.dir, "credential-variables")),
   });
   mcp.notes.forEach((note) => input.log(note));
+  const rules = await ownRules(paths, home, owner);
   const settings = {
+    ...rules.settings,
     ...Object.fromEntries(
       helperSettings.map((key) => [key, stringsOf(owner)[key] ?? ""]),
     ),
     sandbox: { enabled: false },
     env: { ...values, ...own, CLAUDE_CONFIG_DIR: home },
   };
-  return { settings, env: own, certificates, mcpConfig: mcp.config };
+  const { denied } = rules;
+  return { settings, env: own, certificates, mcpConfig: mcp.config, denied };
 }
 
 /** How much of a failed start check's output its error keeps. */
@@ -387,6 +423,8 @@ export function createLoginGuard(paths: GuardPaths = imagePaths): LoginGuard {
         "--mcp-config",
         join(paths.var, "private", "mcp.json"),
         "--strict-mcp-config",
+        "--disallowedTools",
+        ...files.denied,
         "--settings",
         join(paths.var, "private", "settings.json"),
       ];

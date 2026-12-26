@@ -167,6 +167,10 @@ input and `runAgent` starts the CLI through `run`:
   `session-env` are bound back (and the owner's `skills`, `rm-guard` and the copy of
   the linked skills, read-only). `git` and `gh`, which Claude Code runs by name, go the
   same way. Commands use the job's ordinary programs, libraries, `/proc` and links.
+- **An organization's server-managed settings** replace the image's managed file,
+  except its `env`. So each run carries the protections itself: the file's deny rules
+  as `--disallowedTools`, which also hold under `allowManagedPermissionRulesOnly`, and
+  in its `--settings` no hooks, no auto memory and none of the owner's plugins.
 - **Stopping a command.** Claude Code's reduced `/proc` does not show a command's
   processes, so `supervise` kills them when Claude Code kills the wrapper. A command
   that ends by itself leaves its processes, such as a local server, running.
@@ -232,6 +236,8 @@ inspector and run a command's code with the login in reach.
 
 - Commands, MCP servers included, get no variable of `credential-variables`, also not
   one that a server definition or the repository's settings give a value of their own.
+- An organization's server-managed settings still run their own hooks, and a variable
+  they set wins over the one the image's managed file sets.
 - Programs that gain rights when started, such as `sudo` in a project image, do not
   work in commands.
 - Commands Core starts itself (tool installs, rulesync, Core's own Git calls) still run

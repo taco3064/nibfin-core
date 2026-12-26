@@ -69,7 +69,8 @@ async function setup() {
   await mkdir(workspace);
   await write(join(paths.dir, "system", "ld.so"), loader);
   await chmod(join(paths.dir, "system", "ld.so"), 0o755);
-  for (const list of ["credential-variables", "fixed-variables"]) {
+  const lists = ["credential-variables", "fixed-variables", "managed-settings.json"];
+  for (const list of lists) {
     await copyFile(join(image, list), join(paths.dir, list));
   }
   const lines: string[] = [];
@@ -100,7 +101,39 @@ async function settingsOf(t: Awaited<ReturnType<typeof setup>>, env?: NodeJS.Pro
   return { wrapped, settings: JSON.parse(wrapped.inputs![0]) as Settings };
 }
 
+async function deniedRules() {
+  const text = await readFile(join(image, "managed-settings.json"), "utf8");
+  return (JSON.parse(text) as { permissions: { deny: string[] } }).permissions.deny;
+}
+
 describe("createLoginGuard", () => {
+  it("carries the managed file's protections in the run itself", async () => {
+    const t = await setup();
+    await write(join(t.home, "plugins", "installed_plugins.json"),
+      JSON.stringify({ version: 2, plugins: { "a@market": [] } }));
+    await write(join(t.home, "settings.json"),
+      JSON.stringify({ enabledPlugins: { "b@market": true } }));
+    const { wrapped, settings } = await settingsOf(t);
+    assert.equal(settings.disableAllHooks, true);
+    assert.equal(settings.autoMemoryEnabled, false);
+    assert.deepEqual(settings.enabledPlugins,
+      { "a@market": false, "b@market": false });
+    const args = wrapped.command.args;
+    const at = args.indexOf("--disallowedTools") + 1;
+    assert.deepEqual(args.slice(at, args.indexOf("--settings", at)),
+      await deniedRules());
+  });
+
+  it("stops when the image's managed file denies nothing", async () => {
+    const t = await setup();
+    for (const text of ["{}", "{\"permissions\": {}}"]) {
+      await write(join(t.paths.dir, "managed-settings.json"), text);
+      await assert.rejects(t.prepare(), {
+        code: "AGENT_LOGIN_PROTECTION_FAILED", message: /deny nothing/,
+      });
+    }
+  });
+
   it("fixes every listed value to nothing without the owner's or the job's", async () => {
     const t = await setup();
     const { wrapped, settings } = await settingsOf(t);
@@ -193,6 +226,8 @@ describe("createLoginGuard", () => {
       "--mcp-config",
       join(t.paths.var, "private", "mcp.json"),
       "--strict-mcp-config",
+      "--disallowedTools",
+      ...(await deniedRules()),
       "--settings",
       join(t.paths.var, "private", "settings.json"),
     ]);
