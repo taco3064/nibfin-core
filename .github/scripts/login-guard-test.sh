@@ -78,6 +78,22 @@ job() {
 # Core itself starts on the unchanged copy.
 job "$official" version nibfin --version
 
+# A command runs as Core's user and can signal it: that must not open Core's inspector,
+# which would run the command's code with the login in reach.
+mkdir "$work/signal"
+echo '{}' > "$work/signal/status.json"
+core=$(podman run --detach --userns=keep-id:uid=1000,gid=1000 \
+  --entrypoint "$entrypoint" --env NIBFIN_HOST_DIR=/state \
+  --volume "$work/signal:/state:Z" "$official" nibfin host status --follow)
+sleep 5
+podman exec "$core" bash -c 'kill -USR1 1; sleep 2
+  if (exec 3<> /dev/tcp/127.0.0.1/9229) 2> /dev/null; then
+    echo "a signal opened the inspector of Core" >&2
+    exit 1
+  fi
+  kill -0 1'
+podman rm --force "$core" > /dev/null
+
 job "$official" repository node /test/login-guard-test.mjs repository
 job "$official" linked-claude node /test/login-guard-test.mjs linked-claude
 job "$official" linked-skills node /test/login-guard-test.mjs linked-skills

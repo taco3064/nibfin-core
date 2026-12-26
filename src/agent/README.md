@@ -185,6 +185,10 @@ input and `runAgent` starts the CLI through `run`:
 
 `claude auth status` starts the same way, in `/`, so no repository settings apply.
 
+Commands run as Core's user and can signal its processes, so Core's Node, rulesync and
+the guard's `node` ignore `SIGUSR1` (`--disable-sigusr1`): Node would otherwise open its
+inspector and run a command's code with the login in reach.
+
 ### What is turned off or limited
 
 - Claude Code hooks from every source (repository, skills, plugins, files added during
