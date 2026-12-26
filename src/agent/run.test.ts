@@ -9,6 +9,7 @@ import {
   jsonLines,
   makeTempDir,
   makeWorkspace,
+  noGuard,
   parentSecrets,
   withParentEnvironment,
 } from "./fake-cli.test.ts";
@@ -42,6 +43,7 @@ async function setup(
   const stderr = captureSink();
   const run = (extra: Partial<RunAgentOptions> = {}) =>
     runAgent({
+      guard: noGuard,
       provider,
       workspace,
       home,
@@ -164,7 +166,8 @@ describe("runAgent with Claude Code", () => {
     const calls = await t.fake.calls();
     assert.deepEqual(calls[1], {
       args: ["auth", "status"],
-      cwd: t.workspace,
+      // No repository settings apply to the login check.
+      cwd: "/",
       home: t.home,
       stdin: "",
     });
@@ -309,6 +312,7 @@ describe("runAgent with Claude Code", () => {
     const workspace = await makeWorkspace(root);
     await assert.rejects(
       runAgent({
+        guard: noGuard,
         provider: "claude",
         workspace,
         home: join(workspace, "..", "missing-cli-home"),
@@ -404,6 +408,7 @@ describe("runAgent agent config", () => {
     });
     const seenBeforeStart: string[][] = [];
     await runAgent({
+      guard: noGuard,
       provider: "claude",
       workspace: t.workspace,
       home: t.home,

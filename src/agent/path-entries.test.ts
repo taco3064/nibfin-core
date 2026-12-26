@@ -8,6 +8,7 @@ import {
   jsonLines,
   makeTempDir,
   makeWorkspace,
+  noGuard,
   parentSecrets,
   withParentEnvironment,
 } from "./fake-cli.test.ts";
@@ -113,6 +114,7 @@ describe("runAgent pathEntries", () => {
     const entries = [join(root, "tools", "node"), join(root, "tools", "go")];
     await assert.rejects(
       runAgent({
+        guard: noGuard,
         provider: "claude",
         workspace: t.workspace,
         home: t.home,
@@ -140,6 +142,7 @@ describe("runAgent pathEntries", () => {
     const [script] = t.fake.command.args;
     await chmod(script, 0o755);
     const result = await runAgent({
+      guard: noGuard,
       provider: "claude",
       workspace: t.workspace,
       home: t.home,
@@ -162,6 +165,7 @@ describe("runAgent pathEntries", () => {
   it("keeps the inherited PATH without entries", async () => {
     const t = await setup();
     await runAgent({
+      guard: noGuard,
       provider: "claude",
       workspace: t.workspace,
       home: t.home,
@@ -195,6 +199,7 @@ describe("runAgent environment", () => {
     const browsers = join(root, "tools", "ms-playwright");
     await assert.rejects(
       runAgent({
+        guard: noGuard,
         provider: "claude",
         workspace,
         home,

@@ -245,6 +245,29 @@ function imageBuildFailed(
 }
 
 /**
+ * The advice for a station that could not start the protection of the Claude login
+ * (R6.42). The repair agent needs the same protection, so the code decides it, and
+ * nothing is retried by itself.
+ */
+function loginProtectionFailed(
+  number: number,
+  pending: PendingComment,
+  handled: readonly string[],
+): Decision {
+  return advice(
+    categoryOf("F"),
+    handled,
+    "This station could not start the protection of the Claude login, so no agent ran.",
+    "Update Podman and the station's system (`gh nibfin upgrade` updates Nibfin), or " +
+      "run the Issue on another station. If the repository has a " +
+      "`.nibfin/Containerfile`, check whether it changes system libraries. Then " +
+      `remove \`pending\` with \`gh nibfin resume ${number}\`.`,
+    keepPending,
+    quotedDiagnosis(pending),
+  );
+}
+
+/**
  * The advice for an invalid `.nibfin/settings.json` (R4.46, R7.2). Core refuses every
  * agent Job of the repository while the file stays invalid, the repair agent's too, so
  * the code decides it. `.nibfin/Containerfile` is a settings file too, so the advice
@@ -365,6 +388,9 @@ function decide(
   }
   if (code === "STAGE_IMAGE_BUILD_FAILED") {
     return imageBuildFailed(number, pending, handled);
+  }
+  if (code === "AGENT_LOGIN_PROTECTION_FAILED") {
+    return loginProtectionFailed(number, pending, handled);
   }
   if (code === usageLimitCode && handled.includes(code)) {
     return advice(
@@ -595,7 +621,8 @@ async function resumeRerun(
  * cause comment → advice (`not classified`); `CONFIG_INVALID` (an invalid
  * `.nibfin/settings.json` or `.nibfin/Containerfile`, first or second stop) → advice
  * with Core's quoted diagnosis (`configInvalid`); `STAGE_IMAGE_BUILD_FAILED` (first or
- * second stop) → advice with the same quote; a second `AGENT_USAGE_LIMIT` →
+ * second stop) → advice with the same quote; `AGENT_LOGIN_PROTECTION_FAILED` → advice
+ * with the same quote (`loginProtectionFailed`); a second `AGENT_USAGE_LIMIT` →
  * advice (R4.47); `AGENT_USAGE_LIMIT` → wait when its reset is ISO 8601 UTC and one
  * minute after it lies within `jobLimitMinutes` of the Job's start, else advice
  * (R4.43); the temporary sentence for a code with fewer than `maxAutomaticReruns`

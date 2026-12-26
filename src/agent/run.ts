@@ -3,6 +3,7 @@ import { childEnvironment } from "./environment.ts";
 import { AgentError } from "./errors.ts";
 import { type JsonRecord, parseJsonRecord } from "./json.ts";
 import { type LogState, logText, newLogState } from "./log.ts";
+import { defaultLoginGuard, type LoginGuard } from "./login-guard.ts";
 import {
   type ByteSink,
   type Command,
@@ -64,6 +65,8 @@ export interface RunAgentOptions {
    */
   beforeStart?: () => Promise<void>;
   executables?: Partial<AgentExecutables>;
+  /** Hides the login from what the CLI runs; only tests replace it. */
+  guard?: LoginGuard;
   /**
    * The Job log: `stdout` gets Core's summary of the CLI's event stream (never tool
    * results), `stderr` the CLI's stderr unchanged. The process streams by default.
@@ -200,7 +203,7 @@ async function failure(
   provider: CliProvider,
   status: ExitStatus,
   observation: Observation,
-  base: ProcessRequest,
+  statusRequest: () => Promise<ProcessRequest>,
   usage: RunUsage,
 ): Promise<AgentError> {
   const spec = providerSpecs[provider];
@@ -213,7 +216,7 @@ async function failure(
   if (observation.usageLimit?.rejected === true) {
     return usageLimitError(name, status, observation.usageLimit, usage);
   }
-  if (await loginStatusFails(spec, base)) {
+  if (await loginStatusFails(spec, await statusRequest())) {
     return loginRequired(provider, status, usage);
   }
   const message = `${name} failed with ${exit}; its output is in the log above`;
@@ -275,9 +278,20 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
     options.pathEntries ?? [],
     options.environment ?? {},
   );
+  // A resumed run is a new process, so its views are built and checked again.
+  const { guard } = { guard: defaultLoginGuard, ...options };
+  const guarded = await guard.prepare({
+    workspace,
+    home,
+    env: agent.env,
+    log: (line) => logText(output.stdout, line),
+  });
+  const lookupPath = base.env.PATH;
+  await guarded.check(agent, lookupPath);
   if (resume === undefined) {
     await options.beforeStart?.();
   }
+  const protectedAgent = await guarded.wrap(agent, lookupPath);
   const schema = JSON.stringify(options.schema);
   const model = options.model ?? spec.defaultModel;
   const observation: Observation = {
@@ -293,7 +307,7 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
   // The raw stdout is not forwarded: it holds tool results, which can carry
   // credentials. The log gets the summary written per line instead.
   const status = await runStreaming({
-    ...agent,
+    ...protectedAgent,
     args: spec.headlessArgs({ model, schema, resume }),
     stdin: options.prompt,
     stdout: { write: () => true },
@@ -303,7 +317,10 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentResult> {
   const usage = runUsage();
   const exhausted = structuredExhausted(observation);
   if (status.exitCode !== 0 && !exhausted) {
-    throw await failure(provider, status, observation, base, usage);
+    // The login-status command loads the CLI with the login in reach too; in `/`, no
+    // repository settings apply to it.
+    const statusRequest = () => guarded.wrap({ ...base, cwd: "/" }, lookupPath);
+    throw await failure(provider, status, observation, statusRequest, usage);
   }
   const structured = exhausted ? undefined : observation.structured?.value;
   return {

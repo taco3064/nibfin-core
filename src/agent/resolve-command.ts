@@ -6,6 +6,16 @@ import type { Command } from "./process.ts";
 
 const scriptExtensions = new Set([".js", ".mjs", ".cjs"]);
 
+/**
+ * Core's own Node. A job container starts Core through the unchanged copy of the
+ * dynamic loader, which Node then reports as its executable.
+ */
+export function ownNode(execPath: string = process.execPath): string {
+  return execPath === "/usr/lib/nibfin-guard/system/ld.so"
+    ? "/usr/local/bin/node"
+    : execPath;
+}
+
 async function isExecutableFile(path: string): Promise<boolean> {
   try {
     await access(path, constants.X_OK);
@@ -41,7 +51,7 @@ function candidates(name: string, cwd: string, path: string | undefined): string
 /**
  * Resolves `command` to an absolute executable, looking a bare name up in `path`
  * (the unmodified Job `PATH`). A Node.js script, such as an npm-installed CLI's bin
- * script, runs through Core's own Node (`process.execPath`), never through
+ * script, runs through Core's own Node (`ownNode`), never through
  * `env node` on a changed `PATH`.
  */
 export async function resolveCommand(
@@ -53,7 +63,7 @@ export async function resolveCommand(
     if (await isExecutableFile(candidate)) {
       const real = await realpath(candidate);
       return (await isNodeScript(real))
-        ? { command: process.execPath, args: [real, ...command.args] }
+        ? { command: ownNode(), args: [real, ...command.args] }
         : { command: real, args: command.args };
     }
   }

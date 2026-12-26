@@ -19,6 +19,16 @@ export const fixedPaths = [
   "/usr/local/bin/claude",
   "/usr/local/bin/rulesync",
   initPath,
+  // The login protection: its scripts and unchanged copy of the loader and libraries,
+  // its mount points, the managed Claude settings and `bwrap`.
+  "/usr/lib/nibfin-guard",
+  "/var/lib/nibfin-guard",
+  "/etc/claude-code",
+  "/usr/bin/bwrap",
+  // Both make a program load code it did not ask for; the official image has no
+  // preload file at all.
+  "/etc/ld.so.preload",
+  "/etc/nsswitch.conf",
 ] as const;
 
 /** The commands a job runs by name, so `PATH` must pick the official file for each. */
@@ -36,11 +46,26 @@ export const officialEntrypoint: readonly string[] = ["docker-entrypoint.sh"];
 /** The same program by absolute path, which no `PATH` entry can replace. */
 export const entrypointPath = "/usr/local/bin/docker-entrypoint.sh";
 
+const guardSystem = "/usr/lib/nibfin-guard/system";
+
 /**
- * The entrypoint nibfin-host gives every job container: the init program, which runs the
- * image's entrypoint script and through it the job's command as its child.
+ * The entrypoint nibfin-host gives every job container: the init program, then the
+ * guard's start script, run by the unchanged copy of the loader, libraries and shell, so
+ * Core's own process loads nothing a project image changed. The script starts `nibfin`
+ * on that loader and hands any other command to `docker-entrypoint.sh`; either runs as
+ * the init program's child.
  */
-export const jobEntrypoint: readonly string[] = [initPath, "--", entrypointPath];
+export const jobEntrypoint: readonly string[] = [
+  initPath,
+  "--",
+  `${guardSystem}/ld.so`,
+  "--inhibit-cache",
+  "--library-path",
+  `${guardSystem}/lib/x86_64-linux-gnu:${guardSystem}/lib/aarch64-linux-gnu`,
+  `${guardSystem}/bin/bash`,
+  "-p",
+  "/usr/lib/nibfin-guard/start",
+];
 
 /** The only variables a project image may set (Proposal R7.18). */
 export const projectVariables = [

@@ -3,7 +3,9 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["dist/", "coverage/", "skills/", ".test-tmp/"]),
+  // The container test of the image is plain JavaScript that only runs inside a job
+  // container.
+  globalIgnores(["dist/", "coverage/", "skills/", ".test-tmp/", ".github/scripts/"]),
   tseslint.configs.recommendedTypeChecked,
   // Formatting is checked here, with options that match the layout the code already
   // has: double quotes, semicolons, 2-space indent and trailing commas on multi-line

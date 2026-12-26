@@ -99,12 +99,28 @@ describe("checkImage", () => {
     ["a runtime mount made a link", replace("/proc", "/usr"), /^\/proc: /],
     ["a resolv.conf link", (r) => link(r, "/etc/resolv.conf", "/usr/bin/env"),
       /^\/etc\/resolv\.conf: official absent/],
+    ["a guard script", (r) => write(r, "/usr/lib/nibfin-guard/exec", "x"),
+      /^\/usr\/lib\/nibfin-guard: official absent/],
+    ["a managed settings file", (r) => write(r, "/etc/claude-code/more.json", "{}"),
+      /^\/etc\/claude-code: official absent/],
+    ["bubblewrap", (r) => write(r, "/usr/bin/bwrap", "x"), /^\/usr\/bin\/bwrap: /],
+    ["a preload file", (r) => write(r, "/etc/ld.so.preload", "/tmp/x.so"),
+      /^\/etc\/ld\.so\.preload: official absent/],
+    ["the name service modules", (r) => write(r, "/etc/nsswitch.conf", "x"),
+      /^\/etc\/nsswitch\.conf: official absent/],
   ] as Array<[string, (root: string) => Promise<unknown>, RegExp]>) {
     it(`fails on ${what}`, async () => {
       const differences = await check(change);
       assert.ok(differences.some((line) => found.test(line)), differences.join("\n"));
     });
   }
+
+  it("passes a changed system library and an added link", async () => {
+    assert.deepEqual(await check(async (root) => {
+      await write(root, "/usr/lib/x86_64-linux-gnu/libm.so.6", "changed");
+      await link(root, "/opt/toolchain/login", "/nibfin/home/.credentials.json");
+    }), []);
+  });
 
   const hosts = (mode: number, text = "") =>
     (root: string) => write(root, "/etc/hosts", text, mode);
