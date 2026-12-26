@@ -52,6 +52,22 @@ mkdir -p "$system$(dirname "$loader")"
 cp -L "$loader" "$system$loader"
 cp -L "$loader" "$system/ld.so"
 
+# The per-model Vertex region variables, such as VERTEX_REGION_CLAUDE_4_5_SONNET, that
+# the installed CLI reads. Each chooses the address of one model's requests, so a
+# repository must not set it (they are fixed like the variables of fixed-variables).
+# The CLI is a binary that stores its names back to back, so each one is cut where it
+# ends. A name of another form fails the build instead of staying open.
+family='(OPUS|SONNET|HAIKU|FABLE|MYTHOS)'
+region="VERTEX_REGION_CLAUDE_(([0-9]+_)+$family|$family(_[0-9]+)+)"
+found=$(for file in "$@"; do
+  LC_ALL=C grep -aohE 'VERTEX_REGION_[A-Z0-9_]+' "$file" || :
+done | sed 's/VERTEX_REGION_/\n&/g' | grep -vxE '|VERTEX_REGION_(CLAUDE_)?' | sort -u)
+if printf '%s\n' "$found" | grep -vE "^$region([A-Z]|$)" >&2; then
+  echo "build.sh: cannot read these region variables of the CLI" >&2
+  exit 1
+fi
+printf '%s\n' "$found" | sed -E "s/^($region).*/\1/" | sort -u > "$dir/region-variables"
+
 # Claude Code's `PATH` is <folder>/bin alone; its git, gh and node are the guard's.
 for program in "$system/bin"/*; do
   [ -e "$dir/bin/${program##*/}" ] || cp "$program" "$dir/bin/"

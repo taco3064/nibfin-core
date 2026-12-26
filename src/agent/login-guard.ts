@@ -387,7 +387,11 @@ async function runSettings(
   const { home, env, workspace } = input;
   const owner = await readSettings(join(home, "settings.json"));
   const ownerEnv = envOf(owner.env);
-  const names = await readNames(join(paths.dir, "fixed-variables"));
+  // The image build lists the region variables the installed CLI knows.
+  const names = [
+    ...(await readNames(join(paths.dir, "fixed-variables"))),
+    ...(await readNames(join(paths.dir, "region-variables"))),
+  ];
   const values = fixedVariables(names, ownerEnv, env);
   const login = await realpath(home);
   // Before the values are resolved: commands get some as the owner wrote them.

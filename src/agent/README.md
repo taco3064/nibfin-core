@@ -180,9 +180,11 @@ input and `runAgent` starts the CLI through `run`:
   processes, so `supervise` kills them when Claude Code kills the wrapper. A command
   that ends by itself leaves its processes, such as a local server, running.
 - **The owner's values.** Each run's `--settings` file fixes the credential helper
-  settings and the variables of `fixed-variables` (addresses, provider switches, proxies,
-  certificates) and those that would make Claude Code read a file into every command
-  or print its requests, to the owner's value from the login's `settings.json`, else
+  settings and the variables of `fixed-variables` (addresses and regions, provider
+  switches, proxies, certificates, and those that would make Claude Code read a file into
+  every command or print its requests) and of `region-variables` (the per-model Vertex
+  regions, which the image build reads from the installed CLI and fails on a name of
+  another form), to the owner's value from the login's `settings.json`, else
   the job's, else nothing, so a repository cannot change them, also not during the job.
   The owner's certificate folders become one bundle, as they hold links.
 - **The owner's helpers** run with the login in reach, so each starts from an empty
