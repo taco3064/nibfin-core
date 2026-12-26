@@ -4,38 +4,38 @@
 # them from it: it kills only the wrapper, and a shell with job control gives each of
 # its children a process group of its own. When the command ends by itself, what it
 # left running, such as a local server, keeps running.
-leader=$1
+guard_leader=$1
 shift
 
 # The wrapper is stopped with a session of its own only; any other shares Core's.
-read -r -d '' stat < /proc/$$/stat
-read -r _ _ _ session _ <<< "${stat##*) }"
-[[ $session == "$leader" ]] || exec "$@"
+read -r -d '' guard_stat < /proc/$$/stat
+read -r _ _ _ guard_session _ <<< "${guard_stat##*) }"
+[[ $guard_session == "$guard_leader" ]] || exec "$@"
 
 # A process group of its own, so the watcher outlives the kill of the command's.
 set -m
-coproc watcher {
+coproc guard_watcher {
   # A line says the command ended by itself; the end of the pipe says it was stopped.
   read -r _ && exit
   # Twice, for a process started while the first pass ran.
   for _ in 1 2; do
-    for process in /proc/[0-9]*; do
-      pid=${process#/proc/}
-      [[ $pid == "$BASHPID" ]] && continue
-      read -r -d '' stat 2> /dev/null < "$process/stat"
-      read -r _ _ _ session _ <<< "${stat##*) }"
-      [[ $session == "$leader" ]] && kill -KILL "$pid"
-      stat=
+    for guard_process in /proc/[0-9]*; do
+      guard_pid=${guard_process#/proc/}
+      [[ $guard_pid == "$BASHPID" ]] && continue
+      read -r -d '' guard_stat 2> /dev/null < "$guard_process/stat"
+      read -r _ _ _ guard_session _ <<< "${guard_stat##*) }"
+      [[ $guard_session == "$guard_leader" ]] && kill -KILL "$guard_pid"
+      guard_stat=
     done
   done 2> /dev/null
 } 2> /dev/null
 set +m
-done_pipe=${watcher[1]}
-watcher_pid=$watcher_PID
+guard_done_pipe=${guard_watcher[1]}
+guard_watcher_pid=$guard_watcher_PID
 
 "$@"
-status=$?
-echo >&"$done_pipe"
+guard_status=$?
+echo >&"$guard_done_pipe"
 # Collected here, so this command leaves no process of its own behind.
-wait "$watcher_pid"
-exit "$status"
+wait "$guard_watcher_pid"
+exit "$guard_status"

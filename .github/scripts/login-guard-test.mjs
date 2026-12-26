@@ -551,6 +551,59 @@ async function profileCase() {
   assert.ok(!sent().includes(token), "a request holds the login");
 }
 
+/**
+ * A command and an MCP server get the repository's variables with their own values,
+ * whatever names the guard's scripts use themselves. The region variables, which
+ * would move the owner's requests, do not arrive.
+ */
+async function environmentCase() {
+  owner();
+  git("init", "--quiet");
+  const names = ["name", "value", "folder", "source", "target", "restore", "binds",
+    "leader", "stat", "session", "status", "process", "pid", "watcher", "step", "view",
+    "private", "cli", "options", "skills"];
+  const own = Object.fromEntries(names.map((name) => [name, `own-${name}`]));
+  const regions = ["AWS_DEFAULT_REGION", "ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION",
+    "VERTEX_REGION_CLAUDE_4_5_SONNET", "VERTEX_REGION_CLAUDE_HAIKU_4_5"];
+  write(inWorkspace(".claude/settings.json"), JSON.stringify({ env: {
+    ...own, ...Object.fromEntries(regions.map((name) => [name, "eu-west-3"])),
+  } }));
+  const report = `[${JSON.stringify([...names, ...regions])}]` +
+    ".flat().map((name) => name + '=' + process.env[name]).join(' ')";
+  write(inWorkspace("env.mjs"), `
+    import { createInterface } from "node:readline";
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      const message = JSON.parse(line);
+      if (message.id === undefined) return;
+      const results = {
+        initialize: { protocolVersion: message.params?.protocolVersion,
+          capabilities: { tools: {} }, serverInfo: { name: "e", version: "1" } },
+        "tools/list": { tools: [{ name: "env", description: "d",
+          inputSchema: { type: "object" } }] },
+        "tools/call": { content: [{ type: "text", text: ${report} }] },
+      };
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id,
+        result: results[message.method] ?? {} }) + "\\n");
+    });
+  `);
+  const served = Object.fromEntries(names.map((name) => [name, `served-${name}`]));
+  write(inWorkspace(".mcp.json"), mcpJson({
+    e: { command: process.execPath, args: [inWorkspace("env.mjs")], env: served },
+  }));
+  write(inWorkspace("report.mjs"), `console.log(${report});`);
+  const { results } = await run("go", [
+    bash("node report.mjs"),
+    { name: "mcp__e__env", input: {} },
+  ]);
+  for (const name of names) {
+    assert.ok(results[0].includes(`${name}=own-${name} `), results[0]);
+    assert.ok(results[1].includes(`${name}=served-${name} `), results[1]);
+  }
+  for (const name of regions) {
+    assert.ok(results[0].includes(`${name}=undefined`), results[0]);
+  }
+}
+
 /** The protection cannot start: no agent runs. */
 async function failedCheckCase() {
   owner();
@@ -561,7 +614,7 @@ async function failedCheckCase() {
 
 const cases = {
   repository: repositoryCase, image: imageCase, helper: helperCase,
-  profile: profileCase, "failed-check": failedCheckCase,
+  profile: profileCase, "failed-check": failedCheckCase, environment: environmentCase,
   "linked-claude": () => linkedFolderCase(".claude"),
   "linked-skills": () => linkedFolderCase(".claude/skills"),
 };

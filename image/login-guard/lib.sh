@@ -1,6 +1,7 @@
 # Shared by the login guard's scripts, which run as `bash -p`, so nothing in the
 # environment can add functions or startup files to them. Variables here start with
-# `guard_`: assigning an exported name would change what a child process gets.
+# `guard_`, locals included: assigning an exported name, or shadowing it with a local,
+# would change what a command or MCP server gets.
 guard_dir=/usr/lib/nibfin-guard
 guard_var=/var/lib/nibfin-guard
 guard_login=/nibfin/home
@@ -12,10 +13,10 @@ guard_libraries=$guard_system/lib/x86_64-linux-gnu:$guard_system/lib/aarch64-lin
 # Starts a program of the unchanged copy through the copied loader, which ignores the
 # image's library cache, so no library of a project image is loaded.
 guard_tool() {
-  local name=$1
+  local guard_name=$1
   shift
   "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
-    "$guard_system/bin/$name" "$@"
+    "$guard_system/bin/$guard_name" "$@"
 }
 
 # Runs a command in the commands' namespace, where the login folder is covered by an
@@ -25,64 +26,66 @@ guard_tool() {
 # `guard_binds` holds further bwrap options. Replaces the calling shell.
 guard_binds=()
 guard_sandbox() {
-  local folder=$PWD
-  local binds=()
-  local name
+  local guard_folder=$PWD
+  local guard_mounts=()
+  local guard_name
   # The owner's certificates that lie in the login folder, as Core listed them. The
   # list is in Claude Code's view only, where every command comes from.
-  local source target
+  local guard_source guard_target
   if [[ -r $guard_var/private/binds ]]; then
-    while IFS= read -r -d '' source && IFS= read -r -d '' target; do
-      binds+=(--ro-bind "$source" "$target")
+    while IFS= read -r -d '' guard_source && IFS= read -r -d '' guard_target; do
+      guard_mounts+=(--ro-bind "$guard_source" "$guard_target")
     done < "$guard_var/private/binds"
   fi
   # nsenter and bwrap start where the login is still in reach, so nothing that makes
   # the loader or the C library load code may reach them, from an MCP server's `env`
   # either. What runs behind the cover gets it back.
-  local restore=()
-  for name in "${!LD_@}" GCONV_PATH LOCPATH NLSPATH GLIBC_TUNABLES; do
-    [[ -n ${!name+set} ]] || continue
-    restore+=(--setenv "$name" "${!name}")
-    unset "$name"
+  local guard_restore=()
+  for guard_name in "${!LD_@}" GCONV_PATH LOCPATH NLSPATH GLIBC_TUNABLES; do
+    [[ -n ${!guard_name+set} ]] || continue
+    guard_restore+=(--setenv "$guard_name" "${!guard_name}")
+    unset "$guard_name"
   done
-  for name in projects shell-snapshots session-env; do
-    binds+=(--bind-try "$guard_login/$name" "$guard_login/$name")
+  for guard_name in projects shell-snapshots session-env; do
+    guard_mounts+=(--bind-try "$guard_login/$guard_name" "$guard_login/$guard_name")
   done
   # The owner's skills, and the guard scripts Claude Code writes around `rm`.
-  for name in skills rm-guard; do
-    binds+=(--ro-bind-try "$guard_login/$name" "$guard_login/$name")
+  for guard_name in skills rm-guard; do
+    guard_mounts+=(--ro-bind-try "$guard_login/$guard_name" "$guard_login/$guard_name")
   done
   exec "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
     "$guard_system/bin/nsenter" --user="$guard_var/ns/user" \
-    --mount="$guard_var/ns/mnt" --preserve-credentials --wdns="$folder" -- \
+    --mount="$guard_var/ns/mnt" --preserve-credentials --wdns="$guard_folder" -- \
     "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
     "$guard_system/bin/bwrap" --bind / / --dev-bind /dev /dev --bind /proc /proc \
-    --tmpfs "$guard_login" "${binds[@]}" --tmpfs "$guard_dir/bin" \
+    --tmpfs "$guard_login" "${guard_mounts[@]}" --tmpfs "$guard_dir/bin" \
     --ro-bind-try "$guard_var/skills" "$guard_var/skills" \
     "${guard_binds[@]}" \
-    --ro-bind "$guard_dir/sandbox" "$guard_var/ns" "${restore[@]}" \
+    --ro-bind "$guard_dir/sandbox" "$guard_var/ns" "${guard_restore[@]}" \
     --unshare-user --die-with-parent -- "$@"
 }
 
 # The environment a command gets: no credential variable, none of the values Core or
 # the managed settings fixed to nothing, and the job's own `PATH`.
 guard_command_environment() {
-  local name value
-  while read -r name; do
-    [[ -z $name || $name == \#* ]] || unset "$name"
+  local guard_name guard_value guard_list
+  while read -r guard_name; do
+    [[ -z $guard_name || $guard_name == \#* ]] || unset "$guard_name"
   done < "$guard_dir/credential-variables"
-  while read -r name; do
-    [[ -z $name || $name == \#* ]] && continue
-    value=${!name-unset}
-    if [[ -z $value || $value == /dev/null ]]; then
-      unset "$name"
-    fi
-  done < "$guard_dir/fixed-variables"
+  for guard_list in fixed-variables region-variables; do
+    while read -r guard_name; do
+      [[ -z $guard_name || $guard_name == \#* ]] && continue
+      guard_value=${!guard_name-unset}
+      if [[ -z $guard_value || $guard_value == /dev/null ]]; then
+        unset "$guard_name"
+      fi
+    done < "$guard_dir/$guard_list"
+  done
   # Read-only in bash: kept from the command by not exporting them.
   export -n SHELLOPTS BASHOPTS
-  for name in PS4 LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH BASH_ENV BUN_OPTIONS GCONV_PATH \
-    LOCPATH OPENSSL_CONF OPENSSL_MODULES OPENSSL_ENGINES; do
-    [[ -n ${!name-unset} ]] || unset "$name"
+  for guard_name in PS4 LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH BASH_ENV BUN_OPTIONS \
+    GCONV_PATH LOCPATH OPENSSL_CONF OPENSSL_MODULES OPENSSL_ENGINES; do
+    [[ -n ${!guard_name-unset} ]] || unset "$guard_name"
   done
   # The home Claude Code was not given.
   if [[ -n ${NIBFIN_GUARD_HOME-} && $HOME == /dev/null ]]; then
@@ -91,12 +94,12 @@ guard_command_environment() {
   unset NIBFIN_GUARD_HOME
   # A certificate bundle made for Claude Code is not visible to commands, which follow
   # the owner's own links: give them the owner's values back.
-  for name in SSL_CERT_FILE SSL_CERT_DIR; do
-    value=NIBFIN_GUARD_$name
-    if [[ -n ${!value-} ]]; then
-      export "$name=${!value}"
+  for guard_name in SSL_CERT_FILE SSL_CERT_DIR; do
+    guard_value=NIBFIN_GUARD_$guard_name
+    if [[ -n ${!guard_value-} ]]; then
+      export "$guard_name=${!guard_value}"
     fi
-    unset "$value"
+    unset "$guard_value"
   done
   unset GIT_EXEC_PATH CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX USE_BUILTIN_RIPGREP
   export SHELL=/bin/bash
