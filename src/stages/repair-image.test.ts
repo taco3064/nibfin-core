@@ -1,6 +1,7 @@
 // The repair stage's advice for a stop that `.nibfin/Containerfile` causes.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { AgentError } from "../agent/errors.ts";
 import { ConfigError } from "../config/errors.ts";
 import { StageError } from "./errors.ts";
 import { type FakeIssues, fakeIssue, fakeIssues } from "./fake-job.test.ts";
@@ -51,5 +52,21 @@ describe("the repair stage and .nibfin/Containerfile", () => {
     const body = await advised(issues);
     assert.match(body, /- Reason: `\.nibfin\/Containerfile` is invalid,/);
     assert.match(body, /- Advice: Fix `\.nibfin\/Containerfile` on the default/);
+  });
+});
+
+describe("the repair stage and the login protection", () => {
+  it("advises a person when a station cannot start it, twice alike", async () => {
+    const error = new AgentError(
+      "AGENT_LOGIN_PROTECTION_FAILED", "failed step: a test", {});
+    const issues = fakeIssues(fakeIssue({ labels: ["scope"] }));
+    await stopOn(issues, error, 900);
+    const first = await advised(issues);
+    assert.match(first, /- Category: F, operation or manual action\n/);
+    assert.match(first, /could not start the protection of the Claude login/);
+    assert.match(first, /Update Podman .*`gh nibfin resume 1`\./);
+    assert.match(first, /failed step: a test\n```/);
+    await stopOn(issues, error, 901);
+    assert.match(await advised(issues), /could not start the protection/);
   });
 });

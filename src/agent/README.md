@@ -16,7 +16,8 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
 
 - **Login.** `home` is the CLI's config home on the login volume, passed as
   `CLAUDE_CONFIG_DIR`. Only the CLI reads its login there; Nibfin never
-  opens credential files.
+  opens credential files. Nothing the agent or the repository runs can reach it (see
+  [Login protection](#login-protection)).
 - **Environment.** The CLI, its login-status command and rulesync get only `PATH`,
   `HOME`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, `JAVA_HOME`,
   `RUSTUP_HOME`, `CARGO_HOME`, `GOPATH`, the proxy variables (`HTTP_PROXY`,
@@ -32,11 +33,12 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   them; its login-status command and rulesync do not get it. The stages pass
   `PLAYWRIGHT_BROWSERS_PATH` in the tool cache this way (#716).
 - **Tool `PATH`.** The optional `pathEntries` (the `.nibfin/settings.json` tools from
-  `prepareTools`, #671) go ahead of the inherited `PATH` for the CLI's own run only;
+  `prepareTools`, #671) go ahead of the inherited `PATH` for the CLI's run and the
+  commands it starts only;
   its login-status command and rulesync keep the unmodified `PATH`. Before that
   change the CLI is resolved to an absolute command on the unmodified `PATH`
   (symlinks followed). A Node.js script, such as an npm-installed CLI's bin script
-  (`.js`, `.mjs`, `.cjs` or a `#!` line running `node`), runs as `process.execPath`
+  (`.js`, `.mjs`, `.cjs` or a `#!` line running `node`), runs as Core's own Node
   plus the script, so Core's CLIs never start on a repository's Node. Without
   entries nothing is resolved or changed.
 - **Before start.** The optional `beforeStart` hook runs after rulesync and the
@@ -129,6 +131,98 @@ Headless commands:
 --output-format stream-json --verbose --permission-mode bypassPermissions
 --json-schema <schema JSON> --model <model> [--resume <session>]` (default model `opus`)
 
+Every run also gets `--settings <the run's settings>` and, with linked root skills,
+`--add-dir <their copy>`, and starts through the login guard.
+
 Bypass mode needs a non-root user in the container (#666). Executables are injectable
 through `executables`; tests use fake CLIs written as small Node scripts under the
 ignored `.test-tmp/` directory.
+
+## Login protection
+
+In every agent job, Claude Code uses the station owner's login, and nothing else in the
+job can read or change it: not the agent's commands or file tools, Git hooks, MCP
+servers, or programs and files named by the repository's settings, skills, commands,
+output styles or plugins. There is no setting to turn it off (Proposal R6.37–R6.48).
+It also keeps the user settings and the credential variables listed in
+`image/login-guard/credential-variables` from commands. It is **not a complete security
+boundary**; the limits are listed below.
+
+### How it works
+
+The image holds the scripts of `image/login-guard` in `/usr/lib/nibfin-guard`, an
+unchanged copy of its own loader, libraries and a few programs (`build.sh`),
+`bubblewrap` and Claude Code's managed settings. `login-guard.ts` builds each run's
+input and `runAgent` starts the CLI through `run`:
+
+- **Claude Code's view.** In a user and mount namespace of its own, the root folder is
+  built again. Every mount gets `nosymfollow`, so no link is followed wherever it lies,
+  and `noexec`, except the unchanged copy, the CLI's folder, `node` and the guard's
+  folder. `/proc` shows only Claude Code's own process. All capabilities are dropped.
+- **Commands.** Before anything is restricted, `run` keeps a second namespace with the
+  job's normal view. Managed settings make Claude Code start every command line, stdio
+  MCP servers included, through `exec` (`CLAUDE_CODE_SHELL_PREFIX`), and its shell
+  snapshot through `shell/bash`. Both enter that namespace and run `bwrap`, which
+  covers the login folder with an empty one; only `projects`, `shell-snapshots` and
+  `session-env` are bound back (and the owner's `skills`, `rm-guard` and the copy of
+  the linked skills, read-only). `git` and `gh`, which Claude Code runs by name, go the
+  same way. Commands use the job's ordinary programs, libraries, `/proc` and links.
+- **The owner's values.** Each run's `--settings` file fixes the credential helper
+  settings and the variables of `fixed-variables` (addresses, provider switches, proxies,
+  certificates) to the owner's value from the login's `settings.json`, else the job's,
+  else nothing, so a repository cannot change them, also not during the job. The owner's
+  certificate folders become one bundle, as they hold links.
+- **Trust and MCP.** Claude Code gets a private copy of the login's `.claude.json`
+  without any workspace trust mark; what it writes there during a job is not kept. A
+  server of `.mcp.json` that refers to a credential variable is turned off, and the job
+  log names it.
+- **Linked root skills.** At the job's first run, Core lists the skills of
+  `.claude/skills` that need a link to load. Each run copies them with their links
+  resolved, inside the commands' namespace, into a folder passed with `--add-dir`.
+- **Start check.** Before every run, `check` confirms the views with a harmless marker
+  file. A failure is `AGENT_LOGIN_PROTECTION_FAILED`: no agent runs, and there is no
+  unprotected fallback.
+
+`claude auth status` starts the same way, in `/`, so no repository settings apply.
+
+### What is turned off or limited
+
+- Claude Code hooks from every source (repository, skills, plugins, files added during
+  the job and the owner's own), and claude.ai connectors. Git hooks run.
+- Symbolic links for Claude Code itself, everywhere in the container: a linked
+  `CLAUDE.md`, command, output style or skill does not load, nor do links the project
+  image provides or links in the owner's Claude folder; its Read tool refuses a linked
+  file. Commands follow all links. Exception: root skills that need a link at the start
+  of the job, up to 256 MiB together.
+- A linked file inside an otherwise ordinary skill: commands can read it, Read refuses it.
+- With a linked `.claude`: everything behind it except skills.
+- A workspace whose `.git` points outside it: Git works for commands, and Claude Code
+  may load ordinary skills of that other repository. Linked skills there do not load.
+- For Claude's Read tool, `/bin`, `/sbin`, `/lib` and `/lib64` show only Nibfin's copies
+  (the image's files are under `/usr`), and `/proc` shows only Claude Code's process.
+- Plugins from marketplaces, the owner's included, with their language servers.
+- `headersHelper` of MCP servers in a repository, and Claude Code's auto memory and
+  Bash sandbox.
+- MCP servers of the repository that refer to a credential variable.
+- Repository values for the helpers and variables fixed above, including `PATH` in the
+  `env` of the repository's settings.
+- Edits by the file tools in the login folder.
+- Programs Claude Code starts outside the wrapper: only the unchanged copy, `node` and
+  the `git` and `gh` shims. The owner's credential helpers can use these; a helper script
+  in the login folder is started through one of them, such as `bash <file>`. A helper
+  that calls another program of the image does not work in jobs.
+- Project images that change one of the files the image check compares.
+
+### Known limits
+
+- Commands Core starts itself (tool installs, rulesync, Core's own Git calls) still run
+  with the login in reach and use the project image's files.
+- Other values in the `env` of the owner's own Claude settings stay readable for
+  commands.
+- Flaws in the kernel, Podman, `bubblewrap` or Claude Code are not covered.
+- Neither is what an agent does with the network.
+- Commands run as the same user as Claude Code: they can end its process and write in
+  the folders bound back. Neither gives access to the login.
+
+The image's container test (`.github/scripts/login-guard-test.sh`) runs the built CLI
+against these routes with a fake login before the image is published.

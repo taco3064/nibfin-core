@@ -4,7 +4,19 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { LoginGuard } from "./login-guard.ts";
 import type { ByteSink, Command } from "./process.ts";
+
+/**
+ * Stands in for the login guard, which needs the image's own scripts: the CLI starts
+ * as asked. `login-guard.test.ts` covers what the real guard adds.
+ */
+export const noGuard: LoginGuard = {
+  prepare: () => Promise.resolve({
+    check: () => Promise.resolve(),
+    wrap: (request) => Promise.resolve(request),
+  }),
+};
 
 /** Ignored by Git; see `.gitignore`. */
 export const testRoot = fileURLToPath(new URL("../../.test-tmp/", import.meta.url));

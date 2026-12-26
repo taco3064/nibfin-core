@@ -272,7 +272,10 @@ A new stop is decided in this order:
    tool or the host failed);
    Then `STAGE_IMAGE_BUILD_FAILED` (nibfin-host could not build the project image,
    R7.22) → advice in the same category with the same quote, also before any `handled`
-   check: a person fixes the cause and removes `pending`; nothing is retried;
+   check: a person fixes the cause and removes `pending`; nothing is retried.
+   `AGENT_LOGIN_PROTECTION_FAILED` (the station could not start the protection of the
+   Claude login, so no agent ran; R6.42) gets the same, with advice to update the
+   station or run the Issue on another one;
 4. a second `AGENT_USAGE_LIMIT` stop (the code is in the record's `handled` list) →
    advice: the second stop for that code (R4.47). The usage limit never reaches the
    agent (R4.43);
@@ -338,8 +341,8 @@ No value contains `--`. Then the visible lines (R4.49): `- Category:`, `- Reason
 (one line), `- Evidence:` (the code, a link to the cause comment named by its key,
 such as ``the `scope-request` comment``, and its run; the repair agent's evidence
 follows as nested items), `- Done:` and `- Advice:`, then the
-repair agent's options or follow-up steps. Only the `CONFIG_INVALID` and
-`STAGE_IMAGE_BUILD_FAILED` advice quote a
+repair agent's options or follow-up steps. Only the `CONFIG_INVALID`,
+`STAGE_IMAGE_BUILD_FAILED` and `AGENT_LOGIN_PROTECTION_FAILED` advice quote a
 failure message: the lines inside the fence of the current `pending` comment
 (`readPendingMessage`), after the visible lines, in a `text` fence longer than any
 run of backticks in it, so it cannot close the fence or add record lines. A

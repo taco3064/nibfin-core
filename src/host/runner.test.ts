@@ -22,8 +22,14 @@ import { runArgs } from "./run-args.ts";
 import { buildStatus } from "./status.ts";
 import { WorkerCallError } from "./worker-api.ts";
 
-const initEntrypoint =
-  "[\"/usr/bin/tini-static\",\"--\",\"/usr/local/bin/docker-entrypoint.sh\"]";
+const guardSystem = "/usr/lib/nibfin-guard/system";
+/** The init program, then the guard's start script on the unchanged copy. */
+const initEntrypoint = JSON.stringify([
+  "/usr/bin/tini-static", "--", `${guardSystem}/ld.so`, "--inhibit-cache",
+  "--library-path",
+  `${guardSystem}/lib/x86_64-linux-gnu:${guardSystem}/lib/aarch64-linux-gnu`,
+  `${guardSystem}/bin/bash`, "-p", "/usr/lib/nibfin-guard/start",
+]);
 
 const sliced = {
   slots: 2,

@@ -8,7 +8,7 @@ import { isRecord, type JsonRecord } from "./json.ts";
 /** The Claude Code user setting that loads a project's `.mcp.json` servers. */
 export const projectMcpSetting = "enableAllProjectMcpServers";
 
-async function readSettings(file: string): Promise<JsonRecord> {
+export async function readSettings(file: string): Promise<JsonRecord> {
   const text = await readOptionalFile(file);
   if (text === undefined) {
     return {};

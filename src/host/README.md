@@ -487,19 +487,23 @@ list. It never gets the Podman socket, the host key, the host settings,
   digits of the SHA-256 of its `connection` label below. The host finds, follows and
   removes a job's container by this name, so a job id one Worker sends, also in a
   `stop`, never reaches another connection's container.
-- Every job container, in the official image or a project one, gets `--entrypoint
-  '["/usr/bin/tini-static","--","/usr/local/bin/docker-entrypoint.sh"]'`. So PID 1 is
-  [tini](https://github.com/krallin/tini), a small init program in the image; the
-  entrypoint script and then the `nibfin` command run as its child. Tini reaps orphaned
-  processes: `nibfin` waits only for the processes it started itself, so as PID 1 it
-  would leave every orphan as a zombie that counts against the process limit until the
-  job ends. Tini forwards signals to the command and exits when it exits, with its code,
-  or 128 plus the signal number. It comes from the image, not from Podman's `--init`,
-  whose program a station may not have installed; it is statically linked and named by
-  absolute path. The image's own entrypoint does not include it.
+- **Start command.** Every job container, in the official image or a project one, gets
+  `--entrypoint` with `/usr/bin/tini-static` in front of the image's own
+  `/usr/lib/nibfin-guard/start`, which the unchanged copy of the image's loader, libraries
+  and shell runs (`jobEntrypoint` in `official-layout.ts`). So PID 1 is
+  [tini](https://github.com/krallin/tini), a small init program in the image; `start` and
+  then the `nibfin` command run as its child. For `nibfin …`, `start` runs Core on the
+  unchanged copy, so Core's own process loads no library a project image changed; any
+  other command goes to `docker-entrypoint.sh`. Tini reaps orphaned processes: `nibfin`
+  waits only for the processes it started itself, so as PID 1 it would leave every orphan
+  as a zombie that counts against the process limit until the job ends. Tini forwards
+  signals to the command and exits when it exits, with its code, or 128 plus the signal
+  number. It comes from the image, not from Podman's `--init`, whose program a station may
+  not have installed; it is statically linked and named by absolute path. The image's
+  configured entrypoint stays `docker-entrypoint.sh`, which includes neither.
 - Scope, shape, deliver, review and verification stage jobs of a repository with a
   `.nibfin/Containerfile` run in its project image (R7.20). The user, working directory
-  and entrypoint stay the official image's, whatever the file changed:
+  and start command stay the official image's, whatever the file changed:
   `--user 1000:1000 --env HOME=/home/node --workdir <official WorkingDir>` and the
   entrypoint above. A job that built the image
   also gets the label `io.github.taco3064.nibfin.build-started=<time>`, so its usage
@@ -643,6 +647,14 @@ slice too. It requires:
 - Core, the Claude CLI, rulesync, `node`, the entrypoint script, the init program and the
   `#!` interpreters of these to be identical in content, type, mode and owner, and so
   their ancestors;
+- the protection of the Claude login to be identical too: `/usr/lib/nibfin-guard`
+  with its unchanged copy of the loader and libraries, `/var/lib/nibfin-guard`, the
+  whole folder `/etc/claude-code`, `/usr/bin/bwrap`, `/etc/nsswitch.conf`, and no
+  `/etc/ld.so.preload`. So a `RUN` step that upgrades `bubblewrap` or edits
+  `/etc/nsswitch.conf` (some packages do when installed) fails the build, and the
+  message names the file. Upgraded system libraries and links in the image are allowed:
+  Core, Claude Code and the guard use the unchanged copy, and Claude Code follows no
+  link;
 - `nibfin`, `node`, `claude`, `rulesync` and `docker-entrypoint.sh` to be
   found on the image's `PATH` as the official files;
 - every official `PATH` directory, mount destination and the working directory, with

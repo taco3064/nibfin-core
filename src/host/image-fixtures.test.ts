@@ -41,7 +41,8 @@ async function official(root: string) {
   await write(root, "/usr/bin/dash", "dash");
   await link(root, "/usr/bin/sh", "dash");
   await link(root, "/bin", "usr/bin");
-  for (const dir of ["/usr/local/sbin", "/workspace", "/etc", "/proc"]) {
+  const dirs = ["/usr/local/sbin", "/usr/lib", "/var/lib", "/workspace", "/etc", "/proc"];
+  for (const dir of dirs) {
     await mkdir(join(root, dir), { recursive: true });
   }
 }

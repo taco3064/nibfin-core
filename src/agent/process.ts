@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn, type StdioOptions } from "node:child_process";
 import { createInterface } from "node:readline";
-import { pipeline, Readable } from "node:stream";
+import { pipeline, Readable, type Writable } from "node:stream";
 
 /** An executable and the arguments that always precede the caller's arguments. */
 export interface Command {
@@ -22,6 +22,8 @@ export interface ProcessRequest {
   args: readonly string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** Texts the process reads from descriptor 3 onwards, in order. */
+  inputs?: readonly string[];
 }
 
 export interface StreamingRequest extends ProcessRequest {
@@ -46,11 +48,25 @@ export function describeExit(status: ExitStatus): string {
 }
 
 function start(request: ProcessRequest, stdio: StdioOptions): ChildProcess {
-  return spawn(request.command.command, [...request.command.args, ...request.args], {
-    cwd: request.cwd,
-    env: request.env,
-    stdio,
+  const inputs = request.inputs ?? [];
+  const standard = Array.isArray(stdio) ? stdio : [stdio, stdio, stdio];
+  const child = spawn(
+    request.command.command,
+    [...request.command.args, ...request.args],
+    {
+      cwd: request.cwd,
+      env: request.env,
+      stdio: [...standard, ...inputs.map(() => "pipe" as const)],
+    },
+  );
+  inputs.forEach((text, index) => {
+    const pipe = child.stdio[3 + index] as Writable & Readable;
+    // A process that ends before reading reports that through its exit status.
+    pipe.on("error", () => undefined);
+    pipe.resume();
+    pipe.end(text);
   });
+  return child;
 }
 
 function waitForExit(child: ChildProcess): Promise<ExitStatus> {

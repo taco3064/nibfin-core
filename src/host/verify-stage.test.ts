@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { jobEntrypoint } from "./official-layout.ts";
 import { allArgs, exists, harness, now, sha, token } from "./drive-host.test.ts";
 import { digestImage, jobId, otherJobId } from "./fixtures.test.ts";
 import { type HostJob, InvalidJob, parseJob } from "./job.ts";
@@ -18,9 +19,6 @@ const stageJob: HostJob = {
 
 const repo = { owner: "octo", repo: "app" };
 const written = (description: string) => [repo, sha, "pending", description];
-
-const initEntrypoint =
-  "[\"/usr/bin/tini-static\",\"--\",\"/usr/local/bin/docker-entrypoint.sh\"]";
 
 /** The `podman run` arguments of a stage job's container, after the labels. */
 async function ran(settings: object = {}) {
@@ -45,7 +43,7 @@ describe("Host: a verification stage's container", () => {
       "--label", "io.github.taco3064.nibfin.verify-stage=test",
       "--label", `io.github.taco3064.nibfin.verify-target=${sha}`,
       "--label", "io.github.taco3064.nibfin.user=42",
-      "--entrypoint", initEntrypoint,
+      "--entrypoint", JSON.stringify(jobEntrypoint),
       "--pids-limit", "4096",
       "--cgroup-conf", "cpu.weight=10",
       "--volume", `${jobDir}/workspace:/workspace:Z`,

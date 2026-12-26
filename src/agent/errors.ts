@@ -5,7 +5,8 @@ export type AgentErrorCode =
   | "AGENT_LOGIN_REQUIRED"
   | "AGENT_USAGE_LIMIT"
   | "AGENT_CONFIG_GENERATION_FAILED"
-  | "AGENT_CONFIG_INVALID";
+  | "AGENT_CONFIG_INVALID"
+  | "AGENT_LOGIN_PROTECTION_FAILED";
 
 export interface AgentErrorDetails {
   /** The CLI's own exit code; `null` when a signal ended it. */

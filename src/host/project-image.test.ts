@@ -7,7 +7,7 @@ import { digestImage, jobId, otherJobId, type PodmanReply } from "./fixtures.tes
 import { checkArgs, images, write } from "./image-fixtures.test.ts";
 import type { HostJob } from "./job.ts";
 import { JobLog } from "./job-log.ts";
-import { jobMounts } from "./official-layout.ts";
+import { jobEntrypoint, jobMounts } from "./official-layout.ts";
 import { buildLimitMs } from "./project-image.ts";
 
 const label = (name: string) => `io.github.taco3064.nibfin.${name}`;
@@ -163,9 +163,6 @@ async function setup(options: Options = {}, shared = imageStore()) {
 }
 
 const valueOf = (args: readonly string[], flag: string) => args[args.indexOf(flag) + 1];
-const initEntrypoint =
-  "[\"/usr/bin/tini-static\",\"--\",\"/usr/local/bin/docker-entrypoint.sh\"]";
-
 describe("Host: a repository without .nibfin/Containerfile", () => {
   it("runs the official image and builds nothing", async () => {
     const h = await setup();
@@ -173,7 +170,7 @@ describe("Host: a repository without .nibfin/Containerfile", () => {
     await h.run();
     assert.deepEqual(h.builds(), []);
     assert.ok(h.started()[0].includes(digestImage));
-    assert.equal(valueOf(h.started()[0], "--entrypoint"), initEntrypoint);
+    assert.equal(valueOf(h.started()[0], "--entrypoint"), JSON.stringify(jobEntrypoint));
     assert.ok(!h.started()[0].includes("--user"));
     assert.match(await h.log(jobId), /No \.nibfin\/Containerfile: the official image/);
   });
@@ -224,7 +221,7 @@ describe("Host: a project image", () => {
     const [run] = h.started();
     assert.equal(valueOf(run, "--user"), "1000:1000");
     assert.equal(valueOf(run, "--workdir"), "/workspace");
-    assert.equal(valueOf(run, "--entrypoint"), initEntrypoint);
+    assert.equal(valueOf(run, "--entrypoint"), JSON.stringify(jobEntrypoint));
     assert.ok(run.includes("HOME=/home/node"));
     assert.ok(run.includes("built1"));
     assert.ok(!run.includes(digestImage));
@@ -481,7 +478,7 @@ describe("Host: a project image", () => {
     assert.equal(valueOf(h.builds()[0], "--cpu-shares"), "2");
     const [run] = h.started();
     assert.equal(valueOf(run, "--user"), "1000:1000");
-    assert.equal(valueOf(run, "--entrypoint"), initEntrypoint);
+    assert.equal(valueOf(run, "--entrypoint"), JSON.stringify(jobEntrypoint));
     assert.deepEqual(run.slice(-5),
       ["built1", "nibfin", "verify-run", "--stage", "test"]);
   });
