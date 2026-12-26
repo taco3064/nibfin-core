@@ -14,7 +14,6 @@ import {
 } from "./fake-cli.test.ts";
 import {
   createLoginGuard,
-  credentialMcpServers,
   linkedRootSkills,
   untrustedClaudeJson,
 } from "./login-guard.ts";
@@ -54,7 +53,8 @@ mkdir -p "$out"
 printf '%s\\n' "$@" > "$out/args"
 cat <&3 > "$out/settings"
 cat <&4 > "$out/claude"
-case " $* " in *" --certificates "*) cat <&5 > "$out/certificates" ;; esac
+cat <&5 > "$out/mcp"
+case " $* " in *" --certificates "*) cat <&6 > "$out/certificates" ;; esac
 env > "$out/env"
 echo "nibfin: failed step: a test" >&2
 exit "$(cat "\${0%/system/ld.so}/exit" 2> /dev/null || echo 0)"
@@ -116,7 +116,7 @@ describe("createLoginGuard", () => {
     assert.equal(settings.env.NIBFIN_GUARD_PATH, "/tools:/usr/bin");
     assert.equal(wrapped.env.PATH, settings.env.PATH);
     assert.equal(wrapped.env.HOME, "/home/node");
-    assert.equal(wrapped.inputs!.length, 2);
+    assert.equal(wrapped.inputs!.length, 3);
   });
 
   it("keeps the owner's own values, then the job's", async () => {
@@ -190,6 +190,9 @@ describe("createLoginGuard", () => {
       "cli.js",
       "--add-dir",
       join(t.paths.var, "skills"),
+      "--mcp-config",
+      join(t.paths.var, "private", "mcp.json"),
+      "--strict-mcp-config",
       "--settings",
       join(t.paths.var, "private", "settings.json"),
     ]);
@@ -206,16 +209,25 @@ describe("createLoginGuard", () => {
     assert.ok(!wrapped.command.args.includes("late"));
   });
 
-  it("turns off a server that refers to a credential and names it", async () => {
+  it("passes the checked servers and names a turned-off one", async () => {
     const t = await setup();
+    await write(join(t.home, ".claude.json"), JSON.stringify({
+      mcpServers: { own: { command: "own" } },
+    }));
     await write(join(t.workspace, ".mcp.json"), JSON.stringify({
       mcpServers: {
         leaky: { command: "x", args: ["${ANTHROPIC_AUTH_TOKEN}"] },
         plain: { command: "x", args: ["${HOME}"] },
       },
     }));
-    const { settings } = await settingsOf(t);
-    assert.deepEqual(settings.disabledMcpjsonServers, ["leaky"]);
+    const { wrapped, settings } = await settingsOf(t);
+    assert.equal(settings.disabledMcpjsonServers, undefined);
+    assert.deepEqual(JSON.parse(wrapped.inputs![2]), {
+      mcpServers: {
+        own: { command: "own" },
+        plain: { command: "x", args: ["${HOME}"] },
+      },
+    });
     assert.deepEqual(t.lines, [
       "MCP server leaky is turned off: its definition refers to a credential variable",
     ]);
@@ -242,7 +254,7 @@ describe("createLoginGuard", () => {
       env: { SSL_CERT_DIR: folders, SSL_CERT_FILE: join(t.dir, "own-link.pem") },
     }));
     const { wrapped, settings } = await settingsOf(t);
-    assert.equal(wrapped.inputs![2], certificate("own") + certificate("one"));
+    assert.equal(wrapped.inputs![3], certificate("own") + certificate("one"));
     assert.ok(wrapped.command.args.includes("--certificates"));
     const bundle = join(t.paths.var, "private", "ca.pem");
     assert.equal(settings.env.SSL_CERT_FILE, bundle);
@@ -260,7 +272,7 @@ describe("createLoginGuard", () => {
     ]) {
       await write(join(t.home, "settings.json"), JSON.stringify({ env }));
       const { wrapped } = await settingsOf(t);
-      assert.equal(wrapped.inputs![2], "");
+      assert.equal(wrapped.inputs![3], "");
     }
   });
 
@@ -271,6 +283,7 @@ describe("createLoginGuard", () => {
     assert.match(await t.seen("args"), /\n--check\n/);
     assert.match(await t.seen("settings"), /"sandbox"/);
     assert.equal(await t.seen("claude"), "{}");
+    assert.equal(await t.seen("mcp"), "{\"mcpServers\":{}}");
     await write(join(t.paths.dir, "exit"), "1");
     await assert.rejects(guarded.check(request, undefined), {
       code: "AGENT_LOGIN_PROTECTION_FAILED",
@@ -379,20 +392,6 @@ describe("untrustedClaudeJson", () => {
       });
     });
   }
-});
-
-describe("credentialMcpServers", () => {
-  it("finds none in a missing, unreadable or odd file", async () => {
-    const workspace = await folder();
-    assert.deepEqual(await credentialMcpServers(workspace, ["KEY"]), []);
-    await write(join(workspace, ".mcp.json"), "{\"mcpServers\": 1}");
-    assert.deepEqual(await credentialMcpServers(workspace, ["KEY"]), []);
-    await write(join(workspace, ".mcp.json"), "{\"mcpServers\": {\"a\": {}}}");
-    assert.deepEqual(await credentialMcpServers(workspace, []), []);
-    await rm(join(workspace, ".mcp.json"));
-    await mkdir(join(workspace, ".mcp.json"));
-    assert.deepEqual(await credentialMcpServers(workspace, ["KEY"]), []);
-  });
 });
 
 describe("ownNode", () => {

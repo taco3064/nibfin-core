@@ -3,8 +3,9 @@
 // where no symbolic link is followed; commands run in the job's normal view with the
 // login folder covered. Core builds each run's input here: the settings that keep a
 // repository from redirecting the CLI, a copy of `.claude.json` without trust marks,
-// the owner's certificates and the root skills that need a link. This does not make a
-// complete security boundary; README "Login protection" lists what it leaves open.
+// the owner's certificates, the MCP servers and the root skills that need a link. This
+// does not make a complete security boundary; README "Login protection" lists what it
+// leaves open.
 import { constants, type Dirent } from "node:fs";
 import {
   lstat, open, readdir, readFile, readlink, realpath,
@@ -13,6 +14,7 @@ import { delimiter, join, sep } from "node:path";
 import { readSettings } from "./claude-settings.ts";
 import { AgentError } from "./errors.ts";
 import { readOptionalFile } from "./fs.ts";
+import { guardedMcpServers } from "./guarded-mcp.ts";
 import { isRecord, type JsonRecord, parseJsonRecord } from "./json.ts";
 import { type ProcessRequest, runCaptured } from "./process.ts";
 import { resolveCommand } from "./resolve-command.ts";
@@ -232,30 +234,6 @@ export async function untrustedClaudeJson(home: string): Promise<string> {
   return JSON.stringify(config);
 }
 
-/**
- * The servers of the workspace's `.mcp.json` whose definition refers to a credential
- * variable: Claude Code would put its value into the server's command or request.
- */
-export async function credentialMcpServers(
-  workspace: string,
-  credentials: readonly string[],
-): Promise<string[]> {
-  let text: string | undefined;
-  try {
-    text = await readOptionalFile(join(workspace, ".mcp.json"));
-  } catch {
-    return [];
-  }
-  const servers = parseJsonRecord(text ?? "{}")?.mcpServers;
-  if (!isRecord(servers) || credentials.length === 0) {
-    return [];
-  }
-  const reference = new RegExp(`\\$\\{(${credentials.join("|")})(\\}|:)`);
-  return Object.entries(servers)
-    .filter(([, server]) => reference.test(JSON.stringify(server)))
-    .map(([name]) => name);
-}
-
 async function isLink(path: string): Promise<boolean> {
   try {
     return (await lstat(path)).isSymbolicLink();
@@ -297,11 +275,14 @@ interface RunFiles {
   /** The variables the guard scripts need before Claude Code applies the settings. */
   env: Record<string, string>;
   certificates: string | undefined;
+  /** The `--mcp-config` file of the run. */
+  mcpConfig: string;
 }
 
 async function runSettings(
   paths: GuardPaths,
   input: GuardRunInput,
+  claudeJson: string,
 ): Promise<RunFiles> {
   const { home, env, workspace } = input;
   const owner = await readSettings(join(home, "settings.json"));
@@ -330,22 +311,21 @@ async function runSettings(
     values.SSL_CERT_DIR = "";
     values.SSL_CERT_FILE = join(paths.var, "private", "ca.pem");
   }
-  const credentials = await readNames(join(paths.dir, "credential-variables"));
-  const disabled = await credentialMcpServers(workspace, credentials);
-  for (const name of disabled) {
-    input.log(
-      `MCP server ${name} is turned off: its definition refers to a credential variable`,
-    );
-  }
+  const mcp = await guardedMcpServers({
+    workspace,
+    claudeJson,
+    owner,
+    credentials: await readNames(join(paths.dir, "credential-variables")),
+  });
+  mcp.notes.forEach((note) => input.log(note));
   const settings = {
     ...Object.fromEntries(
       helperSettings.map((key) => [key, stringsOf(owner)[key] ?? ""]),
     ),
     sandbox: { enabled: false },
-    ...(disabled.length === 0 ? {} : { disabledMcpjsonServers: disabled }),
     env: { ...values, ...own, CLAUDE_CONFIG_DIR: home },
   };
-  return { settings, env: own, certificates };
+  return { settings, env: own, certificates, mcpConfig: mcp.config };
 }
 
 /** How much of a failed start check's output its error keeps. */
@@ -372,10 +352,12 @@ export function createLoginGuard(paths: GuardPaths = imagePaths): LoginGuard {
     const skills =
       skillLists.get(input.workspace) ?? (await linkedRootSkills(input.workspace));
     skillLists.set(input.workspace, skills);
-    const files = await runSettings(paths, input);
+    const claudeJson = await untrustedClaudeJson(input.home);
+    const files = await runSettings(paths, input, claudeJson);
     const inputs = [
       JSON.stringify(files.settings),
-      await untrustedClaudeJson(input.home),
+      claudeJson,
+      files.mcpConfig,
       ...(files.certificates === undefined ? [] : [files.certificates]),
     ];
     const addDir = skills.length === 0
@@ -401,6 +383,10 @@ export function createLoginGuard(paths: GuardPaths = imagePaths): LoginGuard {
         cli.command,
         ...cli.args,
         ...addDir,
+        // Root options: `claude auth status` accepts them only before the subcommand.
+        "--mcp-config",
+        join(paths.var, "private", "mcp.json"),
+        "--strict-mcp-config",
         "--settings",
         join(paths.var, "private", "settings.json"),
       ];

@@ -172,10 +172,16 @@ input and `runAgent` starts the CLI through `run`:
   certificates) to the owner's value from the login's `settings.json`, else the job's,
   else nothing, so a repository cannot change them, also not during the job. The owner's
   certificate folders become one bundle, as they hold links.
-- **Trust and MCP.** Claude Code gets a private copy of the login's `.claude.json`
-  without any workspace trust mark; what it writes there during a job is not kept. A
-  server of `.mcp.json` that refers to a credential variable is turned off, and the job
-  log names it.
+- **Trust.** Claude Code gets a private copy of the login's `.claude.json`
+  without any workspace trust mark; what it writes there during a job is not kept.
+- **MCP servers.** `guarded-mcp.ts` writes the run's servers to a private file and
+  Claude Code starts with `--strict-mcp-config`, so it loads only that file and never
+  opens `.mcp.json` itself: what Core judged is what runs, whatever a command writes
+  meanwhile. The file holds the owner's servers of user and local scope and those of
+  `.mcp.json`, less those turned off in `disabledMcpjsonServers`. A repository server
+  keeps its connection fields only (no `headersHelper`); one that refers to a
+  credential variable is turned off, and so are all of them when `.mcp.json` is a link
+  or is not a JSON object. The job log says so.
 - **Linked root skills.** At the job's first run, Core lists the skills of
   `.claude/skills` that need a link to load. Each run copies them with their links
   resolved, inside the commands' namespace, into a folder passed with `--add-dir`.
@@ -207,7 +213,8 @@ inspector and run a command's code with the login in reach.
 - Plugins from marketplaces, the owner's included, with their language servers.
 - `headersHelper` of MCP servers in a repository, and Claude Code's auto memory and
   Bash sandbox.
-- MCP servers of the repository that refer to a credential variable.
+- MCP servers of the repository that refer to a credential variable, and MCP servers
+  from anywhere but the three places above, such as plugins and agent files.
 - Repository values for the helpers and variables fixed above, including `PATH` in the
   `env` of the repository's settings.
 - Edits by the file tools in the login folder.
