@@ -487,11 +487,21 @@ list. It never gets the Podman socket, the host key, the host settings,
   digits of the SHA-256 of its `connection` label below. The host finds, follows and
   removes a job's container by this name, so a job id one Worker sends, also in a
   `stop`, never reaches another connection's container.
+- Every job container, in the official image or a project one, gets `--entrypoint
+  '["/usr/bin/tini-static","--","/usr/local/bin/docker-entrypoint.sh"]'`. So PID 1 is
+  [tini](https://github.com/krallin/tini), a small init program in the image; the
+  entrypoint script and then the `nibfin` command run as its child. Tini reaps orphaned
+  processes: `nibfin` waits only for the processes it started itself, so as PID 1 it
+  would leave every orphan as a zombie that counts against the process limit until the
+  job ends. Tini forwards signals to the command and exits when it exits, with its code,
+  or 128 plus the signal number. It comes from the image, not from Podman's `--init`,
+  whose program a station may not have installed; it is statically linked and named by
+  absolute path. The image's own entrypoint does not include it.
 - Scope, shape, deliver, review and verification stage jobs of a repository with a
   `.nibfin/Containerfile` run in its project image (R7.20). The user, working directory
   and entrypoint stay the official image's, whatever the file changed:
-  `--user 1000:1000 --env HOME=/home/node --workdir <official WorkingDir>
-  --entrypoint '["/usr/local/bin/docker-entrypoint.sh"]'`. A job that built the image
+  `--user 1000:1000 --env HOME=/home/node --workdir <official WorkingDir>` and the
+  entrypoint above. A job that built the image
   also gets the label `io.github.taco3064.nibfin.build-started=<time>`, so its usage
   counts the build, also after a restart (R5.101).
 - The mount destinations are one constant (`official-layout.ts`), which the project
@@ -560,10 +570,12 @@ container. Core reads `oom_kill` in its container's own `/sys/fs/cgroup/memory.e
 when its command ends. A command that failed after such a kill reports
 `JOB_MEMORY_EXHAUSTED` on its Issue, with the original error, and exits 137; one that
 succeeded only logs it. nibfin-host reports an exit 137 as the same cause only when Podman recorded an OOM
-kill for the container (`State.OOMKilled`, which also covers a container whose first
-process was killed) or its state cannot be read; a 137 without one, such as a
-`podman stop` past its grace period, is an ordinary failure (Core's cause or
-`JOB_FAILED`). The memory cause is reported as follows: `pending` on the Issue, or for a
+kill for the container (`State.OOMKilled`, which covers any process of the container, so
+also the `nibfin` command itself, whose 137 the init program passes on) or its state
+cannot be read; a 137 without one, such as a `podman stop` past its grace period, is an
+ordinary failure (Core's cause or `JOB_FAILED`). `podman stop` sends `SIGTERM` to
+PID 1, which forwards it to the `nibfin` command; `nibfin run` has no handler for it
+and ends at once with 143, also an ordinary failure. The memory cause is reported as follows: `pending` on the Issue, or for a
 verification stage the commit status, whose `request` says the same (R6.35, R3.66). An
 `ISSUE_CLOSED` cause stands even with exit 137. The remedy for running out of memory is
 fewer concurrent jobs (`--jobs`) or a larger budget (`--memory`) with
@@ -627,7 +639,7 @@ container of the official image, with both images mounted read-only and no netwo
 runs `nibfin image-check`, which executes nothing of the project image. It runs in the
 slice too. It requires:
 
-- Core, the Claude CLI, rulesync, `node`, the entrypoint script and the
+- Core, the Claude CLI, rulesync, `node`, the entrypoint script, the init program and the
   `#!` interpreters of these to be identical in content, type, mode and owner, and so
   their ancestors;
 - `nibfin`, `node`, `claude`, `rulesync` and `docker-entrypoint.sh` to be
