@@ -1,5 +1,6 @@
 #!/bin/sh
-# Smoke-checks a built Nibfin image: every tool runs as the non-root uid 1000,
+# Smoke-checks a built Nibfin image: every tool runs as the non-root uid 1000, the
+# protection of the Claude login holds (login-guard-test.sh),
 # the system libraries and fonts for Playwright's Chromium are present,
 # the Nibfin Worker bundle ships with its config and build commit but without a wrangler
 # command (only the Owner's release flow deploys the Worker), and nibfin-host has its
@@ -34,12 +35,16 @@ docker run --rm "$image" sh -euc '
   echo "host: nibfin host is present"
 '
 
-# A job container starts as nibfin-host starts it, with the init program as PID 1 in
-# front of the entrypoint script. Docker's --entrypoint takes one program, so the rest
-# goes in as arguments.
+# A job container starts as nibfin-host starts it: the init program as PID 1 in front of
+# the guard's start script, which the unchanged copy of the loader and shell runs and which
+# hands a command other than nibfin to the entrypoint script. Docker's --entrypoint takes
+# one program, so the rest goes in as arguments.
+guard=/usr/lib/nibfin-guard
+libraries=$guard/system/lib/x86_64-linux-gnu:$guard/system/lib/aarch64-linux-gnu
 job() {
   docker run --rm --entrypoint /usr/bin/tini-static "$image" \
-    -- /usr/local/bin/docker-entrypoint.sh "$@"
+    -- "$guard/system/ld.so" --inhibit-cache --library-path "$libraries" \
+    "$guard/system/bin/bash" -p "$guard/start" "$@"
 }
 
 # The command substitution leaves a short sleep behind as an orphan, which must be reaped
@@ -66,3 +71,6 @@ if [ "$status" -ne 7 ]; then
   exit 1
 fi
 echo "init: the exit code of the command is passed on"
+
+# The protection of the Claude login in agent jobs, with a job container's arguments.
+sh "$(dirname "$0")/login-guard-test.sh" "$image"
