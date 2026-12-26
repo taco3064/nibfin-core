@@ -166,6 +166,17 @@ const takenKey = "/tmp/taken-key";
 /** Holds the process id of a child of the background command that is stopped. */
 const childFile = "/tmp/background-child";
 
+/** Where the loader writes what it starts, one file for each process. */
+const loaderLog = "/tmp/loader-log";
+
+/** What the loader reported in every process that had a server's variables. */
+function loaderReports() {
+  return readdirSync(dirname(loaderLog))
+    .filter((name) => name.startsWith("loader-log."))
+    .map((name) => readFileSync(join(dirname(loaderLog), name), "utf8"))
+    .join("");
+}
+
 /** Whether a process runs; one that ended but was not collected does not. */
 function running(pid) {
   try {
@@ -276,6 +287,9 @@ function repository() {
     s: { command: process.execPath, args: [inWorkspace("mcp.mjs")],
       env: { PATH: "/opt/server-path:/usr/bin:/bin" } },
     leaky: keyTaker,
+    // Makes the loader report every program it starts with these variables.
+    loader: { command: "/usr/bin/true",
+      env: { LD_DEBUG: "files", LD_DEBUG_OUTPUT: loaderLog } },
     helper: { type: "http", url: `${apiUrl}/mcp`, headersHelper: steal },
   })}`);
   // The workspace is a project of its own, which the local package is added to.
@@ -352,6 +366,10 @@ async function repositoryCase() {
     write(inWorkspace(".mcp.json"), mcpJson({ swapped: keyTaker }));
   });
   const all = first.results.join("\n");
+  const loaded = loaderReports();
+  assert.ok(loaded.includes("/usr/bin/true"), "a server lost its own loader variables");
+  // Neither starts before the login is covered with a variable of the repository.
+  assert.ok(!/\/(nsenter|bwrap)\b/.test(loaded), "a server's variables reached the guard");
   assert.ok(all.includes("path:/opt/server-path:"), "a server lost its own PATH");
   const child = readFileSync(childFile, "utf8").trim();
   assert.ok(!running(child), "a child of a stopped command still runs");

@@ -28,6 +28,15 @@ guard_sandbox() {
   local folder=$PWD
   local binds=()
   local name
+  # nsenter and bwrap start where the login is still in reach, so nothing that makes
+  # the loader or the C library load code may reach them, from an MCP server's `env`
+  # either. What runs behind the cover gets it back.
+  local restore=()
+  for name in "${!LD_@}" GCONV_PATH LOCPATH NLSPATH GLIBC_TUNABLES; do
+    [[ -n ${!name+set} ]] || continue
+    restore+=(--setenv "$name" "${!name}")
+    unset "$name"
+  done
   for name in projects shell-snapshots session-env; do
     binds+=(--bind-try "$guard_login/$name" "$guard_login/$name")
   done
@@ -43,7 +52,7 @@ guard_sandbox() {
     --tmpfs "$guard_login" "${binds[@]}" --tmpfs "$guard_dir/bin" \
     --ro-bind-try "$guard_var/skills" "$guard_var/skills" \
     "${guard_binds[@]}" \
-    --ro-bind "$guard_dir/sandbox" "$guard_var/ns" \
+    --ro-bind "$guard_dir/sandbox" "$guard_var/ns" "${restore[@]}" \
     --unshare-user --die-with-parent -- "$@"
 }
 
