@@ -174,7 +174,7 @@ RUN guard=/usr/lib/nibfin-guard \
   && test "$(git --exec-path)" = /usr/lib/git-core \
   && mkdir -p /var/lib/nibfin-guard/private /var/lib/nibfin-guard/skills \
     /var/lib/nibfin-guard/ns /var/lib/nibfin-guard/view \
-  && chmod 0755 "$guard/exec" "$guard/run" "$guard/check" "$guard/start" \
+  && chmod 0755 "$guard/exec" "$guard/run" "$guard/check" "$guard/start" "$guard/supervise" \
     "$guard/copy-skill" "$guard/shell/bash" "$guard/bin/git" "$guard/bin/gh" \
     "$guard/bin/node"
 

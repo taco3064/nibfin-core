@@ -1,0 +1,38 @@
+#!/bin/bash -p
+# Runs one command (`supervise <leader> <program> <args>...`) in the commands' view and
+# stops its processes when the command is stopped. Claude Code's reduced /proc hides
+# them from it: it kills only the wrapper, and a shell with job control gives each of
+# its children a process group of its own. When the command ends by itself, what it
+# left running, such as a local server, keeps running.
+leader=$1
+shift
+
+# The wrapper is stopped with a session of its own only; any other shares Core's.
+read -r -d '' stat < /proc/$$/stat
+read -r _ _ _ session _ <<< "${stat##*) }"
+[[ $session == "$leader" ]] || exec "$@"
+
+# A process group of its own, so the watcher outlives the kill of the command's.
+set -m
+coproc watcher {
+  # A line says the command ended by itself; the end of the pipe says it was stopped.
+  read -r _ && exit
+  # Twice, for a process started while the first pass ran.
+  for _ in 1 2; do
+    for process in /proc/[0-9]*; do
+      pid=${process#/proc/}
+      [[ $pid == "$BASHPID" ]] && continue
+      read -r -d '' stat 2> /dev/null < "$process/stat"
+      read -r _ _ _ session _ <<< "${stat##*) }"
+      [[ $session == "$leader" ]] && kill -KILL "$pid"
+      stat=
+    done
+  done 2> /dev/null
+} 2> /dev/null
+set +m
+done_pipe=${watcher[1]}
+
+"$@"
+status=$?
+echo >&"$done_pipe"
+exit "$status"
