@@ -72,6 +72,7 @@ job() {
     --volume "$work/$name/workspace:/workspace:Z" \
     --volume "$scripts:/test:ro,z" \
     ${broken:+--volume "/dev/null:$guard/system/bin/bwrap:ro"} \
+    ${policy:+--volume "$policy:/etc/claude-code/managed-settings.json:ro,z"} \
     "$job_image" "$@"
 }
 
@@ -98,5 +99,15 @@ job "$official" repository node /test/login-guard-test.mjs repository
 job "$official" linked-claude node /test/login-guard-test.mjs linked-claude
 job "$official" linked-skills node /test/login-guard-test.mjs linked-skills
 job localhost/nibfin-guard-probe image node /test/login-guard-test.mjs image
+# What an organization's server-managed settings leave of the image's managed file: its
+# `env`, here with the policy that drops every other permission rule.
+podman run --rm --entrypoint node "$official" -e '
+  const managed = require("/etc/claude-code/managed-settings.json");
+  console.log(JSON.stringify(
+    { env: managed.env, allowManagedPermissionRulesOnly: true }));
+' > "$work/policy.json"
+policy=$work/policy.json
+job "$official" policy node /test/login-guard-test.mjs repository
+policy=
 broken=1
 job "$official" failed-check node /test/login-guard-test.mjs failed-check

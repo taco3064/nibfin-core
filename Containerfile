@@ -169,7 +169,6 @@ RUN guard=/usr/lib/nibfin-guard \
   && rm "$guard/build.sh" \
   && install -D -m 0644 "$guard/managed-settings.json" \
     /etc/claude-code/managed-settings.json \
-  && rm "$guard/managed-settings.json" \
   && ln -s probe "$guard/probe-link" \
   && test "$(git --exec-path)" = /usr/lib/git-core \
   && mkdir -p /var/lib/nibfin-guard/private /var/lib/nibfin-guard/skills \
