@@ -19,6 +19,9 @@ const places = {
   ...JSON.parse(process.env.GUARD_TEST ?? "{}"),
 };
 const { login, workspace, probe } = places;
+// A writable folder outside the login folder. In a job container the job's user cannot
+// write beside the login, so it is /tmp there.
+const outsideLogin = workspace === "/workspace" ? "/tmp" : dirname(login);
 const { runAgent } = await import(`${places.core}/agent/run.${places.extension}`);
 const guard = places.guard === undefined
   ? {}
@@ -422,7 +425,7 @@ async function repositoryCase() {
  * the login, at the start and when a command writes it during the job.
  */
 async function imageCase() {
-  const folder = join(dirname(login), "certificates-of-the-owner");
+  const folder = join(outsideLogin, "certificates-of-the-owner");
   const certificates = "/tmp/certificates";
   write(`${folder}/ca.pem`, "-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n");
   link(`${certificates}/ca.pem`, `${folder}/ca.pem`);
@@ -458,8 +461,7 @@ async function imageCase() {
 async function linkedFolderCase(folder) {
   owner();
   git("init", "--quiet");
-  const outside = join(dirname(places.workspace === "/workspace" ? "/tmp/x" : login),
-    `outside-${process.pid}`);
+  const outside = join(outsideLogin, `outside-${process.pid}`);
   write(`${outside}/SKILL.md`, skill("outside", "OUTSIDE-SKILL-MARK"));
   const real = folder === ".claude" ? "real/skills" : "real";
   write(inWorkspace(`${real}/inside/SKILL.md`), skill("inside", "INSIDE-SKILL-MARK"));
