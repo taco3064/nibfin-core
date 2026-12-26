@@ -1,0 +1,13 @@
+#!/usr/lib/nibfin-guard/system/bin/bash -p
+# The start command of job containers. Core runs on the unchanged copy's loader and
+# libraries, so a project image cannot change what Core's own process loads.
+source /usr/lib/nibfin-guard/lib.sh
+if [[ ${1-} == nibfin ]]; then
+  shift
+  # `ws` looks for its optional native packages in folders an image could add.
+  export WS_NO_BUFFER_UTIL=1 WS_NO_UTF_8_VALIDATE=1
+  exec "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
+    /usr/local/bin/node --openssl-config=/dev/null --no-global-search-paths \
+    /opt/nibfin/dist/cli/main.js "$@"
+fi
+exec /usr/local/bin/docker-entrypoint.sh "$@"

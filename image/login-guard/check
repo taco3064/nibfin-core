@@ -1,0 +1,54 @@
+#!/usr/lib/nibfin-guard/system/bin/bash -p
+# The start check (`check <cli> <args>...`), run inside both real views before the
+# agent starts. It uses a harmless marker file, never the login.
+source /usr/lib/nibfin-guard/lib.sh
+cli=$1
+
+fail() {
+  echo "nibfin: failed step: $1" >&2
+  exit 1
+}
+
+[[ -d $guard_login && ! -L $guard_login && ! -L ${guard_login%/*} ]] ||
+  fail "the login folder is not a folder of its own"
+
+work=$(mktemp -d /tmp/nibfin-check.XXXXXX) || fail "a folder for the check"
+marker=$guard_login/.nibfin-check.$$
+trap 'rm -rf -- "$work" "$marker"' EXIT
+
+echo nibfin-marker > "$marker" || fail "writing the marker"
+read_marker='cat "$0" "/proc/$1/root$0" 2> /dev/null; echo ran'
+line=$(printf 'bash -c %q %q %q' "$read_marker" "$marker" "$$")
+seen=$("$guard_dir/exec" "$line") || fail "the wrapper does not run a command"
+[[ $seen == ran ]] || fail "a command reads the login folder"
+
+declare -A options
+while read -r _ _ _ _ target option _; do
+  options[$target]=$option
+done < /proc/self/mountinfo
+for target in "${!options[@]}"; do
+  case $target in /proc | "/proc/$$/fd" | /dev) continue ;; esac
+  [[ ,${options[$target]}, == *,nosymfollow,* ]] ||
+    fail "$target still follows links"
+done
+
+echo nibfin-file > "$work/file"
+ln -s file "$work/link"
+for link in "$work/link" "$guard_dir/probe-link"; do
+  ! cat "$link" > /dev/null 2>&1 || fail "Claude Code's view follows $link"
+  "$guard_dir/exec" "cat $link" > /dev/null || fail "a command cannot follow $link"
+done
+
+coproc command { exec "$guard_dir/exec" 'echo $$; exec sleep 30'; }
+read -r pid <&"${command[0]}" || fail "a running command"
+[[ ! -e /proc/$pid ]] || fail "Claude Code's /proc shows a command"
+kill "$pid" 2> /dev/null
+wait
+exec 9< "$work/file"
+read -r _ < /proc/self/fd/9 || fail "Claude Code's own /proc/self/fd does not work"
+exec 9<&-
+
+! /usr/bin/true 2> /dev/null || fail "Claude Code's view runs the image's programs"
+"$guard_dir/exec" /usr/bin/true || fail "a command cannot run the image's programs"
+
+"$cli" --version < /dev/null > /dev/null || fail "the CLI does not start in the view"

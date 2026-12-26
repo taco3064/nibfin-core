@@ -1,0 +1,5 @@
+#!/usr/lib/nibfin-guard/system/bin/bash -p
+# Claude Code runs gh by name; gh reads configuration that commands can write, which
+# can name programs to start.
+source /usr/lib/nibfin-guard/lib.sh
+guard_run gh "$@"

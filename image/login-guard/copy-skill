@@ -1,0 +1,14 @@
+#!/bin/bash -p
+# Copies one root skill, its links resolved, for Claude Code to load. It runs in the
+# commands' namespace, where the login does not exist, so a link to it copies nothing.
+# It uses the job's ordinary programs.
+PATH=/usr/bin:/bin
+source=/workspace/.claude/skills/$1
+target=/var/lib/nibfin-guard/skills/.claude/skills/$1
+if cp -RL -- "$source" "$target" 2> /dev/null &&
+  find "$target" ! -type f ! -type d -delete; then
+  exit 0
+fi
+chmod -R u+rwX -- "$target" 2> /dev/null
+rm -rf -- "$target"
+echo "nibfin: the linked skill $1 was not loaded: it is broken or too large" >&2

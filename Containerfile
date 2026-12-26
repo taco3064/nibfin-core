@@ -155,6 +155,29 @@ RUN --mount=type=bind,source=.github/scripts/retry-step.sh,target=/tmp/retry-ste
     npm install --global @anthropic-ai/claude-code rulesync' \
   && npm cache clean --force
 
+# The protection of the Claude login in agent jobs (src/agent/README.md, "Login
+# protection"): bubblewrap, the guard scripts with an unchanged copy of this image's
+# loader, libraries and the programs they run, the mount points of a run and Claude
+# Code's managed settings. A project image must keep all of them as they are here.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends bubblewrap \
+  && rm -rf /var/lib/apt/lists/*
+COPY image/login-guard /usr/lib/nibfin-guard
+RUN guard=/usr/lib/nibfin-guard \
+  && sh "$guard/build.sh" "$guard" "$(readlink -f /usr/local/bin/claude)" \
+    /usr/local/bin/node \
+  && rm "$guard/build.sh" \
+  && install -D -m 0644 "$guard/managed-settings.json" \
+    /etc/claude-code/managed-settings.json \
+  && rm "$guard/managed-settings.json" \
+  && ln -s probe "$guard/probe-link" \
+  && test "$(git --exec-path)" = /usr/lib/git-core \
+  && mkdir -p /var/lib/nibfin-guard/private /var/lib/nibfin-guard/skills \
+    /var/lib/nibfin-guard/ns /var/lib/nibfin-guard/view \
+  && chmod 0755 "$guard/exec" "$guard/run" "$guard/check" "$guard/start" \
+    "$guard/copy-skill" "$guard/shell/bash" "$guard/bin/git" "$guard/bin/gh" \
+    "$guard/bin/node"
+
 COPY --from=build /src/package.json /opt/nibfin/package.json
 COPY --from=build /src/node_modules /opt/nibfin/node_modules
 COPY --from=build /src/dist /opt/nibfin/dist
