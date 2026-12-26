@@ -2,9 +2,10 @@
 // request's head, rebased onto the newest base in the workspace and never pushed, must
 // pass the commands the base's `.nibfin/settings.json` declares as `checks`. A head that
 // passes alone but breaks the combined tree is caught here instead of on the base branch.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { removedAfter } from "../agent/commands.ts";
 import type { ByteSink } from "../agent/process.ts";
 import { type NibfinConfig } from "../config/index.ts";
 import { readSettingsAt } from "../config/delivery.ts";
@@ -117,6 +118,7 @@ async function runChecks(
       env: process.env,
       stdout: output.sink(),
       stderr: output.sink(),
+      commands: scope.deps.commands,
     });
     log(`Check on ${where} exited ${exitCode}: ${command}`);
     runs.push({ command, exitCode, output: output.end() });
@@ -150,12 +152,10 @@ async function fetchHead(
     token: context.tokens,
     run: deps.runGit,
   });
-  try {
+  await removedAfter(deps.commands, coreRepo, async () => {
     await cleanWorkspace(git);
     await checkoutReviewedHead(git, { base, head });
-  } finally {
-    await rm(coreRepo, { recursive: true, force: true });
-  }
+  });
   return git;
 }
 

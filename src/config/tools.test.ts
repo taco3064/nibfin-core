@@ -398,3 +398,24 @@ describe("prepareTools", () => {
     assert.equal(existsSync(cacheDir), false);
   });
 });
+
+describe("prepareTools and a link planted in the tool cache", () => {
+  it("refuses to write the download through it", async () => {
+    const publisher = fakeFetch(nodeRoutes());
+    const { cacheDir, options } = await job({});
+    const target = join(cacheDir, "..", "settings.json");
+    await writeFile(target, "untouched");
+    const fetch: FetchLike = async (url, init) => {
+      if (url.endsWith(".tar.gz")) {
+        const toolDir = join(cacheDir, "node");
+        const [temp] = await readdir(toolDir);
+        await symlink(target, join(toolDir, temp, ".nibfin-download.tar.gz"));
+      }
+      return publisher.fetch(url, init);
+    };
+    const error = await failure(prepareTools({ node: "22.15.0" }, { ...options, fetch }));
+    assert.equal(error.code, "TOOL_INSTALL_FAILED");
+    assert.match(error.message, /EEXIST/);
+    assert.equal(await readFile(target, "utf8"), "untouched");
+  });
+});

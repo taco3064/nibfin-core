@@ -24,6 +24,11 @@ export interface ProcessRequest {
   env: NodeJS.ProcessEnv;
   /** Texts the process reads from descriptor 3 onwards, in order. */
   inputs?: readonly string[];
+  /**
+   * Called with what the process writes to the descriptor after the last input (3
+   * without inputs), on which it reports that it started.
+   */
+  onReport?(chunk: Buffer): void;
 }
 
 export interface StreamingRequest extends ProcessRequest {
@@ -56,9 +61,17 @@ function start(request: ProcessRequest, stdio: StdioOptions): ChildProcess {
     {
       cwd: request.cwd,
       env: request.env,
-      stdio: [...standard, ...inputs.map(() => "pipe" as const)],
+      stdio: [
+        ...standard,
+        ...inputs.map(() => "pipe" as const),
+        ...(request.onReport === undefined ? [] : ["pipe" as const]),
+      ],
     },
   );
+  if (request.onReport !== undefined) {
+    const report = child.stdio[3 + inputs.length] as Readable;
+    report.on("data", (chunk: Buffer) => request.onReport?.(chunk));
+  }
   inputs.forEach((text, index) => {
     const pipe = child.stdio[3 + index] as Writable & Readable;
     // A process that ends before reading reports that through its exit status.

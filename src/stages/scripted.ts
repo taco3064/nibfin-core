@@ -11,7 +11,7 @@ import {
   usageLimitError,
 } from "../agent/index.ts";
 import { isRecord, type JsonRecord } from "../agent/json.ts";
-import { runCaptured } from "../agent/process.ts";
+import type { CommandRunner } from "../agent/commands.ts";
 import { readIssueText } from "../github/index.ts";
 import type { StageJob } from "./agent.ts";
 import { scriptedWriterFile } from "./deliver-roles.ts";
@@ -236,9 +236,13 @@ async function checkWritable(root: string, paths: readonly string[]): Promise<vo
   }
 }
 
-async function git(workspace: string, args: readonly string[]) {
+async function git(
+  commands: CommandRunner,
+  workspace: string,
+  args: readonly string[],
+) {
   // Local Git only, with the allowlisted environment: no token, no remote.
-  const { status, stdout, stderr } = await runCaptured({
+  const { status, stdout, stderr } = await commands.captured({
     command: { command: "git", args: [] },
     args,
     cwd: workspace,
@@ -247,8 +251,12 @@ async function git(workspace: string, args: readonly string[]) {
   return { exitCode: status.exitCode, stdout, stderr };
 }
 
-async function gitOk(workspace: string, args: readonly string[]): Promise<void> {
-  const output = await git(workspace, args);
+async function gitOk(
+  commands: CommandRunner,
+  workspace: string,
+  args: readonly string[],
+): Promise<void> {
+  const output = await git(commands, workspace, args);
   if (output.exitCode !== 0) {
     throw gitFailed(args, output);
   }
@@ -261,6 +269,7 @@ async function gitOk(workspace: string, args: readonly string[]): Promise<void> 
  */
 async function writeChange(job: StageJob, files: RoleScript["files"]): Promise<void> {
   const { workspace, issue } = job.context;
+  const { commands } = job.deps;
   const changes = files ?? [
     [scriptedWriterFile(issue), `Scripted change for Issue #${issue}.\n`] as const,
   ];
@@ -275,12 +284,14 @@ async function writeChange(job: StageJob, files: RoleScript["files"]): Promise<v
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, content);
   }
-  await gitOk(workspace, ["add", "--", ...paths]);
-  const staged = await git(workspace, ["diff", "--cached", "--quiet"]);
+  await gitOk(commands, workspace, ["add", "--", ...paths]);
+  const diff = ["diff", "--cached", "--quiet"];
+  const staged = await git(commands, workspace, diff);
   if (staged.exitCode === 0) {
     return;
   }
-  await gitOk(workspace, ["commit", "--quiet", "-m", "Apply the scripted change"]);
+  const message = "Apply the scripted change";
+  await gitOk(commands, workspace, ["commit", "--quiet", "-m", message]);
 }
 
 function failure(fail: NonNullable<RoleScript["fail"]>): AgentError {

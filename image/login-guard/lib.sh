@@ -19,6 +19,25 @@ guard_tool() {
     "$guard_system/bin/$guard_name" "$@"
 }
 
+# Fills the bwrap options that cover the login folder with an empty one, for a command
+# of Claude Code and for a program Core starts itself: `guard_cover_first` goes before
+# the caller's own mounts and `guard_cover_last` after them. It also takes the loader
+# variables out of the calling shell: bwrap (and nsenter) start where the login is
+# still in reach, so nothing that makes the loader or the C library load code may reach
+# them, from an MCP server's `env` either. What runs behind the cover gets it back.
+guard_cover() {
+  local guard_name
+  guard_cover_first=(--bind / / --dev-bind /dev /dev --bind /proc /proc
+    --tmpfs "$guard_login")
+  guard_cover_last=(--ro-bind "$guard_dir/sandbox" "$guard_var/ns")
+  for guard_name in "${!LD_@}" GCONV_PATH LOCPATH NLSPATH GLIBC_TUNABLES; do
+    [[ -n ${!guard_name+set} ]] || continue
+    guard_cover_last+=(--setenv "$guard_name" "${!guard_name}")
+    unset "$guard_name"
+  done
+  guard_cover_last+=(--unshare-user --die-with-parent)
+}
+
 # Runs a command in the commands' namespace, where the login folder is covered by an
 # empty folder; only the folders Claude Code shares with commands are bound back. The
 # folder of the guard's own programs is emptied too: Claude Code writes its `PATH`,
@@ -37,15 +56,7 @@ guard_sandbox() {
       guard_mounts+=(--ro-bind "$guard_source" "$guard_target")
     done < "$guard_var/private/binds"
   fi
-  # nsenter and bwrap start where the login is still in reach, so nothing that makes
-  # the loader or the C library load code may reach them, from an MCP server's `env`
-  # either. What runs behind the cover gets it back.
-  local guard_restore=()
-  for guard_name in "${!LD_@}" GCONV_PATH LOCPATH NLSPATH GLIBC_TUNABLES; do
-    [[ -n ${!guard_name+set} ]] || continue
-    guard_restore+=(--setenv "$guard_name" "${!guard_name}")
-    unset "$guard_name"
-  done
+  guard_cover
   for guard_name in projects shell-snapshots session-env; do
     guard_mounts+=(--bind-try "$guard_login/$guard_name" "$guard_login/$guard_name")
   done
@@ -57,12 +68,9 @@ guard_sandbox() {
     "$guard_system/bin/nsenter" --user="$guard_var/ns/user" \
     --mount="$guard_var/ns/mnt" --preserve-credentials --wdns="$guard_folder" -- \
     "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
-    "$guard_system/bin/bwrap" --bind / / --dev-bind /dev /dev --bind /proc /proc \
-    --tmpfs "$guard_login" "${guard_mounts[@]}" --tmpfs "$guard_dir/bin" \
-    --ro-bind-try "$guard_var/skills" "$guard_var/skills" \
-    "${guard_binds[@]}" \
-    --ro-bind "$guard_dir/sandbox" "$guard_var/ns" "${guard_restore[@]}" \
-    --unshare-user --die-with-parent -- "$@"
+    "$guard_system/bin/bwrap" "${guard_cover_first[@]}" "${guard_mounts[@]}" \
+    --tmpfs "$guard_dir/bin" --ro-bind-try "$guard_var/skills" "$guard_var/skills" \
+    "${guard_binds[@]}" "${guard_cover_last[@]}" -- "$@"
 }
 
 # The environment a command gets: no credential variable, none of the values Core or

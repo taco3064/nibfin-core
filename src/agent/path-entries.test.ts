@@ -12,6 +12,7 @@ import {
   parentSecrets,
   withParentEnvironment,
 } from "./fake-cli.test.ts";
+import { plainRunner } from "./commands.ts";
 import { resolveCommand } from "./resolve-command.ts";
 import { runAgent } from "./run.ts";
 
@@ -200,6 +201,7 @@ describe("runAgent environment", () => {
     await assert.rejects(
       runAgent({
         guard: noGuard,
+        commands: plainRunner,
         provider: "claude",
         workspace,
         home,

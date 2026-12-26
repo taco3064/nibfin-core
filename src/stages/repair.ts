@@ -257,7 +257,8 @@ function loginProtectionFailed(
   return advice(
     categoryOf("F"),
     handled,
-    "This station could not start the protection of the Claude login, so no agent ran.",
+    "This station could not start the protection of the Claude login, so the job " +
+      "stopped.",
     "Update Podman and the station's system (`gh nibfin upgrade` updates Nibfin), or " +
       "run the Issue on another station. If the repository has a " +
       "`.nibfin/Containerfile`, check whether it changes system libraries. Then " +

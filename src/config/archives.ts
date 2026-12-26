@@ -39,7 +39,9 @@ async function installArchive(
     throw new Error(`${url} has sha256 ${actual}, not the published ${sha256}`);
   }
   const archive = join(dir, archiveName);
-  await writeFile(archive, bytes);
+  // The tool cache is writable by the repository's commands: a link planted at this
+  // name during the download is refused instead of followed.
+  await writeFile(archive, bytes, { flag: "wx" });
   const args = ["-xzf", archive, "-C", dir, "--strip-components=1", "--no-same-owner"];
   await runChecked(context, context.executables.tar, args, dir, {});
   await rm(archive);

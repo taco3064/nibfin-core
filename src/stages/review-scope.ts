@@ -13,8 +13,12 @@ import type { FinishContext, JobContext } from "./context.ts";
 import { reviewCommentKey } from "./deliver-eligibility.ts";
 
 import { StageError } from "./errors.ts";
-import { githubRemoteUrl, type GitRunner, runGitProcess } from "./git.ts";
-import { type NextAction, noNextAction, writeNextAction } from "./next.ts";
+import { coveredGitRunner, githubRemoteUrl, type GitRunner } from "./git.ts";
+import {
+  type NextAction,
+  noNextAction,
+  writeNextActionAfterFailure,
+} from "./next.ts";
 import type { Progress } from "./progress.ts";
 import { type StageThread, threadsLine } from "./review-threads.ts";
 
@@ -34,7 +38,7 @@ export interface ReviewDeps extends StageDeps {
 
 export const defaultReviewDeps: ReviewDeps = {
   ...defaultStageDeps,
-  runGit: runGitProcess,
+  runGit: coveredGitRunner,
   remoteUrl: githubRemoteUrl,
   coreRepoParent: tmpdir(),
 };
@@ -125,6 +129,8 @@ export async function blockReview(
     new StageError("STAGE_BLOCKED", `${title} returned blocked${where}:\n${reason}`);
   const comment = await reporting(blocked(""), () =>
     upsertMarkedComment(scope.client, issue, key, body));
-  await writeNextAction(scope.context, noNextAction, scope.progress.progressed);
+  const { progressed } = scope.progress;
+  const { log } = scope.deps;
+  await writeNextActionAfterFailure(scope.context, noNextAction, progressed, log);
   throw blocked(` (${comment.url})`);
 }

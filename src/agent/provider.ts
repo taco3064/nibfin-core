@@ -82,7 +82,7 @@ function modelArgs(flag: string, model: string | undefined): string[] {
 
 const claude: ProviderSpec = {
   displayName: "Claude Code",
-  executable: "claude",
+  executable: "/usr/local/bin/claude",
   configHomeVariable: "CLAUDE_CONFIG_DIR",
   runEnvironment: {
     // Roles share one config home, so nothing a run learns may carry into a later run.

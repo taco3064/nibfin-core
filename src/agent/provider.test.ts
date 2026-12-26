@@ -27,7 +27,7 @@ describe("providerSpecs", () => {
 
   it("describes Claude Code", () => {
     const spec = providerSpecs.claude;
-    assert.equal(spec.executable, "claude");
+    assert.equal(spec.executable, "/usr/local/bin/claude");
     assert.equal(spec.configHomeVariable, "CLAUDE_CONFIG_DIR");
     assert.deepEqual(spec.runEnvironment, {
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",

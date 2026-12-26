@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { before, describe, it } from "node:test";
+import { plainRunner } from "../agent/commands.ts";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
 import { AgentError } from "../agent/index.ts";
 import { rejection } from "../github/fake-github.test.ts";
@@ -550,7 +551,7 @@ describe("readWorkspaceState", () => {
   it("rejects a directory that is not a Git checkout", async () => {
     const dir = await mkdtemp(join(await makeTempDir("not-git-"), "dir-"));
     await writeFile(join(dir, ".git"), "gitdir: missing-git-dir\n");
-    const error = await rejection(readWorkspaceState(dir));
+    const error = await rejection(readWorkspaceState(dir, plainRunner));
     assert.ok(error instanceof StageError);
     assert.equal(error.code, "STAGE_INPUT_INVALID");
     assert.match(error.message, /^NIBFIN_WORKSPACE is not a usable Git checkout: /);
@@ -744,5 +745,13 @@ describe("defaultStageDeps", () => {
     const write = t.mock.method(process.stdout, "write", () => true);
     defaultStageDeps.log("hello");
     assert.deepEqual(write.mock.calls[0]?.arguments, ["hello\n"]);
+  });
+});
+
+describe("defaultStageDeps tool installs", () => {
+  it("installs nothing when no tool is declared", async () => {
+    const dir = await makeTempDir("stage-tools-");
+    const options = { workspace: dir, cacheDir: join(await makeTempDir("cache-"), "c") };
+    assert.deepEqual(await defaultStageDeps.prepareTools({}, options), []);
   });
 });

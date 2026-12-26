@@ -17,7 +17,7 @@ test("the agent module exports its public API", () => {
     "usageLimitError",
   ]);
   assert.deepEqual(defaultExecutables, {
-    claude: { command: "claude", args: [] },
-    rulesync: { command: "rulesync", args: [] },
+    claude: { command: "/usr/local/bin/claude", args: [] },
+    rulesync: { command: "/usr/local/bin/rulesync", args: [] },
   });
 });
