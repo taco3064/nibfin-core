@@ -575,11 +575,12 @@ also the `nibfin` command itself, whose 137 the init program passes on) or its s
 cannot be read; a 137 without one, such as a `podman stop` past its grace period, is an
 ordinary failure (Core's cause or `JOB_FAILED`). `podman stop` sends `SIGTERM` to
 PID 1, which forwards it to the `nibfin` command; `nibfin run` has no handler for it
-and ends at once with 143, also an ordinary failure. The memory cause is reported as follows: `pending` on the Issue, or for a
-verification stage the commit status, whose `request` says the same (R6.35, R3.66). An
-`ISSUE_CLOSED` cause stands even with exit 137. The remedy for running out of memory is
-fewer concurrent jobs (`--jobs`) or a larger budget (`--memory`) with
-`gh nibfin station add`. A kill inside an image build or its check fails the build
+and ends at once with 143, also an ordinary failure. The memory cause is reported as
+follows: `pending` on the Issue, or for a verification stage the commit status, whose
+`request` says the same (R6.35, R3.66). An `ISSUE_CLOSED` cause stands even with exit
+137. The remedy for running out of memory is fewer concurrent jobs (`--jobs`) or a larger
+budget (`--memory`) with `gh nibfin station add`. A kill inside an image build or its
+check fails the build
 (`STAGE_IMAGE_BUILD_FAILED`).
 
 ## Project images
