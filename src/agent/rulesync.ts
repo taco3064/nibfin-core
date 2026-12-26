@@ -83,7 +83,9 @@ export async function generateAgentConfig(
     command: rulesync,
     args,
     cwd: workspace,
-    env: childEnvironment(process.env, {}),
+    // rulesync runs between agent runs with the login in reach, while a command's
+    // background process may still be there: SIGUSR1 must not open its inspector.
+    env: childEnvironment(process.env, { NODE_OPTIONS: "--disable-sigusr1" }),
   });
   const output = `${stdout}${stderr}`;
   if (status.exitCode !== 0) {

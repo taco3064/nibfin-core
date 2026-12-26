@@ -1,4 +1,5 @@
 #!/usr/lib/nibfin-guard/system/bin/bash -p
 # A node for the owner's credential helpers, without the variables that would load code.
+# It sees the login, so a command's SIGUSR1 must not open its inspector.
 unset NODE_OPTIONS NODE_PATH
-exec /usr/local/bin/node --openssl-config=/dev/null "$@"
+exec /usr/local/bin/node --openssl-config=/dev/null --disable-sigusr1 "$@"

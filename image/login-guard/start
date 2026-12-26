@@ -1,6 +1,8 @@
 #!/usr/lib/nibfin-guard/system/bin/bash -p
 # The start command of job containers. Core runs on the unchanged copy's loader and
-# libraries, so a project image cannot change what Core's own process loads.
+# libraries, so a project image cannot change what Core's own process loads. Commands
+# run as Core's user, so its Node must not open the inspector on SIGUSR1: that would let
+# a command run code in Core, with the login in reach.
 source /usr/lib/nibfin-guard/lib.sh
 if [[ ${1-} == nibfin ]]; then
   shift
@@ -8,6 +10,7 @@ if [[ ${1-} == nibfin ]]; then
   export WS_NO_BUFFER_UTIL=1 WS_NO_UTF_8_VALIDATE=1
   exec "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
     /usr/local/bin/node --openssl-config=/dev/null --no-global-search-paths \
+    --disable-sigusr1 \
     /opt/nibfin/dist/cli/main.js "$@"
 fi
 exec /usr/local/bin/docker-entrypoint.sh "$@"

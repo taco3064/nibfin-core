@@ -416,6 +416,15 @@ describe("the guard's files", () => {
     assert.deepEqual(list.split(/[\s\\]+/), empty);
   });
 
+  it("keeps a signal from opening an inspector where the login is in reach", async () => {
+    const main = new URL("../cli/main.ts", import.meta.url);
+    for (const text of [
+      await read("start"), await read("bin/node"), await readFile(main, "utf8"),
+    ]) {
+      assert.match(text, /node .*(\\\n\s+)?.*--disable-sigusr1/);
+    }
+  });
+
   it("names its programs as the managed file does", async () => {
     const managed = JSON.parse(await read("managed-settings.json")) as Settings;
     assert.equal(managed.env.CLAUDE_CODE_SHELL_PREFIX, "/usr/lib/nibfin-guard/exec");
