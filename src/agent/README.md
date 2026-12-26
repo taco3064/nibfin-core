@@ -171,6 +171,9 @@ input and `runAgent` starts the CLI through `run`:
   except its `env`. So each run carries the protections itself: the file's deny rules
   as `--disallowedTools`, which also hold under `allowManagedPermissionRulesOnly`, and
   in its `--settings` no hooks, no auto memory and none of the owner's plugins.
+- **Loader variables.** `nsenter` and `bwrap` start with the login still in reach, so
+  `LD_*` and the other variables that make the loader or the C library load code are
+  held back from them and set again for the command, behind the cover.
 - **Stopping a command.** Claude Code's reduced `/proc` does not show a command's
   processes, so `supervise` kills them when Claude Code kills the wrapper. A command
   that ends by itself leaves its processes, such as a local server, running.
