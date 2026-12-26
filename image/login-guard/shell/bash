@@ -1,0 +1,5 @@
+#!/usr/lib/nibfin-guard/system/bin/bash -p
+# SHELL and CLAUDE_CODE_SHELL: the shell Claude Code takes its snapshot with. Its file
+# name must hold `bash`, or Claude Code picks another shell.
+source /usr/lib/nibfin-guard/lib.sh
+guard_run /bin/bash "$@"

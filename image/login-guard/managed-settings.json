@@ -1,0 +1,36 @@
+{
+  "allowManagedHooksOnly": true,
+  "disableClaudeAiConnectors": true,
+  "autoMemoryEnabled": false,
+  "strictKnownMarketplaces": [],
+  "permissions": {
+    "deny": [
+      "Edit(//nibfin/home/**)",
+      "Edit(//var/lib/nibfin-guard/private/**)",
+      "Read(//var/lib/nibfin-guard/private/**)",
+      "Read(//nibfin/home/.credentials.json*)",
+      "Read(//nibfin/home/.claude.json*)",
+      "Read(//nibfin/home/settings*.json*)",
+      "Read(//nibfin/home/backups/**)"
+    ]
+  },
+  "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "/usr/lib/nibfin-guard/exec",
+    "SHELL": "/usr/lib/nibfin-guard/shell/bash",
+    "CLAUDE_CODE_SHELL": "/usr/lib/nibfin-guard/shell/bash",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "USE_BUILTIN_RIPGREP": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    "GIT_EXEC_PATH": "/usr/lib/git-core",
+    "LD_PRELOAD": "",
+    "LD_AUDIT": "",
+    "LD_LIBRARY_PATH": "",
+    "BASH_ENV": "",
+    "BUN_OPTIONS": "",
+    "GCONV_PATH": "",
+    "LOCPATH": "",
+    "OPENSSL_CONF": "",
+    "OPENSSL_MODULES": "",
+    "OPENSSL_ENGINES": ""
+  }
+}

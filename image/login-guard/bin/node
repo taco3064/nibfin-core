@@ -1,0 +1,4 @@
+#!/usr/lib/nibfin-guard/system/bin/bash -p
+# A node for the owner's credential helpers, without the variables that would load code.
+unset NODE_OPTIONS NODE_PATH
+exec /usr/local/bin/node --openssl-config=/dev/null "$@"

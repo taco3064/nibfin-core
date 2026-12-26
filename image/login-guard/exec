@@ -1,0 +1,5 @@
+#!/usr/lib/nibfin-guard/system/bin/bash -p
+# CLAUDE_CODE_SHELL_PREFIX: Claude Code starts every command line, stdio MCP server
+# included, through this program, as one argument.
+source /usr/lib/nibfin-guard/lib.sh
+guard_run /bin/bash -c "$1"

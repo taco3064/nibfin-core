@@ -1,0 +1,181 @@
+#!/usr/lib/nibfin-guard/system/bin/bash -p
+# Starts Claude Code (`run [--check] [--certificates] [--skill <name>]... -- <cli>
+# <args>...`) in its own view of the container: no symbolic link is followed, only the
+# unchanged copy, the CLI, node and this folder can execute, and /proc shows only the
+# CLI itself. Commands go back to the job's normal view through `exec`, with the login
+# covered. Core passes the run's settings on descriptor 3, the .claude.json copy on 4
+# and, with --certificates, the certificate bundle on 5.
+source /usr/lib/nibfin-guard/lib.sh
+set -e -o pipefail
+
+if [[ $1 != --inside ]]; then
+  # A user and mount namespace that keeps the job's uid and gid.
+  exec "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
+    "$guard_system/bin/unshare" --user --map-current-user --mount --keep-caps \
+    --propagation private -- \
+    "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
+    "$guard_system/bin/bash" -p "$guard_dir/run" --inside "$@"
+fi
+shift
+
+check=
+certificates=
+skills=()
+while [[ $1 != -- ]]; do
+  case $1 in
+    --check) check=1 ;;
+    --certificates) certificates=1 ;;
+    --skill)
+      skills+=("$2")
+      shift
+      ;;
+  esac
+  shift
+done
+shift
+cli=$1
+shift
+folder=$PWD
+
+step=
+trap 'echo "nibfin: failed step: $step" >&2' ERR
+mount() { guard_tool mount "$@"; }
+
+step="the folder for the linked skills"
+mount -t tmpfs -o size=256m,mode=0700 nibfin-skills "$guard_var/skills"
+guard_tool mkdir -p "$guard_var/skills/.claude/skills"
+
+# The commands' namespace is made before anything is restricted: it is the job's
+# normal view. A helper creates it and ends once its two namespace files are held.
+step="the namespace for commands"
+mount -t tmpfs -o size=1m,mode=0700 nibfin-ns "$guard_var/ns"
+: > "$guard_var/ns/user"
+: > "$guard_var/ns/mnt"
+coproc helper {
+  exec "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
+    "$guard_system/bin/unshare" --user --map-current-user --mount -- \
+    "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
+    "$guard_system/bin/bash" -p -c 'echo; read -r _'
+}
+helper_pid=$helper_PID
+read -r <&"${helper[0]}"
+mount --bind "/proc/$helper_pid/ns/user" "$guard_var/ns/user"
+mount --bind "/proc/$helper_pid/ns/mnt" "$guard_var/ns/mnt"
+echo >&"${helper[1]}"
+wait "$helper_pid"
+
+step="the copy of the linked skills"
+for name in "${skills[@]}"; do
+  (
+    guard_command_environment
+    guard_binds=(--bind "$guard_var/skills" "$guard_var/skills")
+    guard_sandbox "$guard_dir/copy-skill" "$name"
+  ) < /dev/null 3<&- 4<&- 5<&-
+done
+
+step="the private folder of this run"
+mount -t tmpfs -o size=16m,mode=0700 nibfin-private "$guard_var/private"
+private=$guard_var/private
+guard_tool cat <&3 > "$private/settings.json"
+guard_tool cat <&4 > "$private/claude.json"
+exec 3<&- 4<&-
+if [[ $certificates ]]; then
+  guard_tool cat <&5 > "$private/ca.pem"
+  exec 5<&-
+fi
+: > "$private/empty"
+
+step="the private .claude.json"
+# The folders Claude Code shares with commands must exist when a command starts.
+guard_tool mkdir -p "$guard_login/projects" "$guard_login/shell-snapshots" \
+  "$guard_login/session-env"
+if [[ ! -e $guard_login/.claude.json ]]; then
+  (set -C; echo '{}' > "$guard_login/.claude.json") 2> /dev/null || :
+fi
+mount --bind "$private/claude.json" "$guard_login/.claude.json"
+
+step="the view for Claude Code"
+view=$guard_var/view
+mount -t tmpfs -o mode=0755 nibfin-view "$view"
+# The view lies below /var, which is bound into it: unbindable, it is not bound again.
+mount --make-unbindable "$view"
+shopt -s dotglob nullglob
+for top in /*; do
+  [[ -L $top || ! -d $top ]] && continue
+  case $top in /bin | /sbin | /lib | /lib64 | /proc) continue ;; esac
+  guard_tool mkdir "$view$top"
+  mount --rbind "$top" "$view$top"
+done
+shopt -u dotglob nullglob
+guard_tool mkdir "$view/bin" "$view/sbin" "$view/lib" "$view/lib64"
+mount --bind "$guard_system/bin" "$view/bin"
+mount --bind "$guard_system/bin" "$view/sbin"
+mount --bind "$guard_system/lib" "$view/lib"
+mount --bind "$guard_system/lib64" "$view/lib64"
+mount --bind "$private/empty" "$view/etc/ld.so.cache"
+cli_folder=${cli%/*}
+for own in "$guard_dir" "$cli_folder"; do
+  mount --bind "$view$own" "$view$own"
+done
+node=/usr/local/bin/node
+mount --bind "$view$node" "$view$node"
+
+step="the reduced /proc"
+# Only Claude Code's own process, which keeps this process id: the path to another
+# process would lead into a view where links are followed.
+guard_tool mkdir "$view/proc"
+mount -t tmpfs -o size=1m,mode=0755 nibfin-proc "$view/proc"
+guard_tool mkdir "$view/proc/$$" "$view/proc/sys"
+mount --bind "/proc/$$" "$view/proc/$$"
+mount --rbind /proc/sys "$view/proc/sys"
+for name in cpuinfo meminfo stat loadavg uptime version; do
+  : > "$view/proc/$name"
+  mount --bind "/proc/$name" "$view/proc/$name"
+done
+guard_tool ln -s "$$" "$view/proc/self"
+mount -o remount,bind,ro,nosuid,nodev "$view/proc"
+mount --bind "$view/proc/$$/fd" "$view/proc/$$/fd"
+
+step="the change of the root folder"
+cd "$view"
+guard_tool pivot_root . .
+guard_tool umount -l .
+cd "$folder"
+
+step="the link and execute rules of the view"
+targets=()
+declare -A options
+while read -r _ _ _ _ target option _; do
+  # The mount list writes a space, tab, newline or backslash as an octal escape.
+  printf -v target '%b' "${target//\\/\\0}"
+  [[ -v options[$target] ]] || targets+=("$target")
+  # A later entry of one path lies on top of an earlier one.
+  options[$target]=$option
+done < /proc/self/mountinfo
+for target in "${targets[@]}"; do
+  option=${options[$target]}
+  case $target in
+    /bin | /sbin | /lib | /lib64 | "$cli_folder" | "$node" | "$guard_dir") ;;
+    *) option+=,noexec ;;
+  esac
+  case $target in
+    # The only links here: /proc/self, Claude Code's own open files and the links the
+    # container runtime makes in /dev, which the job user cannot write.
+    /proc | "/proc/$$/fd" | /dev) ;;
+    *) option+=,nosymfollow ;;
+  esac
+  # The guard's own files of the run: Claude Code's file tools cannot change them.
+  case $target in
+    "$guard_var/skills" | "$guard_var/private" | "$guard_var/ns") option+=,ro ;;
+  esac
+  mount -o "remount,bind,$option" "$target"
+done
+
+step="dropping the capabilities"
+drop=("$guard_system/bin/setpriv" --inh-caps=-all --ambient-caps=-all
+  --bounding-set=-all --)
+trap - ERR
+if [[ $check ]]; then
+  exec "${drop[@]}" "$guard_dir/check" "$cli" "$@"
+fi
+exec "${drop[@]}" "$cli" "$@"
