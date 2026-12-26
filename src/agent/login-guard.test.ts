@@ -147,6 +147,8 @@ describe("createLoginGuard", () => {
     assert.equal(settings.env.HTTPS_PROXY, "");
     assert.equal(settings.env.AWS_CONFIG_FILE, "/dev/null");
     assert.equal(settings.env.CLAUDE_CONFIG_DIR, t.home);
+    assert.equal(settings.env.CLAUDE_SECURESTORAGE_CONFIG_DIR, t.home);
+    assert.equal(settings.env.ANTHROPIC_CONFIG_DIR, "/dev/null");
     assert.equal(settings.env.PATH, `${join(t.paths.dir, "bin")}:/tools:/usr/bin`);
     assert.equal(settings.env.NIBFIN_GUARD_PATH, "/tools:/usr/bin");
     assert.equal(wrapped.env.PATH, settings.env.PATH);
@@ -407,6 +409,30 @@ describe("createLoginGuard", () => {
     assert.equal(started, false);
     assert.deepEqual(await fake.calls(), []);
     assert.match(stdout.text(), /^\[agent\] MCP server leaky is turned off/);
+  });
+});
+
+describe("a Vertex station without a key file", () => {
+  it("names no home to Claude Code, where commands could write one", async () => {
+    const t = await setup();
+    const vertex = { CLAUDE_CODE_USE_VERTEX: "1" };
+    for (const [env, kept] of [
+      [{ ...vertex, HOME: "/home/node" }, "/home/node"], [vertex, ""],
+    ] as const) {
+      const { settings } = await settingsOf(t, env);
+      assert.equal(settings.env.HOME, "/dev/null");
+      assert.equal(settings.env.NIBFIN_GUARD_HOME, kept);
+    }
+  });
+
+  it("leaves the home with a key file, or without Vertex", async () => {
+    const t = await setup();
+    const keyed = {
+      CLAUDE_CODE_USE_VERTEX: "1", GOOGLE_APPLICATION_CREDENTIALS: "/key.json",
+    };
+    for (const env of [keyed, {}]) {
+      assert.equal((await settingsOf(t, env)).settings.env.HOME, undefined);
+    }
   });
 });
 

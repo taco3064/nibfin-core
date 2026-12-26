@@ -239,6 +239,12 @@ inspector and run a command's code with the login in reach.
   that calls another program of the image does not work in jobs.
 - Project images that change one of the files the image check compares.
 
+Claude Code also takes no Anthropic profile or token federation from a file in the
+job's home: without the owner's own `ANTHROPIC_CONFIG_DIR` there is no profile folder.
+A Vertex station without `GOOGLE_APPLICATION_CREDENTIALS` gets no home folder for
+Claude Code, so it signs in from the machine's metadata server, not from a file in the
+home. The commands keep their home.
+
 ### Known limits
 
 - Each command has its own user namespace, so one command cannot inspect an earlier
