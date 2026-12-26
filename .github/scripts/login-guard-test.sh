@@ -57,7 +57,8 @@ podman build --quiet --tag localhost/nibfin-guard-probe "$work/context"
 
 guard=/usr/lib/nibfin-guard
 libraries=$guard/system/lib/x86_64-linux-gnu:$guard/system/lib/aarch64-linux-gnu
-entrypoint="[\"$guard/system/ld.so\",\"--inhibit-cache\",\"--library-path\",\
+entrypoint="[\"/usr/bin/tini-static\",\"--\",\
+\"$guard/system/ld.so\",\"--inhibit-cache\",\"--library-path\",\
 \"$libraries\",\"$guard/system/bin/bash\",\"-p\",\"$guard/start\"]"
 
 # job <image> <name> <command>...: a job container with a new login and workspace.
@@ -87,6 +88,7 @@ core=$(podman run --detach --userns=keep-id:uid=1000,gid=1000 \
   --entrypoint "$entrypoint" --env NIBFIN_HOST_DIR=/state \
   --volume "$work/signal:/state:Z" "$official" nibfin host status --follow)
 sleep 5
+# Core is the child of the init program, which is PID 1 and passes the signal on.
 podman exec "$core" bash -c 'kill -USR1 1; sleep 2
   if (exec 3<> /dev/tcp/127.0.0.1/9229) 2> /dev/null; then
     echo "a signal opened the inspector of Core" >&2
