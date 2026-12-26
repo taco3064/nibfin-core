@@ -32,15 +32,15 @@ CLI providers users are offered; `jobProviders` adds `scripted` for the Job cont
   only, below the inherited, provider and config-home variables, so it cannot override
   them; its login-status command and rulesync do not get it. The stages pass
   `PLAYWRIGHT_BROWSERS_PATH` in the tool cache this way (#716).
+- **Official programs.** The CLI and rulesync start as `/usr/local/bin/claude` and
+  `/usr/local/bin/rulesync`, and Git as `/usr/bin/git`, never as found on the `PATH`.
 - **Tool `PATH`.** The optional `pathEntries` (the `.nibfin/settings.json` tools from
   `prepareTools`, #671) go ahead of the inherited `PATH` for the CLI's run and the
   commands it starts only;
   its login-status command and rulesync keep the unmodified `PATH`. Before that
-  change the CLI is resolved to an absolute command on the unmodified `PATH`
-  (symlinks followed). A Node.js script, such as an npm-installed CLI's bin script
+  change the CLI is resolved to its real file (symlinks followed). A Node.js script, such as an npm-installed CLI's bin script
   (`.js`, `.mjs`, `.cjs` or a `#!` line running `node`), runs as Core's own Node
-  plus the script, so Core's CLIs never start on a repository's Node. Without
-  entries nothing is resolved or changed.
+  plus the script, so Core's CLIs never start on a repository's Node.
 - **Before start.** The optional `beforeStart` hook runs after rulesync and the
   config home are prepared and right before the CLI starts, so a stage can record
   the workspace the CLI will see (#671). A rejection stops the run.
@@ -144,6 +144,8 @@ In every agent job, Claude Code uses the station owner's login, and nothing else
 job can read or change it: not the agent's commands or file tools, Git hooks, MCP
 servers, or programs and files named by the repository's settings, skills, commands,
 output styles or plugins. There is no setting to turn it off (Proposal R6.37–R6.48).
+The programs Core starts itself in the job are covered too (see
+[Commands Core starts itself](#commands-core-starts-itself)).
 It also keeps the user settings and the credential variables listed in
 `image/login-guard/credential-variables` from commands. It is **not a complete security
 boundary**; the limits are listed below.
@@ -206,6 +208,26 @@ input and `runAgent` starts the CLI through `run`:
   file. A failure is `AGENT_LOGIN_PROTECTION_FAILED`: no agent runs, and there is no
   unprotected fallback.
 
+#### Commands Core starts itself
+
+The declared `checks`, Core's Git calls, rulesync and the tool installs can all run code
+the repository controls, so in an agent job each starts through
+`image/login-guard/core-command` (`commands.ts`):
+
+- The script runs `bwrap` from the unchanged copy in the job's normal view, with the
+  same cover as for Claude Code's commands. Nothing is bound back into the login folder.
+- A step behind the cover reports on descriptor 3 that the program is about to start.
+  Without that report the program did not run, whatever the exit code: the job stops
+  with `AGENT_LOGIN_PROTECTION_FAILED`. Otherwise the program's own exit code is
+  returned, 128 plus the number for a signal.
+- Core's writes to the repository's `info/exclude` and its recursive removals run
+  behind the cover, so a planted link does not lead them to the login. A downloaded
+  tool archive and the next-action file are written as new files.
+- Verification jobs, the host and the login containers have no login in reach and
+  start programs as they are. No setting chooses this.
+- Programs that gain rights when started, such as `sudo` in a project image, do not
+  work here either, so also not in `checks`.
+
 `claude auth status` starts the same way, in `/`, so no repository settings apply.
 
 Commands run as Core's user and can signal its processes, so Core's Node, rulesync and
@@ -257,8 +279,6 @@ home. The commands keep their home.
   they set wins over the one the image's managed file sets.
 - Programs that gain rights when started, such as `sudo` in a project image, do not
   work in commands.
-- Commands Core starts itself (tool installs, rulesync, Core's own Git calls) still run
-  with the login in reach and use the project image's files.
 - Other values in the `env` of the owner's own Claude settings stay readable for
   commands.
 - Flaws in the kernel, Podman, `bubblewrap` or Claude Code are not covered.

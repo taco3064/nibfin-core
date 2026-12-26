@@ -139,6 +139,10 @@ installs its `tools` (R7.3) and runs the command with `/bin/sh -c` in the checko
 command gets no `NIBFIN_*` variable or token. Its exit code is the command's; a failure
 before it, such as `CONFIG_INVALID` or `TOOL_INSTALL_FAILED`, exits 1.
 
+A verification job has no Claude login mounted, so it starts the command and the tool
+installs as they are. Only agent jobs start them behind the cover over the login (see
+`src/agent/README.md`).
+
 ## New merges
 
 The line always ends on the newest head (R3.64, R3.65). A pass that finds the unfinished

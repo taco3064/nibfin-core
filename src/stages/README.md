@@ -274,7 +274,7 @@ A new stop is decided in this order:
    R7.22) → advice in the same category with the same quote, also before any `handled`
    check: a person fixes the cause and removes `pending`; nothing is retried.
    `AGENT_LOGIN_PROTECTION_FAILED` (the station could not start the protection of the
-   Claude login, so no agent ran; R6.42) gets the same, with advice to update the
+   Claude login, so the job stopped; R6.42) gets the same, with advice to update the
    station or run the Issue on another one;
 4. a second `AGENT_USAGE_LIMIT` stop (the code is in the record's `handled` list) →
    advice: the second stop for that code (R4.47). The usage limit never reaches the
@@ -1202,6 +1202,11 @@ Core's repository ignore the global and system config (`GIT_CONFIG_GLOBAL=/dev/n
 remote URL's protocol allowed (`GIT_ALLOW_PROTOCOL`). Git output is redacted of the
 token and the header.
 
+In an agent job every Git call, the authenticated ones included, runs as
+`/usr/bin/git` with the login folder covered (see "Commands Core starts itself" in
+`src/agent/README.md`): the workspace's hooks and configured programs still run, but
+cannot reach the login. The host's Git runs as it is.
+
 - **Lease.** Every push is `--force-with-lease=refs/heads/<branch>:<expected>`, where
   `<expected>` is the last head Core pushed, or the head fetched before the first
   push; empty (the branch must not exist) while it was never pushed. A rejected
@@ -1278,6 +1283,10 @@ protection does not apply, because the token has the `workflow` scope.
   branch pushed before this check existed is refused the same way on its next run.
 
 ### Next action
+
+The file is written as a new file that then replaces whatever is at the path, so a
+link planted there is not followed. When a stage is already failing, a failed write is
+only logged, and the job reports the stage's own error.
 
 With `NIBFIN_NEXT_FILE` set, the stage writes `{ "stage": …, "reason": …,
 "progressed": … }` there for #673 and #674 (a push counts as progress):
