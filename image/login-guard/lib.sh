@@ -84,6 +84,11 @@ guard_command_environment() {
     LOCPATH OPENSSL_CONF OPENSSL_MODULES OPENSSL_ENGINES; do
     [[ -n ${!name-unset} ]] || unset "$name"
   done
+  # The home Claude Code was not given.
+  if [[ -n ${NIBFIN_GUARD_HOME-} && $HOME == /dev/null ]]; then
+    export HOME=$NIBFIN_GUARD_HOME
+  fi
+  unset NIBFIN_GUARD_HOME
   # A certificate bundle made for Claude Code is not visible to commands, which follow
   # the owner's own links: give them the owner's values back.
   for name in SSL_CERT_FILE SSL_CERT_DIR; do

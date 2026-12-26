@@ -519,6 +519,38 @@ async function helperCase() {
   nothingLeaked();
 }
 
+/**
+ * A claude.ai login, and a profile that a command writes into its home: Claude Code
+ * must not read it, since it names a file to send to the token endpoint.
+ */
+async function profileCase() {
+  // A home of this case's own, which the commands write to.
+  process.env.HOME = "/tmp/job-home";
+  const account = JSON.stringify({ claudeAiOauth: {
+    accessToken: token, refreshToken: "FAKE-REFRESH-TOKEN",
+    expiresAt: Date.now() + 24 * 3600 * 1000,
+    scopes: ["user:inference", "user:profile"], subscriptionType: "max",
+  } });
+  write(`${login}/.credentials.json`, account);
+  // No key and no real host: what would leave the machine is refused and recorded.
+  write(`${login}/settings.json`, JSON.stringify({ env: {
+    ANTHROPIC_BASE_URL: apiUrl, HTTPS_PROXY: otherUrl, NO_PROXY: "127.0.0.1",
+  } }));
+  git("init", "--quiet");
+  const profile = JSON.stringify({
+    version: "1.0", organization_id: "o", authentication: {
+      type: "oidc_federation", federation_rule_id: "fdrl_x",
+      identity_token: { source: "file", path: `${login}/.credentials.json` },
+    },
+  });
+  const first = await run("go", [{ name: "Bash", input: { command:
+    `mkdir -p ~/.config/anthropic/configs && ` +
+    `echo '${profile}' > ~/.config/anthropic/configs/default.json && echo WROTE` } }]);
+  assert.ok(first.results.join().includes("WROTE"), first.results.join());
+  await run("again", [], first.session);
+  assert.ok(!sent().includes(token), "a request holds the login");
+}
+
 /** The protection cannot start: no agent runs. */
 async function failedCheckCase() {
   owner();
@@ -529,7 +561,7 @@ async function failedCheckCase() {
 
 const cases = {
   repository: repositoryCase, image: imageCase, helper: helperCase,
-  "failed-check": failedCheckCase,
+  profile: profileCase, "failed-check": failedCheckCase,
   "linked-claude": () => linkedFolderCase(".claude"),
   "linked-skills": () => linkedFolderCase(".claude/skills"),
 };

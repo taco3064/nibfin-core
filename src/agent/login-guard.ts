@@ -73,7 +73,9 @@ const helperSettings = [
 ];
 
 /** Without a value these would fall back to files in the user's home. */
-const nullWhenUnset = new Set(["AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"]);
+const nullWhenUnset = new Set([
+  "ANTHROPIC_CONFIG_DIR", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+]);
 
 /** Variables that name a file Claude Code reads for a connection. */
 const certificateFiles = [
@@ -402,6 +404,12 @@ async function runSettings(
       .join(delimiter),
     NIBFIN_GUARD_PATH: commandPath,
   };
+  // Vertex would read a key file commands can write in the home. Naming no home keeps
+  // the other sources, which `/dev/null` as the key file would not.
+  if (values.CLAUDE_CODE_USE_VERTEX && !values.GOOGLE_APPLICATION_CREDENTIALS) {
+    own.HOME = "/dev/null";
+    own.NIBFIN_GUARD_HOME = ownerEnv.HOME ?? env.HOME ?? "";
+  }
   let certificates: string | undefined;
   const folders = values.SSL_CERT_DIR;
   if (folders) {
@@ -423,14 +431,23 @@ async function runSettings(
   const helpers = ownerHelpers(
     helperSettings,
     stringsOf(owner),
-    { ...env, ...ownerEnv, ...values, ...own, CLAUDE_CONFIG_DIR: home },
+    // The owner's helpers are theirs to trust, and keep the job's home.
+    { ...env, ...ownerEnv, ...values, ...own, HOME: ownerEnv.HOME ?? env.HOME,
+      CLAUDE_CONFIG_DIR: home },
     join(paths.var, "private", "helpers"),
   );
   const settings = {
     ...rules.settings,
     ...helpers.settings,
     sandbox: { enabled: false },
-    env: { ...values, ...own, CLAUDE_CONFIG_DIR: home },
+    env: {
+      ...values,
+      ...own,
+      CLAUDE_CONFIG_DIR: home,
+      // Where the login is kept. Empty would not mean unset, so it names the folder.
+      CLAUDE_SECURESTORAGE_CONFIG_DIR:
+        ownerEnv.CLAUDE_SECURESTORAGE_CONFIG_DIR ?? home,
+    },
   };
   const { denied } = rules;
   const mcpConfig = mcp.config;
