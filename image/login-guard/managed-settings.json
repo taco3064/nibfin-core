@@ -10,6 +10,7 @@
       "Read(//var/lib/nibfin-guard/private/**)",
       "Read(//nibfin/home/.credentials.json*)",
       "Read(//nibfin/home/.claude.json*)",
+      "Read(//nibfin/home/.config.json*)",
       "Read(//nibfin/home/settings*.json*)",
       "Read(//nibfin/home/backups/**)"
     ]

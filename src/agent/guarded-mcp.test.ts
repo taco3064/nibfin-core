@@ -104,6 +104,18 @@ describe("guardedMcpServers", () => {
     });
   });
 
+  it("leaves no server a headers helper, the owner's neither", async () => {
+    const server = { type: "http", url: "u", headersHelper: "run" };
+    const workspace = await folder();
+    const claudeJson = JSON.stringify({
+      mcpServers: { a: server, odd: 5 },
+      projects: { [workspace]: { mcpServers: { b: server } } },
+    });
+    assert.deepEqual((await run(workspace, { claudeJson })).servers, {
+      a: { type: "http", url: "u" }, odd: 5, b: { type: "http", url: "u" },
+    });
+  });
+
   it("leaves out the servers turned off in settings", async () => {
     const server = { command: "x" };
     const workspace = await repository(
