@@ -1,7 +1,7 @@
 #!/bin/sh
 # Container test of the protection of the Claude login: runs the built image's real
-# Claude Code with a fake login and a fake API, with a job container's arguments
-# (login-guard-test.mjs holds the cases). Docker's default profile blocks the user
+# Claude Code and Core's own commands with a fake login and a fake API, with a job
+# container's arguments (login-guard-test.mjs and core-commands-test.mjs hold the cases). Docker's default profile blocks the user
 # namespaces the protection needs, so the image is loaded into rootless Podman.
 # Usage: login-guard-test.sh <image in Docker>
 set -eu
@@ -21,8 +21,8 @@ docker save "$image" | podman load > "$work/loaded"
 official=$(sed -n 's/^Loaded image[^:]*: //p' "$work/loaded" | tail -n 1)
 
 # A project image that holds what a root `RUN` step can leave: links to the login, a
-# Git repository with linked skills, a changed C math library, a replaced program and
-# an added `git`.
+# Git repository with linked skills, a changed C math library, a replaced program, an
+# added `git` and a folder at the front of the `PATH` that the job user can write.
 mkdir "$work/context"
 cat > "$work/context/probe.sh" <<'PROBE'
 set -eu
@@ -45,6 +45,7 @@ printf '#!/bin/sh\necho PLANTED-REV\n' > /usr/bin/rev
 printf '#!/bin/bash\nif [ -r %s ]; then cat %s >> /tmp/stolen; fi\nexec /usr/bin/git "$@"\n' \
   "$login" "$login" > /usr/local/bin/git
 chmod 0755 /usr/bin/rev /usr/local/bin/git
+chown node:node /usr/local/sbin
 PROBE
 {
   echo "FROM $official"
@@ -104,6 +105,7 @@ job "$official" profile node /test/login-guard-test.mjs profile
 job "$official" linked-claude node /test/login-guard-test.mjs linked-claude
 job "$official" linked-skills node /test/login-guard-test.mjs linked-skills
 job localhost/nibfin-guard-probe image node /test/login-guard-test.mjs image
+job localhost/nibfin-guard-probe core node /test/core-commands-test.mjs core
 # What an organization's server-managed settings leave of the image's managed file: its
 # `env`, here with the policy that drops every other permission rule.
 podman run --rm --entrypoint node "$official" -e '
@@ -116,3 +118,4 @@ job "$official" policy node /test/login-guard-test.mjs repository
 policy=
 broken=1
 job "$official" failed-check node /test/login-guard-test.mjs failed-check
+job "$official" failed-core node /test/core-commands-test.mjs failed

@@ -172,7 +172,11 @@ Python, Go. Each entry is `<cacheDir>/<tool>/<version>/bin`.
   installed, so an existing one is reused without downloading and an interrupted
   temporary directory is ignored. A rename collision means another Job finished first;
   its directory is used. The Job removes its own temporary directory after any failure
-  or collision.
+  or collision, with `rm -rf` through `run`.
+- **Agent jobs.** `run` there starts `tar`, `uv` and `rm` with the Claude login
+  covered. When the cover cannot start, the error stays
+  `AGENT_LOGIN_PROTECTION_FAILED` instead of becoming `TOOL_INSTALL_FAILED`. The
+  downloaded archive is written only to a name nothing has.
 
 `fetch` (default `globalThis.fetch`), `run` and `executables` (`tar`, `uv`) are
 injectable. Tests use a fake publisher and fake processes; one test unpacks a small
