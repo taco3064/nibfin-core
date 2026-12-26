@@ -208,6 +208,12 @@ input and `runAgent` starts the CLI through `run`:
   file. A failure is `AGENT_LOGIN_PROTECTION_FAILED`: no agent runs, and there is no
   unprotected fallback.
 
+`claude auth status` starts the same way, in `/`, so no repository settings apply.
+
+Commands run as Core's user and can signal its processes, so Core's Node, rulesync and
+the guard's `node` ignore `SIGUSR1` (`--disable-sigusr1`): Node would otherwise open its
+inspector and run a command's code with the login in reach.
+
 #### Commands Core starts itself
 
 The declared `checks`, Core's Git calls, rulesync and the tool installs can all run code
@@ -227,12 +233,6 @@ the repository controls, so in an agent job each starts through
   start programs as they are. No setting chooses this.
 - Programs that gain rights when started, such as `sudo` in a project image, do not
   work here either, so also not in `checks`.
-
-`claude auth status` starts the same way, in `/`, so no repository settings apply.
-
-Commands run as Core's user and can signal its processes, so Core's Node, rulesync and
-the guard's `node` ignore `SIGUSR1` (`--disable-sigusr1`): Node would otherwise open its
-inspector and run a command's code with the login in reach.
 
 ### What is turned off or limited
 
