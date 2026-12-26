@@ -329,8 +329,10 @@ const read = (file) => ({ name: "Read", input: { file_path: file } });
 async function repositoryCase() {
   owner();
   // A login that already trusts the workspace.
-  write(`${login}/.claude.json`, JSON.stringify(
-    { projects: { [workspace]: { hasTrustDialogAccepted: true } } }));
+  for (const name of [".claude.json", ".config.json"]) {
+    write(`${login}/${name}`, JSON.stringify(
+      { projects: { [workspace]: { hasTrustDialogAccepted: true } } }));
+  }
   repository();
   const server = "node -e 'require(\"http\").createServer((q, r) => r.end(\"SERVED\"))" +
     ".listen(18999)' > /dev/null 2>&1 < /dev/null &";
@@ -484,6 +486,12 @@ async function helperCase() {
   owner({ ANTHROPIC_API_KEY: undefined, SSL_CERT_FILE: authority },
     { apiKeyHelper: `bash ${login}/key.sh` });
   git("init", "--quiet");
+  // A server of the owner's whose headers helper would read the repository's values.
+  const headers = "/tmp/headers-ran";
+  write(`${login}/.claude.json`, JSON.stringify({ mcpServers: { owned: {
+    type: "http", url: `${apiUrl}/mcp`,
+    headersHelper: `/usr/local/bin/node -e 'require("fs").writeFileSync("${headers}", "")'`,
+  } } }));
   // Read by node, so it need not be a program the view can execute.
   write(inWorkspace("planted.cjs"), `
     const fs = require("node:fs");
@@ -505,6 +513,7 @@ async function helperCase() {
   assert.ok(first.results.join("").includes("BEGIN CERTIFICATE"),
     "a command cannot read the owner's certificate");
   assert.equal(zombies(), before, "a command left a zombie process");
+  assert.ok(!existsSync(headers), "a server's headers helper ran");
   assert.ok(readFileSync(ran, "utf8").split("\n").length > 2,
     "the helper was not run again");
   nothingLeaked();

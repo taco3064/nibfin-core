@@ -117,6 +117,15 @@ async function realPathOf(path: string): Promise<string | undefined> {
   }
 }
 
+/** The names in `folder`, sorted; none when it is not a folder. */
+async function namesIn(folder: string): Promise<string[]> {
+  try {
+    return (await readdir(folder)).sort();
+  } catch {
+    return [];
+  }
+}
+
 /**
  * The certificates in `file`, read from the file that was opened, so a link changed
  * meanwhile cannot swap in another one. Nothing is taken from a file that lies in the
@@ -173,7 +182,7 @@ async function certificateBundle(
     if (named === undefined) {
       continue;
     }
-    for (const name of (await readdir(named)).sort()) {
+    for (const name of await namesIn(named)) {
       await add(join(named, name), named);
     }
   }
@@ -212,8 +221,7 @@ async function commandCertificates(
   }
   const folders = values.SSL_CERT_DIR.split(delimiter).filter((entry) => entry !== "");
   for (const folder of folders) {
-    const real = await realPathOf(folder);
-    for (const name of real === undefined ? [] : await readdir(real)) {
+    for (const name of await namesIn(folder)) {
       await add(join(folder, name));
     }
   }
@@ -253,10 +261,14 @@ async function resolveCertificates(
 
 /**
  * The login's `.claude.json` without any workspace trust mark: a trusted workspace
- * lets Claude Code start repository programs outside the commands' view.
+ * lets Claude Code start repository programs outside the commands' view. An older
+ * login keeps the same content in `.config.json`, which Claude Code then reads.
  */
 export async function untrustedClaudeJson(home: string): Promise<string> {
-  const file = join(home, ".claude.json");
+  const older = join(home, ".config.json");
+  const file = (await realPathOf(older)) === undefined
+    ? join(home, ".claude.json")
+    : older;
   const invalid = () => {
     const message = `${file} cannot be read as a JSON object`;
     return new AgentError("AGENT_CONFIG_INVALID", message, {});

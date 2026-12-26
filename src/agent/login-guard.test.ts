@@ -201,7 +201,9 @@ describe("createLoginGuard", () => {
       SSL_CERT_FILE: join(t.dir, "outside-link.pem"),
       NODE_EXTRA_CA_CERTS: inLogin,
       AWS_CA_BUNDLE: join(t.home, "keyed.pem"),
-      SSL_CERT_DIR: `${join(t.home, "certs")}:${join(t.dir, "missing")}`,
+      SSL_CERT_DIR: [
+        join(t.home, "certs"), join(t.dir, "missing"), join(t.dir, "outside.pem"),
+      ].join(":"),
     } }));
     const { wrapped } = await settingsOf(t, {});
     const pairs = wrapped.inputs![4].split("\0").slice(0, -1);
@@ -405,6 +407,16 @@ describe("createLoginGuard", () => {
     assert.equal(started, false);
     assert.deepEqual(await fake.calls(), []);
     assert.match(stdout.text(), /^\[agent\] MCP server leaky is turned off/);
+  });
+});
+
+describe("an older login", () => {
+  it("has its .config.json read in place of .claude.json", async () => {
+    const home = await folder();
+    await write(join(home, ".claude.json"), "{\"a\": 1}");
+    await write(join(home, ".config.json"),
+      "{\"b\": 2, \"hasTrustDialogAccepted\": true}");
+    assert.equal(await untrustedClaudeJson(home), "{\"b\":2}");
   });
 });
 

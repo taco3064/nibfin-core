@@ -97,6 +97,10 @@ if [[ ! -e $guard_login/.claude.json ]]; then
   (set -C; echo '{}' > "$guard_login/.claude.json") 2> /dev/null || :
 fi
 mount --bind "$private/claude.json" "$guard_login/.claude.json"
+# An older login's file of the same kind, which Claude Code reads instead.
+if [[ -e $guard_login/.config.json ]]; then
+  mount --bind "$private/claude.json" "$guard_login/.config.json"
+fi
 
 step="the view for Claude Code"
 view=$guard_var/view

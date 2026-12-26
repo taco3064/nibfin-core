@@ -226,8 +226,8 @@ inspector and run a command's code with the login in reach.
 - For Claude's Read tool, `/bin`, `/sbin`, `/lib` and `/lib64` show only Nibfin's copies
   (the image's files are under `/usr`), and `/proc` shows only Claude Code's process.
 - Plugins from marketplaces, the owner's included, with their language servers.
-- `headersHelper` of MCP servers in a repository, and Claude Code's auto memory and
-  Bash sandbox.
+- `headersHelper` of every MCP server, the owner's included, and Claude Code's auto
+  memory and Bash sandbox.
 - MCP servers of the repository that refer to a credential variable, and MCP servers
   from anywhere but the three places above, such as plugins and agent files.
 - Repository values for the helpers and variables fixed above, including `PATH` in the
@@ -241,6 +241,8 @@ inspector and run a command's code with the login in reach.
 
 ### Known limits
 
+- Each command has its own user namespace, so one command cannot inspect an earlier
+  command's processes under `/proc`; it can still signal them.
 - Commands, MCP servers included, get no variable of `credential-variables`, also not
   one that a server definition or the repository's settings give a value of their own.
 - An organization's server-managed settings still run their own hooks, and a variable

@@ -125,6 +125,18 @@ async function repositoryServers(
 }
 
 /**
+ * The entries of a `mcpServers` object. No server keeps a `headersHelper`, the owner's
+ * neither: Claude Code would run it with the login in reach and the repository's `env`.
+ */
+function serversOf(value: unknown): [string, unknown][] {
+  const servers = isRecord(value) ? Object.entries(value) : [];
+  return servers.map(([name, server]) => [name, isRecord(server)
+    ? Object.fromEntries(
+        Object.entries(server).filter(([key]) => key !== "headersHelper"))
+    : server]);
+}
+
+/**
  * The owner's own servers and the repository's, with Claude Code's precedence for one
  * name: local scope, then `.mcp.json`, then user scope.
  */
@@ -135,11 +147,10 @@ export async function guardedMcpServers(input: GuardedMcpInput): Promise<Guarded
   const projects = isRecord(claude.projects) ? claude.projects : {};
   const project = projects[input.workspace];
   const local = isRecord(project) ? project.mcpServers : undefined;
-  const entries = (value: unknown) => isRecord(value) ? Object.entries(value) : [];
   const mcpServers = Object.fromEntries([
-    ...entries(claude.mcpServers),
+    ...serversOf(claude.mcpServers),
     ...await repositoryServers(input, notes),
-    ...entries(local),
+    ...serversOf(local),
   ]);
   return { config: JSON.stringify({ mcpServers }), notes };
 }
