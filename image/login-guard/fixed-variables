@@ -1,5 +1,6 @@
 # Variables a repository's Claude settings must not change. Core fixes each to the
-# owner's value, else the job's, else nothing; commands do not get the empty ones.
+# owner's value, else the job's, else nothing; commands do not get the empty ones. The
+# image build adds the CLI's per-model Vertex region variables in region-variables.
 ANTHROPIC_BASE_URL
 ANTHROPIC_UNIX_SOCKET
 CLAUDE_CODE_CUSTOM_OAUTH_URL
@@ -16,6 +17,8 @@ ANTHROPIC_GOOGLE_CLOUD_LOCATION
 ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID
 CLOUD_ML_REGION
 AWS_REGION
+AWS_DEFAULT_REGION
+ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION
 AWS_ENDPOINT_URL
 AWS_ENDPOINT_URL_STS
 AWS_ENDPOINT_URL_BEDROCK
