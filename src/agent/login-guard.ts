@@ -180,6 +180,46 @@ async function certificateBundle(
   return [...found.values()].join("");
 }
 
+/** The variables that name certificate authorities a command's programs read. */
+const authorityFiles = ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "AWS_CA_BUNDLE"];
+
+/**
+ * The owner's certificate authorities that lie in the login folder, which is covered
+ * for commands: each as its source and the path commands find it at, NUL-terminated.
+ * A file that holds a private key stays covered.
+ */
+async function commandCertificates(
+  values: Record<string, string>,
+  login: string,
+): Promise<string> {
+  const binds = new Map<string, string>();
+  const add = async (path: string) => {
+    const named = (await realPathOf(path)) ?? path;
+    const certificate = await certificateIn(path, named, login);
+    if (certificate === undefined || certificate.text.includes("PRIVATE KEY")) {
+      return;
+    }
+    for (const target of [path, certificate.real]) {
+      if (isInside(target, login)) {
+        binds.set(target, certificate.real);
+      }
+    }
+  };
+  for (const name of authorityFiles) {
+    if (values[name]) {
+      await add(values[name]);
+    }
+  }
+  const folders = values.SSL_CERT_DIR.split(delimiter).filter((entry) => entry !== "");
+  for (const folder of folders) {
+    const real = await realPathOf(folder);
+    for (const name of real === undefined ? [] : await readdir(real)) {
+      await add(join(folder, name));
+    }
+  }
+  return [...binds].map(([target, source]) => `${source}\0${target}\0`).join("");
+}
+
 /**
  * The run's fixed variables: the owner's own value from the login's `settings.json`,
  * else the one the job inherited, else nothing.
@@ -288,6 +328,8 @@ interface RunFiles {
   mcpConfig: string;
   /** The file the run's helper settings run. */
   helpers: string;
+  /** What commands get bound back into the covered login folder. */
+  binds: string;
   /** The `--disallowedTools` rules of the run. */
   denied: string[];
 }
@@ -334,7 +376,10 @@ async function runSettings(
   const names = await readNames(join(paths.dir, "fixed-variables"));
   const values = fixedVariables(names, ownerEnv, env);
   const login = await realpath(home);
+  // Before the values are resolved: commands get some as the owner wrote them.
+  const written = await commandCertificates(values, login);
   await resolveCertificates(values, login);
+  const resolved = await commandCertificates(values, login);
   const commandPath = ownerEnv.PATH ?? env.PATH ?? "";
   // The guard's programs come first; everything else on the job's `PATH` cannot
   // execute in Claude Code's view. Claude Code writes this `PATH` into its shell
@@ -377,8 +422,9 @@ async function runSettings(
   };
   const { denied } = rules;
   const mcpConfig = mcp.config;
+  const binds = written + resolved;
   return {
-    settings, env: own, certificates, mcpConfig, helpers: helpers.script, denied,
+    settings, env: own, certificates, mcpConfig, helpers: helpers.script, binds, denied,
   };
 }
 
@@ -413,6 +459,7 @@ export function createLoginGuard(paths: GuardPaths = imagePaths): LoginGuard {
       claudeJson,
       files.mcpConfig,
       files.helpers,
+      files.binds,
       ...(files.certificates === undefined ? [] : [files.certificates]),
     ];
     const addDir = skills.length === 0

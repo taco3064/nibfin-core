@@ -55,7 +55,8 @@ cat <&3 > "$out/settings"
 cat <&4 > "$out/claude"
 cat <&5 > "$out/mcp"
 cat <&6 > "$out/helpers"
-case " $* " in *" --certificates "*) cat <&7 > "$out/certificates" ;; esac
+cat <&7 > "$out/binds"
+case " $* " in *" --certificates "*) cat <&8 > "$out/certificates" ;; esac
 env > "$out/env"
 echo "nibfin: failed step: a test" >&2
 exit "$(cat "\${0%/system/ld.so}/exit" 2> /dev/null || echo 0)"
@@ -150,7 +151,7 @@ describe("createLoginGuard", () => {
     assert.equal(settings.env.NIBFIN_GUARD_PATH, "/tools:/usr/bin");
     assert.equal(wrapped.env.PATH, settings.env.PATH);
     assert.equal(wrapped.env.HOME, "/home/node");
-    assert.equal(wrapped.inputs!.length, 4);
+    assert.equal(wrapped.inputs!.length, 5);
   });
 
   it("keeps the owner's own values, then the job's", async () => {
@@ -182,6 +183,36 @@ describe("createLoginGuard", () => {
     assert.equal(settings.env.HTTP_PROXY, "http://job:2");
     assert.equal(settings.env.NODE_EXTRA_CA_CERTS, "/missing/ca.pem");
     assert.equal(settings.env.NIBFIN_GUARD_PATH, "/owner/bin");
+  });
+
+  it("gives commands the certificates that lie in the login, never a key", async () => {
+    const t = await setup();
+    const certificate = (name: string) => `-----BEGIN CERTIFICATE-----\n${name}\n`;
+    const inLogin = join(t.home, "ca.pem");
+    await write(inLogin, certificate("own"));
+    await link(join(t.dir, "outside-link.pem"), inLogin);
+    await write(join(t.home, "keyed.pem"),
+      `${certificate("k")}-----BEGIN PRIVATE KEY-----\nk\n`);
+    await write(join(t.dir, "outside.pem"), certificate("outside"));
+    await link(join(t.home, "certs", "linked.0"), join(t.dir, "outside.pem"));
+    await write(join(t.home, "certs", "notes"), "no certificate");
+    const settingsFile = join(t.home, "settings.json");
+    await write(settingsFile, JSON.stringify({ env: {
+      SSL_CERT_FILE: join(t.dir, "outside-link.pem"),
+      NODE_EXTRA_CA_CERTS: inLogin,
+      AWS_CA_BUNDLE: join(t.home, "keyed.pem"),
+      SSL_CERT_DIR: `${join(t.home, "certs")}:${join(t.dir, "missing")}`,
+    } }));
+    const { wrapped } = await settingsOf(t, {});
+    const pairs = wrapped.inputs![4].split("\0").slice(0, -1);
+    const binds = new Set<string>();
+    for (let at = 0; at < pairs.length; at += 2) {
+      binds.add(`${pairs[at]} ${pairs[at + 1]}`);
+    }
+    assert.deepEqual([...binds].sort(), [
+      `${inLogin} ${inLogin}`,
+      `${join(t.dir, "outside.pem")} ${join(t.home, "certs", "linked.0")}`,
+    ].sort());
   });
 
   it("names a certificate file by its real path, never one in the login", async () => {
@@ -298,7 +329,7 @@ describe("createLoginGuard", () => {
       env: { SSL_CERT_DIR: folders, SSL_CERT_FILE: join(t.dir, "own-link.pem") },
     }));
     const { wrapped, settings } = await settingsOf(t);
-    assert.equal(wrapped.inputs![4], certificate("own") + certificate("one"));
+    assert.equal(wrapped.inputs![5], certificate("own") + certificate("one"));
     assert.ok(wrapped.command.args.includes("--certificates"));
     const bundle = join(t.paths.var, "private", "ca.pem");
     assert.equal(settings.env.SSL_CERT_FILE, bundle);
@@ -316,7 +347,7 @@ describe("createLoginGuard", () => {
     ]) {
       await write(join(t.home, "settings.json"), JSON.stringify({ env }));
       const { wrapped } = await settingsOf(t);
-      assert.equal(wrapped.inputs![4], "");
+      assert.equal(wrapped.inputs![5], "");
     }
   });
 

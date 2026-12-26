@@ -31,8 +31,11 @@ coproc watcher {
 } 2> /dev/null
 set +m
 done_pipe=${watcher[1]}
+watcher_pid=$watcher_PID
 
 "$@"
 status=$?
 echo >&"$done_pipe"
+# Collected here, or it would stay a zombie under Core, which reaps only its own.
+wait "$watcher_pid"
 exit "$status"

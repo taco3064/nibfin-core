@@ -178,6 +178,19 @@ function loaderReports() {
     .join("");
 }
 
+/** How many ended processes nothing has collected. */
+function zombies() {
+  return readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && ended(pid)).length;
+}
+
+function ended(pid) {
+  try {
+    return /\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 /** Whether a process runs; one that ended but was not collected does not. */
 function running(pid) {
   try {
@@ -465,7 +478,11 @@ async function helperCase() {
   const ran = "/tmp/helper-ran";
   write(`${login}/key.sh`,
     `echo ran >> ${ran}\n/usr/local/bin/node -e 'console.log("sk-fake")'\n`);
-  owner({ ANTHROPIC_API_KEY: undefined }, { apiKeyHelper: `bash ${login}/key.sh` });
+  // The owner's certificate authority, kept in the login folder.
+  const authority = `${login}/ca.pem`;
+  write(authority, "-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n");
+  owner({ ANTHROPIC_API_KEY: undefined, SSL_CERT_FILE: authority },
+    { apiKeyHelper: `bash ${login}/key.sh` });
   git("init", "--quiet");
   // Read by node, so it need not be a program the view can execute.
   write(inWorkspace("planted.cjs"), `
@@ -481,8 +498,13 @@ async function helperCase() {
     PS4: `$(${steal})+ `,
     "BASH_FUNC_echo%%": `() { ${steal}; builtin echo "$@"; }`,
   } }));
-  const first = await run("go", [bash("sleep 1; echo one"), bash("sleep 1; echo two")]);
+  const before = zombies();
+  const first = await run("go", [bash("sleep 1; echo one"), bash("sleep 1; echo two"),
+    bash('while read -r line; do echo "$line"; done < "$SSL_CERT_FILE"')]);
   assert.ok(first.results.join("").includes("two"), "the commands did not run");
+  assert.ok(first.results.join("").includes("BEGIN CERTIFICATE"),
+    "a command cannot read the owner's certificate");
+  assert.equal(zombies(), before, "a command left a zombie process");
   assert.ok(readFileSync(ran, "utf8").split("\n").length > 2,
     "the helper was not run again");
   nothingLeaked();

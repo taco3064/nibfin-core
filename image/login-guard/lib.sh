@@ -28,6 +28,14 @@ guard_sandbox() {
   local folder=$PWD
   local binds=()
   local name
+  # The owner's certificates that lie in the login folder, as Core listed them. The
+  # list is in Claude Code's view only, where every command comes from.
+  local source target
+  if [[ -r $guard_var/private/binds ]]; then
+    while IFS= read -r -d '' source && IFS= read -r -d '' target; do
+      binds+=(--ro-bind "$source" "$target")
+    done < "$guard_var/private/binds"
+  fi
   # nsenter and bwrap start where the login is still in reach, so nothing that makes
   # the loader or the C library load code may reach them, from an MCP server's `env`
   # either. What runs behind the cover gets it back.
