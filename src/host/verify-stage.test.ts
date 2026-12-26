@@ -19,10 +19,10 @@ const stageJob: HostJob = {
 const repo = { owner: "octo", repo: "app" };
 const written = (description: string) => [repo, sha, "pending", description];
 
-/** The `podman run` arguments of a stage job's container, after the labels. */
 const initEntrypoint =
   "[\"/usr/bin/tini-static\",\"--\",\"/usr/local/bin/docker-entrypoint.sh\"]";
 
+/** The `podman run` arguments of a stage job's container, after the labels. */
 async function ran(settings: object = {}) {
   const h = await harness({ settings });
   h.host.handle(stageJob);
