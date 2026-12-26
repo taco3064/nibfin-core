@@ -54,7 +54,8 @@ printf '%s\\n' "$@" > "$out/args"
 cat <&3 > "$out/settings"
 cat <&4 > "$out/claude"
 cat <&5 > "$out/mcp"
-case " $* " in *" --certificates "*) cat <&6 > "$out/certificates" ;; esac
+cat <&6 > "$out/helpers"
+case " $* " in *" --certificates "*) cat <&7 > "$out/certificates" ;; esac
 env > "$out/env"
 echo "nibfin: failed step: a test" >&2
 exit "$(cat "\${0%/system/ld.so}/exit" 2> /dev/null || echo 0)"
@@ -149,7 +150,7 @@ describe("createLoginGuard", () => {
     assert.equal(settings.env.NIBFIN_GUARD_PATH, "/tools:/usr/bin");
     assert.equal(wrapped.env.PATH, settings.env.PATH);
     assert.equal(wrapped.env.HOME, "/home/node");
-    assert.equal(wrapped.inputs!.length, 3);
+    assert.equal(wrapped.inputs!.length, 4);
   });
 
   it("keeps the owner's own values, then the job's", async () => {
@@ -158,16 +159,24 @@ describe("createLoginGuard", () => {
       apiKeyHelper: "bash /nibfin/home/key.sh",
       env: {
         ANTHROPIC_BASE_URL: "https://owner.example",
+        CLAUDE_CODE_USE_BEDROCK: 1,
+        NODE_TLS_REJECT_UNAUTHORIZED: 0,
+        OBJECT: { not: "a value" },
         HTTPS_PROXY: "http://owner:1",
         NODE_EXTRA_CA_CERTS: "/missing/ca.pem",
         PATH: "/owner/bin",
         IGNORED: 3,
       },
     }));
-    const { settings } = await settingsOf(t, {
+    const { wrapped, settings } = await settingsOf(t, {
       HTTPS_PROXY: "http://job:1", HTTP_PROXY: "http://job:2",
     });
-    assert.equal(settings.apiKeyHelper, "bash /nibfin/home/key.sh");
+    const helpers = join(t.paths.var, "private", "helpers");
+    assert.match(String(settings.apiKeyHelper),
+      new RegExp(`^exec /bin/env -i .* /bin/sh ${helpers} apiKeyHelper$`));
+    assert.match(wrapped.inputs![3], /eval 'bash \/nibfin\/home\/key\.sh'/);
+    assert.equal(settings.env.CLAUDE_CODE_USE_BEDROCK, "1");
+    assert.equal(settings.env.NODE_TLS_REJECT_UNAUTHORIZED, "0");
     assert.equal(settings.env.ANTHROPIC_BASE_URL, "https://owner.example");
     assert.equal(settings.env.HTTPS_PROXY, "http://owner:1");
     assert.equal(settings.env.HTTP_PROXY, "http://job:2");
@@ -289,7 +298,7 @@ describe("createLoginGuard", () => {
       env: { SSL_CERT_DIR: folders, SSL_CERT_FILE: join(t.dir, "own-link.pem") },
     }));
     const { wrapped, settings } = await settingsOf(t);
-    assert.equal(wrapped.inputs![3], certificate("own") + certificate("one"));
+    assert.equal(wrapped.inputs![4], certificate("own") + certificate("one"));
     assert.ok(wrapped.command.args.includes("--certificates"));
     const bundle = join(t.paths.var, "private", "ca.pem");
     assert.equal(settings.env.SSL_CERT_FILE, bundle);
@@ -307,7 +316,7 @@ describe("createLoginGuard", () => {
     ]) {
       await write(join(t.home, "settings.json"), JSON.stringify({ env }));
       const { wrapped } = await settingsOf(t);
-      assert.equal(wrapped.inputs![3], "");
+      assert.equal(wrapped.inputs![4], "");
     }
   });
 
@@ -443,11 +452,13 @@ describe("the guard's files", () => {
   it("removes from commands every value the managed file empties", async () => {
     const managed = JSON.parse(await read("managed-settings.json")) as Settings;
     const lib = await read("lib.sh");
-    const list = /for name in (LD_PRELOAD[^;]*); do/.exec(lib)![1];
+    // The shell's own option lists are read-only: they are no longer exported instead.
+    const kept = /export -n (SHELLOPTS BASHOPTS)$/m.exec(lib)![1];
+    const list = /for name in (PS4 [^;]*); do/.exec(lib)![1];
     const empty = Object.entries(managed.env)
       .filter(([, value]) => value === "")
       .map(([name]) => name);
-    assert.deepEqual(list.split(/[\s\\]+/), empty);
+    assert.deepEqual([...kept.split(" "), ...list.split(/[\s\\]+/)], empty);
   });
 
   it("keeps a signal from opening an inspector where the login is in reach", async () => {

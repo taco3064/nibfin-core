@@ -96,6 +96,7 @@ podman exec "$core" bash -c 'kill -USR1 1; sleep 2
 podman rm --force "$core" > /dev/null
 
 job "$official" repository node /test/login-guard-test.mjs repository
+job "$official" helper node /test/login-guard-test.mjs helper
 job "$official" linked-claude node /test/login-guard-test.mjs linked-claude
 job "$official" linked-skills node /test/login-guard-test.mjs linked-skills
 job localhost/nibfin-guard-probe image node /test/login-guard-test.mjs image

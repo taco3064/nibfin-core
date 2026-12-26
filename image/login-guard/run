@@ -4,7 +4,8 @@
 # unchanged copy, the CLI, node and this folder can execute, and /proc shows only the
 # CLI itself. Commands go back to the job's normal view through `exec`, with the login
 # covered. Core passes the run's settings on descriptor 3, the .claude.json copy on 4,
-# the MCP servers on 5 and, with --certificates, the certificate bundle on 6.
+# the MCP servers on 5, the owner's helpers on 6 and, with --certificates, the
+# certificate bundle on 7.
 source /usr/lib/nibfin-guard/lib.sh
 set -e -o pipefail
 
@@ -70,7 +71,7 @@ for name in "${skills[@]}"; do
     guard_command_environment
     guard_binds=(--bind "$guard_var/skills" "$guard_var/skills")
     guard_sandbox "$guard_dir/copy-skill" "$name"
-  ) < /dev/null 3<&- 4<&- 5<&- 6<&-
+  ) < /dev/null 3<&- 4<&- 5<&- 6<&- 7<&-
 done
 
 step="the private folder of this run"
@@ -79,10 +80,11 @@ private=$guard_var/private
 guard_tool cat <&3 > "$private/settings.json"
 guard_tool cat <&4 > "$private/claude.json"
 guard_tool cat <&5 > "$private/mcp.json"
-exec 3<&- 4<&- 5<&-
+guard_tool cat <&6 > "$private/helpers"
+exec 3<&- 4<&- 5<&- 6<&-
 if [[ $certificates ]]; then
-  guard_tool cat <&6 > "$private/ca.pem"
-  exec 6<&-
+  guard_tool cat <&7 > "$private/ca.pem"
+  exec 7<&-
 fi
 : > "$private/empty"
 

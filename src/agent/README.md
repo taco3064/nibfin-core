@@ -183,6 +183,8 @@ input and `runAgent` starts the CLI through `run`:
   or print its requests, to the owner's value from the login's `settings.json`, else
   the job's, else nothing, so a repository cannot change them, also not during the job.
   The owner's certificate folders become one bundle, as they hold links.
+- **The owner's helpers** run with the login in reach, so each starts from an empty
+  environment with the job's and the owner's values only, never the repository's.
 - **Trust.** Claude Code gets a private copy of the login's `.claude.json`
   without any workspace trust mark; what it writes there during a job is not kept.
 - **MCP servers.** `guarded-mcp.ts` writes the run's servers to a private file and

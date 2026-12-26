@@ -16,6 +16,7 @@ import { AgentError } from "./errors.ts";
 import { readOptionalFile } from "./fs.ts";
 import { guardedMcpServers } from "./guarded-mcp.ts";
 import { isRecord, type JsonRecord, parseJsonRecord } from "./json.ts";
+import { ownerHelpers } from "./owner-helpers.ts";
 import { type ProcessRequest, runCaptured } from "./process.ts";
 import { resolveCommand } from "./resolve-command.ts";
 
@@ -89,11 +90,19 @@ async function readNames(file: string): Promise<string[]> {
   return text.split("\n").filter((line) => line !== "" && !line.startsWith("#"));
 }
 
-function stringsOf(value: unknown): Record<string, string> {
-  const entries = isRecord(value) ? Object.entries(value) : [];
+function stringsOf(record: JsonRecord): Record<string, string> {
   return Object.fromEntries(
-    entries.filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+    Object.entries(record)
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string"),
   );
+}
+
+/** The `env` of a settings file as Claude Code reads it: numbers and booleans too. */
+function envOf(value: unknown): Record<string, string> {
+  const entries = isRecord(value) ? Object.entries(value) : [];
+  return Object.fromEntries(entries
+    .filter(([, entry]) => ["string", "number", "boolean"].includes(typeof entry))
+    .map(([name, entry]) => [name, String(entry)]));
 }
 
 function isInside(path: string, folder: string): boolean {
@@ -277,6 +286,8 @@ interface RunFiles {
   certificates: string | undefined;
   /** The `--mcp-config` file of the run. */
   mcpConfig: string;
+  /** The file the run's helper settings run. */
+  helpers: string;
   /** The `--disallowedTools` rules of the run. */
   denied: string[];
 }
@@ -319,7 +330,7 @@ async function runSettings(
 ): Promise<RunFiles> {
   const { home, env, workspace } = input;
   const owner = await readSettings(join(home, "settings.json"));
-  const ownerEnv = stringsOf(owner.env);
+  const ownerEnv = envOf(owner.env);
   const names = await readNames(join(paths.dir, "fixed-variables"));
   const values = fixedVariables(names, ownerEnv, env);
   const login = await realpath(home);
@@ -352,16 +363,23 @@ async function runSettings(
   });
   mcp.notes.forEach((note) => input.log(note));
   const rules = await ownRules(paths, home, owner);
+  const helpers = ownerHelpers(
+    helperSettings,
+    stringsOf(owner),
+    { ...env, ...ownerEnv, ...values, ...own, CLAUDE_CONFIG_DIR: home },
+    join(paths.var, "private", "helpers"),
+  );
   const settings = {
     ...rules.settings,
-    ...Object.fromEntries(
-      helperSettings.map((key) => [key, stringsOf(owner)[key] ?? ""]),
-    ),
+    ...helpers.settings,
     sandbox: { enabled: false },
     env: { ...values, ...own, CLAUDE_CONFIG_DIR: home },
   };
   const { denied } = rules;
-  return { settings, env: own, certificates, mcpConfig: mcp.config, denied };
+  const mcpConfig = mcp.config;
+  return {
+    settings, env: own, certificates, mcpConfig, helpers: helpers.script, denied,
+  };
 }
 
 /** How much of a failed start check's output its error keeps. */
@@ -394,6 +412,7 @@ export function createLoginGuard(paths: GuardPaths = imagePaths): LoginGuard {
       JSON.stringify(files.settings),
       claudeJson,
       files.mcpConfig,
+      files.helpers,
       ...(files.certificates === undefined ? [] : [files.certificates]),
     ];
     const addDir = skills.length === 0
