@@ -70,7 +70,9 @@ guard_command_environment() {
       unset "$name"
     fi
   done < "$guard_dir/fixed-variables"
-  for name in LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH BASH_ENV BUN_OPTIONS GCONV_PATH \
+  # Read-only in bash: kept from the command by not exporting them.
+  export -n SHELLOPTS BASHOPTS
+  for name in PS4 LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH BASH_ENV BUN_OPTIONS GCONV_PATH \
     LOCPATH OPENSSL_CONF OPENSSL_MODULES OPENSSL_ENGINES; do
     [[ -n ${!name-unset} ]] || unset "$name"
   done
