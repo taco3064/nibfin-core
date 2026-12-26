@@ -94,7 +94,9 @@ FROM node:26-bookworm-slim
 # GitHub CLI from its official apt repository (cli.github.com/packages). The slim base
 # has no CA bundle, so ca-certificates comes first; apt-cache policy then fails the build
 # if apt could not read that repository, instead of falling back to Debian's own gh. The
-# repository's signing keyring comes from the downloads stage.
+# repository's signing keyring comes from the downloads stage. tini is the init program
+# nibfin-host runs as PID 1 of every job container, so that orphaned processes are reaped;
+# the image's own entrypoint does not use it.
 COPY --from=downloads --chmod=644 /githubcli-archive-keyring.gpg \
   /etc/apt/keyrings/githubcli-archive-keyring.gpg
 RUN apt-get update \
@@ -105,7 +107,7 @@ RUN apt-get update \
     > /etc/apt/sources.list.d/github-cli.list \
   && apt-get update \
   && apt-cache policy gh | grep -q "https://cli.github.com/packages" \
-  && apt-get install -y --no-install-recommends git gh \
+  && apt-get install -y --no-install-recommends git gh tini \
   && rm -rf /var/lib/apt/lists/*
 
 # The system libraries and fonts Playwright's Chromium needs, from Playwright's own

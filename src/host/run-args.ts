@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { HostJob } from "./job.ts";
 import { resultFile } from "./job-result.ts";
 import { containerSocketPath } from "./job-socket.ts";
-import { entrypointPath, jobMounts, jobUser } from "./official-layout.ts";
+import { jobEntrypoint, jobMounts, jobUser } from "./official-layout.ts";
 import { containerName, hostLabel, labelPrefix } from "./podman.ts";
 import { connectionDir, type HostSettings, isHosting } from "./settings.ts";
 
@@ -66,20 +66,22 @@ export function runArgs(
   }
   const image = project?.ref ?? ref;
   // The Containerfile may change the image's user, user database and `PATH`, so the
-  // user, its home, the working directory and the entrypoint come from the host.
+  // user, its home and the working directory come from the host. The host sets the
+  // entrypoint of every image: it puts an init program in front as PID 1, which reaps
+  // orphaned processes so that they do not use up the process limit.
   const official = project === undefined
     ? []
     : [
         "--user", `${jobUser.uid}:${jobUser.gid}`,
         "--env", `HOME=${jobUser.home}`,
         "--workdir", project.workdir,
-        "--entrypoint", JSON.stringify([entrypointPath]),
       ];
   const named = [
     "--name", containerName(job.id, settings, connection),
     `--userns=keep-id:uid=${jobUser.uid},gid=${jobUser.gid}`,
     ...labels,
     ...official,
+    "--entrypoint", JSON.stringify(jobEntrypoint),
     ...sliceArgs(settings),
     ...(settings.containerLimits ? ["--pids-limit", String(pidsLimit)] : []),
   ];

@@ -61,7 +61,7 @@ Nibfin jobs run in one container image, built in the cloud by the `Image` workfl
 - **When:** on every push to `main` that changes an image input (`Containerfile`,
   `.dockerignore`, `.npmrc`, the package manifests, `tsconfig*.json`, `src/`, `skills/`,
   `.github/scripts/retry-step.sh` or the workflow itself), and on manual dispatch.
-- **What:** `node:26-bookworm-slim` with `git`, `gh`, `uv`, the Claude CLI and
+- **What:** `node:26-bookworm-slim` with `git`, `gh`, `tini`, `uv`, the Claude CLI and
   `rulesync`, installed unmodified at their current release, plus the built `nibfin` CLI
   with its role skills.
   It also carries the system libraries and fonts Playwright's Chromium needs, installed

@@ -45,7 +45,8 @@ class ReportedCauseError extends Error {
 /**
  * How a container that exited with `code` ended; `cause` is the code Core reported,
  * if any (Proposal R4.58). Exit 137 is a `SIGKILL`: Core's, for a failed job the
- * memory budget cost a process, or the container's own first process being killed.
+ * memory budget cost a process, or the job's command being killed, whose code the
+ * container's init program passes on.
  * It is memory only when Podman recorded an OOM kill (`oomKilled` true) or could not
  * say (undefined); a 137 with `oomKilled` false, such as a `podman stop`, is an
  * ordinary failure (R6.35).

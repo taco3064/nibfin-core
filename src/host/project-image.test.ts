@@ -163,6 +163,8 @@ async function setup(options: Options = {}, shared = imageStore()) {
 }
 
 const valueOf = (args: readonly string[], flag: string) => args[args.indexOf(flag) + 1];
+const initEntrypoint =
+  "[\"/usr/bin/tini-static\",\"--\",\"/usr/local/bin/docker-entrypoint.sh\"]";
 
 describe("Host: a repository without .nibfin/Containerfile", () => {
   it("runs the official image and builds nothing", async () => {
@@ -171,7 +173,8 @@ describe("Host: a repository without .nibfin/Containerfile", () => {
     await h.run();
     assert.deepEqual(h.builds(), []);
     assert.ok(h.started()[0].includes(digestImage));
-    assert.ok(!h.started()[0].includes("--entrypoint"));
+    assert.equal(valueOf(h.started()[0], "--entrypoint"), initEntrypoint);
+    assert.ok(!h.started()[0].includes("--user"));
     assert.match(await h.log(jobId), /No \.nibfin\/Containerfile: the official image/);
   });
 
@@ -221,8 +224,7 @@ describe("Host: a project image", () => {
     const [run] = h.started();
     assert.equal(valueOf(run, "--user"), "1000:1000");
     assert.equal(valueOf(run, "--workdir"), "/workspace");
-    assert.equal(valueOf(run, "--entrypoint"),
-      "[\"/usr/local/bin/docker-entrypoint.sh\"]");
+    assert.equal(valueOf(run, "--entrypoint"), initEntrypoint);
     assert.ok(run.includes("HOME=/home/node"));
     assert.ok(run.includes("built1"));
     assert.ok(!run.includes(digestImage));
@@ -479,6 +481,7 @@ describe("Host: a project image", () => {
     assert.equal(valueOf(h.builds()[0], "--cpu-shares"), "2");
     const [run] = h.started();
     assert.equal(valueOf(run, "--user"), "1000:1000");
+    assert.equal(valueOf(run, "--entrypoint"), initEntrypoint);
     assert.deepEqual(run.slice(-5),
       ["built1", "nibfin", "verify-run", "--stage", "test"]);
   });

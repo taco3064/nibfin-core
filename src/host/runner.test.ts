@@ -22,6 +22,9 @@ import { runArgs } from "./run-args.ts";
 import { buildStatus } from "./status.ts";
 import { WorkerCallError } from "./worker-api.ts";
 
+const initEntrypoint =
+  "[\"/usr/bin/tini-static\",\"--\",\"/usr/local/bin/docker-entrypoint.sh\"]";
+
 const sliced = {
   slots: 2,
   providers: { scripted: {}, claude: {} },
@@ -47,6 +50,7 @@ describe("Host: running a job", () => {
       "--label", "io.github.taco3064.nibfin.stage=deliver",
       "--label", "io.github.taco3064.nibfin.provider=claude",
       "--label", "io.github.taco3064.nibfin.user=42",
+      "--entrypoint", initEntrypoint,
       "--pids-limit", "4096",
       "--volume", `${jobDir}/out:/nibfin/out:Z`,
       "--env", "NIBFIN_GITHUB_TOKEN",
@@ -135,6 +139,9 @@ describe("Host: running a job", () => {
     assert.deepEqual(route.slice(route.indexOf(ref)),
       [ref, "nibfin", "route", "--repo", "octo/app", "--sha", sha]);
     assert.ok(route.includes(`io.github.taco3064.nibfin.sha=${sha}`));
+    for (const args of [route, fin]) {
+      assert.equal(args[args.indexOf("--entrypoint") + 1], initEntrypoint);
+    }
     assert.deepEqual(fin.slice(fin.indexOf(ref) - 2), [
       "--env", "NIBFIN_NEXT_FILE=/nibfin/out/next.json", ref, "nibfin", "run",
       "--stage", "finish", "--repo", "octo/app", "--issue", "7",
@@ -390,6 +397,7 @@ describe("Host: a verify job", () => {
     const args = runArgs(verifyJob, h.settings, "/jobs/x", "ref", undefined);
     assert.deepEqual(args.slice(args.indexOf("ref")),
       ["ref", "nibfin", "verify", "--repo", "octo/app"]);
+    assert.equal(args[args.indexOf("--entrypoint") + 1], initEntrypoint);
     const volumes = args.filter((_, index) => args[index - 1] === "--volume");
     assert.deepEqual(volumes, ["/jobs/x/out:/nibfin/out:Z"]);
     assert.doesNotMatch(args.join(" "), /\.(issue|sha|provider)=|NIBFIN_NEXT_FILE/);

@@ -37,6 +37,7 @@ async function official(root: string) {
   await link(root, "/usr/local/bin/rulesync",
     "../lib/node_modules/rulesync/dist/cli/index.js");
   await write(root, "/usr/bin/env", "env");
+  await write(root, "/usr/bin/tini-static", "tini");
   await write(root, "/usr/bin/dash", "dash");
   await link(root, "/usr/bin/sh", "dash");
   await link(root, "/bin", "usr/bin");
