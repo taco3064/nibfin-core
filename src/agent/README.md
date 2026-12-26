@@ -167,11 +167,15 @@ input and `runAgent` starts the CLI through `run`:
   `session-env` are bound back (and the owner's `skills`, `rm-guard` and the copy of
   the linked skills, read-only). `git` and `gh`, which Claude Code runs by name, go the
   same way. Commands use the job's ordinary programs, libraries, `/proc` and links.
+- **Stopping a command.** Claude Code's reduced `/proc` does not show a command's
+  processes, so `supervise` kills them when Claude Code kills the wrapper. A command
+  that ends by itself leaves its processes, such as a local server, running.
 - **The owner's values.** Each run's `--settings` file fixes the credential helper
   settings and the variables of `fixed-variables` (addresses, provider switches, proxies,
-  certificates) to the owner's value from the login's `settings.json`, else the job's,
-  else nothing, so a repository cannot change them, also not during the job. The owner's
-  certificate folders become one bundle, as they hold links.
+  certificates) and those that would make Claude Code read a file into every command
+  or print its requests, to the owner's value from the login's `settings.json`, else
+  the job's, else nothing, so a repository cannot change them, also not during the job.
+  The owner's certificate folders become one bundle, as they hold links.
 - **Trust.** Claude Code gets a private copy of the login's `.claude.json`
   without any workspace trust mark; what it writes there during a job is not kept.
 - **MCP servers.** `guarded-mcp.ts` writes the run's servers to a private file and
@@ -226,6 +230,10 @@ inspector and run a command's code with the login in reach.
 
 ### Known limits
 
+- Commands, MCP servers included, get no variable of `credential-variables`, also not
+  one that a server definition or the repository's settings give a value of their own.
+- Programs that gain rights when started, such as `sudo` in a project image, do not
+  work in commands.
 - Commands Core starts itself (tool installs, rulesync, Core's own Git calls) still run
   with the login in reach and use the project image's files.
 - Other values in the `env` of the owner's own Claude settings stay readable for

@@ -76,7 +76,8 @@ guard_command_environment() {
   done
   unset GIT_EXEC_PATH CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX USE_BUILTIN_RIPGREP
   export SHELL=/bin/bash
-  if [[ -n ${NIBFIN_GUARD_PATH-} ]]; then
+  # An MCP server that names a `PATH` of its own keeps it.
+  if [[ -n ${NIBFIN_GUARD_PATH-} && :$PATH: == *:"$guard_dir/bin":* ]]; then
     export PATH=$NIBFIN_GUARD_PATH
   fi
   unset NIBFIN_GUARD_PATH
@@ -89,7 +90,8 @@ guard_command_environment() {
 guard_run() {
   if [[ -e $guard_var/ns/mnt ]]; then
     guard_command_environment
-    guard_sandbox "$@"
+    guard_sandbox "$guard_loader" --inhibit-cache --library-path "$guard_libraries" \
+      "$guard_system/bin/bash" -p "$guard_dir/supervise" "$$" "$@"
   fi
   if [[ -e $guard_var/ns/inside ]]; then
     exec "$@"
