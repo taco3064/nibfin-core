@@ -75,6 +75,8 @@ async function setup() {
   for (const list of lists) {
     await copyFile(join(image, list), join(paths.dir, list));
   }
+  // Written by the image build from the CLI it installs.
+  await write(join(paths.dir, "region-variables"), "VERTEX_REGION_CLAUDE_4_5_SONNET\n");
   const lines: string[] = [];
   const prepare = (env: NodeJS.ProcessEnv = { PATH: "/tools:/usr/bin" }) =>
     createLoginGuard(paths).prepare({
@@ -523,7 +525,7 @@ describe("the guard's files", () => {
     const lib = await read("lib.sh");
     // The shell's own option lists are read-only: they are no longer exported instead.
     const kept = /export -n (SHELLOPTS BASHOPTS)$/m.exec(lib)![1];
-    const list = /for name in (PS4 [^;]*); do/.exec(lib)![1];
+    const list = /for guard_name in (PS4 [^;]*); do/.exec(lib)![1];
     const empty = Object.entries(managed.env)
       .filter(([, value]) => value === "")
       .map(([name]) => name);

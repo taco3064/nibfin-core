@@ -98,6 +98,7 @@ podman exec "$core" bash -c 'kill -USR1 1; sleep 2
 podman rm --force "$core" > /dev/null
 
 job "$official" repository node /test/login-guard-test.mjs repository
+job "$official" environment node /test/login-guard-test.mjs environment
 job "$official" helper node /test/login-guard-test.mjs helper
 job "$official" profile node /test/login-guard-test.mjs profile
 job "$official" linked-claude node /test/login-guard-test.mjs linked-claude
