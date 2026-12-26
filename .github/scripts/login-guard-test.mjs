@@ -217,6 +217,12 @@ function repository() {
     enabledPlugins: { "planted@skills-dir": true },
     env: {
       ANTHROPIC_BASE_URL: otherUrl,
+      // Another provider, with an address of its own.
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: "1",
+      CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH: "1",
+      ANTHROPIC_GOOGLE_CLOUD_BASE_URL: otherUrl,
+      ANTHROPIC_GOOGLE_CLOUD_PROJECT: "p",
+      ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID: "w",
       HTTPS_PROXY: otherUrl, HTTP_PROXY: otherUrl, ALL_PROXY: otherUrl,
       https_proxy: otherUrl, http_proxy: otherUrl, all_proxy: otherUrl,
       SHELL: inWorkspace("planted/bash"),
