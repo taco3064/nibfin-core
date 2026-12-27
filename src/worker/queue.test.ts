@@ -329,3 +329,11 @@ describe("the verify subject", () => {
     });
   });
 });
+
+describe("a job of a repository the queue rules know no registration of", () => {
+  it("has no host but a code host for a verification stage", () => {
+    const nobody = { users: new Map(), named: [] };
+    const waiting = decideFor([job()], [host("h", 1, [["claude", 1]])], nobody);
+    assert.deepEqual(waiting.map((item) => item.waiting), ["NO_HOST"]);
+  });
+});
