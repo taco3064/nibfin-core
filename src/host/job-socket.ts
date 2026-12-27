@@ -53,6 +53,9 @@ export interface JobSocket {
   close(): Promise<void>;
 }
 
+/** What a job without a job socket closes in its place. */
+export const noSocket: JobSocket = { close: () => Promise.resolve() };
+
 class Refusal extends Error {
   readonly status: number;
   readonly code: string;

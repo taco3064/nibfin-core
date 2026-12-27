@@ -255,6 +255,22 @@ describe("Podman", () => {
     assert.equal((await podman.ran("c"))!.startedAt, Date.parse(built));
   });
 
+  it("tells a container that never started by its status", async () => {
+    let answer = "";
+    const fake = fakePodman((args) => ok(args[1] === "exists" ? "" : answer));
+    const podman = new Podman(fake.run, {});
+    for (const status of ["created", "initialized"]) {
+      answer = `false 0 false ${status}\n`;
+      assert.equal((await podman.state("c"))!.unstarted, true);
+      answer = JSON.stringify([{ State: { Status: status } }]);
+      assert.equal(await podman.ran("c"), undefined);
+    }
+    answer = "false 0 false exited\n";
+    assert.equal((await podman.state("c"))!.unstarted, undefined);
+    await podman.removeUnstarted("c");
+    assert.deepEqual(fake.calls.at(-1)!.args, ["rm", "--ignore", "c"]);
+  });
+
   it("rebuilds the jobs of exited containers from their labels", async () => {
     const label = (name: string) => `io.github.taco3064.nibfin.${name}`;
     const list = [

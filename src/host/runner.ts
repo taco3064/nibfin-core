@@ -46,7 +46,9 @@ import { type HostJob, InvalidJob, isLight, jobReference } from "./job.ts";
 import { containerfileOf, projectImageOf } from "./job-image.ts";
 import { JobLog, logPath, pruneLogs } from "./job-log.ts";
 import { readReportedCause } from "./job-result.ts";
-import { type JobSocket, type JobSocketDeps, socketName } from "./job-socket.ts";
+import {
+  type JobSocket, type JobSocketDeps, noSocket, socketName,
+} from "./job-socket.ts";
 import {
   exitOutcome, failure, type Outcome, recordedOomKill, reportNext, resultNext,
 } from "./outcome.ts";
@@ -60,6 +62,7 @@ import type { ProjectImages } from "./project-image.ts";
 import { proposalFile, runArgs } from "./run-args.ts";
 import { connectionDir, type HostSettings, isHosting } from "./settings.ts";
 import type { SlotPool } from "./slots.ts";
+import { findStarted, startContainer } from "./start-container.ts";
 import type { StatusJob } from "./status.ts";
 import { appendUsage } from "./usage.ts";
 import type { JobProposal, JobToken, WorkerAnswer } from "./worker-api.ts";
@@ -143,9 +146,6 @@ interface Entry {
 
 /** A job token used for a report must be good for at least this long. */
 const tokenMarginMs = 5 * 60 * 1000;
-
-/** What a job without a job socket closes in its place. */
-const noSocket: JobSocket = { close: () => Promise.resolve() };
 
 /** Thrown inside a run that ends early: the job is held, handed back or stopped. */
 class Stop extends Error {}
@@ -277,8 +277,9 @@ export class Host {
     if (this.#jobs.get(id) !== entry || entry.state !== "waiting") {
       return;
     }
-    if (found === undefined) {
-      entry.absent = true;
+    // A container that never started takes no place; a stop still removes it.
+    if (found === undefined || found.unstarted) {
+      entry.absent = found === undefined;
       return;
     }
     this.#deps.pool.claim(this.#owner, id, kind);
@@ -587,7 +588,7 @@ export class Host {
     unlessStopped(entry);
     let found;
     try {
-      found = await this.#deps.podman.state(name);
+      found = await findStarted(this.#deps.podman, name, log);
     } catch (error) {
       log.line(describeFailure(error));
       return failure(error);
@@ -787,13 +788,15 @@ export class Host {
     const containerfile = await containerfileOf(job, this.#deps.git, jobDir, log);
     unlessStopped(entry);
     const podman = this.#deps.podman;
+    // A wait before a retry, after which a stopped job does nothing more.
+    const wait: Wait = async (seconds) => {
+      await this.#deps.wait(seconds);
+      unlessStopped(entry);
+    };
     await pullImage(settings.image, {
       podman: podman.runner,
       env: podman.env,
-      wait: async (seconds) => {
-        await this.#deps.wait(seconds);
-        unlessStopped(entry);
-      },
+      wait,
       log: (line) => log.line(line),
       stdout: log.sink,
       stderr: log.sink,
@@ -826,7 +829,7 @@ export class Host {
         env.NIBFIN_GITHUB_BOT = token.bot.login;
         env.NIBFIN_JOB = JSON.stringify(job);
       }
-      await podman.start(args, env, log.sink);
+      await startContainer(podman, this.#container(job.id), { args, env, wait, log });
       unlessStopped(entry);
     } catch (error) {
       await socket.close();

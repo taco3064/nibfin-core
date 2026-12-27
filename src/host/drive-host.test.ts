@@ -41,6 +41,10 @@ export const routeJob: HostJob = {
   unconditional: true,
 };
 
+/** A start error that names a file of the user namespace's setup and the token. */
+export const namespaceError =
+  "Error: crun: write to `/proc/sys/net/ipv4/ping_group_range`: ghs_one\n";
+
 type TokenReply = JobToken | Error;
 
 /** The Podman service, the Worker and GitHub as one fake world. */
@@ -61,8 +65,15 @@ export async function harness(options: {
   // The image cleanup before an agent job reads the file again.
   await writeFile(join(dir, "settings.json"), json);
   const world = {
-    containers: new Map<string,
-      { running: boolean; exitCode: number; oomKilled?: boolean }>(),
+    containers: new Map<string, {
+      running: boolean;
+      exitCode: number;
+      oomKilled?: boolean;
+      /** Podman's status, such as `created` for one a failed start left. */
+      status?: string;
+    }>(),
+    /** Starts that fail while the user namespace is set up, leaving a container. */
+    namespaceFailures: 0,
     pullFailures: 0,
     startFails: false,
     exitCode: 0,
@@ -130,7 +141,8 @@ export async function harness(options: {
           const c = world.containers.get(name)!;
           return {
             exitCode: 0,
-            stdout: `${c.running} ${c.exitCode} ${c.oomKilled ?? "<no value>"}\n`,
+            stdout: `${c.running} ${c.exitCode} ${c.oomKilled ?? "<no value>"} ` +
+              `${c.status ?? "exited"}\n`,
           };
         }
       case "pull":
@@ -157,6 +169,15 @@ export async function harness(options: {
           return { exitCode: 125, stderr: "Error: crun: cgroup ghs_one\n" };
         }
         const container = args[args.indexOf("--name") + 1];
+        if (world.containers.has(container)) {
+          return { exitCode: 125, stderr: "Error: the name is already in use\n" };
+        }
+        if (world.namespaceFailures > 0) {
+          world.namespaceFailures -= 1;
+          world.containers.set(container,
+            { running: false, exitCode: 0, status: "created" });
+          return { exitCode: 126, stderr: namespaceError };
+        }
         world.containers.set(container, {
           running: false, exitCode: world.exitCode, oomKilled: world.oomKilled,
         });
@@ -171,6 +192,10 @@ export async function harness(options: {
       case "rm":
         if (world.removeFails) {
           return { exitCode: 125, stderr: "busy\n" };
+        }
+        // Without `--force` Podman refuses to remove a running container.
+        if (!args.includes("--force") && world.containers.get(name)?.running) {
+          return { exitCode: 2, stderr: "container is running\n" };
         }
         world.containers.delete(name);
         return { exitCode: 0 };
