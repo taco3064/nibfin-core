@@ -144,11 +144,41 @@ kinds (`kind` in `settings.json`):
   station's provider login and model, its agent and verification jobs the `nibfin-tools`
   cache, and its builds the default connection's project images (see "Project images").
 - A **hosting connection** serves a customer's installation, registered with an
-  operator's code (R5.98, R5.99). It runs only verification stages (R5.102): it declares
-  no agent jobs and sends `"verifyOnly": true`, and any other job it is sent is acked
-  with `JOB_INVALID` and never run. Its tool cache and image builds are its own too
-  (R5.100). A container of it sees only its own job directory and its connection's tool
-  cache, and mounts no login.
+  operator's code (R5.98, R5.99). Its tool cache and image builds are its own (R5.100).
+  What it runs depends on its Worker's answer (below).
+
+**A hosting connection without the answer** runs only verification stages (R5.102): it
+declares no agent jobs and sends `"verifyOnly": true`, and any other new job it is sent
+is acked with `JOB_INVALID` and never run. A container of it sees only its own job
+directory and its connection's tool cache, and mounts no login.
+
+**With the answer.** When the customer's code named repositories, the Worker tells the
+station after each `hello` that it may run their agent jobs (see "Worker link"). No
+setting does this. The connection then declares the station's concurrent jobs and
+providers, leaves out `verifyOnly` and runs every kind of job of those repositories
+(R5.102): `scope`, `shape`, `deliver`, `review` and `repair`, the light jobs and the
+verification stages. An agent job uses the station's model and the Provider login of the
+system user who runs the station, and the connection's own tool cache, job directories
+and logs. Verification stages and light jobs get no login. A login that is missing, or
+ends during a job, stops the job as `AGENT_LOGIN_REQUIRED` does on any station: after the
+customer has signed in on the station and `pending` is removed from the Issue, the stage
+is done again. The answer holds for one socket; a new one waits for its own.
+
+**One customer's login per system user.** When the station has any other connection
+(the default one, an own one or a second hosting one), the login would be shared between
+customers, so agent jobs of an answered hosting connection are refused with
+`HOST_LOGIN_SHARED`. They are not acked and wait at the Worker; the service log and the
+connection's entry in `status.json` show the code. Its verification stages and light jobs
+run, and the other connections work as before. The jobs run after a restart with this
+connection as the only one, or go back to the Worker's queue when the station is revoked.
+
+nibfin-host sees only its own `NIBFIN_HOST_DIR`, so it cannot detect another station of
+the same system user, which would share the login volume. The operator therefore:
+
+- gives each such customer a system user of its own that runs only this station;
+- has the customer sign in there with the unmodified Claude Code;
+- removes that login before the station gets another connection, as an own connection's
+  agent jobs would otherwise use it.
 
 Every named connection, own ones included, has job directories, logs, container names
 and a container label of its own. The start-up sweep and each stop find a connection's
@@ -157,7 +187,8 @@ connections run as the host's OS user, in its rootless Podman and network.
 
 A hosting connection needs a Worker that knows `verifyOnly`. An earlier Worker gives a
 host registered with a code no work, and may send a host registered otherwise light
-jobs, which are refused as above.
+jobs, which are refused as above. A Worker that sends no answer leaves the connection
+without one.
 
 Changing a connection's kind needs a restart. Its containers stay findable, as their
 label does not depend on the kind. Project images it built as a hosting connection stay
@@ -187,7 +218,8 @@ none of its own connection's jobs and is not shown in the status, where a kept p
 counts as free. A job that arrives from a connection with a turn of its kind takes the
 turn's position, and the turn moves to the end of the line, so a busy connection cannot
 stay ahead of a waiting one. A turn ends when its Worker says that nothing of the kind
-waits, or when its link is no longer connected. A hosting connection gets no agent turn.
+waits, or when its link is no longer connected. A connection that may run no agent job (a
+hosting one without the answer, or with a shared login) gets no agent turn.
 
 Each Worker counts only its own jobs, so each is told its connection's running, held and
 waiting jobs plus what is still free for it and not kept for another connection's turn,
@@ -200,10 +232,15 @@ one connection and no limit it never does.
   `wss://<worker>/installations/<installation>/hosts/connect` and sends `hello` with
   `"station": {"jobs": <n>, "providers": [...]}`, `"slots"`, `"verification": <places>`,
   `"alive": true`, `"waiting": true` (it takes notices of waiting jobs) and, for a
-  hosting connection, `"verifyOnly": true`; the counts are
+  hosting connection without the Worker's answer, `"verifyOnly": true`; the counts are
   those of "Shared places" above. `slots` gives the first provider `<n>` and the others
   0, so a Worker that does not read `station` sends no more than `<n>` jobs. When the
   connection may take no agent job there is no `station` and `slots` is `{}`.
+- A `{"type": "station", "agentJobs": true}` message is the Worker's answer that a
+  hosting connection may run agent jobs (see "Connections"). The link then sends `hello`
+  again. Only `true` counts, the default and own connections ignore the message, and the
+  answer is forgotten as soon as the link is no longer connected, so the first `hello`
+  of every socket says `verifyOnly`.
 - Sends a protocol ping every 25 s; any pong or message counts as life. After 75 s of
   silence it drops the socket.
 - Sends the sign of life `{"type":"alive"}` when the Worker offers to take it (the same
@@ -335,11 +372,14 @@ kind has them under `connections/<id>/`.
 2. `POST /jobs/{id}/token` gives the token and the App bot (R4.33, R4.60).
    `JOB_NOT_YOURS`, or `HOST_NOT_ALLOWED` for a host registered with a code, drops the
    job without an ack; `HOST_KEY_INVALID` stops the link;
-   `APP_NOT_INSTALLED` acks the job with that code (the Worker's 24 h record shows it);
+   `APP_NOT_INSTALLED` acks the job with that code (the Worker's 24 h record shows it),
+   and so does `REPO_NOT_SERVED`: the repository is no longer registered for this
+   station, and the next event after it is registered again wakes the Issue;
    any other failure holds the job (below).
    An agent stage then reads `GET /jobs/{id}/proposal`, the Proposal of the project the
    repository belongs to (R14.10). `JOB_NOT_YOURS`, `HOST_NOT_ALLOWED` and
-   `HOST_KEY_INVALID` do what they do for the token; any other failure holds the job,
+   `HOST_KEY_INVALID` do what they do for the token, and so does `REPO_NOT_SERVED`; any
+   other failure holds the job,
    so that it never runs with another product authority. A Worker without the endpoint
    (`404 NOT_FOUND`) has no Proposals.
 3. `jobs/<id>` is emptied (directories made writable, links never followed) and
@@ -384,7 +424,8 @@ kind has them under `connections/<id>/`.
    `ISSUE_CLOSED` (R4.64). A failed read is a failed report. For an Issue job, a failure is reported with
    `reportJobFailed` as the App bot: `pending` and one comment whose run is `job <id>`
    (R5.7, R4.59). A commit or `verify` job has no Issue to write to. An expiring token is renewed
-   first. When that report fails, nibfin-host reads the Issue once more over REST with
+   first; when the Worker then answers `APP_NOT_INSTALLED` or `REPO_NOT_SERVED`, the job
+   is acked with the result it has and nothing is written. When that report fails, nibfin-host reads the Issue once more over REST with
    the same token (`isIssueDeleted`). If GitHub answers 410 and says the Issue was
    deleted, nothing can be reported there: nothing is written to GitHub, the job log
    keeps the failure and says that no `pending` could be added, and step 8 follows
@@ -480,7 +521,8 @@ A Worker of an earlier version sends no stop.
 **Restart.** On start, nibfin-host finishes, from step 7, every exited container that
 carries this host's own label or one of its named connections' (see Job containers),
 each through that connection's Worker, and no other (the start-up sweep).
-It also re-attaches every running one, before the first `status.json` is written, so a
+It also re-attaches every running one, of any kind of job and before any Worker has
+answered, before the first `status.json` is written, so a
 status read during the restart still lists the running jobs (a caller waiting for them
 keeps waiting). The Worker's later replay of such a job is ignored as a replay. A
 container that never started, such as one a failed start left, is not a finished job:
@@ -536,6 +578,8 @@ list. It never gets the Podman socket, the host key, the host settings,
   host or of another connection selects them. A hosting connection's tool volume is the
   directory `connections/<id>/tools`, mounted `/nibfin/tools:z`, in place of
   `nibfin-tools`.
+  An agent job of a hosting connection also mounts `nibfin-home-<provider>`, the login
+  of the station's system user.
 - Volumes: `jobs/<id>/out:/nibfin/out:Z` for every job; agent stages add
   `jobs/<id>/workspace:/workspace:Z`, `nibfin-home-<provider>:/nibfin/home` (the CLI's
   login, R6.12) and `nibfin-tools:/nibfin/tools`. With a Proposal they also add
@@ -733,7 +777,9 @@ logged in the job log as `{code, path, status}`, never with its body.
 }
 ```
 
-`code` and `reason` are present only for a held job; `reason` is absent when the hold
+A connection's `code` is `HOST_LOGIN_SHARED` while its agent jobs are refused (see
+"Connections") and absent otherwise. A job's `code` and `reason` are present only for a
+held job; `reason` is absent when the hold
 has only a code. `shared` is the station's concurrent jobs and how many are busy, and
 `providers` how many of those each provider has: agent jobs, running or held. `slots`
 gives every provider the shared total with its own busy count; it is replaced by
@@ -758,7 +804,8 @@ nibfin-host appends one line to `usage.jsonl` (R5.101):
 ```
 
 `connection` names a hosting connection and is absent for the default and own
-connections, whose jobs are the station owner's. The times are the container's where it
+connections, whose jobs are the station owner's. A hosting connection's agent jobs and
+verification stages are both recorded with its id and their `kind`. The times are the container's where it
 has them, so a restart does not move them. A record holds no repository, command, output
 or credential, and light jobs have none. Lines are never pruned. A line that cannot be
 written is logged and the job goes on.
