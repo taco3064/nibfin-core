@@ -38,6 +38,8 @@ interface ConnectionStatus {
   id: string;
   slotLimit?: number;
   worker: LinkStatus;
+  /** Why the connection's agent jobs are refused; absent when they are not. */
+  code?: string;
 }
 
 export interface HostStatus {

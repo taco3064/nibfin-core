@@ -7,6 +7,7 @@ import { type RunPodman, realPodman } from "./pull-image.ts";
 import { type ActingClient, connectAs } from "../github/client.ts";
 import { writeVerifyStatus } from "../github/verification.ts";
 import { declaredRunner } from "./command-starts.ts";
+import { AgentAccess, loginShared } from "./agent-access.ts";
 import { HostCommands, readRunner } from "./commands.ts";
 import { type LogLine, realWait, type Wait } from "../github/retry.ts";
 import { type GitRunner, runGitProcess } from "../stages/git.ts";
@@ -110,24 +111,30 @@ function slotPool(settings: HostSettings): SlotPool {
   return new SlotPool(totals, limits);
 }
 
-/** What `connection`'s Worker is told now; a hosting connection gets no agent jobs. */
+/**
+ * What `connection`'s Worker is told now: agent places and providers only while
+ * `access` allows agent jobs, and `verifyOnly` while it takes verification stages only.
+ */
 function declaredTo(
   settings: HostSettings,
   pool: SlotPool,
   { id }: ConnectionSettings,
+  access: AgentAccess,
 ): Declared {
   const owner = id ?? "";
-  const hosting = isHosting(settings, id);
+  const { agents, verifyOnly } = access;
   return {
-    jobs: hosting ? 0 : pool.declared(owner, agentKind),
-    providers: hosting ? [] : settings.providers.map(({ name }) => name),
+    jobs: agents ? pool.declared(owner, agentKind) : 0,
+    providers: agents ? settings.providers.map(({ name }) => name) : [],
     verificationSlots: pool.declared(owner, verificationKind),
+    ...(verifyOnly ? { verifyOnly: true as const } : {}),
   };
 }
 
 /** One connection the service runs. */
 interface Served {
   connection: ConnectionSettings;
+  access: AgentAccess;
   host: Host;
   link: WorkerLink;
   status: LinkStatus;
@@ -139,10 +146,15 @@ function writeHostStatus(
   served: readonly Served[],
   now: number,
 ): void {
-  const named = served.flatMap(({ connection: { id, slotLimit }, status }) =>
+  const named = served.flatMap(({ connection: { id, slotLimit }, access, status }) =>
     id === undefined
       ? []
-      : [{ id, ...(slotLimit === undefined ? {} : { slotLimit }), worker: status }]);
+      : [{
+          id,
+          ...(slotLimit === undefined ? {} : { slotLimit }),
+          worker: status,
+          ...(access.code === undefined ? {} : { code: access.code }),
+        }]);
   const status = buildStatus(
     settings,
     served.find(({ connection }) => connection.id === undefined)?.status,
@@ -214,9 +226,12 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       state: "connecting",
       since: new Date(deps.now()).toISOString(),
     };
+    const access = new AgentAccess(settings, id);
+    const declared = () => declaredTo(settings, pool, connection, access);
     const host: Host = new Host({
       settings,
       connection: id,
+      access,
       pool,
       worker,
       podman,
@@ -235,8 +250,7 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
     const link: WorkerLink = new WorkerLink({
       base,
       key,
-      ...declaredTo(settings, pool, connection),
-      ...(isHosting(settings, id) ? { verifyOnly: true as const } : {}),
+      ...declared(),
       ...(takes === undefined ? {} : { commands: takes }),
       dial: deps.dial,
       after: deps.after,
@@ -244,8 +258,11 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       onState: (state) => {
         status.state = state;
         status.since = new Date(deps.now()).toISOString();
-        // What waited on a lost link is not known; its Worker says it again.
+        // What the Worker answered, and what waited, is not known on a lost link; its
+        // Worker says both again.
         if (state !== "connected") {
+          access.forget();
+          link.redeclare(declared());
           pool.setWaiting(slotOwner, []);
         }
         write();
@@ -257,17 +274,26 @@ export async function runHostService(io: HostIo, deps: HostCliDeps): Promise<num
       onInvalidJob: (error) => void host.rejectInvalid(error),
       onStop: (jobId) => void host.stop(jobId),
       onHostEvent: () => host.continueHeld(),
+      onStation: (agentJobs) => {
+        if (access.answer(agentJobs)) {
+          say(`${loginShared}: the station's login would be shared between customers, ` +
+            "so this connection's agent jobs wait; this customer needs a system user " +
+            "and a station of its own");
+        }
+        link.redeclare(declared());
+        write();
+      },
       onWaiting: ({ agent, verification }) => pool.setWaiting(slotOwner, [
-        // A hosting connection takes no agent job, so it gets no turn for one.
-        ...(agent && !isHosting(settings, id) ? [agentKind] : []),
+        // A connection that may run no agent job gets no turn for one.
+        ...(agent && access.agents ? [agentKind] : []),
         ...(verification ? [verificationKind] : []),
       ]),
     });
-    served.push({ connection, host, link, status });
+    served.push({ connection, access, host, link, status });
   }
   pool.onChange = () => {
-    for (const { connection, link } of served) {
-      link.redeclare(declaredTo(settings, pool, connection));
+    for (const { connection, access, link } of served) {
+      link.redeclare(declaredTo(settings, pool, connection, access));
     }
   };
   log(`nibfin-host ${settings.name} for user ${settings.user} starting`);

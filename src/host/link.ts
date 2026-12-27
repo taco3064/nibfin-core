@@ -44,16 +44,10 @@ export const realAfter: After = (ms, fn) => {
 
 export type LinkState = "connecting" | "connected" | "key-refused";
 
-export interface LinkDeps {
+export interface LinkDeps extends Declared {
   /** The installation's URL on the Worker: its https origin and path prefix. */
   base: string;
   key: string;
-  /** What is declared until `redeclare` says otherwise. */
-  jobs: number;
-  providers: readonly Provider[];
-  verificationSlots: number;
-  /** Set for a named connection, which takes only verification stages. */
-  verifyOnly?: true;
   /**
    * Set when the host has a runner for its owner's commands: what `hello` says of it,
    * and what a `command` message is handed to.
@@ -72,6 +66,11 @@ export interface LinkDeps {
    * replaces what the Worker said before.
    */
   onWaiting(waiting: { agent: boolean; verification: boolean }): void;
+  /**
+   * Whether the Worker says that this host, limited to repositories, may run their
+   * agent jobs.
+   */
+  onStation(agentJobs: boolean): void;
   /** After each `hello` and each job message: a moment to continue held jobs. */
   onHostEvent(): void;
 }
@@ -116,28 +115,32 @@ export const dialWebSocket: Dial = (url, key, events) => {
   };
 };
 
-/** What a `hello` declares. */
+/**
+ * What a `hello` declares. The values `LinkDeps` is made with are declared until
+ * `redeclare` says otherwise.
+ */
 export interface Declared {
   /** The agent jobs the connection may have at once; 0 for none. */
   jobs: number;
   /** The station's providers, in the settings' order. */
   providers: readonly Provider[];
   verificationSlots: number;
+  /** Set while the connection takes only verification stages. */
+  verifyOnly?: true;
 }
 
 /**
  * The `hello` message: `station` with the shared job count and the providers in the
  * settings' order (R5.79), the number of verification places (R5.94), that this
- * host can send signs of life and takes notices of waiting jobs and, for a connection
- * that takes only verification stages, `verifyOnly` (R5.102), and the host's runner when
- * it has one. `slots` says the
+ * host can send signs of life and takes notices of waiting jobs and, while the
+ * connection takes only verification stages, `verifyOnly` (R5.102), and the host's
+ * runner when it has one. `slots` says the
  * same to a Worker that does not read `station`: it adds up the providers' counts, so
  * only the first one has the count. Without a job to take there is no `station`, whose
  * count must be at least 1.
  */
 export function helloMessage(
-  { jobs, providers, verificationSlots }: Declared,
-  verifyOnly?: true,
+  { jobs, providers, verificationSlots, verifyOnly }: Declared,
   runner?: Runner,
 ): string {
   const takes = jobs > 0 && providers.length > 0;
@@ -186,8 +189,7 @@ export class WorkerLink {
   }
 
   #hello(): string {
-    const { verifyOnly, commands } = this.#deps;
-    return helloMessage(this.#declared, verifyOnly, commands?.runner);
+    return helloMessage(this.#declared, this.#deps.commands?.runner);
   }
 
   #sendHello(): void {
@@ -319,6 +321,10 @@ export class WorkerLink {
       const { agent, verification } = record;
       this.#deps.onWaiting(
         { agent: agent === true, verification: verification === true });
+      return;
+    }
+    if (record?.type === "station") {
+      this.#deps.onStation(record.agentJobs === true);
       return;
     }
     if (record?.type === "command" && this.#deps.commands !== undefined) {
