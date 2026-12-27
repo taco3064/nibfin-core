@@ -311,6 +311,18 @@ describe("the station_code tool", () => {
     assert.deepEqual(shown.asked, ["POST /installations/42/hosts/codes"]);
   });
 
+  it("previews and names the repositories of a limited station", async () => {
+    const shown = installationObject();
+    const { h, access } = await started({}, { 42: shown.object });
+    const repos = ["acme/a", "acme/b"];
+    const preview = await run(h, access, "station_code", { repos });
+    assert.match(preview.preview as string, /limited to these .*: acme\/a, acme\/b\./);
+    assert.deepEqual(shown.asked, []);
+    // The request reaches the installation, which knows no such registration.
+    const text = await refusal(h, access, "station_code", { repos, yes: true });
+    assert.match(text, /^REPO_NOT_REGISTERED: /);
+  });
+
   it("is refused to someone who is no admin", async () => {
     const { h, access } = await started({}, { 42: installationObject(bo).object });
     const text = await refusal(h, access, "station_code", { yes: true });

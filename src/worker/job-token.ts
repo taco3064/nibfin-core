@@ -57,7 +57,7 @@ export async function servedId(
   repo: string,
 ): Promise<number> {
   const registration = await registrationOf(storage, repo, host.userId);
-  if (!servesRepo(host.repos ?? [], registration)) {
+  if (!servesRepo(host.repos!, registration)) {
     throw notServed(repo);
   }
   return registration!.repoId!;
