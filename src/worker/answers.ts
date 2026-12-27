@@ -64,7 +64,7 @@ export async function statusAnswer(
   // The registrants of every job's repository say whose jobs the reader sees, without
   // reading the reader's other registrations.
   const visible = ({ repo }: { repo: string }) =>
-    admin || registrants.get(repo.toLowerCase())?.has(userId) === true;
+    admin || registrants.users.get(repo.toLowerCase())?.has(userId) === true;
   const online = connected.filter((host) => admin || host.userId === userId);
   const { slots, shared, providers, verification } = slotCounts(queue, online);
   const listed = await listHosts(storage, admin ? undefined : userId);

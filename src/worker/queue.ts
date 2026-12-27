@@ -3,12 +3,15 @@
 // (R4.25, R4.57); duplicate wakes merge (R4.36); light jobs never wait for agent
 // slots (R5.70); a host has one job count that all its providers share (R5.79); a job
 // that runs a verification stage takes a verification slot instead, of a host of a user
-// who registered its repository or of a code host (R5.94, R5.96); a job whose host stays
-// offline past the limit is taken back for another host of the same user (R4.23,
-// R4.62), with the limit its repository sets (R7.14). The Durable Object stores and
-// sends what they plan (`dispatch.ts`).
+// who registered its repository or of a code host (R5.94, R5.96); a station whose code
+// named repositories runs every job of those and no other, and their jobs but the
+// verification stages go only to such stations (R5.102); a job whose host stays offline
+// past the limit is taken back for another host, of the same user unless it was such a
+// station (R4.23, R4.62), with the limit its repository sets (R7.14). The Durable
+// Object stores and sends what they plan (`dispatch.ts`).
 
 import type { VerifyStageName } from "../verify/line.ts";
+import { holdsRepo, type NamedRepo, servesRepo } from "./named-repos.ts";
 
 /** The stages a job runs; `route`, `finish` and `verify` run no agent. */
 export const stages = [
@@ -93,7 +96,8 @@ export interface Job extends Wake {
   away?: number;
   /**
    * The user whose host ran a job that was taken back. A queued job without a known
-   * Assignee runs only on that user's hosts.
+   * Assignee runs only on that user's hosts. Absent when the job was taken back from a
+   * limited station, which binds it to no user.
    */
   member?: number;
 }
@@ -181,10 +185,15 @@ export interface HostView {
   /** Absent for a host that declares none, which runs no verification stage. */
   verification?: number;
   /**
-   * Set for a host registered with a one-time code; only verification stages are
-   * started on it.
+   * Set for a host registered with a one-time code that names no repository; only
+   * verification stages are started on it.
    */
   hosted?: true;
+  /**
+   * The list of a limited station, a host registered with a code that names
+   * repositories, as its record holds it.
+   */
+  repos?: readonly NamedRepo[];
   /** Set for a host whose `hello` said that it takes only verification stages. */
   verifyOnly?: true;
 }
@@ -201,11 +210,16 @@ export interface Start {
   provider?: string;
 }
 
-/**
- * The users who registered each repository, by its name in lower case. A repository
- * without an entry has none.
- */
-export type Registrants = ReadonlyMap<string, ReadonlySet<number>>;
+/** Who may run a repository's jobs. */
+export interface Registrants {
+  /**
+   * The users who registered each repository, by its name in lower case, with the id
+   * each registration holds. A repository without an entry has none.
+   */
+  users: ReadonlyMap<string, ReadonlyMap<number, number | undefined>>;
+  /** The lists of all limited stations, offline ones included. */
+  named: ReadonlyArray<readonly NamedRepo[]>;
+}
 
 /**
  * The user a job that runs no verification stage belongs to: its first Assignee when
@@ -217,11 +231,11 @@ export function jobUser(job: Job): number | undefined {
 
 /**
  * Whether `job` is one of the user `owner`'s: of a repository they registered, and a
- * verification stage, their own or nobody's. These are the jobs a host of theirs that
- * is no code host may run (see `eligible`).
+ * verification stage, their own or nobody's. `/live` shows only these, so it shows no
+ * job of another user, also not one that a limited station of the owner runs.
  */
 export function ownersJob(job: Job, owner: number, registrants: Registrants): boolean {
-  if (registrants.get(job.repo.toLowerCase())?.has(owner) !== true) {
+  if (registrants.users.get(job.repo.toLowerCase())?.has(owner) !== true) {
     return false;
   }
   const user = jobUser(job);
@@ -229,25 +243,35 @@ export function ownersJob(job: Job, owner: number, registrants: Registrants): bo
 }
 
 /**
- * Whether `host` may run `job`. A verification stage runs on a code host or on a host
- * of a user who registered the job's repository (R5.96). Any other job never runs on a
- * host that takes only stages, as every hosted one does (R5.102). Of the other hosts, a
- * job whose first Assignee is known runs only on that user's hosts, and a job taken
- * back without one only on the hosts of the user whose host ran it. Any other job
- * runs only on a host of a user who registered its repository, so that its token covers
- * nothing of a user of other repositories only (R5.59).
+ * Whether `host` may run `job`. A limited station runs the jobs of the repositories it
+ * serves and no other: verification stages and, unless its `hello` says otherwise,
+ * every other job, whoever the Assignee is. A verification stage also runs on a code
+ * host without a list or on a host of a user who registered the job's repository
+ * (R5.96). Any other job of a repository that a limited station's list holds runs on no
+ * other host, also while those stations are offline (R5.102). Nor does it run on a
+ * host that takes only stages. Of the other hosts, a job whose first Assignee is known
+ * runs only on that user's hosts, and a job taken back with a user only on that user's
+ * hosts. Any other job runs only on a host of a user who registered its repository, so
+ * that its token covers nothing of a user of other repositories only (R5.59).
  */
 export function eligible(job: Job, host: HostView, registrants: Registrants): boolean {
-  const registered = () =>
-    registrants.get(job.repo.toLowerCase())?.has(host.userId) === true;
-  if (job.verifyStage !== undefined) {
-    return host.hosted === true || registered();
+  const users = registrants.users.get(job.repo.toLowerCase());
+  const registered = users?.has(host.userId) === true;
+  if (host.repos !== undefined) {
+    return registered &&
+      servesRepo(host.repos, { repoId: users.get(host.userId) }) &&
+      (job.verifyStage !== undefined || host.verifyOnly !== true);
   }
-  if (stagesOnly(host)) {
+  if (job.verifyStage !== undefined) {
+    return host.hosted === true || registered;
+  }
+  const ids = [...(users?.values() ?? [])];
+  const limited = registrants.named.some((list) => holdsRepo(list, job.repo, ids));
+  if (limited || stagesOnly(host)) {
     return false;
   }
   const user = jobUser(job);
-  return user === undefined ? registered() : host.userId === user;
+  return user === undefined ? registered : host.userId === user;
 }
 
 const slotKey = (host: string, provider: string) => `${host}\n${provider}`;
@@ -393,18 +417,22 @@ export function isOfflinePastLimit(job: Job, now: number, limitMs: number): bool
 }
 
 /**
- * The started `job` taken back from a host of user `member`: queued again at its
- * original place under the new `id`, so that nothing of the old run can be mistaken for
- * the next one. A queued job of the same subject and stage among `jobs` is merged into
- * it as a later wake (R4.36) and returned as `absorbed`.
+ * The started `job` taken back from its host: queued again for the user `member`, or
+ * for no user when that is undefined, at its original place under the new `id`, so
+ * that nothing of the old run can be mistaken for the next one. A queued job of the
+ * same subject and stage among `jobs` is merged into it as a later wake (R4.36) and
+ * returned as `absorbed`.
  */
 export function takenBack(
   job: Job,
   id: string,
-  member: number,
+  member: number | undefined,
   jobs: readonly Job[],
 ): { job: Job; absorbed?: Job } {
-  const returned: Job = { ...requeued(job), id, member };
+  const returned: Job = { ...requeued(job), id };
+  if (member !== undefined) {
+    returned.member = member;
+  }
   const absorbed = mergeTarget(jobs, returned);
   return absorbed === undefined
     ? { job: returned }

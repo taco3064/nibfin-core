@@ -8,9 +8,13 @@ import {
   codePrefix,
   hostKey,
   hostPrefix,
+  jobKey,
   jobPrefix,
   keyIndex,
+  namedKey,
 } from "./keys.ts";
+import type { NamedRepo } from "./named-repos.ts";
+import { type Job, requeued } from "./queue.ts";
 
 export interface HostRecord {
   /** `<user id>:<name>`. */
@@ -22,10 +26,15 @@ export interface HostRecord {
   createdAt: number;
   /**
    * Set when the host was registered with a one-time code, by someone who need not be
-   * a user of the installation: it gets only verification stages. `userId` and `login`
-   * are then those of the code's creator.
+   * a user of the installation: it gets only verification stages, unless `repos` names
+   * repositories. `userId` and `login` are then those of the code's creator.
    */
   code?: true;
+  /**
+   * The repositories the code named, which make the host a limited station: it serves
+   * those and no other. Only a new code changes them.
+   */
+  repos?: NamedRepo[];
 }
 
 /** A registration code that is not spent yet, stored under its hash. */
@@ -33,6 +42,7 @@ interface CodeRecord {
   userId: number;
   login: string;
   expiresAt: number;
+  repos?: NamedRepo[];
 }
 
 /** How long a registration code works. */
@@ -88,11 +98,22 @@ function nameTaken(name: string): WorkerError {
 /** The most codes one new code looks at to remove the expired ones. */
 const checkedCodes = 16;
 
-/** Stores a new registration code of `user` and returns its text once. */
+/** The repositories a code names, and the writes that go with storing it. */
+export interface NamedCode {
+  repos: NamedRepo[];
+  writes: () => Array<Promise<unknown>>;
+}
+
+/**
+ * Stores a new registration code of `user` and returns its text once. `named` reads,
+ * from storage only, what a code with a list needs; its writes and the code are stored
+ * together.
+ */
 export async function createCode(
   storage: DurableObjectStorage,
   user: { id: number; login: string },
   now: number,
+  named?: () => Promise<NamedCode>,
 ): Promise<{ code: string; expiresAt: number }> {
   // No timer removes expired codes; creating one does.
   const stored = await storage.list<CodeRecord>(
@@ -104,13 +125,22 @@ export async function createCode(
   }
   const code = randomKey("nibfinreg_");
   const expiresAt = now + codeLifetimeMs;
-  const record: CodeRecord = { userId: user.id, login: user.login, expiresAt };
-  await storage.put(codeKey(await hashKey(code)), record);
+  const key = codeKey(await hashKey(code));
+  const list = await named?.();
+  const record: CodeRecord = {
+    userId: user.id,
+    login: user.login,
+    expiresAt,
+    ...(list === undefined ? {} : { repos: list.repos }),
+  };
+  // Issued without an `await` between them, so storage applies all or none.
+  await Promise.all([storage.put(key, record), ...(list?.writes() ?? [])]);
   return { code, expiresAt };
 }
 
 /**
- * Spends the code with `hash` on a host called `name` and returns the code's creator.
+ * Spends the code with `hash` on a host called `name` and returns the code's creator,
+ * with the repositories the code names.
  * An unknown, spent or expired code is `401 HOST_CODE_INVALID`. A name in use is
  * `409 HOST_NAME_TAKEN` and leaves the code unspent; a name is also in use while a job
  * still points at it, as after an interrupted revoke, so that a code host never gets
@@ -121,7 +151,7 @@ export async function spendCode(
   hash: string,
   name: string,
   now: number,
-): Promise<{ id: number; login: string }> {
+): Promise<{ id: number; login: string; repos?: NamedRepo[] }> {
   const record = await storage.get<CodeRecord>(codeKey(hash));
   if (record === undefined || record.expiresAt <= now) {
     await storage.delete(codeKey(hash));
@@ -136,34 +166,46 @@ export async function spendCode(
     throw nameTaken(name);
   }
   await storage.delete(codeKey(hash));
-  return { id: record.userId, login: record.login };
+  return { id: record.userId, login: record.login, repos: record.repos };
 }
 
 /**
  * Registers host `name` of `user` with a new 256-bit key and returns the key once. A
  * host already registered keeps its record (and its jobs); its previous key stops
- * working. With `code` (a registration by one-time code) a registered host is never
- * replaced: it is `409 HOST_NAME_TAKEN`. A caller that must await only storage passes
- * the key it made before.
+ * working. A limited station that is taken over this way becomes an ordinary one, and
+ * its unfinished jobs return to their place in the queue: `release` is told its id, to
+ * stop counting its sockets, in the same turn as the writes, and `released` says so.
+ * With `code` (a registration by one-time code) a registered host is never replaced: it
+ * is `409 HOST_NAME_TAKEN`, and `repos` makes the new host a limited station. A caller
+ * that must await only storage passes the key it made before.
  */
 export async function checkIn(
   storage: DurableObjectStorage,
   user: { id: number; login: string },
   name: string,
   now: number,
-  options: { code?: boolean; issued?: { key: string; keyHash: string } } = {},
-): Promise<{ host: HostRecord; key: string }> {
+  options: {
+    code?: boolean;
+    repos?: NamedRepo[];
+    issued?: { key: string; keyHash: string };
+    release?: (id: string) => void;
+  } = {},
+): Promise<{ host: HostRecord; key: string; released: boolean }> {
   const id = `${user.id}:${name}`;
   // Hashed before the read, so that only storage is awaited from the read to the writes
   // and two registrations of one name cannot both leave a working key.
   const { key, keyHash } = options.issued ?? (await newHostKey());
   const previous = await storage.get<HostRecord>(hostKey(id));
-  if (previous !== undefined) {
-    if (options.code === true) {
-      throw nameTaken(name);
-    }
-    await storage.delete(keyIndex(previous.keyHash));
+  if (previous !== undefined && options.code === true) {
+    throw nameTaken(name);
   }
+  // A job of a limited station may belong to another user, so it must not go on under
+  // the creator's own station, whose token covers more.
+  const released = previous?.repos !== undefined;
+  const jobs = released
+    ? [...(await storage.list<Job>({ prefix: jobPrefix })).values()]
+        .filter((job) => job.host === id)
+    : [];
   const host: HostRecord = {
     id,
     userId: user.id,
@@ -172,10 +214,22 @@ export async function checkIn(
     keyHash,
     createdAt: previous?.createdAt ?? now,
     ...(options.code === true ? { code: true as const } : {}),
+    ...(options.repos === undefined ? {} : { repos: options.repos }),
   };
-  await storage.put(hostKey(id), host);
-  await storage.put(keyIndex(host.keyHash), id);
-  return { host, key };
+  // Nothing is awaited from here until every write is issued, so storage applies all or
+  // none, and no message of a released socket comes in between.
+  if (released) {
+    options.release?.(id);
+  }
+  await Promise.all([
+    ...(previous === undefined ? [] : [storage.delete(keyIndex(previous.keyHash))]),
+    storage.put(hostKey(id), host),
+    storage.put(keyIndex(keyHash), id),
+    ...(options.repos === undefined ? [] : [storage.put(namedKey(id), options.repos)]),
+    ...(released ? [storage.delete(namedKey(id))] : []),
+    ...jobs.map((job) => storage.put(jobKey(job.id), requeued(job))),
+  ]);
+  return { host, key, released };
 }
 
 /** The host a key belongs to; an unknown or revoked key is `401 HOST_KEY_INVALID`. */
@@ -197,8 +251,12 @@ export async function removeHost(
   storage: DurableObjectStorage,
   host: HostRecord,
 ): Promise<void> {
-  await storage.delete(keyIndex(host.keyHash));
-  await storage.delete(hostKey(host.id));
+  // Issued without an `await` between them, so storage applies all or none.
+  await Promise.all([
+    storage.delete(keyIndex(host.keyHash)),
+    storage.delete(hostKey(host.id)),
+    ...(host.repos === undefined ? [] : [storage.delete(namedKey(host.id))]),
+  ]);
 }
 
 /** Every registered host, or with `userId` only that user's. */

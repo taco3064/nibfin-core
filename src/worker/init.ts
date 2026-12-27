@@ -616,7 +616,8 @@ async function apply(
   const problems: string[] = [];
   try {
     if (!reading.registered) {
-      await register(context.storage, plan.repo, user, context.deps.now());
+      const { id } = reading.access;
+      await register(context.storage, plan.repo, user, context.deps.now(), id);
       mark("register");
     }
     for (const { name, color, description, found } of reading.labels) {

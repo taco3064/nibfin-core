@@ -104,7 +104,8 @@ describe("waitingNotices", () => {
   const view = (id: string, jobs: number, verification = 0): HostView =>
     ({ id, userId: ownerId, ...declaredCounts([["claude", jobs]], undefined),
       verification });
-  const registrants = new Map([["acme/app", new Set([ownerId])]]);
+  const users = new Map([["acme/app", new Map([[ownerId, 1]])]]);
+  const registrants = { users, named: [] };
   const of = (jobs: Job[], hosts: HostView[]) =>
     Object.fromEntries(waitingNotices(jobs, hosts, registrants));
   const agent = { agent: true, verification: false };

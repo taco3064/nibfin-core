@@ -338,6 +338,44 @@ export async function installationOf(
   return { name, jwt, id, slug };
 }
 
+/** The order in which repositories are kept when a token cannot hold them all. */
+function byName(a: ListedRepo, b: ListedRepo): number {
+  const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
+  return x < y ? -1 : Number(x > y);
+}
+
+/**
+ * A token for the job's repository `repo` and the others `wanted` picks from the
+ * listing of the installation's repositories, which is read with a token of the whole
+ * installation that never leaves this function. `scope` names them to GitHub. When the
+ * listing is longer than `maxListPages` pages, or more than `maxTokenRepos`
+ * repositories match, the rest is left out and `limited` says so. Any failure fails the
+ * whole token, so no token silently misses a repository.
+ */
+async function coveringToken(
+  deps: GitHubDeps,
+  config: Config,
+  installation: number,
+  repo: string,
+  wanted: (listed: ListedRepo) => boolean,
+  scope: (name: string, others: ListedRepo[]) => MintOptions,
+): Promise<InstallationToken> {
+  const { name, jwt, id, slug } = await installationOf(deps, config, installation, repo);
+  const listing = await mint(deps, jwt, id);
+  const { total, seen, repos } = await installedRepos(deps, listing.token);
+  const others = repos.filter(wanted).sort(byName);
+  const kept = others.slice(0, maxTokenRepos - 1);
+  const minted = await mint(deps, jwt, id, scope(name, kept));
+  const cut = seen < total || kept.length < others.length;
+  const count = kept.length + 1;
+  return {
+    ...minted,
+    slug,
+    repos: count,
+    ...(cut ? { limited: { installed: total, checked: seen, kept: count } } : {}),
+  };
+}
+
 /**
  * A token of `installation` for `repo` (`owner/name`) and every repository in
  * `registered` (that installation's registered `owner/name` values) that the same
@@ -345,12 +383,6 @@ export async function installationOf(
  * included, even when it is no longer registered. A repository the App is not
  * installed on is `409 APP_NOT_INSTALLED`. The App's slug comes from the same
  * installation answer, since only a JWT may read `GET /app`.
- *
- * The installation's repositories are learnt by listing them with a token of the
- * whole installation, which never leaves this function. When the listing is longer
- * than `maxListPages` pages, or more than `maxTokenRepos` repositories match, the
- * rest is left out and `limited` says so. Any failure fails the whole token, so no
- * token silently misses a registered repository.
  */
 export async function installationToken(
   deps: GitHubDeps,
@@ -359,47 +391,58 @@ export async function installationToken(
   repo: string,
   registered: string[],
 ): Promise<InstallationToken> {
-  const { name, jwt, id, slug } = await installationOf(deps, config, installation, repo);
-  const listing = await mint(deps, jwt, id);
-  const { total, seen, repos } = await installedRepos(deps, listing.token);
   const wanted = new Set(registered.map((value) => value.toLowerCase()));
   const own = repo.toLowerCase();
-  const others = repos
-    .filter(({ fullName }) => {
+  return coveringToken(deps, config, installation, repo,
+    ({ fullName }) => {
       const key = fullName.toLowerCase();
       return key !== own && wanted.has(key);
-    })
-    .map(({ name: listed }) => listed)
-    .sort((a, b) => {
-      const [x, y] = [a.toLowerCase(), b.toLowerCase()];
-      return x < y ? -1 : Number(x > y);
-    });
-  const kept = others.slice(0, maxTokenRepos - 1);
-  const names = [name, ...kept];
-  const minted = await mint(deps, jwt, id, { repositories: names });
-  const cut = seen < total || kept.length < others.length;
-  return {
-    ...minted,
-    slug,
-    repos: names.length,
-    ...(cut ? { limited: { installed: total, checked: seen, kept: names.length } } : {}),
-  };
+    },
+    (name, others) =>
+      ({ repositories: [name, ...others.map((other) => other.name)] }));
+}
+
+/**
+ * The token of a job on a limited station, minted by GitHub's repository ids, so that
+ * neither a rename nor a reused name widens it: the job's repository `repoId` and each
+ * repository whose id and current name are those of one in `registered`, the creator's
+ * registrations of the station's repositories, and no other (R4.33, R5.59).
+ */
+export async function namedToken(
+  deps: GitHubDeps,
+  config: Config,
+  installation: number,
+  repo: string,
+  repoId: number,
+  registered: ReadonlyArray<{ repo: string; repoId: number }>,
+): Promise<InstallationToken> {
+  const key = (name: string, id: unknown) => `${name.toLowerCase()}:${String(id)}`;
+  const wanted = new Set(registered.map((item) => key(item.repo, item.repoId)));
+  return coveringToken(deps, config, installation, repo,
+    ({ id, fullName }) => id !== repoId && wanted.has(key(fullName, id)),
+    (_, others) =>
+      ({ repositoryIds: [repoId, ...others.map((other) => other.id as number)] }));
 }
 
 /**
  * The token of a verification stage's job on a host registered with a code, whose
- * operator need not be the owner: it covers the job's repository only, and may only
- * read its contents and write commit statuses, which is all such a job does.
+ * operator need not be the owner: it covers the job's repository only, by its id
+ * `repoId` when given, and may only read its contents and write commit statuses, which
+ * is all such a job does.
  */
 export async function stageToken(
   deps: GitHubDeps,
   config: Config,
   installation: number,
   repo: string,
+  repoId?: number,
 ): Promise<InstallationToken> {
   const { name, jwt, id, slug } = await installationOf(deps, config, installation, repo);
   const permissions = { contents: "read", statuses: "write" } as const;
-  const minted = await mint(deps, jwt, id, { repositories: [name], permissions });
+  const target = repoId === undefined
+    ? { repositories: [name] }
+    : { repositoryIds: [repoId] };
+  const minted = await mint(deps, jwt, id, { ...target, permissions });
   return { ...minted, slug, repos: 1 };
 }
 

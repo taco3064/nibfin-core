@@ -136,6 +136,12 @@ export function closeQuietly(socket: HostSocket, code: number, reason: string): 
   }
 }
 
+/**
+ * What a limited station is told after each `hello`: it may run agent jobs, so it may
+ * say `hello` again without `verifyOnly` and with its job count.
+ */
+export const stationMessage = JSON.stringify({ type: "station", agentJobs: true });
+
 /** The message that hands a job to a host. */
 export function jobMessage(job: Job): string {
   return JSON.stringify({

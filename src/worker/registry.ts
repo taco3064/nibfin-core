@@ -8,6 +8,7 @@ import { log, WorkerError } from "./http.ts";
 import {
   diagUserKey,
   limitKey,
+  namedPrefix,
   repoKey,
   repoPrefix,
   repoRegistrants,
@@ -15,6 +16,8 @@ import {
   userRepoPrefix,
 } from "./keys.ts";
 import { type LimitRecord, registrationWrites } from "./limit-index.ts";
+import type { NamedRepo } from "./named-repos.ts";
+import type { Registrants } from "./queue.ts";
 
 export interface Registration {
   /** `owner/name` as it was registered. */
@@ -23,6 +26,11 @@ export interface Registration {
   /** The login that registered it. */
   by: string;
   at: number;
+  /**
+   * GitHub's id of the repository; absent on a registration stored before it was kept
+   * and not updated since.
+   */
+  repoId?: number;
 }
 
 const ownerPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -61,8 +69,15 @@ export async function register(
   repo: string,
   user: { id: number; login: string },
   now: number,
+  repoId?: number,
 ): Promise<void> {
-  const registration: Registration = { repo, userId: user.id, by: user.login, at: now };
+  const registration: Registration = {
+    repo,
+    userId: user.id,
+    by: user.login,
+    at: now,
+    ...(repoId === undefined ? {} : { repoId }),
+  };
   const read = await storage.get<LimitRecord>(limitKey(repo));
   // Issued without an `await` between them, so storage applies all or none.
   await Promise.all([
@@ -71,6 +86,63 @@ export async function register(
     ...registrationWrites(storage, repo, user.id, read),
   ]);
   log("REPO_REGISTERED", { repo });
+}
+
+/** The writes that give `registration` the id `repoId`, under both of its keys. */
+function idWrite(
+  storage: DurableObjectStorage,
+  registration: Registration,
+  repoId: number,
+): Array<Promise<unknown>> {
+  const { repo, userId } = registration;
+  const value: Registration = { ...registration, repoId };
+  return [
+    storage.put(repoKey(repo, userId), value),
+    storage.put(userRepoKey(userId, repo), value),
+  ];
+}
+
+/**
+ * Reads every user's registration of each of the `repos` and returns what writes their
+ * ids into them. The caller issues it without awaiting anything but storage in between.
+ */
+export async function repoIdWrites(
+  storage: DurableObjectStorage,
+  repos: readonly NamedRepo[],
+): Promise<() => Array<Promise<unknown>>> {
+  const found: Array<[Registration, number]> = [];
+  for (const { repo, id } of repos) {
+    for (const registration of await registrationsOf(storage, repo)) {
+      found.push([registration, id]);
+    }
+  }
+  return () => found.flatMap(([registration, id]) => idWrite(storage, registration, id));
+}
+
+/**
+ * Follows the id a delivery gives the repository `repo`: registrations of that name
+ * with another id, or none, get it, as when another repository took the name over. No
+ * registration is created.
+ */
+export async function correctRepoId(
+  storage: DurableObjectStorage,
+  repo: string,
+  repoId: number,
+): Promise<void> {
+  const stale = (await registrationsOf(storage, repo))
+    .filter((registration) => registration.repoId !== repoId);
+  // Issued without an `await` between them, so storage applies all or none.
+  await Promise.all(
+    stale.flatMap((registration) => idWrite(storage, registration, repoId)));
+}
+
+/** The user's registration of `repo`, undefined without one. */
+export async function registrationOf(
+  storage: DurableObjectStorage,
+  repo: string,
+  userId: number,
+): Promise<Registration | undefined> {
+  return storage.get<Registration>(repoKey(repo, userId));
 }
 
 /** A name `repo` is registered with, read from one registration. */
@@ -136,22 +208,23 @@ export async function isRegisteredBy(
 }
 
 /**
- * The users who registered each of `repos`, by the repository's name in lower case,
- * which is what the queue rules match.
+ * Who may run the jobs of `repos`: the users who registered each, and the lists of all
+ * limited stations (see `Registrants`).
  */
 export async function registrantsOf(
   storage: DurableObjectStorage,
   repos: Iterable<string>,
-): Promise<Map<string, Set<number>>> {
-  const found = new Map<string, Set<number>>();
+): Promise<Registrants> {
+  const users = new Map<string, Map<number, number | undefined>>();
   for (const repo of repos) {
     const key = repo.toLowerCase();
-    if (!found.has(key)) {
+    if (!users.has(key)) {
       const rows = await registrationsOf(storage, repo);
-      found.set(key, new Set(rows.map(({ userId }) => userId)));
+      users.set(key, new Map(rows.map(({ userId, repoId }) => [userId, repoId])));
     }
   }
-  return found;
+  const lists = await storage.list<NamedRepo[]>({ prefix: namedPrefix });
+  return { users, named: [...lists.values()] };
 }
 
 /**

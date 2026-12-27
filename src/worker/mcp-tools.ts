@@ -260,6 +260,8 @@ export interface Station {
   name: string;
   login: string;
   code: boolean;
+  /** The repositories of a station limited to repositories. */
+  repos?: string[];
   online: boolean;
   created_at: string;
 }
@@ -319,16 +321,20 @@ async function stationCode(
 ): Promise<object> {
   const { env, origin } = context;
   const shown = await chosenInstallation(context, token, args.org);
+  const { repos } = args;
   if (args.yes !== true) {
-    return toolResult({
-      installation: named(shown),
-      preview: "A one-time registration code will be created for " +
-        `${shown.account.login}. Within one hour it registers one station under your ` +
-        "user. Only an admin of the installation can create one.",
-    });
+    const preview = "A one-time registration code will be created for " +
+      `${shown.account.login}. Within one hour it registers one station under your ` +
+      "user. Only an admin of the installation can create one.";
+    const limit = repos === undefined
+      ? ""
+      : ` The station is limited to these repositories: ${repos.join(", ")}. It will ` +
+        "run all their jobs, their agent jobs will then go only to such stations, " +
+        "and you must have registered each of them.";
+    return toolResult({ installation: named(shown), preview: preview + limit });
   }
-  const code =
-    await askInstallation(env, origin, shown.id, token, "/hosts/codes", "POST");
+  const code = await askInstallation(env, origin, shown.id, token, "/hosts/codes",
+    "POST", repos === undefined ? undefined : { repos });
   return toolResult(code as object);
 }
 
@@ -497,7 +503,8 @@ export const tools: readonly Tool[] = [
       name: "stations",
       title: "List stations",
       description: "Your stations in an installation, or all of them for its admin, " +
-        "each with the installations it serves. `created_at` is when the station was " +
+        "each with the installations it serves and, for a station limited to " +
+        "repositories, `repos`. `created_at` is when the station was " +
         "first registered with this installation, and registering it again keeps " +
         "it. A user with no station at all also gets `next`: the steps to set up a " +
         "first one.",
@@ -510,11 +517,20 @@ export const tools: readonly Tool[] = [
     definition: {
       name: "station_code",
       title: "Create station code",
-      description: "Creates a one-time code that registers a verification-only " +
-        "station, for example a host someone else runs; for an installation " +
-        "admin. Your own station is not added with a code: run " +
+      description: "Creates a one-time code that registers a station someone else " +
+        "runs; for an installation admin. Without `repos` it only does " +
+        "verification; with `repos` it is limited to those repositories and runs " +
+        "all their jobs. Your own station is not added with a code: run " +
         `\`gh nibfin station add\` on that machine. ${confirmRule}`,
-      inputSchema: inputs({ org, yes }),
+      inputSchema: inputs({
+        org,
+        repos: {
+          type: "array",
+          items: { type: "string" },
+          description: "owner/name of each repository the station is limited to",
+        },
+        yes,
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     run: stationCode,

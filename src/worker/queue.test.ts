@@ -20,8 +20,11 @@ import {
 
 /** Every host's user, as a registrant of each job's repository. */
 const everyone = (jobs: readonly Job[], hosts: readonly HostView[]) =>
-  new Map(jobs.map((item) =>
-    [item.repo.toLowerCase(), new Set(hosts.map(({ userId }) => userId))]));
+  ({
+    users: new Map(jobs.map((item) => [item.repo.toLowerCase(),
+      new Map(hosts.map(({ userId }) => [userId, undefined]))])),
+    named: [],
+  });
 
 const decide = (jobs: Job[], hosts: HostView[]) =>
   decideFor(jobs, hosts, everyone(jobs, hosts));
