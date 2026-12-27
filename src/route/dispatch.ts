@@ -77,8 +77,9 @@ async function postWake(scope: WorkerScope, wake: JobWake): Promise<boolean> {
 
 /**
  * Hands the Issue's route to `assignee` through the Worker: a `route` job that names
- * the Assignee runs only on that user's hosts, and the Worker answers `ignored` when it
- * does not serve them (Proposal R4.22). Returns whether the Worker queued it.
+ * the Assignee is queued only when that user registered the repository, and the Worker
+ * answers `ignored` when it does not serve them (Proposal R4.22). Returns whether the
+ * Worker queued it.
  */
 export function routeForAssignee(
   scope: WorkerScope,
@@ -133,7 +134,7 @@ export type DispatchPlan = { kind: "none" } | { kind: "ready"; assignee: number 
  * Plans the dispatch of `target`'s stage for the Issue (Proposal R4.20): only the
  * first Assignee counts, and without one nothing is dispatched (the route reports
  * `no-assignee`). Nothing is read: the Worker merges duplicates, and the job asks for
- * consent when it starts on the Assignee's own host.
+ * consent when it starts.
  */
 export function planDispatch(
   scope: WorkerScope,

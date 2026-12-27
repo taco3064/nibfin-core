@@ -128,8 +128,8 @@ Every dispatch is a wake of the Nibfin Worker through the job socket's
   `readRoute` read (`RouteState.title`), so `/live` shows it whichever event started the
   chain; a blank one or one over 256 characters is left out. Route and verify wakes
   send none. It returns whether the Worker queued the job.
-- Consent (`askForConsent`): when the Issue's job starts on its first Assignee's host,
-  it asks about that Assignee only (R4.26, `askWorkerConsent` in `src/cli`). An
+- Consent (`askForConsent`): when the Issue's job starts, on whichever station, it asks
+  about its first Assignee only (R4.26, `askWorkerConsent` in `src/cli`). An
   Assignee other than the repository's owner who has no Nibfin comment
   `consent-<user id>` on the Issue (`findMarkedComment`; other authors never count) and
   whom someone else assigned is unasked. With any unasked, it adds `pause` (confirmed
@@ -178,10 +178,11 @@ Job" in `src/stages/README.md`).
   the Issue that delivers the work, then remove `pending`. The code is not temporary:
   the repair stage hands it to the repair agent. An Issue without an Assignee is only
   logged. Only the Issue's own job that names its first Assignee, which the Worker
-  starts only on that user's hosts, writes the stop; any other job (a route job
-  without an Assignee may run on any host) sends a `route` job naming the first
-  Assignee, which the Worker ignores when it does not serve them (R4.22). An Issue that already has `pending` derives `pending`, not `blocked`, so the stop
-  is written once; removing `pending` without a fix stops it again on its next route.
+  queues only when that Assignee registered the repository, writes the stop; any other
+  job (such as a route job without an Assignee) sends a `route` job naming the first
+  Assignee, which the Worker ignores when it does not serve them (R4.22). An Issue that
+  already has `pending` derives `pending`, not `blocked`, so the stop is written once;
+  removing `pending` without a fix stops it again on its next route.
   A write failure takes the usual `askPerson` path.
 - A close without delivery, or a delivery by hand with no stage to run: when a closed
   Issue's route is `null`, `wakeBlocked` reads the Issues it blocks (`readBlocking`)
