@@ -1,5 +1,5 @@
-// What `POST /jobs/{id}/token` and `done` need of a job: that it runs on the asking
-// host, and the installation token it may get.
+// What a host's request needs of a job: that it runs on the asking host, that a station
+// limited to repositories serves its repository, and the installation token it may get.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { Config } from "./config.ts";
 import { installationToken, namedToken, stageToken } from "./github-app.ts";
