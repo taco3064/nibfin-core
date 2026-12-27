@@ -364,7 +364,8 @@ describe("the Owner's jobs", () => {
     id: "a", seq: 1, queuedAt: 0, repo: "Acme/App", subject: { issue: 1 },
     stage: "shape", writers: [], unconditional: true, ...extra,
   });
-  const registrants = new Map([["acme/app", new Set([ownerId, bobId])]]);
+  const users = new Map([["acme/app", new Map([[ownerId, 1], [bobId, 1]])]]);
+  const registrants = { users, named: [] };
   const own = (extra?: Partial<Job>) => ownersJob(job(extra), ownerId, registrants);
 
   it("are those the dispatch rule gives the Owner's own hosts", () => {

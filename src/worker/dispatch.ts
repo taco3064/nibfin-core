@@ -2,9 +2,16 @@
 // plans on the connected hosts and takes back the jobs of hosts that stay offline.
 import type { DurableObjectStorage } from "cloudflare:workers";
 import type { HostSockets } from "./host-sockets.ts";
-import { hostUser } from "./hosts.ts";
+import { type HostRecord, hostUser } from "./hosts.ts";
 import { log } from "./http.ts";
-import { jobKey, jobPrefix, seqKey, stopKey, suspendedKey } from "./keys.ts";
+import {
+  hostKey,
+  jobKey,
+  jobPrefix,
+  seqKey,
+  stopKey,
+  suspendedKey,
+} from "./keys.ts";
 import { knownLimitMs, readLimitsOf, smallestLimitMs } from "./offline-limit.ts";
 import {
   isOfflinePastLimit,
@@ -183,7 +190,11 @@ export class Dispatch {
    */
   private async takeFrom(host: string, job: Job, jobs: readonly Job[]): Promise<void> {
     const id = crypto.randomUUID();
-    const returned = takenBack(job, id, hostUser(host), jobs);
+    // A job of a limited station is bound to no user. Without a record the host's
+    // revoke was interrupted, and a revoke binds its jobs to no user either.
+    const record = await this.storage.get<HostRecord>(hostKey(host));
+    const bound = record !== undefined && record.repos === undefined;
+    const returned = takenBack(job, id, bound ? hostUser(host) : undefined, jobs);
     // Issued without an `await` between them, so storage applies all or none.
     const writes: Array<Promise<unknown>> = [
       this.storage.delete(jobKey(job.id)),

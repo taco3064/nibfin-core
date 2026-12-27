@@ -31,6 +31,9 @@ export const countedKey = "meta:counted";
 export const hostPrefix = "host:";
 /** A registered host; its id is `<user id>:<name>`. */
 export const hostKey = (id: string) => `${hostPrefix}${id}`;
+/** The repositories of a limited station, one whose code named them, by its host id. */
+export const namedPrefix = "named:";
+export const namedKey = (id: string) => `${namedPrefix}${id}`;
 /** Where the id of the host whose key has this hash is kept. */
 export const keyIndex = (hash: string) => `key:${hash}`;
 export const codePrefix = "code:";

@@ -223,9 +223,9 @@ async function look(round: Round, others: readonly string[]): Promise<View> {
   const records = await readLimitsOf(storage, [...queued, ...others]);
   const registrants = await registrantsOf(storage, queued);
   const registered = new Set(
-    [...registrants].flatMap(([key, users]) => (users.size > 0 ? [key] : [])));
+    [...registrants.users].flatMap(([key, users]) => (users.size > 0 ? [key] : [])));
   for (const repo of others) {
-    if (!registrants.has(repoKey(repo)) && await isRegistered(storage, repo)) {
+    if (!registrants.users.has(repoKey(repo)) && await isRegistered(storage, repo)) {
       registered.add(repoKey(repo));
     }
   }

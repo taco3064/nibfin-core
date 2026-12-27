@@ -25,7 +25,7 @@ import {
   settleCommands,
   startCommand,
 } from "./host-commands.ts";
-import { decideDelivery, defaultBranchPush } from "./events.ts";
+import { decideDelivery, defaultBranchPush, isRepoName } from "./events.ts";
 import { installationAccount, installationOf } from "./github-app.ts";
 import { repoAccess } from "./github-user.ts";
 import type { GitHubDeps } from "./github.ts";
@@ -34,6 +34,7 @@ import {
   attachmentOf,
   closeQuietly,
   slotsOf,
+  stationMessage,
   stationOf,
   verificationOf,
   verifyOnlyOf,
@@ -52,17 +53,16 @@ import { bearer, json, log, readBody, WorkerError } from "./http.ts";
 import { identify, isAdminHost, reachingUser, userToken } from "./identify.ts";
 import { initAnswer, type InitStep } from "./init.ts";
 import { jobResult, wakeOfBody } from "./job-body.ts";
-import { jobToken, ownJob, tokenJob } from "./job-token.ts";
+import { proposalOfJob } from "./job-proposal.ts";
+import { jobToken, ownJob, requireListed, tokenJob } from "./job-token.ts";
 import {
   hostKey,
   jobKey,
-  projectPrefix,
   stopKey,
   stopPrefix,
   suspendedKey,
 } from "./keys.ts";
 import { liveSummary, OwnerAccount } from "./live.ts";
-import { jobProposal } from "./proposal/index.ts";
 import { ruleRoute } from "./proposal/routes.ts";
 import {
   forgetLimit,
@@ -85,6 +85,7 @@ import {
   isRegistered,
   isRegisteredBy,
   allRepos,
+  correctRepoId,
   register,
   registrationKeys,
   repoName,
@@ -92,7 +93,6 @@ import {
   requireWritable,
   unregister,
 } from "./registry.ts";
-import { repoIdOf } from "./repo-id.ts";
 import type { InstallationState } from "./removal.ts";
 import type { SocketPlatform } from "./socket.ts";
 import type { Usage } from "./usage.ts";
@@ -237,6 +237,7 @@ export class Service {
     if (followed !== undefined) {
       return followed;
     }
+    await this.followRepoId(payload);
     // Before the take-back, so that a push which raises a limit is not followed by a
     // take-back with the old one.
     const pushed = defaultBranchPush(eventName, payload);
@@ -264,6 +265,20 @@ export class Service {
       const registered = pushed !== undefined &&
         (await isRegistered(this.storage, pushed));
       this.readLimitsLater(registered ? { repo: pushed } : {});
+    }
+  }
+
+  /**
+   * Keeps the ids of the registrations of the delivery's repository current, before
+   * anything is taken back or started for it.
+   */
+  private async followRepoId(payload: unknown): Promise<void> {
+    const { repository } = (payload ?? {}) as {
+      repository?: { id?: unknown; full_name?: unknown } | null;
+    };
+    const { id, full_name: repo } = repository ?? {};
+    if (Number.isSafeInteger(id) && isRepoName(repo)) {
+      await correctRepoId(this.storage, repo, id as number);
     }
   }
 
@@ -418,22 +433,27 @@ export class Service {
    * `POST /jobs`: Core's wake of an Issue after a stage (R4.32), or of a
    * repository's verification job. The repository must be registered; an agent job
    * needs a first Assignee who registered it, and a job with any other known first
-   * Assignee is ignored (R4.20, R4.22).
+   * Assignee is ignored (R4.20, R4.22). A limited station wakes only the
+   * repositories of its list.
    */
-  async addJob(request: Request): Promise<Response> {
+  async addJob(request: Request, host: HostRecord): Promise<Response> {
     const body = await readBody(request);
     await this.checkLimits();
     await this.dispatch.takeBack();
     try {
-      return await this.wakeIssue(body);
+      return await this.wakeIssue(body, host);
     } finally {
       this.readLimitsLater({});
     }
   }
 
-  private async wakeIssue(body: Record<string, unknown>): Promise<Response> {
+  private async wakeIssue(
+    body: Record<string, unknown>,
+    host: HostRecord,
+  ): Promise<Response> {
     const wake = wakeOfBody(body);
     const { repo, stage, assignee } = wake;
+    await requireListed(this.storage, host, repo);
     if (!(await isRegistered(this.storage, repo))) {
       throw new WorkerError(404, "REPO_NOT_REGISTERED", `${repo} is not registered`);
     }
@@ -509,9 +529,10 @@ export class Service {
    * `POST /jobs/{id}/token`: an installation token for a job that runs on this host,
    * covering the job's repository and the repositories the host's user registered in
    * this installation, and no other repository (R4.33), with the App's
-   * bot account (R4.60). A host registered with a code gets one only for a
-   * verification stage, narrowed to what that does (see `stageToken`). The token is
-   * neither stored nor logged.
+   * bot account (R4.60). A host registered with a code without a list gets one only
+   * for a verification stage, narrowed to what that does (see `stageToken`), and a
+   * limited station one that covers only repositories it serves (see `jobToken`). The
+   * token is neither stored nor logged.
    */
   async token(installation: number, host: HostRecord, id: string): Promise<Response> {
     // With the known limits only: a read would add to this request's GitHub calls.
@@ -530,29 +551,15 @@ export class Service {
     return json(200, { token, expires_at, bot });
   }
 
-  /**
-   * `GET /jobs/{id}/proposal`: the current Proposal of the project the job's
-   * repository belongs to, or `null`, for the host the job runs on, whoever owns it
-   * (R2.13, R14.10). A light-stage job runs no agent and gets none, so a host
-   * registered with a code never receives one. Writes nothing.
-   */
+  /** `GET /jobs/{id}/proposal` (see `job-proposal.ts`). */
   async proposal(
     installation: number,
     host: HostRecord,
     id: string,
   ): Promise<Response> {
     const { storage, config, deps } = this;
-    const job = await ownJob(storage, host, id);
-    // Without any project there is nothing to ask GitHub for.
-    if (isLight(job.stage) ||
-      (await storage.list({ prefix: projectPrefix, limit: 1 })).size === 0) {
-      return json(200, { proposal: null });
-    }
-    const repoId = await repoIdOf(deps, config, installation, job.repo);
-    const proposal = (await jobProposal(storage, repoId)) ?? null;
-    // Another event may have taken the job back while GitHub was answering.
-    await ownJob(storage, host, id);
-    return json(200, { proposal });
+    const context = { storage, config, deps, installation };
+    return json(200, await proposalOfJob(context, host, id));
   }
 
   /** Where the `/status` answer reads from. */
@@ -618,20 +625,36 @@ export class Service {
     const body = await readBody(request);
     if (typeof body.code === "string") {
       const name = hostName(body.name);
-      return checkInByCode(this.storage, body.code, name, this.deps.now());
+      const now = this.deps.now();
+      const { response, limited } =
+        await checkInByCode(this.storage, body.code, name, now);
+      if (limited) {
+        // Who may run a queued job changed. Nothing is started here.
+        await this.dispatch.tellWaiting();
+      }
+      return response;
     }
     const { user } = await this.identify(installation, request);
     const name = hostName(body.name);
-    const { host, key } = await checkIn(this.storage, user, name, this.deps.now());
-    this.hostSockets.closeHost(host.id, 4001, "HOST_KEY_REPLACED");
+    const release = (id: string) => this.hostSockets.release(id);
+    const { host, key, released } =
+      await checkIn(this.storage, user, name, this.deps.now(), { release });
     log("HOST_CHECKED_IN", { host: name, login: user.login });
+    if (released) {
+      // The repositories of the station may be served as before again.
+      await this.pump();
+    } else {
+      this.hostSockets.closeHost(host.id, 4001, "HOST_KEY_REPLACED");
+    }
     return json(201, { host: name, key });
   }
 
   /** `POST /hosts/codes`, for an installation admin. */
   async createHostCode(installation: number, request: Request): Promise<Response> {
     const { user } = await this.identify(installation, request, { admin: true });
-    return newCode(this.storage, user, this.deps.now());
+    const { repos } = await readBody(request);
+    const { storage, config, deps } = this;
+    return newCode({ storage, config, deps, installation }, user, repos);
   }
 
   /** `GET /hosts`: the user's own hosts, and for the admin every registered host. */
@@ -754,10 +777,10 @@ export class Service {
    */
   async message(socket: HostSocket, data: string | ArrayBuffer): Promise<void> {
     const attachment = attachmentOf(socket);
-    const known =
-      attachment !== undefined &&
-      (await this.storage.get<HostRecord>(hostKey(attachment.hostId))) !== undefined;
-    if (!known) {
+    const record = attachment === undefined
+      ? undefined
+      : await this.storage.get<HostRecord>(hostKey(attachment.hostId));
+    if (attachment === undefined || record === undefined) {
       closeQuietly(socket, 4001, "HOST_KEY_INVALID");
       return;
     }
@@ -821,6 +844,13 @@ export class Service {
         // The host never gets the offer, so the socket goes silent and is dropped.
       }
     }
+    if (record.repos !== undefined) {
+      try {
+        socket.send(stationMessage);
+      } catch {
+        // The station's next `hello` is answered with it again.
+      }
+    }
     // Stops go before jobs, so a host ends an old run before it gets its successor.
     const prefix = stopPrefix(hostId);
     for (const id of (await this.storage.list<string>({ prefix })).values()) {
@@ -850,21 +880,25 @@ export class Service {
     const repo = repoName(owner, name);
     const token = userToken(request);
     const user = await reachingUser(this.deps, token, installation);
-    await this.checkRepo(installation, token, repo);
-    await register(this.storage, repo, user, this.deps.now());
+    const repoId = await this.checkRepo(installation, token, repo);
+    await register(this.storage, repo, user, this.deps.now(), repoId);
     // Who may run a queued job changed. Nothing is started here.
     await this.dispatch.tellWaiting();
     this.readLimitsLater({ repo }, false);
     return json(200, { state: "registered", repo });
   }
 
-  /** Refuses a `repo` the user token may not register in `installation`. */
+  /**
+   * Refuses a `repo` the user token may not register in `installation`, and answers
+   * GitHub's id of it.
+   */
   private async checkRepo(
     installation: number,
     token: string,
     repo: string,
-  ): Promise<void> {
-    requireWritable(repo, await repoAccess(this.deps, token, repo));
+  ): Promise<number | undefined> {
+    const access = await repoAccess(this.deps, token, repo);
+    requireWritable(repo, access);
     try {
       await installationOf(this.deps, this.config, installation, repo);
     } catch (error) {
@@ -874,6 +908,7 @@ export class Service {
       }
       throw error;
     }
+    return access!.id;
   }
 
   /** `POST /repos/{owner}/{repo}/init/{plan,apply,readback}` (see `init.ts`). */

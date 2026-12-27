@@ -70,6 +70,8 @@ test("every key keeps its stored text", () => {
   assert.deepEqual(keys.totalRange("2026-12-01", "2026-12-10"),
     { start: "total:2026-12-01", end: "total:2026-12-10;" });
   assert.equal(keys.expiredKey, "meta:expired");
+  assert.equal(keys.namedPrefix, "named:");
+  assert.equal(keys.namedKey("7:box"), "named:7:box");
   assert.equal(keys.diagPrefix, "diag:");
   assert.equal(keys.diagKey("Own/Repo"), "diag:own/repo");
   assert.equal(keys.diagUserPrefix(7), "diagu:7:");
@@ -99,6 +101,7 @@ test("no prefix or fixed key starts another", () => {
     [upToColon(keys.countKey("d", 1)), ["countKey", "countRange"]],
     [upToColon(keys.totalKey("d")), ["totalKey", "totalRange"]],
     [keys.hostPrefix, ["hostPrefix", "hostKey"]],
+    [keys.namedPrefix, ["namedPrefix", "namedKey"]],
     [keys.commandPrefix, ["commandPrefix", "commandKey"]],
     [upToColon(keys.commandHostPrefix("h")),
       ["commandHostPrefix", "commandHostKey"]],

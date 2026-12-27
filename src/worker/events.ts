@@ -56,7 +56,7 @@ const ignored = (code: string, repo?: string): DeliveryDecision => ({
   ...(repo === undefined ? {} : { repo }),
 });
 
-function isRepoName(value: unknown): value is string {
+export function isRepoName(value: unknown): value is string {
   return typeof value === "string" && /^[^/\s]+\/[^/\s]+$/.test(value);
 }
 

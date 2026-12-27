@@ -96,8 +96,8 @@ export class HostSockets {
    * would otherwise lose. Dispatch, `/live` and `/status` all use this one check, so
    * they cannot disagree. A socket the Worker has just closed
    * (for example on revoke) can stay in `getWebSockets()` until its close handshake
-   * ends, so a host whose record is gone is left out. Whether a host is hosted comes
-   * from its record, never from the socket.
+   * ends, so a host whose record is gone is left out. Whether a host is hosted, and
+   * the list of a limited station, come from its record, never from the socket.
    */
   async connected(): Promise<HostView[]> {
     // Only the records of the hosts on the sockets, not of every registered host.
@@ -117,11 +117,14 @@ export class HostSockets {
         lost.set(id, Math.max(lost.get(id) ?? 0, this.lastLife(socket, attachment)));
         this.dropSilent(socket, attachment);
       } else {
-        const hosted = record.code === true ? { hosted: true as const } : {};
+        const { repos } = record;
+        const kind = repos !== undefined
+          ? { repos }
+          : record.code === true ? { hosted: true as const } : {};
         const { verification, verifyOnly } = attachment;
         const only = verifyOnly === true ? { verifyOnly } : {};
         const counts = declaredCounts(slots, attachment.station);
-        hosts.set(id, { id, userId, ...counts, verification, ...hosted, ...only });
+        hosts.set(id, { id, userId, ...counts, verification, ...kind, ...only });
       }
     }
     for (const [id, since] of lost) {
@@ -161,6 +164,19 @@ export class HostSockets {
       if (socket !== keep) {
         closeQuietly(socket, code, reason);
       }
+    }
+  }
+
+  /**
+   * Stops the host's sockets counting for good and closes them, as when its key is
+   * replaced by one that may do more. A closed socket can stay listed and still send
+   * messages, so the whole attachment is cleared: a late `hello` on it finds none and
+   * closes the socket again. Nothing is awaited.
+   */
+  release(hostId: string): void {
+    for (const socket of this.ctx.getWebSockets(hostId)) {
+      socket.serializeAttachment(null);
+      closeQuietly(socket, 4001, "HOST_KEY_REPLACED");
     }
   }
 

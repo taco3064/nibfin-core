@@ -8,7 +8,9 @@
 // installation admin's token and `GET /status` such a token or a host key, everything
 // else a host key; the key of a host registered with a code reaches only
 // `/hosts/connect`, `/hosts/self` and the `token`, `done` and `proposal` of a job, and
-// gets a token only for a verification stage running on it and no Proposal. Everything
+// gets a token only for a verification stage running on it and no Proposal. A code that
+// names repositories gives a key that also reaches `POST /jobs` and a job's `limit`,
+// and gets tokens and the Proposal for its own jobs of those repositories. Everything
 // under `/projects` takes such a user access token (`proposal/routes.ts`).
 // `POST /hosts/{user_id}/{name}/commands` and `GET /commands/{id}` take a user token,
 // `POST /hosts/commands/{id}/started` and `.../done` the key of a host that was not
@@ -54,7 +56,7 @@ function jobRoute(
   const job = /^\/jobs\/([0-9a-f-]{36})\/(done|token|limit)$/.exec(path);
   const read = /^\/jobs\/([0-9a-f-]{36})\/proposal$/.exec(path);
   if (method === "POST" && path === "/jobs") {
-    return () => service.addJob(request);
+    return () => service.addJob(request, host);
   }
   if (method === "GET" && path === "/status") {
     return () => service.status(installation, host);
@@ -101,7 +103,11 @@ async function hostRoute(
   // A hosted operator must not see or change the owner's work (R5.100, R5.102): it
   // gets only what running its verification stages takes.
   const open = /^\/jobs\/[0-9a-f-]{36}\/(done|token|proposal)$/;
-  if (host.code === true && !open.test(path)) {
+  // A limited station also wakes the Issues of its repositories and sets the limit of
+  // their verification passes.
+  const limited = host.repos !== undefined && method === "POST" &&
+    (path === "/jobs" || /^\/jobs\/[0-9a-f-]{36}\/limit$/.test(path));
+  if (host.code === true && !open.test(path) && !limited) {
     const message = "A host registered with a code may not use this endpoint";
     throw new WorkerError(403, "HOST_NOT_ALLOWED", message);
   }
