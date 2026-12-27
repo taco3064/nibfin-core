@@ -10,8 +10,10 @@
 // A host serves each Worker it is connected to with one `Host` of its own. Every named
 // connection has job directories, logs and container labels of its own, so that each
 // finds its own jobs after a restart. The station owner's connections (the default one
-// and `own` ones) run every job with the owner's login and tool cache; a hosting
-// connection runs only verification stages, with a tool cache of its own (R5.100,
+// and `own` ones) run every job with the owner's login and tool cache. A hosting
+// connection has a tool cache of its own and runs verification stages; when its Worker
+// answers that the station is limited to the customer's repositories, it also runs their
+// other jobs, agent ones with the login on the station (`agent-access.ts`, R5.100,
 // R5.102).
 //
 // A job leaves the host after `done` (R4.56), or when the Worker no longer runs it
@@ -27,6 +29,7 @@
 // job is written to GitHub any more, and the stop is acked.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { type AgentAccess, loginShared } from "./agent-access.ts";
 import { pullImage } from "./pull-image.ts";
 import type { ActingClient } from "../github/client.ts";
 import type { writeVerifyStatus } from "../github/verification.ts";
@@ -43,6 +46,9 @@ import { HostError } from "./errors.ts";
 import { closedMeanwhile, issueDeleted } from "./issue-check.ts";
 import { removeTree } from "./files.ts";
 import { type HostJob, InvalidJob, isLight, jobReference } from "./job.ts";
+import {
+  type Entry, isStopped, listedJob, Stop, unlessStopped,
+} from "./job-entry.ts";
 import { containerfileOf, projectImageOf } from "./job-image.ts";
 import { JobLog, logPath, pruneLogs } from "./job-log.ts";
 import { readReportedCause } from "./job-result.ts";
@@ -71,6 +77,8 @@ export interface HostDeps {
   settings: HostSettings;
   /** The named connection this serves; absent for the default connection. */
   connection?: string;
+  /** What this connection may run now. */
+  access: AgentAccess;
   /** The places shared with the host's other connections. */
   pool: SlotPool;
   worker: {
@@ -112,57 +120,21 @@ export interface HostDeps {
   onChange(): void;
 }
 
-interface Entry {
-  job: HostJob;
-  state: "running" | "held" | "waiting";
-  /** Set once Podman said that a waiting job has no container. */
-  absent?: boolean;
-  /** The job's usage record is written. */
-  recorded?: boolean;
-  code?: string;
-  /** Why the job is held: the original cause, masked, and the next step. */
-  reason?: string;
-  startedAt: number;
-  /**
-   * Where the job's usage starts without a container, when it waited for a build or
-   * ran one: the wait for another job's build counts for no one (R5.101).
-   */
-  usageFrom?: number;
-  token?: JobToken;
-  outcome?: Outcome;
-  /**
-   * The failure report or the stage's result is written; a resumed job does not write
-   * it again.
-   */
-  reported?: boolean;
-  /**
-   * Aborted once the Worker told the host to stop the job. The job then does no more
-   * work: no GitHub request, no relayed wake, no report and no result of its own.
-   */
-  stop: AbortController;
-  /** A stopped job's container is removed: it takes no place and is not listed. */
-  freed?: boolean;
-}
-
 /** A job token used for a report must be good for at least this long. */
 const tokenMarginMs = 5 * 60 * 1000;
-
-/** Thrown inside a run that ends early: the job is held, handed back or stopped. */
-class Stop extends Error {}
 
 /** The result that acks a stop notice. */
 const stoppedResult = "JOB_STOPPED";
 
-function isStopped(entry: Entry): boolean {
-  return entry.stop.signal.aborted;
-}
-
-/** Ends the run of a job the host was told to stop, before it does anything more. */
-function unlessStopped(entry: Entry): void {
-  if (isStopped(entry)) {
-    throw new Stop();
-  }
-}
+/**
+ * The refusals that end a job, which is acked with a result, each with the next step
+ * for its log.
+ */
+const endings = {
+  APP_NOT_INSTALLED: "Install the Nibfin App on the repository; the next event wakes it",
+  REPO_NOT_SERVED: "The repository is no longer registered for this station; the next " +
+    "event after it is registered again wakes the Issue",
+};
 
 export class Host {
   readonly #deps: HostDeps;
@@ -194,21 +166,7 @@ export class Host {
   jobs(): StatusJob[] {
     const { connection } = this.#deps;
     const listed = [...this.#jobs.values()].filter(({ freed }) => freed !== true);
-    return listed.map(({ job, state, code, reason, startedAt }) => ({
-      id: job.id,
-      ...(connection === undefined ? {} : { connection }),
-      repo: job.repo,
-      ...(job.issue === undefined ? {} : { issue: job.issue }),
-      ...(job.sha === undefined ? {} : { sha: job.sha }),
-      stage: job.stage,
-      ...(job.provider === undefined ? {} : { provider: job.provider }),
-      ...(job.verifyStage === undefined ? {} : { verifyStage: job.verifyStage }),
-      state,
-      ...(code === undefined ? {} : { code }),
-      ...(reason === undefined ? {} : { reason }),
-      startedAt: new Date(startedAt).toISOString(),
-      log: logPath(this.#dir, job.id),
-    }));
+    return listed.map((entry) => listedJob(entry, connection, this.#dir));
   }
 
   /** Resolves once no job is running (held ones stay held). */
@@ -222,20 +180,28 @@ export class Host {
    * A job from the Worker. A job still running or waiting is a replay and is ignored,
    * keeping its place, as is one being stopped; a held job continues in the place it
    * kept. A new job starts now, or waits for a place of its kind. One that has already
-   * `started`, as an exited container found on start, takes its place at once. A hosting
-   * connection takes only verification stages.
+   * `started`, as an exited container found on start, takes its place at once.
+   *
+   * A new job the connection may not run now is refused; one that started was allowed
+   * when it did. A job refused for a shared login is not acked: the Worker keeps it on
+   * this station and sends it again after each `hello`.
    */
   handle(job: HostJob, started = false): void {
-    if (this.#hosting && job.verifyStage === undefined) {
-      const why = "a hosting connection takes only verification stages";
-      void this.rejectInvalid(new InvalidJob(job.id, why));
-      return;
-    }
     const known = this.#jobs.get(job.id);
     if (known !== undefined) {
       if (known.state === "held" && !isStopped(known)) {
         this.#start(job.id);
       }
+      return;
+    }
+    const refused = started ? undefined : this.#deps.access.refusal(job);
+    if (refused === "JOB_INVALID") {
+      const why = "a hosting connection takes only verification stages";
+      void this.rejectInvalid(new InvalidJob(job.id, why));
+      return;
+    }
+    if (refused === loginShared) {
+      this.#deps.log(`job ${job.id}: ${refused}: not run; it waits at the Worker`);
       return;
     }
     const entry: Entry = {
@@ -602,7 +568,7 @@ export class Host {
       log.line(`Re-attached to the running container ${name}`);
       return this.#follow(entry, log);
     }
-    const token = await this.#token(entry, log, "APP_NOT_INSTALLED");
+    const token = await this.#token(entry, log);
     // Only an agent stage reads a product authority.
     const proposal = isLight(job.stage)
       ? undefined
@@ -675,12 +641,13 @@ export class Host {
   /**
    * The job's token (step 2), kept on the entry. `JOB_NOT_YOURS` drops the job, as
    * does `HOST_NOT_ALLOWED`, which a Worker answers a host registered with a code for
-   * any job but a verification stage running on it. `HOST_KEY_INVALID` stops the link,
-   * `APP_NOT_INSTALLED` acks the job with `noApp`, and any other failure holds it;
-   * each ends the run with `Stop`. So does any answer for a job stopped meanwhile, of
-   * which only a refused host key still counts.
+   * any job it does not let that host run. `HOST_KEY_INVALID` stops the link,
+   * `APP_NOT_INSTALLED` and `REPO_NOT_SERVED` ack the job, and any other failure holds
+   * it; each ends the run with `Stop`. So does any answer for a job stopped meanwhile,
+   * of which only a refused host key still counts. A job that already has a result,
+   * `outcome`, is acked with that in place of the refusal's code.
    */
-  async #token(entry: Entry, log: JobLog, noApp: string): Promise<JobToken> {
+  async #token(entry: Entry, log: JobLog, outcome?: string): Promise<JobToken> {
     const { id } = entry.job;
     let token: JobToken;
     try {
@@ -688,19 +655,29 @@ export class Host {
     } catch (error) {
       const code = codeOf(error);
       log.line(`No job token: ${describeFailure(error)}`);
-      if (code !== "APP_NOT_INSTALLED") {
+      if (code !== "APP_NOT_INSTALLED" && code !== "REPO_NOT_SERVED") {
         return this.#refused(entry, log, code);
       }
-      unlessStopped(entry);
-      log.line("Install the Nibfin App on the repository; the next event wakes it");
-      await this.#ack(entry, noApp, log);
-      throw new Stop();
+      return this.#end(entry, log, code, outcome ?? code);
     }
     unlessStopped(entry);
     entry.token = token;
     log.mask(token.token);
     log.line(`Got a job token for ${entry.job.repo} as ${token.bot.login}`);
     return token;
+  }
+
+  /** Acks a job that gets no more from the Worker with `result`, and ends its run. */
+  async #end(
+    entry: Entry,
+    log: JobLog,
+    code: keyof typeof endings,
+    result: string,
+  ): Promise<never> {
+    unlessStopped(entry);
+    log.line(endings[code]);
+    await this.#ack(entry, result, log);
+    throw new Stop();
   }
 
   /**
@@ -735,7 +712,10 @@ export class Host {
       proposal = await this.#deps.worker.proposal(entry.job.id);
     } catch (error) {
       log.line(`No Proposal: ${describeFailure(error)}`);
-      return this.#refused(entry, log, codeOf(error));
+      const code = codeOf(error);
+      return code === "REPO_NOT_SERVED"
+        ? this.#end(entry, log, code, code)
+        : this.#refused(entry, log, code);
     }
     unlessStopped(entry);
     return proposal;

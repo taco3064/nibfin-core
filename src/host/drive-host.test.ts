@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { makeTempDir } from "../agent/fake-cli.test.ts";
 import type { ActingClient } from "../github/client.ts";
 import type { GitCall } from "../stages/git.ts";
+import { AgentAccess } from "./agent-access.ts";
 import { HostError } from "./errors.ts";
 import {
   fakePodman,
@@ -261,9 +262,11 @@ export async function harness(options: {
   let clock = now;
   const images = options.images ??
     new ProjectImages({ podman: client, now: () => clock, after: timers.after });
+  const access = new AgentAccess(settings, options.connection);
   const host = new Host({
     settings,
     connection: options.connection,
+    access,
     pool,
     worker: {
       token: async (id) => {
@@ -382,7 +385,7 @@ export async function harness(options: {
   const runs = () => podman.calls.filter((c) => c.args[0] === "run");
   const log = (id: string) => readFile(join(dir, "logs", `${id}.log`), "utf8");
   return {
-    dir, settings, world, host, podman, runs, tokens, tokenCalls, proposals,
+    dir, settings, world, host, access, podman, runs, tokens, tokenCalls, proposals,
     proposalCalls, done, doneFailures,
     gitCalls, reports, reportFailures, sockets, workerCalls, lines, log, gate, signals,
     setGitFails: (value: boolean) => (gitFails = value),

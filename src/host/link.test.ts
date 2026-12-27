@@ -33,6 +33,7 @@ function harness() {
   const invalid: InvalidJob[] = [];
   const stops: string[] = [];
   const waiting: object[] = [];
+  const stations: boolean[] = [];
   let events = 0;
   const link = new WorkerLink({
     base: "https://w.example",
@@ -63,14 +64,15 @@ function harness() {
     onInvalidJob: (error) => invalid.push(error),
     onStop: (id) => stops.push(id),
     onWaiting: (said) => waiting.push(said),
+    onStation: (said) => stations.push(said),
     onHostEvent: () => {
       events += 1;
     },
   });
   const last = () => connections[connections.length - 1];
   return {
-    link, timers, connections, lines, states, jobs, invalid, stops, waiting, last,
-    events: () => events,
+    link, timers, connections, lines, states, jobs, invalid, stops, waiting, stations,
+    last, events: () => events,
   };
 }
 
@@ -301,7 +303,8 @@ describe("WorkerLink told to declare other counts", () => {
   });
 
   it("says verifyOnly for a connection that takes only stages", () => {
-    assert.equal(helloMessage({ jobs: 0, providers: [], verificationSlots: 2 }, true),
+    const stagesOnly = { jobs: 0, providers: [], verificationSlots: 2 };
+    assert.equal(helloMessage({ ...stagesOnly, verifyOnly: true }),
       '{"type":"hello","slots":{},"verification":2,"alive":true,"waiting":true,' +
         '"verifyOnly":true}');
   });

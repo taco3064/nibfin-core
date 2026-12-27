@@ -34,8 +34,9 @@ export interface Cgroup {
  * top-level `worker`, `installation` and `user`) has no `id` and is the station
  * owner's. A named one, an entry of `connections`, has a `kind`: `own` is a further
  * installation of the owner's, which takes every job like the default connection;
- * `hosting` serves a customer, takes only verification stages and keeps its files,
- * tool cache and builds apart (Proposal R5.100, R5.102).
+ * `hosting` serves a customer and keeps its files, tool cache and builds apart. It
+ * takes verification stages, and the customer's other jobs only when its Worker says
+ * that the station is limited to repositories (Proposal R5.100, R5.102).
  */
 export interface ConnectionSettings {
   id?: string;
