@@ -19,7 +19,7 @@ export function consentCommentKey(id: number): string {
 export function consentBody(login: string): string {
   return [
     `@${login}, you are an Assignee of this Issue, and Nibfin runs this Issue's ` +
-      "stages on the hosts of its first Assignee.",
+      "stages for its first Assignee.",
     "Nibfin has added `pause` and is waiting: read the Issue, then remove the " +
       "`pause` label to start.",
     "This is a consent step, not a security control: anyone who can edit labels " +

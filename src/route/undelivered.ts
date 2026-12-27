@@ -66,9 +66,9 @@ export async function stopUndelivered(
         "written");
       return true;
     }
-    // This job may run on any host of the Worker, so it does not show that the Worker
-    // serves the first Assignee: a route job naming them decides, and the Worker
-    // ignores it when it does not serve them (an ordinary assignment).
+    // This job does not name the first Assignee, so it does not show that the Worker
+    // serves them: a route job naming them decides, and the Worker ignores it when it
+    // does not serve them (an ordinary assignment).
     scope.log(
       `${name}: ${urls} closed without delivered; the stop is left to a route job for ` +
         "the first Assignee",
@@ -83,9 +83,9 @@ export async function stopUndelivered(
 
 /**
  * Whether this job is the Issue's own job and names its first Assignee
- * (Proposal R4.20). The Worker starts a job that names an Assignee only on that user's
- * hosts, so such a job shows that the Worker serves them; a job without an Assignee
- * may run on any host.
+ * (Proposal R4.20). The Worker queues a job that names an Assignee only when that
+ * Assignee registered the repository, so such a job shows that the Worker serves them;
+ * a job without an Assignee is queued whoever the first Assignee is.
  */
 function namesFirstAssignee(
   scope: WorkerScope,

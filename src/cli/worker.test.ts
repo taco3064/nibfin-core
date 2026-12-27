@@ -147,7 +147,8 @@ describe("askWorkerConsent", () => {
     assert.ok(issues.main.labels.includes("pause"));
     const asked = issues.marked(consentCommentKey(7));
     assert.equal(asked.length, 1);
-    assert.match(asked[0].body, /on the hosts of its first Assignee\./);
+    const whose = /Nibfin runs this Issue's stages for its first Assignee\./;
+    assert.match(asked[0].body, whose);
     assert.equal(asked[0].body.endsWith(consentBody("ann")), true);
     assert.deepEqual(issues.marked(consentCommentKey(8)), []);
     assert.match(logs.join("\n"), /consent of Assignee\(s\) 7; nothing dispatched/);
