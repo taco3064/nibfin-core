@@ -577,8 +577,8 @@ as its markdown export. Any other job is `403 JOB_NOT_YOURS`. It is `{proposal: 
 for a repository in no project, a project without a version, and a job that runs no agent
 (`route`, `finish`, `verify`), so a host registered with a code that names no repository
 receives none. A station limited to repositories receives the Proposal of its own agent
-jobs, and is `403 REPO_NOT_SERVED` when your registration of the job's repository is
-gone or the id GitHub answers for it is not in its list. The
+jobs, and is `403 REPO_NOT_SERVED` when the code creator's registration of the job's
+repository is gone or the id GitHub answers for it is not in its list. The
 repository's GitHub id, by which projects hold it, is read with a token narrowed to that
 repository and `metadata: read`, which is neither answered, stored nor logged (at most
 3 GitHub calls, none when the installation has no project). A failed read is an error,

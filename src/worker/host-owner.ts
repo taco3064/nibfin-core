@@ -18,7 +18,8 @@ import { json, log, WorkerError } from "./http.ts";
 import { hostKey } from "./keys.ts";
 import type { Config } from "./config.ts";
 import type { GitHubDeps } from "./github.ts";
-import { installedIds, type NamedRepo, requestedRepos } from "./named-repos.ts";
+import type { NamedRepo } from "./named-repos.ts";
+import { installedIds, requestedRepos } from "./named-request.ts";
 import {
   isRegisteredBy,
   type Registration,
