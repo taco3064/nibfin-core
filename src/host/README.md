@@ -329,8 +329,9 @@ differs. The paths below are the default connection's; a named connection of eit
 kind has them under `connections/<id>/`.
 
 1. A container of the job (`nibfin-job-<id>`, or a named connection's name; see Job
-   containers) that still exists is re-attached: a running one is followed, an exited one
-   gives its exit code. Then step 7.
+   containers) that has started is re-attached: a running one is followed, an exited one
+   gives its exit code. Then step 7. One that never started (`created` or
+   `initialized`) is removed, and the job goes on with step 2.
 2. `POST /jobs/{id}/token` gives the token and the App bot (R4.33, R4.60).
    `JOB_NOT_YOURS`, or `HOST_NOT_ALLOWED` for a host registered with a code, drops the
    job without an ack; `HOST_KEY_INVALID` stops the link;
@@ -360,9 +361,15 @@ kind has them under `connections/<id>/`.
    When the file cannot be read or is invalid, no official image is removed, nothing is
    pruned and the job log says why. With a Containerfile, the project image is then
    reused or built (`STAGE_IMAGE_BUILD_FAILED`).
-6. The job socket opens, then `podman run --detach` starts the container (below). A
-   failed start is `HOST_CONTAINER_START_FAILED` with Podman's error. `podman logs
-   --follow` streams into the job log and `podman wait` gives the exit code.
+6. The job socket opens, then `podman run --detach` starts the container (below). Setting
+   up the container's user namespace can fail for a moment (R4.42), so a start whose
+   Podman error names `ping_group_range`, `uid_map` or `gid_map` is tried again inside
+   the job, up to 3 times, after 1, 4 and 9 seconds; the job log shows each failed try,
+   its cause and the wait. Before a retry, the container the failed start left is
+   removed without `--force`. When it turns out to have started, it is followed and no
+   other is started; when Podman cannot tell, there is no further try. Any other failed
+   start, and the last try's, is `HOST_CONTAINER_START_FAILED` with Podman's error.
+   `podman logs --follow` streams into the job log and `podman wait` gives the exit code.
 7. Exit 0 is the result `success`. Otherwise the host reads the cause code Core left in
    `out/result.json` (`job-result.ts`: a regular file, no symbolic link, at most 4 KiB,
    `{"code": …}` with a code of capitals, digits and `_`; anything else is no cause).
@@ -458,7 +465,8 @@ The stop is acked with `POST /jobs/{id}/done {"result": "JOB_STOPPED"}`. A held 
 an id the host does not know (such as a container left from before a restart), are
 acked at once. While the job's run is still under way, such as in a `git clone`, a
 `podman pull`, `podman logs` or `podman wait` that has not returned, the ack waits for
-its end: the run then starts nothing more, removes the container and directory once
+its end (a wait before a retry of a pull or a container start is one such place): the
+run then starts nothing more, removes the container and directory once
 more, and acks. A run that never ends keeps no place and delays no other job; the stop
 comes again with each `hello`, and a restart of nibfin-host ends the run.
 
@@ -474,7 +482,10 @@ carries this host's own label or one of its named connections' (see Job containe
 each through that connection's Worker, and no other (the start-up sweep).
 It also re-attaches every running one, before the first `status.json` is written, so a
 status read during the restart still lists the running jobs (a caller waiting for them
-keeps waiting). The Worker's later replay of such a job is ignored as a replay.
+keeps waiting). The Worker's later replay of such a job is ignored as a replay. A
+container that never started, such as one a failed start left, is not a finished job:
+the sweep skips it, it takes no place for a waiting job, and the replayed job removes it
+and starts again.
 
 ## Job containers
 

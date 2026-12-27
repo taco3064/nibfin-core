@@ -55,12 +55,19 @@ export function containerName(
   return `nibfin-job-${scope}-${id}`;
 }
 
-/** A job container's state: running, or exited with its code. */
+/** A job container's state: never started, running, or exited with its code. */
 export interface ContainerState {
   running: boolean;
   exitCode: number;
   /** Whether Podman recorded an OOM kill; absent when it gave neither true nor false. */
   oomKilled?: boolean;
+  /** Set for a container that never started, such as one a failed start left. */
+  unstarted?: true;
+}
+
+/** Whether Podman's status is one of a container that has not started yet. */
+function isUnstarted(status: unknown): boolean {
+  return status === "created" || status === "initialized";
 }
 
 /** The kind of work a job's usage record counts; light jobs have none (R5.101). */
@@ -186,28 +193,38 @@ export class Podman {
       "container",
       "inspect",
       "--format",
-      "{{.State.Running}} {{.State.ExitCode}} {{.State.OOMKilled}}",
+      "{{.State.Running}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.Status}}",
       name,
     ]);
-    const [running, code, oom] = out.trim().split(" ");
+    const fields = out.trim().split(" ");
+    const [running, code, oom] = fields;
     const state: ContainerState = { running: running === "true", exitCode: Number(code) };
     if (oom === "true" || oom === "false") {
       state.oomKilled = oom === "true";
+    }
+    // Read from the end: a missing OOM value prints as two words. A status that says
+    // nothing counts as started, so that no job is run twice.
+    if (isUnstarted(fields.at(-1))) {
+      state.unstarted = true;
     }
     return state;
   }
 
   /**
-   * The times and job kind of the container `name`, or `undefined` when there is none
-   * or Podman does not say.
+   * The times and job kind of the container `name`, or `undefined` when there is none,
+   * it never started or Podman does not say.
    */
   async ran(name: string): Promise<ContainerRun | undefined> {
     try {
       const out = await this.required(["container", "inspect", name]);
       const [{ State: state, Config: config }] = JSON.parse(out) as [{
-        State?: { StartedAt?: unknown; FinishedAt?: unknown };
+        State?: { Status?: unknown; StartedAt?: unknown; FinishedAt?: unknown };
         Config?: { Labels?: Record<string, string> | null };
       }];
+      // Nothing ran, so the container has no time of its own to record.
+      if (isUnstarted(state?.Status)) {
+        return undefined;
+      }
       // A job that built its image counts from the build's start (R5.101).
       const times = [
         timeOf(config?.Labels?.[`${labelPrefix}.build-started`]),
@@ -245,6 +262,14 @@ export class Podman {
   /** Removes the container, running or not; a container already gone is fine. */
   async remove(name: string): Promise<void> {
     await this.required(["rm", "--force", "--ignore", name]);
+  }
+
+  /**
+   * Removes a container that is not running; Podman refuses a running one, so a start
+   * that succeeded meanwhile is not undone. A container already gone is fine.
+   */
+  async removeUnstarted(name: string): Promise<void> {
+    await this.required(["rm", "--ignore", name]);
   }
 
   /**
