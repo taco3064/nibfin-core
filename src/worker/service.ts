@@ -4,8 +4,9 @@
 // record of the installation or its account (Proposal R2.12). The hosts' sockets
 // (`host-sockets.ts`), pushing and taking back jobs (`dispatch.ts`), the `/status`
 // answer (`answers.ts`), the checks of a job's request (`job-body.ts`) and of the caller
-// (`identify.ts`), the job a host asks about and the token it may get (`job-token.ts`)
-// and the App's bot account (`bot.ts`) have their own modules.
+// (`identify.ts`), the job a host asks about and the token it may get (`job-token.ts`),
+// its Proposal (`job-proposal.ts`) and the App's bot account (`bot.ts`) have their own
+// modules.
 import type { HostSocket } from "cloudflare:workers";
 import { aliveMessage } from "./alive.ts";
 import {

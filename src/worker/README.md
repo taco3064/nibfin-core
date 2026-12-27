@@ -5,7 +5,8 @@ R1.1, R2.10). GitHub sends the App's webhooks to it; the Worker checks them, dec
 which Issue to wake, queues the work and hands it to the connected hosts of that
 installation over WebSocket (R4.54–R4.58). It also mints installation tokens for the
 hosts that cover a job's repository and the repositories its user registered in the same
-installation (R4.33). It reads one setting from a repository's `.nibfin/settings.json`: how long a
+installation (R4.33). A registration code can name repositories, which limits its
+station to them ("Registration codes"). It reads one setting from a repository's `.nibfin/settings.json`: how long a
 host may be offline before its job is taken back (R7.14, "Offline limit"). It writes to
 GitHub only for `init` and to answer a `pending` Issue, both with the user's token (see
 "Init" and "Exclusion"), and to announce a new Proposal version (see "Projects and
@@ -17,8 +18,9 @@ Each installation has its own Durable Object (`NibfinQueue`, named
 records are stored apart and no request for one reads another's (R2.13, R4.31). An
 object holds only what R2.12 lists: projects and their Proposals with every version and
 its editor (see "Projects and Proposals"), registered repositories and who registered them
-(under both the repository and the user),
-hosts and the SHA-256 of their keys, queued and running jobs and the 24-hour job records,
+(under both the repository and the user), with GitHub's id of each repository,
+hosts and the SHA-256 of their keys, the repositories of each station limited to
+repositories (`named:`), queued and running jobs and the 24-hour job records,
 besides the queue's own bookkeeping, unspent registration codes' hashes, what was read of
 offline limits and the App's bot account, and whether the installation is suspended
 (`meta:suspended`). Two indexes are derived from what was read of offline limits and
@@ -240,7 +242,9 @@ The one exception is a user revoking the App (see "Webhooks").
   `POST /hosts` returns it once; only its SHA-256 is stored, and it is valid in that
   installation only. The key of a host registered with a code reaches only
   `GET /hosts/connect`, `DELETE /hosts/self`, `POST /jobs/{id}/token`,
-  `GET /jobs/{id}/proposal` and `POST /jobs/{id}/done` (see "Registration codes").
+  `GET /jobs/{id}/proposal` and `POST /jobs/{id}/done`. When the code named
+  repositories, the key also reaches `POST /jobs` and `POST /jobs/{id}/limit`, each only
+  for its repositories (see "Registration codes").
 - **registration code** (`code` in the body): `POST /hosts`, instead of a user token (see
   "Registration codes").
 - **webhook signature**: `/webhook` needs a valid `X-Hub-Signature-256`.
@@ -264,8 +268,8 @@ serves only `GET /live` and the paths of "MCP", and answers every other path
 | `GET /installations` | user token | `{installations: [{id, account: {login, type}, repos, hosts}], complete}` |
 | `POST /hosts` `{name}` | user token | `201 {host, key}`; a host already registered gets a new key, and its old key and sockets stop |
 | `POST /hosts` `{name, code}` | registration code | `201 {host, key}`; the code is spent. A registered host is never replaced |
-| `POST /hosts/codes` | admin's user token | `201 {code, expires_at}` |
-| `GET /hosts` | user token | `{hosts: [{user_id, name, login, code, online, created_at}]}`: the user's own, and every host for the admin |
+| `POST /hosts/codes` `{repos?: ["<owner>/<name>"]}` | admin's user token | `201 {code, expires_at}`, with `repos` when the request named some (see "Registration codes") |
+| `GET /hosts` | user token | `{hosts: [{user_id, name, login, code, repos?, online, created_at}]}`: the user's own, and every host for the admin. Only a station limited to repositories has `repos` |
 | `DELETE /hosts/{user_id}/{name}` | user token | `{state: "revoked"}`, with the effects of `DELETE /hosts/self`; another user's host only for the admin, else `403 NOT_ADMIN` |
 | `POST /hosts/{user_id}/{name}/commands` `{command, value, mode}` | user token | `201 {id, state: "pending", ...}` or `200 {state: "run_on_host", reason, command}`, see "Host commands" |
 | `GET /commands/{id}` | user token | the record of the caller's command, with `state` `pending` or `finished`; when pending, `progress` and `message`; when finished, `outcome`; `picked_up_at` once the pickup is reported (see "Host commands"), else `404 COMMAND_NOT_FOUND` |
@@ -318,7 +322,9 @@ one installation, in the shape the website's Live Worker reads (R9.57):
 It covers only the installation's account user, the Owner:
 
 - `hosts`, `shared`, `providers`, `slots` and `verification`: the Owner's own hosts,
-  those registered with a code the Owner created included. The busy and idle job slots
+  those registered with a code the Owner created included; the job places of those limited
+  to repositories are counted when they take agent jobs, and a place that runs another
+  user's job shows as idle. The busy and idle job slots
   are those of `shared`: `busy`, and `total` less `busy` (never below 0), see "Job
   counts".
 - `queued`, `running` and `jobs`: only jobs of repositories the Owner registered that are
@@ -569,7 +575,10 @@ holds them, with `texts_complete: false` when it stops early.
 whoever owns the host, the latest version of the project that holds the job's repository,
 as its markdown export. Any other job is `403 JOB_NOT_YOURS`. It is `{proposal: null}`
 for a repository in no project, a project without a version, and a job that runs no agent
-(`route`, `finish`, `verify`), so a host registered with a code receives none. The
+(`route`, `finish`, `verify`), so a host registered with a code that names no repository
+receives none. A station limited to repositories receives the Proposal of its own agent
+jobs, and is `403 REPO_NOT_SERVED` when your registration of the job's repository is
+gone or the id GitHub answers for it is not in its list. The
 repository's GitHub id, by which projects hold it, is read with a token narrowed to that
 repository and `metadata: read`, which is neither answered, stored nor logged (at most
 3 GitHub calls, none when the installation has no project). A failed read is an error,
@@ -802,7 +811,10 @@ Each user registers the repositories they use Nibfin in and owns their own hosts
 (R5.29, R5.35, R5.56). A registration says "this user uses Nibfin in this repository".
 `DELETE /repos` removes only the caller's, and `GET /repos` lists only the caller's
 (R5.50). A repository's events are handled while anyone has registered it. A user's
-hosts serve every repository that user registered in the installation.
+hosts serve every repository that user registered in the installation, with two
+exceptions (see "Registration codes"): a station limited to repositories serves only
+those of its list, and the agent jobs and passes of a repository that such a list holds
+run only on such stations.
 
 `PUT /repos/{owner}/{repo}` needs no admin rights (R5.87). It checks, in this order, and
 writes only when all of them pass:
@@ -960,11 +972,20 @@ refused JWT) and no token. Nothing is cached: each mint reads the current
 registrations, and a token already handed out keeps its repositories until it
 expires (an hour at most).
 
-A host registered with a code gets a token only for a verification stage running on it;
+A host registered with a code that names no repository gets a token only for a
+verification stage running on it;
 for any other id the answer is `403 HOST_NOT_ALLOWED`. Such a job runs no Core and no
 agent: the host fetches the commit and writes one commit status. Its token is therefore
 narrowed to the job's repository with `contents: read` and `statuses: write`, and the
 Worker lists no repositories for it.
+
+A station limited to repositories gets tokens for the jobs running on it whose repository
+it serves, minted by GitHub's repository ids, so that neither a rename nor a reused name
+widens them. A verification stage gets the narrowed token above. Any other job gets one
+for its repository and each other repository of the station's list that the code's
+creator has registered under its current name, and nothing else of the creator's. A job
+whose repository it does not serve is `403 REPO_NOT_SERVED`, checked again after GitHub
+answered. A step that needs a repository outside the list fails with that code.
 
 `bot` is the App's bot account `<app_slug>[bot]` and its GitHub user id, which the
 hosts and Core write as and use to recognise Nibfin's own comments (R4.34, R4.60).
@@ -985,14 +1006,15 @@ Every failure answers `{code, message}` with its status, and every log line is
 | 403 | `NOT_ADMIN` | Creating a code, or revoking another user's host, without being the admin |
 | 403 | `NOT_APP_OWNER` | Reading the usage counts without owning the App |
 | 403 | `REPO_WRITE_REQUIRED` | Registering a repository the user may not write to or cannot see |
+| 403 | `REPO_NOT_SERVED` | A station limited to repositories asked to wake a repository outside its list, or for the token or Proposal of a job whose repository it does not serve |
 | 403 | `HOST_NOT_ALLOWED` | A host registered with a code on an endpoint its key does not reach, or asking a token for anything but a verification stage running on it |
 | 403 | `JOB_NOT_YOURS` | The job is unknown, not started, or runs on another host |
-| 404 | `REPO_NOT_REGISTERED`, `NOT_FOUND` | |
+| 404 | `REPO_NOT_REGISTERED`, `NOT_FOUND` | A repository that is not registered; for `POST /hosts/codes`, one the creator has not registered |
 | 404 | `INSTALLATION_UNKNOWN` | The App has no such installation |
 | 404 | `HOST_NOT_FOUND` | The host to revoke is not registered |
 | 409 | `HOST_NAME_TAKEN` | A registration by code with a name the code's creator already uses |
 | 409 | `APP_NOT_INSTALLED` | The App is not installed on the job's repository through this installation |
-| 409 | `REPO_NOT_IN_INSTALLATION` | Registering a repository this installation does not cover |
+| 409 | `REPO_NOT_IN_INSTALLATION` | Registering, or naming in a code, a repository this installation does not cover |
 | 409 | `REPO_RENAMED` | Registering a repository by a name GitHub redirects |
 | 426 | `UPGRADE_REQUIRED` | `/hosts/connect` without a WebSocket upgrade |
 | 500 | `WORKER_CONFIG_MISSING`, `WORKER_CONFIG_INVALID`, `APP_KEY_INVALID`, `APP_AUTH_REJECTED`, `WORKER_FAILED` | The Worker's own setup |
@@ -1028,7 +1050,10 @@ reads, its background reads included, in these variables:
 `Q = 3J + 2C + 2G + 40` is what an event that moves the queue on may read. The constant
 covers the single keys and the 4 due repositories a round takes from the due index.
 An event that checks the stage limits ("Stage limits") also reads `W` rows, and for each
-entry whose time has come its repository's registrations.
+entry whose time has come its repository's registrations. Stations limited to
+repositories add 1 row each to an event that moves the queue on or answers `/status`; a
+delivery adds the registrations of its repository, and a job taken back adds the record
+of its old host.
 
 | Request or event | Most rows read |
 | --- | --- |
@@ -1052,7 +1077,7 @@ entry whose time has come its repository's registrations.
 | the `init` routes | `L`: the caller's registration of the repository and hosts; `Q + L` when `apply` registers (measured for `plan` and `apply` in `rows.test.ts`) |
 | `GET /installations` | in each installation the caller reaches, `L`: the caller's registrations and hosts |
 | `GET /mine` for `stations` and the MCP views | in each installation asked, `L`: the caller's registrations and hosts; for its admin, every registration of it and the caller's hosts |
-| `POST /hosts/codes` | 16, the codes it looks at to remove expired ones |
+| `POST /hosts/codes` | 16, the codes it looks at to remove expired ones; with `repos`, also twice the creator's registration of each named repository and once all its registrations |
 
 **Usage counts** add to these:
 
@@ -1372,8 +1397,8 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | --- | --- | --- |
 | `whoami` | none | the GitHub login and the Nibfin App installations the user can access, with `complete: false` when GitHub's list was cut at 300 |
 | `setup` | `org?` | `install_url`, this deployment's App install link, and what `GET /installed` answers for the account without repositories: `installed`, and when installed `installation`, `pending` and, with something still to accept, `accept_url` |
-| `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and `complete`; a host's `created_at` is when the station was first registered with this installation, and registering it again keeps it; `next` (the steps to set up a first station: the gh install link, then the terminal commands, ending with `gh nibfin init` in a repository of the shown installation) only when the user has no station in any installation and `complete` is true |
-| `station_code` | `org?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`; admin only. The code registers a verification-only station; a user's own station is added with `gh nibfin station add` |
+| `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and, for a station limited to repositories, `repos`; `complete`; a host's `created_at` is when the station was first registered with this installation, and registering it again keeps it; `next` (the steps to set up a first station: the gh install link, then the terminal commands, ending with `gh nibfin init` in a repository of the shown installation) only when the user has no station in any installation and `complete` is true |
+| `station_code` | `org?`, `repos?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`, with `repos` when named; admin only. Without `repos` the code registers a verification-only station; with `repos` (each `owner/name`, registered by the user) a station limited to those repositories, which runs all their jobs, while their agent jobs go only to such stations. The preview says so. A user's own station is added with `gh nibfin station add` |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?`, `discovery?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
 | `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"), named `repairing`, `choose` or `act`; with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back; a confirmed answer removes `pending` itself. A read adds `next` for a closed Issue (nothing to answer), for `choose` when the user can answer (the record's advice is for answering on GitHub; a confirmed answer here posts it and removes `pending`, so the user removes nothing) and for `act`: follow the steps; else, with a current comment, answer with `answer` (and, if it refuses, a GitHub comment then `resume`), and without one, `resume` when the user wants Nibfin to go on |
@@ -2083,7 +2108,7 @@ let a hosting operator register a host without a user token or any access to the
 installation (R5.99).
 
 - `POST /hosts/codes` answers a code once. Only its SHA-256 is stored. It works for one
-  hour and for one registration.
+  hour and for one registration. It may name repositories, below.
 - The operator sends `POST /hosts {name, code}`. The host is recorded under the code's
   creator: `GET /hosts` shows that user's `user_id` and `login`, with `code: true`.
 - A name that user already has registered, or that a job still points at, is
@@ -2091,7 +2116,8 @@ installation (R5.99).
 - A code stays valid until it is spent or expires, also if its creator stops being an
   admin.
 
-A host registered with a code takes **only verification stages** (R5.102): `verify` jobs
+A host registered with a code that names no repository, as every code and host stored
+before a code could name any, takes **only verification stages** (R5.102): `verify` jobs
 with `verifyStage`, in its verification slots. It gets no agent, `route`, `finish` or
 `verify` pass job, and its job count is not counted in the `shared` or `slots` of
 `/status`; its verification slots are counted, it counts in the host numbers, and
@@ -2104,6 +2130,35 @@ stage jobs, with a narrowed token (above). It cannot wake jobs or read `/status`
 When the creator runs `POST /hosts` with their user token and the name of such a host, it
 becomes the creator's own host with a new key, and the operator's key and sockets stop.
 
+**Repositories.** `{"repos": ["<owner>/<name>"]}` in `POST /hosts/codes` makes the
+station of the code a **station limited to repositories** (R5.99, R5.102).
+
+- `repos` that is not a non-empty array of `owner/name` texts is `400 REPO_INVALID`. A
+  repository the creator has not registered is `404 REPO_NOT_REGISTERED`, whether it
+  exists or another user registered it. One the installation's repository list does not
+  show, such as an old name, is `409 REPO_NOT_IN_INSTALLATION`. Names count once.
+- The Worker keeps GitHub's id of each, for good: a changed list needs a new code. A
+  delivery that gives a registered name another id updates the registrations, so another
+  repository that takes an old name over is not served. A renamed repository is served
+  again, under its new name, once registered under it.
+- The station serves a repository while the creator has it registered and its id is in the
+  list. It takes every kind of job of those, agent jobs included, and none of another.
+  The job's user, also in its record, is the code's creator.
+- While such a station is registered, offline ones included, the agent jobs and the
+  `route`, `finish` and `verify` pass jobs of its repositories go only to such stations:
+  they wait for one. Verification stages still go to every host that may take them. After
+  the last such station of a repository is revoked, it is served as before.
+- A first Assignee who did not register the repository is still not served.
+- Its key additionally reaches `POST /jobs`, for its repositories only
+  (`403 REPO_NOT_SERVED` for another, `404 REPO_NOT_REGISTERED` for one of them that
+  nobody has registered), and `POST /jobs/{id}/limit`. It gets tokens and Proposals for
+  its own jobs ("Tokens", "A job's Proposal"). It cannot read `/status` or take commands.
+- Once the creator's registration of a repository is gone, the station gets no new job and
+  no token for it. A job already running there can still be reported `done`.
+- When the creator registers its name with a user token, it becomes their ordinary
+  station: the old sockets stop counting at once, its unfinished jobs go back to their
+  place, its list is removed and the queue moves on.
+
 **A lost key.** A code is spent once, so when the answer with the key is lost, a retry is
 `HOST_CODE_INVALID`. An admin revokes the host if `GET /hosts` shows it
 (`DELETE /hosts/{user_id}/{name}`) and hands over a new code.
@@ -2113,14 +2168,15 @@ becomes the creator's own host with a new key, and the operator's key and socket
 `jobs` in `GET /status` lists the jobs in the queue (R5.43), so a reader can tell which
 job waits, where a running job sits and why a queued job does not start beside an idle
 slot. Every holder of a host key of the installation can read `/status`, except the key
-of a host registered with a code, and so can every user whose token reaches the
+of a host registered with a code, with or without repositories, and so can every user whose token reaches the
 installation (see "Status with a user token").
 
 **What each user sees** depends on the user of the asking host, or of the user token. The
 installation's admin gets everything. Anyone else gets their own `hosts`, with `shared`, `providers`, `slots`
 and `verification` counted over those, the `jobs` and `diagnostics` of the repositories they registered, `queued`
 and `running` counting the listed jobs, and the `records` of what their own hosts ran
-(R5.60). The reasons are decided over the whole queue, so they are the same for every
+(R5.60). A job that ran on a station limited to repositories is recorded for the code's
+creator, so a first Assignee who is another user does not see its record. The reasons are decided over the whole queue, so they are the same for every
 reader. For an organization the Worker reads the admin role as the App, with a token that
 may only read members (`GET /orgs/{org}/memberships/{username}`) for a host key; when
 that fails, it answers as for a member and logs `ADMIN_UNREADABLE`.
@@ -2158,7 +2214,7 @@ that fails, it answers as for a member and logs `ADMIN_UNREADABLE`.
 | `waiting` | Meaning |
 | --- | --- |
 | `EARLIER_JOB` | Another job of the same Issue, commit or verification line is running or is ahead in the queue. That job's own item says what it waits for. |
-| `NO_HOST` | No host that may run the job is connected. This includes a job taken back from an offline host that waits for a host of the same user, and a job without an Assignee, or a verification stage, while no user of its repository has a host connected. |
+| `NO_HOST` | No host that may run the job is connected. This includes a job of a repository that only its stations limited to repositories may run while none is connected, a job taken back from an offline host that waits for a host of the same user, and a job without an Assignee, or a verification stage, while no user of its repository has a host connected. |
 | `NO_FREE_SLOT` | Stations that may run it are connected, but none has room for another job. This includes stations whose number of concurrent jobs is 0. `route`, `finish` and a `verify` pass take no place and never have it; a verification stage job has it while no station has a free verification place. |
 | `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
 | `INSTALLATION_SUSPENDED` | The installation is suspended, so no job starts. Every queued job has it, before any other reason. |
@@ -2228,13 +2284,14 @@ A host's `hello` may declare `"verification": <0 to 64>`, its verification slots
 (R5.94); without it the host has none, so a host of an earlier version gets no stage
 job. Any other value closes the socket like invalid `slots`. `/status` counts
 them apart from `shared` and `slots`, as `verification: {total, busy}` over every
-connected host, hosted and `verifyOnly` ones included, and each host of `/status` has its own count as
+connected host, hosted, limited to repositories and `verifyOnly` ones included, and each host of `/status` has its own count as
 `verification`.
 
 ## Job counts
 
 A host runs a number of agent jobs at once that all its providers share (R5.79).
-`/status` and `/live` count it over the connected hosts that take agent jobs:
+`/status` and `/live` count it over the connected hosts that take agent jobs, stations
+limited to repositories included:
 
 - `shared`: `{total, busy}`, the sum of the hosts' counts and the agent jobs running
   on them. `busy` can be above `total` after a host lowers its count.
@@ -2263,8 +2320,9 @@ over-counts. It is answered until the Nibfin release after the switch to the sha
 - Only the oldest queued job of a subject starts, and only while none of the subject
   runs (R4.25, R4.57). Jobs of different subjects pass each other.
 - A `verify` job with `verifyStage` takes a free verification slot of a connected host
-  whose user registered its repository, or of a host registered with a code, a job taken
-  back included (R5.96), and never one of the shared job count. A host of a user who only uses
+  whose user registered its repository, or of a host registered with a code that names no
+  repository, a job taken back included (R5.96), or of a station limited to repositories
+  that serves it, and never one of the shared job count. A host of a user who only uses
   other repositories never gets it. Hosts whose `hello` says
   `verifyOnly` take these jobs too.
 - `route`, `finish` and a `verify` pass are light: they start on any eligible connected host and take
@@ -2273,11 +2331,18 @@ over-counts. It is answered until the Nibfin release after the switch to the sha
   agent jobs, all providers together, than its shared count (R5.79). It takes the
   provider of that host with fewer running agent jobs, ties by the host's order
   (R4.19), and the job carries that `provider`.
-- A job with a known `assignee` runs only on that user's hosts. A job taken back
-  without one runs only on the hosts of the user whose host ran it. Any other job
+- A station limited to repositories ("Registration codes") runs every kind of job of the
+  repositories it serves, whoever the `assignee` is, and none of another; with
+  `verifyOnly` in its `hello`, only verification stages. While such a station is
+  registered, connected or not, every job of its repositories but a verification stage
+  runs only on such stations; the rules below then do not apply to it.
+- Otherwise a job with a known `assignee` runs only on that user's hosts. A job taken back
+  without one runs only on the hosts of the user whose host ran it, unless that was a
+  station limited to repositories. Any other job
   runs on a host of a user who registered its repository. None of these jobs, a `verify`
   pass included, runs on
-  a host registered with a code or on one whose `hello` says `verifyOnly`.
+  a host registered with a code that names no repository or on one whose `hello` says
+  `verifyOnly`.
 - A job is marked started before it is sent. It leaves the queue only on `done`. A
   closed socket frees nothing at once (R4.23); the host's next `hello` within the
   offline limit sends each of its started jobs again, once (R4.56): at once, or after a
@@ -2410,7 +2475,9 @@ own host reads again. Until a held back job is taken back, its token requests an
 so nothing of the old run can be mistaken for the next one, and counts as stopped for
 the one-Writer rule (R3.44). The normal rules then start it on a connected host of the
 same user, never of another one, unless a later wake names another first Assignee
-(R4.24). The old host is an ordinary host of that user again once it reconnects and
+(R4.24). A job taken back from a station limited to repositories is bound to no user: it
+goes to such a station of its repository, or, once none is registered, by the ordinary
+rules. The old host is an ordinary host of that user again once it reconnects and
 may get the job under its new id. When the same subject and stage is already queued,
 the two merge into one job at the earlier place (R4.36). The Worker logs
 `JOB_TAKEN_BACK {id, as, stage}`.
@@ -2582,6 +2649,11 @@ limits starts, which still reads a repository only when it is due ("Offline limi
 `hello` closes the host's other sockets (code
 4000). Any message other than `hello` and the sign of life closes the socket (1008); a
 revoked or replaced key closes it with 4001, a silent socket with 4002.
+
+After each valid `hello` of a station limited to repositories, before any stop or job,
+the Worker sends `{"type": "station", "agentJobs": true}`: the station may run agent
+jobs, so it may send `hello` again without `verifyOnly` and with its job count. No other
+host gets this message, and a host that does not know it ignores it.
 
 The Worker sends `{"type": "job", id, repo, issue | sha, stage, reason?, provider?,
 assignee?, writers, unconditional}`; a `verify` job has neither `issue` nor `sha`. The host answers with `POST /jobs/{id}/done`.
