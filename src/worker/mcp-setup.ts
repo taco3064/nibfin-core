@@ -4,8 +4,13 @@
 // A state that could not be read is named in `unread` and never guessed: no step is
 // given as done or as missing because a read failed. The reads come first, and a pure
 // function turns what they found into steps.
-import { repoAccess, type UserInstallation, userInstallations, userOf } from
-  "./github-user.ts";
+import {
+  coveredRepos,
+  repoAccess,
+  type UserInstallation,
+  userInstallations,
+  userOf,
+} from "./github-user.ts";
 import { installedState } from "./installed.ts";
 import {
   listIsCut,
@@ -242,12 +247,14 @@ export async function setup(
   const { app, count } = context;
   const { repo, account: named } = asked(args);
   const deps = counted(context.deps, count);
-  /** The reads without which there is no answer. */
+  /**
+   * The reads without which there is no answer. The repository asked for is left out,
+   * so that a failed read of the installation's list does not end the call.
+   */
   const basic = async () => {
     const account = named ?? (await userOf(deps, token)).login;
     const reached = await userInstallations(deps, token);
-    const repos = repo === undefined ? [] : [repo];
-    const state = await installedState(deps, app, token, account, repos, reached);
+    const state = await installedState(deps, app, token, account, [], reached);
     const link = await installLink(deps, app);
     return { account, reached, state, link };
   };
@@ -264,6 +271,8 @@ export async function setup(
       .map((item) => item.account.login),
     unread: [],
   };
+  /** Which of the repositories asked for are covered, for `repos` and `complete`. */
+  let coverage: { repos: string[]; complete: boolean } | undefined;
   if (!state.installed) {
     if (listIsCut(reached)) {
       found.unread.push({
@@ -274,6 +283,9 @@ export async function setup(
     }
   } else {
     found.acceptUrl = state.accept_url;
+    if (repo !== undefined) {
+      coverage = await readCoverage(found, deps, token);
+    }
     // The account's own installation first, so that the limit never leaves it out.
     found.registrations = await userRegistrations(context, [
       installation!,
@@ -281,36 +293,49 @@ export async function setup(
         .toSorted((a, b) => a.id - b.id),
     ]);
     found.unread.push(...found.registrations.unread);
-    if (repo !== undefined) {
-      await coverage(found, state, deps, token);
+    if (found.covered === false && registeredOf(found) !== true) {
+      await readNewName(found, deps, token);
     }
   }
-  return toolResult({ install_url: link, ...state, ...stepsOf(found) });
+  return toolResult({ install_url: link, ...state, ...coverage, ...stepsOf(found) });
 }
 
-/** Whether the installation covers the repository, or what it is named now. */
-async function coverage(
+/**
+ * Whether the installation covers the repository. When its list could not be read, or
+ * not in full, that stays unknown and the list is not told as complete.
+ */
+async function readCoverage(
   found: Found,
-  state: { repos: string[]; complete: boolean },
+  deps: ToolContext["deps"],
+  token: string,
+): Promise<{ repos: string[]; complete: boolean }> {
+  const { id } = found.installation!;
+  try {
+    const read = await coveredRepos(deps, token, id, [found.repo!]);
+    if (read.repos.length > 0) {
+      found.covered = true;
+    } else if (read.complete) {
+      found.covered = false;
+    } else {
+      found.unread.push({
+        code: "COVERAGE_INCOMPLETE",
+        message: "The installation's repository list was not read in full",
+      });
+    }
+    return read;
+  } catch (error) {
+    found.unread.push(unread(error));
+    return { repos: [], complete: false };
+  }
+}
+
+/** What GitHub now names the repository, when that is another name. */
+async function readNewName(
+  found: Found,
   deps: ToolContext["deps"],
   token: string,
 ): Promise<void> {
   const repo = found.repo!;
-  if (state.repos.length > 0) {
-    found.covered = true;
-    return;
-  }
-  if (!state.complete) {
-    found.unread.push({
-      code: "COVERAGE_INCOMPLETE",
-      message: "The installation's repository list was not read in full",
-    });
-    return;
-  }
-  found.covered = false;
-  if (registeredOf(found) === true) {
-    return;
-  }
   // The list holds current names only, so a renamed repository is missing from it
   // under its old one. GitHub redirects that name to the current one.
   try {
