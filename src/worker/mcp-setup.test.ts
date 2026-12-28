@@ -256,6 +256,32 @@ describe("setup: a named repository", () => {
 });
 
 describe("setup: what was not read", () => {
+  it("names a repository list that failed, and answers the rest", async () => {
+    const world: World = { repositories: { status: 500 } };
+    const known = await setup(world, { repo: "ann/app" });
+    assert.equal(known.installed, true);
+    assert.deepEqual(codes(known), ["GITHUB_UNAVAILABLE"]);
+    assert.match(known.unread[0].message, /installation's repositories failed/);
+    assert.deepEqual(known.repos, []);
+    assert.equal(known.complete, false);
+    // The registration shows that the repository was covered.
+    assert.equal(known.next_step!.step, "first_issue");
+    assert.equal(known.plugin.page, pluginPage);
+    const unknown = await setup(
+      { ...world, objects: { 42: registered([]) } }, { repo: "ann/app" });
+    assert.equal(unknown.next_step, null);
+    assert.deepEqual(codes(unknown), ["GITHUB_UNAVAILABLE"]);
+    assert.deepEqual(left(unknown), ["cover", "init", "station", "first_issue"]);
+    assert.equal(unknown.install_url, installUrl);
+  });
+
+  it("ends the call when the repository list refuses the token", async () => {
+    const { result, error } = await answered(
+      { repositories: { status: 401 } }, { repo: "ann/app" });
+    assert.equal(result, undefined);
+    assert.ok(error);
+  });
+
   it("never tells a cut installation list as the App missing", async () => {
     const found = await setup({ installs: many(300) }, { org: "acme" });
     assert.equal(found.next_step, null);
