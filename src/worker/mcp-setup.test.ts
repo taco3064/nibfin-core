@@ -226,6 +226,17 @@ describe("setup: a named repository", () => {
     assert.equal(left(found)[0], "cover");
   });
 
+  it("is asked about under its current name when registered under the old one",
+    async () => {
+      const found = await setup({
+        ...uncovered,
+        objects: { 42: registered(["ann/old"], ["box"]) },
+        reads: { "ann/old": nowNamed("ann/app") },
+      }, { repo: "ann/old" });
+      assert.equal(found.next_step, null);
+      assert.match(found.message!, /now names ann\/old ann\/app/);
+    });
+
   it("says when the rename lookup failed", async () => {
     const found = await setup(
       { ...uncovered, reads: { "ann/old": { status: 500 } } }, { repo: "ann/old" });
