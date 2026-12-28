@@ -15,11 +15,15 @@ import {
   type WorkflowRunSummary,
 } from "../github/index.ts";
 import {
-  configInvalidCode,
+  type FixFirstCode,
+  isFixFirstCode,
   type PendingCause,
-  pendingCommentKey,
   readCause,
   readPendingMessage,
+} from "./cause-format.ts";
+import {
+  configInvalidCode,
+  pendingCommentKey,
   readRepairInput,
   type RepairInput,
   usageLimitCode,
@@ -297,6 +301,16 @@ function configInvalid(
   );
 }
 
+/** The advice for each code whose cause a person has to fix first. */
+const fixFirstAdvice: Record<
+  FixFirstCode,
+  (number: number, pending: PendingComment, handled: readonly string[]) => Decision
+> = {
+  CONFIG_INVALID: configInvalid,
+  STAGE_IMAGE_BUILD_FAILED: imageBuildFailed,
+  AGENT_LOGIN_PROTECTION_FAILED: loginProtectionFailed,
+};
+
 /** A reset Nibfin can wait for: ISO 8601 UTC, within this Job's time limit. */
 function waitableReset(reset: string | undefined, clock: RepairClock): boolean {
   const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
@@ -374,8 +388,8 @@ function decide(
       handled,
       "No Nibfin comment explaining the stop was written since `pending` was last " +
         "removed.",
-      "Read the latest Nibfin comment on this Issue, fix what it names, then remove " +
-        "the `pending` label.",
+      "There is no comment to read for this stop. When you want Nibfin to go on, " +
+        `remove the \`pending\` label or run \`gh nibfin resume ${number}\`.`,
     );
   }
   const cause = readCause(pending);
@@ -384,14 +398,8 @@ function decide(
     return toAgent;
   }
   // Before any `handled` check, so a second stop gets the same advice (R4.47).
-  if (code === configInvalidCode) {
-    return configInvalid(number, pending, handled);
-  }
-  if (code === "STAGE_IMAGE_BUILD_FAILED") {
-    return imageBuildFailed(number, pending, handled);
-  }
-  if (code === "AGENT_LOGIN_PROTECTION_FAILED") {
-    return loginProtectionFailed(number, pending, handled);
+  if (isFixFirstCode(code)) {
+    return fixFirstAdvice[code](number, pending, handled);
   }
   if (code === usageLimitCode && handled.includes(code)) {
     return advice(

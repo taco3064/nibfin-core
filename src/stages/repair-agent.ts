@@ -34,7 +34,7 @@ import {
 } from "./agent.ts";
 import type { JobContext } from "./context.ts";
 import { jobLogTail } from "./fix-context.ts";
-import { readCause } from "./pending.ts";
+import { readCause } from "./cause-format.ts";
 import { fenced, type PromptSection } from "./prompt.ts";
 import {
   mergedCdRuns,

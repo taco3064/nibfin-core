@@ -4,16 +4,15 @@ import { rateLimitAnswer, rateLimitRoute } from "../github/fake-github.test.ts";
 import { freshReads, upsertMarkedComment } from "../github/index.ts";
 import { StageError } from "./errors.ts";
 import { type FakeIssues, fakeIssue, fakeIssues, unlabel } from "./fake-job.test.ts";
+import { readPendingCause, temporarySentence } from "./cause-format.ts";
 import {
   askPersonOnce,
   JobFailedError,
   pendingBody,
   pendingCauseOf,
   RateLimitedJobError,
-  readPendingCause,
   reportJobFailed,
   requestPerson,
-  temporarySentence,
   upsertCauseComment,
 } from "./pending.ts";
 import {

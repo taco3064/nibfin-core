@@ -27,7 +27,7 @@ import {
   workspace,
 } from "./fake-scope.test.ts";
 import { jobId } from "./fake-worker.test.ts";
-import { readCause } from "./pending.ts";
+import { readCause } from "./cause-format.ts";
 import { publishRequestPlan } from "./scope-publish.ts";
 import {
   defaultScopeDeps,
