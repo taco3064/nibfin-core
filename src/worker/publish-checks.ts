@@ -41,6 +41,7 @@ import {
 } from "./publish-read.ts";
 import type { RuleState } from "./proposal/index.ts";
 import { checkRuleIds, type RepositoryPlace, rulesAsked } from "./publish-rules.ts";
+import { within } from "./publish-time.ts";
 import { OutOfRoom, subrequestLimit } from "./subrequests.ts";
 
 /** A failed check. */
@@ -71,7 +72,7 @@ async function search(reader: Reader, query: string) {
   return { complete, issues: items(found).map(issueOf) };
 }
 
-/** `fall` when a read fails for another reason than the token or the room. */
+/** `fall` when a read fails, but not for the token, the room or the time. */
 async function unlessFailed<T>(read: () => Promise<T>, fall: T): Promise<T> {
   try {
     return await read();
@@ -294,8 +295,10 @@ async function checkRepositories(
     reader.count.used += 1;
     const { env, origin, token } = reader;
     const rules = asked.get(installation);
-    const answer = await askInstallation(env, origin, installation, token, "/repos",
-      rules === undefined ? "GET" : "POST", rules && { rules });
+    // The object's call takes no signal, so only the wait for it ends with the limit.
+    const answer = await within(reader.limit, () => askInstallation(env, origin,
+      installation, token, "/repos", rules === undefined ? "GET" : "POST",
+      rules && { rules }));
     const found = answer as
       { repos: Array<{ repo: string }>; proposals?: RuleState[] };
     const names = found.repos.map(({ repo }) => repo.toLowerCase());
@@ -415,7 +418,8 @@ function checkPublished(
 /**
  * Fills `state` with what is published and every failed check of what is left. Before
  * the first Issue exists that is every check. Throws `OutOfRoom` when the reads do not
- * fit, leaving in `state` what was checked.
+ * fit, or its subclass `OutOfTime` when they take too long, leaving in `state` what
+ * was checked.
  */
 export async function assess(
   reader: Reader,

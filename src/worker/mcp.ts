@@ -399,7 +399,7 @@ async function answer(
     }
     // Without a caller only a docs tool gets past the sign-in check above.
     const { userId, github, refresh } = caller!;
-    const toolContext = { ...docsContext, userId };
+    const toolContext = { ...docsContext, userId, started: deps.now() };
     const runWith = async (token: string) => "checksArguments" in tool
       ? tool.run(toolContext, token, argumentsOf(args))
       : tool.run(toolContext, token, args);
