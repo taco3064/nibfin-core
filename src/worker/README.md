@@ -1472,6 +1472,17 @@ subrequests answers `partial`, and the next one with the same manifest and hash 
 on from what GitHub holds. A write whose outcome stays unknown is `unconfirmed` and is
 not sent again in that call.
 
+Both tools answer before an MCP client gives up, commonly after 60 s. The time counts
+from the tool's start, over both runs when the user token is refreshed, and covers every
+read of GitHub and the call to the installation's object. Checks and other reads end at
+35 s, and a retry wait that would reach it is not started. A `publish_plan` whose checks
+did not finish answers `partial` without a hash and says that GitHub was slow, nothing
+was written and the same call can be made again. `publish_apply` starts no step and
+sends no write after 35 s, and answers `partial` with the Issues and the steps `left`.
+A write already sent is waited for until 40 s and is still read back until 50 s: one
+that took effect counts, one that did not stays in `left`, and a read-back that does
+not finish is `unconfirmed`.
+
 A manual Issue is created with its Assignees and linked in the same order and with the
 same read-backs, but it never gets `scope`; only the other Issues do, after every Issue
 and edge has read back. A manual Issue may be on either side of an edge, and only a

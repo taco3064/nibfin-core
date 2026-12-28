@@ -3,9 +3,13 @@
 import type { Config, WorkerEnv } from "./config.ts";
 import { call, CallFailed, type GitHubDeps, record, textOf } from "./github.ts";
 import { WorkerError } from "./http.ts";
+import type { Limit } from "./publish-time.ts";
 import type { Subrequests } from "./subrequests.ts";
 
-/** What the reads work with; `deps` counts each of its fetches in `count`. */
+/**
+ * What the reads work with; `deps` counts each of its fetches in `count` and ends with
+ * `limit`.
+ */
 export interface Reader {
   deps: GitHubDeps;
   env: WorkerEnv;
@@ -13,6 +17,7 @@ export interface Reader {
   origin: string;
   token: string;
   count: Subrequests;
+  limit: Limit;
   user: { id: number; login: string };
 }
 

@@ -50,6 +50,11 @@ export interface ToolContext {
   count: Subrequests;
   /** The signed-in GitHub user's id. */
   userId: number;
+  /**
+   * When the tool started, in milliseconds since the epoch; a run repeated with a
+   * refreshed token keeps it, so a tool's time limit covers both runs.
+   */
+  started?: number;
 }
 
 interface Property {

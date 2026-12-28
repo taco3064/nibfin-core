@@ -1,8 +1,8 @@
 // The MCP tools `publish_plan` and `publish_apply`: they publish a plan made in chat
 // with Scope's Publish rules (Proposal R3.1, R3.5, R14.3, R14.18). The first previews;
 // the second writes only the manifest whose hash the user confirmed (R5.21). One call
-// writes what fits in its subrequests, and the next one finds what exists by the
-// manifest's plan id and goes on.
+// writes what fits in its subrequests and its time (`publish-time.ts`), and the next one
+// finds what exists by the manifest's plan id and goes on.
 import { nibfinLabels } from "../github/labels.ts";
 import {
   blockedByCycle,
@@ -15,7 +15,7 @@ import {
   scopeMissing,
 } from "../github/publish-steps.ts";
 import { userOf } from "./github-user.ts";
-import { call } from "./github.ts";
+import { type Answer, call, type Call, type GitHubDeps } from "./github.ts";
 import { hashKey } from "./hosts.ts";
 import { log, WorkerError } from "./http.ts";
 import type { Tool, ToolContext } from "./mcp-tools.ts";
@@ -48,7 +48,8 @@ import {
   refusedToken,
   repositoryPath,
 } from "./publish-read.ts";
-import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
+import { limitsFrom, timed } from "./publish-time.ts";
+import { counted, OutOfRoom, OutOfTime, subrequestLimit } from "./subrequests.ts";
 
 const manifestProperty = {
   type: "object" as const,
@@ -73,7 +74,8 @@ export const publishPlanTool: Tool["definition"] = {
     "dependencies sound, no open decision. `conclusion` must be that conclusion as " +
     "shown to the user. Show the writes to the user, each manual Issue as manual " +
     "without `scope`, each existing manual blocker as an existing manual Issue, " +
-    "and ask whether to publish them.",
+    "and ask whether to publish them. If a call ends without an answer, call it " +
+    "again: it changes nothing.",
   inputSchema: {
     type: "object",
     properties: { manifest: manifestProperty },
@@ -90,7 +92,8 @@ export const publishApplyTool: Tool["definition"] = {
     "seen the preview of `publish_plan` and confirmed it, with the same manifest and " +
     "the preview's hash. While it answers `partial`, call it again with the same " +
     "manifest and hash. A manual Issue is created and linked like the others but " +
-    "never gets `scope`.",
+    "never gets `scope`. If a call ends without an answer, call it again with the " +
+    "same manifest and hash: it finds what exists.",
   inputSchema: {
     type: "object",
     properties: {
@@ -108,26 +111,48 @@ interface PublishArguments {
   hash?: string;
 }
 
-/** The manifest, who asks, and the hash that names the two. */
-async function opened(context: ToolContext, token: string, args: PublishArguments) {
-  const deps = counted(context.deps, context.count);
-  const parsed = parseManifest(args.manifest);
-  if ("reasons" in parsed) {
-    const reasons = parsed.reasons.map((message) =>
+/** The manifest and its creation order, which take no request to work out. */
+function parsed(args: PublishArguments) {
+  const read = parseManifest(args.manifest);
+  if ("reasons" in read) {
+    const reasons = read.reasons.map((message) =>
       ({ code: "MANIFEST_INVALID", message }));
     return { refused: { state: "refused", reasons } };
   }
-  const { env, app, origin, count } = context;
-  const user = await userOf(deps, token);
-  const reader: Reader = { deps, env, app, origin, token, count, user };
-  const { manifest } = parsed;
-  const hash = await hashKey(JSON.stringify([user.id, manifest]));
+  const { manifest } = read;
   const entries = dependents(manifest);
   // With a cycle there is no order; the checks refuse the manifest then.
   const order = blockedByCycle(entries) === undefined
     ? dependencyOrder(entries)
     : manifest.issues.map((entry) => entry.key);
-  return { reader, manifest, hash, order };
+  return { manifest, order };
+}
+
+/** What a call reads and writes with, each ending with a time limit of its own. */
+interface Publisher extends Reader {
+  /** Sends a write. */
+  send: GitHubDeps;
+  /** Reads a write back, which goes on after no further step may start. */
+  back: Reader;
+}
+
+/** Who asks, the hash that names them and the manifest, and what the call works with. */
+async function opened(context: ToolContext, token: string, manifest: Manifest) {
+  const { env, app, origin, count } = context;
+  const { now } = context.deps;
+  const limits = limitsFrom(now, context.started ?? now());
+  const base = counted(context.deps, count);
+  const deps = timed(base, limits.read);
+  const user = await userOf(deps, token);
+  const read: Reader =
+    { deps, env, app, origin, token, count, user, limit: limits.read };
+  const publisher: Publisher = {
+    ...read,
+    send: timed(base, limits.send),
+    back: { ...read, deps: timed(base, limits.readBack), limit: limits.readBack },
+  };
+  const hash = await hashKey(JSON.stringify([user.id, manifest]));
+  return { publisher, hash };
 }
 
 const urlsOf = (manifest: Manifest, state: Assessment) =>
@@ -171,21 +196,27 @@ export async function publishPlan(
   token: string,
   args: PublishArguments,
 ): Promise<object> {
-  const open = await opened(context, token, args);
-  if ("refused" in open) {
-    return open.refused!;
+  const read = parsed(args);
+  if ("refused" in read) {
+    return read.refused!;
   }
-  const { reader, manifest, hash, order } = open;
+  const { manifest, order } = read;
   const state = emptyAssessment();
   const { plan, conclusion } = manifest;
+  let hash: string;
   try {
-    await assess(reader, manifest, order, state);
+    const open = await opened(context, token, manifest);
+    hash = open.hash;
+    await assess(open.publisher, manifest, order, state);
   } catch (error) {
     if (!(error instanceof OutOfRoom)) {
       throw error;
     }
     const { checked, reasons } = state;
-    const message = "The checks did not fit in one request; call publish_plan again.";
+    const message = error instanceof OutOfTime
+      ? "GitHub was slow, so the checks did not finish in time. Nothing was written; " +
+        "call publish_plan again with the same manifest."
+      : "The checks did not fit in one request; call publish_plan again.";
     return { state: "partial", plan, checked, reasons, message };
   }
   const notes = state.notes.length === 0 ? {} : { notes: state.notes };
@@ -216,8 +247,14 @@ class Unconfirmed extends Error {
 /** Thrown before a step whose write and read-back would not fit. */
 class NoRoom extends Error {}
 
-/** Refuses to start what takes `needed` subrequests without retries. */
+/** A write whose time ran out and that GitHub then did not show. */
+class NotSent extends NoRoom {}
+
+/** Refuses to start what takes `needed` subrequests without retries, or too late. */
 function room(reader: Reader, needed: number): void {
+  if (reader.limit.now() >= reader.limit.startBy) {
+    throw new OutOfTime();
+  }
   if (reader.count.used + needed > subrequestLimit) {
     throw new NoRoom();
   }
@@ -232,11 +269,32 @@ async function writing<T>(operation: string, run: () => Promise<T>): Promise<T> 
     // A refused token is refreshed and the call run again, which re-reads first.
     const refused = error instanceof WorkerError &&
       error.code === "USER_TOKEN_INVALID";
-    if (refused || error instanceof Unconfirmed) {
+    if (refused || error instanceof Unconfirmed || error instanceof NotSent) {
       throw error;
     }
     // A `CallFailed` says what GitHub's last answer said, or else its status.
     throw new Unconfirmed(operation, (error as Error).message);
+  }
+}
+
+/**
+ * Sends a write. When its time runs out, `done` still reads whether it took effect: if
+ * it did not, the step is left for the next call.
+ */
+async function send(
+  publisher: Publisher,
+  request: Call & { done: () => Promise<boolean> },
+): Promise<Answer> {
+  try {
+    return await call(publisher.send, request);
+  } catch (error) {
+    if (!(error instanceof OutOfTime)) {
+      throw error;
+    }
+    if (await request.done()) {
+      return { status: 200, data: undefined };
+    }
+    throw new NotSent();
   }
 }
 
@@ -261,30 +319,30 @@ const readIssue = async (reader: Reader, repository: string, number: number) =>
     reader, `${repositoryPath(repository)}/issues/${number}`)).data);
 
 async function create(
-  reader: Reader,
+  publisher: Publisher,
   manifest: Manifest,
   entry: PlannedIssue,
   state: Assessment,
 ): Promise<void> {
   const { key, repository, title, assignees } = entry;
   const body = finalBody(manifest, entry, referencesOf(manifest, state.found));
-  room(reader, 2);
+  room(publisher, 2);
   const operation = `create ${key} in ${repository}`;
   await writing(operation, async () => {
     let found: GitHubIssue | undefined;
-    const answer = await call(reader.deps, {
+    const answer = await send(publisher, {
       method: "POST",
       path: `${repositoryPath(repository)}/issues`,
-      auth: reader.token,
+      auth: publisher.token,
       body: { title, body, assignees },
       done: async () => {
-        found = await createdFor(reader, manifest, entry);
+        found = await createdFor(publisher.back, manifest, entry);
         return found !== undefined;
       },
     });
     const made = found ?? issueOf(answer.data);
     state.found.set(key, made);
-    const readBack = await readIssue(reader, repository, made.number);
+    const readBack = await readIssue(publisher.back, repository, made.number);
     if (createdMismatch(readBack, { title, body, assignees })) {
       throw new Unconfirmed(operation,
         `${made.url} did not read back with the planned title, body, state and ` +
@@ -312,7 +370,7 @@ function blockerOf(
 const urls = (issues: readonly GitHubIssue[]) => issues.map((issue) => issue.url);
 
 async function addEdge(
-  reader: Reader,
+  publisher: Publisher,
   manifest: Manifest,
   edge: Edge,
   state: Assessment,
@@ -320,22 +378,23 @@ async function addEdge(
   const { repository } = manifest.issues.find((e) => e.key === edge.blocked)!;
   const blocked = state.found.get(edge.blocked)!;
   const blocker = blockerOf(manifest, edge, state);
-  room(reader, 3);
+  room(publisher, 3);
   const operation = `add Blocked by ${edge.blocked_by} to ${edge.blocked}`;
   await writing(operation, async () => {
+    const { back } = publisher;
     const blockedBy = async () =>
-      urls(await dependencies(reader, repository, blocked.number, "blocked_by"));
-    await call(reader.deps, {
+      urls(await dependencies(back, repository, blocked.number, "blocked_by"));
+    await send(publisher, {
       method: "POST",
       path: `${repositoryPath(repository)}/issues/${blocked.number}` +
         "/dependencies/blocked_by",
-      auth: reader.token,
+      auth: publisher.token,
       body: { issue_id: blocker.issue.id },
       done: async () => edgeMismatch(
         await blockedBy(), undefined, blocked.url, blocker.issue.url) === undefined,
     });
     const blocking = await dependencies(
-      reader, blocker.repository, blocker.issue.number, "blocking");
+      back, blocker.repository, blocker.issue.number, "blocking");
     const reason = edgeMismatch(
       await blockedBy(), urls(blocking), blocked.url, blocker.issue.url);
     if (reason !== undefined) {
@@ -350,7 +409,7 @@ async function addEdge(
  * back. No Issue has `scope` yet when this matters: `scope` follows this check.
  */
 async function verifyEdges(
-  reader: Reader,
+  publisher: Publisher,
   manifest: Manifest,
   edges: readonly Edge[],
   state: Assessment,
@@ -365,9 +424,9 @@ async function verifyEdges(
     const name = `${repository}#${number}`.toLowerCase();
     let list = blocking.get(name);
     if (list === undefined) {
-      room(reader, 1);
+      room(publisher, 1);
       list = urls(await writing(`read back Blocked by of ${edge.blocked}`,
-        () => dependencies(reader, repository, number, "blocking")));
+        () => dependencies(publisher.back, repository, number, "blocking")));
       blocking.set(name, list);
     }
     const blocked = state.found.get(edge.blocked)!.url;
@@ -379,7 +438,7 @@ async function verifyEdges(
 }
 
 async function addScope(
-  reader: Reader,
+  publisher: Publisher,
   manifest: Manifest,
   entry: PlannedIssue,
   state: Assessment,
@@ -388,17 +447,18 @@ async function addScope(
   const issue = state.found.get(key)!;
   const body = finalBody(manifest, entry, referencesOf(manifest, state.found));
   const path = `${repositoryPath(repository)}/issues/${issue.number}`;
-  room(reader, 2);
+  room(publisher, 2);
   const operation = `add scope to ${key}`;
+  const read = () => readIssue(publisher.back, repository, issue.number);
   await writing(operation, async () => {
-    await call(reader.deps, {
+    await send(publisher, {
       method: "POST",
       path: `${path}/labels`,
-      auth: reader.token,
+      auth: publisher.token,
       body: { labels: [nibfinLabels.scope] },
-      done: async () => scoped(await readIssue(reader, repository, issue.number)),
+      done: async () => scoped(await read()),
     });
-    const readBack = await readIssue(reader, repository, issue.number);
+    const readBack = await read();
     if (scopeMissing(readBack.labels) ||
       createdMismatch(readBack, { title, body, assignees })) {
       throw new Unconfirmed(operation,
@@ -411,7 +471,7 @@ async function addScope(
 
 /** The writes left: every Issue, then every edge, and only then `scope` (R3.5). */
 async function write(
-  reader: Reader,
+  publisher: Publisher,
   manifest: Manifest,
   order: readonly string[],
   state: Assessment,
@@ -423,20 +483,20 @@ async function write(
   const earlier = [...state.present];
   for (const entry of entries) {
     if (!state.found.has(entry.key)) {
-      await create(reader, manifest, entry, state);
+      await create(publisher, manifest, entry, state);
     }
   }
   for (const edge of manifest.edges) {
     if (edgeLeft(manifest, state, edge)) {
-      await addEdge(reader, manifest, edge, state);
+      await addEdge(publisher, manifest, edge, state);
     }
   }
   if (!published) {
-    await verifyEdges(reader, manifest, earlier, state);
+    await verifyEdges(publisher, manifest, earlier, state);
   }
   for (const entry of automatic) {
     if (!scoped(state.found.get(entry.key))) {
-      await addScope(reader, manifest, entry, state);
+      await addScope(publisher, manifest, entry, state);
     }
   }
 }
@@ -446,16 +506,11 @@ export async function publishApply(
   token: string,
   args: PublishArguments,
 ): Promise<object> {
-  const open = await opened(context, token, args);
-  if ("refused" in open) {
-    return open.refused!;
+  const read = parsed(args);
+  if ("refused" in read) {
+    return read.refused!;
   }
-  const { reader, manifest, hash, order } = open;
-  if (args.hash !== hash) {
-    const message = "The manifest is not the one the hash names; preview it with " +
-      "publish_plan and have the user confirm it";
-    throw new WorkerError(409, "PLAN_CHANGED", message);
-  }
+  const { manifest, order } = read;
   const state = emptyAssessment();
   const progress = () => ({
     plan: manifest.plan,
@@ -463,13 +518,25 @@ export async function publishApply(
     left: stepsLeft(manifest, order, state),
   });
   const again = "Call publish_apply again with the same manifest and hash.";
+  const slow = "GitHub was slow, so this call stopped before finishing. Call " +
+    "publish_apply again with the same manifest and hash; it finds what already " +
+    "exists.";
   try {
-    await assess(reader, manifest, order, state);
+    const { publisher, hash } = await opened(context, token, manifest);
+    if (args.hash !== hash) {
+      const message = "The manifest is not the one the hash names; preview it with " +
+        "publish_plan and have the user confirm it";
+      throw new WorkerError(409, "PLAN_CHANGED", message);
+    }
+    await assess(publisher, manifest, order, state);
     if (state.reasons.length > 0) {
       return { state: "refused", reasons: state.reasons, ...progress() };
     }
-    await write(reader, manifest, order, state);
+    await write(publisher, manifest, order, state);
   } catch (error) {
+    if (error instanceof OutOfTime || error instanceof NotSent) {
+      return { state: "partial", ...progress(), message: slow };
+    }
     if (error instanceof NoRoom || error instanceof OutOfRoom) {
       return { state: "partial", ...progress(), message: again };
     }

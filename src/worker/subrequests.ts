@@ -14,9 +14,20 @@ export const usedHeader = "nibfin-subrequests-used";
 
 /** Thrown instead of starting an attempt that would not fit. */
 export class OutOfRoom extends Error {
-  constructor() {
-    super("No subrequest is left in this invocation");
+  constructor(message = "No subrequest is left in this invocation") {
+    super(message);
     this.name = "OutOfRoom";
+  }
+}
+
+/**
+ * Thrown when the time a tool gives itself is used up. It takes the path of
+ * `OutOfRoom`, so it is never told as a failed GitHub call.
+ */
+export class OutOfTime extends OutOfRoom {
+  constructor() {
+    super("The time of this call is used up");
+    this.name = "OutOfTime";
   }
 }
 
