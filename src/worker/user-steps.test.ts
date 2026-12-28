@@ -55,6 +55,7 @@ describe("firstStationSteps", () => {
     assert.match(needs, /stays on, with `gh` and Podman/);
     assert.match(needs, /sign in to Claude there/);
     assert.doesNotMatch(steps.join("\n"), /gh nibfin init/);
-    assert.ok(steps.join("\n").includes("https://podman.io/docs/installation"));
+    assert.match(steps.join("\n"),
+      /: open https:\/\/podman\.io\/docs\/installation\./);
   });
 });
