@@ -143,7 +143,9 @@ const noStation = ({ stations }: Body, repo: string) =>
         "None of your stations serves this installation. Run " +
       `\`gh nibfin init -R ${repo}\` on your station's machine to make it serve ` +
       "the installation. A station added with `gh nibfin station add` before any " +
-      "`init` is installed but does not start until this command runs on its machine.",
+      "`init` is installed but does not start until this command runs on its machine. " +
+      "If you have no station yet, `setup` gives the steps to add one, and once this " +
+      "repository is registered it needs no further `gh nibfin init`.",
       ]
     : [];
 

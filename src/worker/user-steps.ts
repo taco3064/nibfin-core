@@ -4,12 +4,17 @@
 // a protected path), and a step only the user can take (a page link or a terminal
 // command). Pure string builders, so every reply words these steps the same way.
 
+/** The Nibfin MCP plugin's page in the Claude plugin directory. */
+export const pluginPage = "https://claude.ai/customize/plugins/id/" +
+  "9d673008-814c-47be-8563-b7cfa7d05827%40anthropic-plugin-directory";
+
 /** A step done in the user's own Claude Code, with the sentence to say to it. */
 export function claudeCodeStep(
   { what, say, maintenancePr }: { what: string; say: string; maintenancePr: boolean },
 ): string {
   return `${what} is done in your own Claude Code with the Nibfin MCP plugin ` +
-    `installed. Say to it, as written: "${say}"` +
+    `installed. If it is not installed yet, add it from its page (${pluginPage}). ` +
+    `Say to it, as written: "${say}"` +
     (maintenancePr
       ? " The change goes out as a maintenance pull request that you review and merge."
       : "");
@@ -25,10 +30,44 @@ export function userOnlyStep(
   return `Only you can take this step (${what}): ${how}.`;
 }
 
-/** The steps to set up a user's first station and have it serve `account`. */
-export function firstStationSteps(account: string): string[] {
+/** The step of running `init` for `target` in the chat the user is in. */
+export function initStep(target: string): string {
+  return `Run \`init\` in this chat for ${target}: it shows its plan first and ` +
+    "applies it only after you agree.";
+}
+
+/** What a user needs before setting up a station. */
+const stationNeeds = "A station needs a machine that stays on, with `gh` and " +
+  "Podman installed. In its terminal you authorize the Nibfin App a second time and " +
+  "sign in to Claude there. Both are separate from the sign-in of this connector.";
+
+/** The step that has a station the user already has serve `account`. */
+export function serveStationStep(account: string): string {
+  return userOnlyStep({
+    what: `make your station serve ${account}; run it inside a checkout ` +
+      `of a repository of ${account}, on that station's machine`,
+    command: "gh nibfin init",
+  });
+}
+
+/**
+ * The steps to set up a user's first station and have it serve `account`. `registered`
+ * says that the user already registered a repository in that installation, so adding
+ * the station is enough to serve it.
+ */
+export function firstStationSteps(account: string, registered: boolean): string[] {
+  const serve = () => userOnlyStep({
+    what: `make the station serve ${account}; run it inside a checkout of a ` +
+      `repository of ${account}`,
+    command: "gh nibfin init",
+  });
   return [
+    stationNeeds,
     userOnlyStep({ what: "install gh", link: "https://cli.github.com" }),
+    userOnlyStep({
+      what: "install Podman",
+      link: "https://podman.io/docs/installation",
+    }),
     userOnlyStep({ what: "sign in to GitHub", command: "gh auth login" }),
     userOnlyStep({
       what: "install the Nibfin extension",
@@ -38,10 +77,6 @@ export function firstStationSteps(account: string): string[] {
       what: "add your first station",
       command: "gh nibfin station add claude",
     }),
-    userOnlyStep({
-      what: `make the station serve ${account}; run it inside a checkout of a ` +
-        `repository of ${account}`,
-      command: "gh nibfin init",
-    }),
+    ...(registered ? [] : [serve()]),
   ];
 }

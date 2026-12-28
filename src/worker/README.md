@@ -1139,6 +1139,13 @@ user's sign-in ends at the client with `error=access_denied` and stores no grant
 answers their access token or user access token `401` with `error="invalid_token"`,
 before any tool runs.
 
+**`initialize`.** The answer carries `instructions` (`mcp-instructions.ts`), a fixed text of
+at most 2,000 characters that ships with the Worker and is the same with and without a
+sign-in. It applies only when the user wants to install, set up or start using Nibfin, and
+gives the setup order, what a station needs and what needs the Claude Code plugin. Some
+clients do not pass it to the model, so the replies of `setup` and `next_steps` lead a user
+through the setup on their own.
+
 **Without a sign-in (R14.32).** A request with no `Authorization` header can use
 `initialize`, `ping`, `tools/list` (the same list as a signed-in user's), `resources/list`,
 `resources/templates/list`, `resources/read` (only the public in-chat view) and `tools/call`
@@ -1244,7 +1251,12 @@ on at least 3 Issues (9), retry tokens at least 30% of all tokens (10), one stag
 least 60% of the tokens (11). The smaller the rank, the more important the action: a
 repository GitHub does not find comes after every Issue that waits for the user and every
 manual Issue ready now, and before the usage signals. With nothing
-registered anywhere it names `start` (rank 1). Each action has a reason and a draft built
+registered anywhere it names `start` (rank 1), whose draft is the next setup step in the
+order of `setup`: the install link when the user reaches no installation; else `init` in
+this chat, preferring the user's own installation, then the lowest id, among those with
+nothing to accept; else the page where the first of them accepts what waits. An App read
+that failed is an `unchecked` entry of check `start`, with no action. The `init` action
+says to run `init` in this chat. Each action has a reason and a draft built
 with `user-steps.ts`. Of the stage-and-role pairs retried on at least 3 Issues, the one
 with the most retries over the 7 days is named, the earlier stage in pipeline order when
 equal, with that number of retries and 3 of its own Issues; the action for retry tokens
@@ -1385,10 +1397,25 @@ route (R14.34): a change to `.nibfin/settings.json` or an `extend` file is made 
 user's own Claude Code with the Nibfin MCP plugin installed, with a sentence to say as
 written, and goes out as a maintenance pull request the user reviews and merges. A Proposal
 kept in Nibfin is not a protected path and stays an edit made in the chat. The text comes
-from `user-steps.ts` (`claudeCodeStep`, `userOnlyStep`, `firstStationSteps`), which
-builds both kinds of step text for the replies that name them: a Claude Code step, and a
-step only the user can take, given as a link or a terminal command. It never offers a
+from `user-steps.ts` (`claudeCodeStep`, `userOnlyStep`, `initStep`, `serveStationStep`,
+`firstStationSteps`), which words the steps the replies name: a Claude Code step, which
+also says where to add the plugin if it is not installed, a step in this chat, and a step
+only the user can take, given as a link or a terminal command. The first-station steps
+start with what a station needs, and end with `gh nibfin init` only for a user who has no
+repository registered in that installation. It never offers a
 template repository and never asks Claude Code to run `gh` or `gh nibfin`.
+
+**Setup steps.** `setup` (`mcp-setup.ts`, read-only) names the first step not known to be
+done, in this order: `install` (the App on the account), `permissions` (something waits to
+be accepted), `cover` (the named repository is outside the installation, or the user cannot
+access it), `init` (no registered repository, or not the named one), `station` (none of the
+user's stations is registered in this installation; whether it is online is checked by
+`next_steps`) and `first_issue` (write a Proposal, then publish the first Issue). The
+account's installation is asked for registrations first, then the others up to 14
+(`mcp-registrations.ts`, shared with `next_steps`). A state that could not be read is
+listed in `unread` and never guessed: when the next step depends on it, `next_step` is
+null. A named repository that was renamed is answered with its current name to call again
+with. When a basic read does not fit in the request, the call is `TRY_AGAIN`.
 
 **Tools.** Each but the two docs tools acts with the signed-in user's own GitHub token, so a
 write is made under their account and GitHub enforces their permission (R14.1). The account
@@ -1401,8 +1428,8 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | Tool | Input | Answer |
 | --- | --- | --- |
 | `whoami` | none | the GitHub login and the Nibfin App installations the user can access, with `complete: false` when GitHub's list was cut at 300 |
-| `setup` | `org?` | `install_url`, this deployment's App install link, and what `GET /installed` answers for the account without repositories: `installed`, and when installed `installation`, `pending` and, with something still to accept, `accept_url` |
-| `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and, for a station limited to repositories, `repos`; `complete`; a host's `created_at` is when the station was first registered with this installation, and registering it again keeps it; `next` (the steps to set up a first station: the gh install link, then the terminal commands, ending with `gh nibfin init` in a repository of the shown installation) only when the user has no station in any installation and `complete` is true |
+| `setup` | `org?`, `repo?` (`OWNER/REPO`; its owner is the account, and an `org` that differs is `INVALID_ARGUMENT`) | `install_url`, this deployment's App install link; what `GET /installed` answers for the account, with `repo` including whether it covers that repository (`repos`, `complete`); `next_step` (`step`, `text`) or null; `steps_left`; `unread` (`account?`, `code`, `message`); `message` when `next_step` is null; `plugin` (recommended, when it is needed, its page); see "Setup steps" |
+| `stations` | `org?` | `installation`, `hosts` as `GET /hosts` lists them (the user's own; every one for the admin), each with `serves`, the installations (`id`, `account`) it serves, and, for a station limited to repositories, `repos`; `complete`; a host's `created_at` is when the station was first registered with this installation, and registering it again keeps it; `next` (the steps to set up a first station: what it needs, the gh and Podman install links, then the terminal commands, ending with `gh nibfin init` in a repository of the shown installation only when the user registered none there) only when the user has no station in any installation and `complete` is true |
 | `station_code` | `org?`, `repos?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`, with `repos` when named; admin only. Without `repos` the code registers a verification-only station; with `repos` (each `owner/name`, registered by the user) a station limited to those repositories, which runs all their jobs, while their agent jobs go only to such stations. The preview says so. A user's own station is added with `gh nibfin station add` |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?`, `discovery?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |

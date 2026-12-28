@@ -11,18 +11,17 @@
 // rest to the client in one cursor: the repositories still to check, the usage read under
 // way, the repositories whose manual Issues are still to be read and whether everything
 // before was clean.
-import { noAnswerCode } from "./bounded-forward.ts";
-import { perPage } from "./github.ts";
+import { appRegistration } from "./github-app.ts";
 import {
   accessibleRepos,
-  maxInstallationPages,
   repoAccess,
+  type UserInstallation,
   userInstallations,
   userOf,
 } from "./github-user.ts";
-import { quotaCode, WorkerError } from "./http.ts";
-import { askInstallation, queueOf } from "./installation-object.ts";
-import { ObjectQuota } from "./mcp-ask.ts";
+import { WorkerError } from "./http.ts";
+import { waitsForAcceptance } from "./installed.ts";
+import { askInstallation } from "./installation-object.ts";
 import {
   type Continuation,
   continuationOf,
@@ -45,17 +44,21 @@ import {
   type Arguments,
   inputs,
   installLink,
-  maxStationAsks,
   type Station,
   stationsOf,
   type Tool,
   type ToolContext,
   toolResult,
 } from "./mcp-tools.ts";
-import { registrationsIn } from "./my-installations.ts";
+import { listIsCut, userRegistrations } from "./mcp-registrations.ts";
 import { repository } from "./repo-name.ts";
 import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
-import { claudeCodeStep, firstStationSteps, userOnlyStep } from "./user-steps.ts";
+import {
+  firstStationSteps,
+  initStep,
+  serveStationStep,
+  userOnlyStep,
+} from "./user-steps.ts";
 import { type OpError, unread } from "./view-errors.ts";
 import {
   issuePages,
@@ -78,12 +81,6 @@ const invalid = (message: string) => new WorkerError(400, "INVALID_ARGUMENT", me
 
 /** The repair states in which a pending Issue waits for the user. */
 const waits: readonly string[] = ["choose", "act"];
-
-/** The registrations of the user one installation holds, read. */
-interface Mine {
-  repos: string[];
-  hosts: string[];
-}
 
 type Attempt<T> = { value: T } | { error: OpError };
 
@@ -273,6 +270,38 @@ const emptyPart = (): Part => ({
   skipped: false,
 });
 
+/**
+ * The setup step of a user with no registered repository, in the order `setup` gives
+ * it: install the App, accept what its installations wait for, run `init`.
+ */
+async function startStep(
+  deps: ToolContext["deps"],
+  app: ToolContext["app"],
+  login: string,
+  reached: readonly UserInstallation[],
+): Promise<string> {
+  if (reached.length === 0) {
+    return userOnlyStep({
+      what: `install the Nibfin App on ${login}`,
+      link: await installLink(deps, app),
+    });
+  }
+  const own = (item: UserInstallation) => Number(sameName(item.account.login, login));
+  const order = reached.toSorted((a, b) => own(b) - own(a) || a.id - b.id);
+  const registration = await appRegistration(deps, app);
+  const ready = order.filter((item) => !waitsForAcceptance(registration, item));
+  if (ready.length === 0) {
+    const [first] = order;
+    return userOnlyStep({
+      what: `accept what the Nibfin App asks for on ${first.account.login}`,
+      link: first.htmlUrl,
+    });
+  }
+  const accounts = ready.slice(0, 10).map((item) => item.account.login).join(", ");
+  return `${initStep(`a repository of ${ready[0].account.login}`)} The App is ` +
+    `installed on: ${accounts}.`;
+}
+
 /** The parts of a project that the Proposal check reads. */
 interface ProjectRepos {
   /** `name` is the name a repository had when it joined; its id stays. */
@@ -319,7 +348,7 @@ async function nextSteps(
   // 1. The user and their installations.
   const user = await userOf(counting, token);
   const reached = await userInstallations(counting, token);
-  const listCut = reached.length >= maxInstallationPages * perPage;
+  const listCut = listIsCut(reached);
   const on = (account: string) =>
     reached.find((item) => sameName(item.account.login, account));
 
@@ -330,61 +359,14 @@ async function nextSteps(
   const order = reached.toSorted((a, b) =>
     Number(owners.has(b.account.login.toLowerCase())) -
       Number(owners.has(a.account.login.toLowerCase())) || a.id - b.id);
-  const unchecked: Unchecked[] = [];
-  const mine = new Map<number, Mine>();
-  const asked = order.slice(0, maxStationAsks);
-  const ask = (id: number, request: Request) => {
-    if (count.used >= subrequestLimit) {
-      throw new OutOfRoom();
-    }
-    count.used += 1;
-    return queueOf(env, id).fetch(request);
-  };
-  for (const installation of asked) {
-    const account = installation.account.login;
-    const lost = (error: OpError) => unchecked.push({
-      account,
+  const registrations = await userRegistrations(context, order);
+  const { mine, allRead } = registrations;
+  const unchecked: Unchecked[] = registrations.unread.map(
+    ({ account, ...error }) => ({
+      ...(account === undefined ? {} : { account }),
       check: "registered",
       ...error,
-    });
-    try {
-      const found = await registrationsIn(origin, userId, [installation], ask);
-      if (found instanceof Response) {
-        // Only a used-up quota or an object that gave no answer in time is returned.
-        const { code } = await found.clone().json() as { code: unknown };
-        if (code === quotaCode) {
-          throw new ObjectQuota(found);
-        }
-        lost({
-          code: noAnswerCode,
-          message: "The installation did not answer in time",
-        });
-      } else {
-        mine.set(installation.id, found[0] ?? { repos: [], hosts: [] });
-      }
-    } catch (error) {
-      if (error instanceof ObjectQuota) {
-        throw error;
-      }
-      lost(unread(error));
-    }
-  }
-  const notAsked = reached.length - asked.length;
-  if (notAsked > 0) {
-    unchecked.push({
-      check: "registered",
-      code: "NOT_ASKED",
-      message: `${notAsked} more installations were not asked about your registrations`,
-    });
-  }
-  if (listCut) {
-    unchecked.push({
-      check: "registered",
-      code: "INSTALLATIONS_CUT",
-      message: "Your installation list may be cut, so more may exist",
-    });
-  }
-  const allRead = !listCut && mine.size === reached.length;
+    }));
 
   // 3. Targets.
   let targets: string[];
@@ -411,17 +393,17 @@ async function nextSteps(
   }
   const part: Part = { ...emptyPart(), unchecked };
   if (carried === undefined && given.length === 0 && targets.length === 0 && allRead) {
-    part.actions.push({
-      kind: "start",
-      rank: ranks.start,
-      reason: "You have not registered any repository with Nibfin. An existing " +
-        "repository is connected with init.",
-      draft: claudeCodeStep({
-        what: "Starting a project",
-        say: "Help me start a project on Nibfin.",
-        maintenancePr: false,
-      }),
-    });
+    try {
+      part.actions.push({
+        kind: "start",
+        rank: ranks.start,
+        reason: "You have not registered any repository with Nibfin. An existing " +
+          "repository is connected with init; `setup` lists all the steps left.",
+        draft: await startStep(counting, app, user.login, reached),
+      });
+    } catch (error) {
+      part.unchecked.push({ check: "start", ...unread(error) });
+    }
   }
 
   // 4. The checks, one target at a time. Reads shared by an installation are made once.
@@ -491,6 +473,7 @@ async function nextSteps(
     const stationAction = (
       hosts: readonly Station[],
       account: string,
+      registered: boolean,
     ) => {
       const own = hosts.filter((host) => host.user_id === userId);
       if (own.some((host) => host.online)) {
@@ -515,11 +498,7 @@ async function nextSteps(
           kind: "station",
           account,
           reason: `You have a station, but it does not serve ${account} yet.`,
-          draft: userOnlyStep({
-            what: `make your station serve ${account}; run it inside a checkout ` +
-              `of a repository of ${account}, on that station's machine`,
-            command: "gh nibfin init",
-          }),
+          draft: serveStationStep(account),
         });
       } else if (!allRead) {
         lack("station", {
@@ -534,7 +513,7 @@ async function nextSteps(
           account,
           reason: "You have no station yet, and Nibfin's Jobs run on a station of " +
             "yours.",
-          draft: firstStationSteps(account).join("\n"),
+          draft: firstStationSteps(account, registered).join("\n"),
         });
       }
     };
@@ -720,11 +699,7 @@ async function nextSteps(
           repo,
           reason: `${repo} has not been through init: you have not registered it ` +
             "with Nibfin.",
-          draft: claudeCodeStep({
-            what: "Setting up Nibfin in the repository",
-            say: `Set up Nibfin in ${repo} with the init tool.`,
-            maintenancePr: false,
-          }),
+          draft: initStep(repo),
         });
       }
     }
@@ -739,7 +714,8 @@ async function nextSteps(
         lack("station", hosts.error, account);
       } else {
         local.stations.add(installation.id);
-        stationAction(hosts.value, account);
+        stationAction(
+          hosts.value, account, (registered?.repos.length ?? 0) > 0);
       }
     }
     // A pending Issue waits for the user.

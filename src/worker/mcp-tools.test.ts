@@ -136,7 +136,9 @@ describe("MCP tool arguments", () => {
 describe("the setup tool", () => {
   it("gives the App's own install link when it is not installed", async () => {
     const { h, access } = await started();
-    assert.deepEqual(await run(h, access, "setup", { org: "Acme" }), {
+    const { install_url, account, installed } =
+      await run(h, access, "setup", { org: "Acme" });
+    assert.deepEqual({ install_url, account, installed }, {
       install_url: "https://github.com/apps/nibfin-test/installations/new",
       account: "Acme",
       installed: false,
@@ -145,7 +147,7 @@ describe("the setup tool", () => {
   });
 
   it("reports the user's own installation and what it must accept", async () => {
-    const { h, access } = await started();
+    const { h, access } = await started({}, { 42: installationObject().object });
     const state = await run(h, access, "setup");
     assert.equal(state.installed, true);
     assert.deepEqual(state.installation,
@@ -194,6 +196,27 @@ describe("the stations tool", () => {
     const found = await run(h, access, "stations", { org: "ann" });
     assert.deepEqual((found.hosts as Array<{ name: string }>).map((host) => host.name),
       ["laptop"]);
+  });
+
+  it("leaves out the local init for a user who registered a repository", async () => {
+    const object = (request: Request) => Promise.resolve(Response.json(
+      request.url.endsWith("/mine")
+        ? { repos: ["ann/app"], hosts: [] }
+        : { hosts: [] }));
+    const { h, access } = await started({}, { 42: object });
+    const text = ((await run(h, access, "stations")).next as string[]).join("\n");
+    assert.match(text, /station add claude/);
+    assert.doesNotMatch(text, /gh nibfin init/);
+  });
+
+  it("tells a quota used up by the registration read", async () => {
+    const object = (request: Request) => Promise.resolve(
+      request.url.endsWith("/mine")
+        ? failure(new Error(quotaText))
+        : Response.json({ hosts: [] }));
+    const { h, access } = await started({}, { 42: object });
+    const { error } = await tool(h, access, "stations");
+    assert.equal(error!.data!.code, "CLOUDFLARE_QUOTA_EXCEEDED");
   });
 
   it("gives the first station steps to a user with no station anywhere", async () => {
