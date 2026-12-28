@@ -147,9 +147,9 @@ describe("next_steps: each check, most important first", () => {
     assert.deepEqual(kinds(found), ["init", "proposal"]);
     const [init] = found.actions;
     assert.equal(init.rank, 3);
-    assert.match(init.draft, /in your own Claude Code with the Nibfin MCP plugin/);
-    assert.match(init.draft, /"Set up Nibfin in ann\/other with the init tool\."/);
-    assert.doesNotMatch(init.draft, /maintenance pull request/);
+    assert.match(init.draft, /^Run `init` in this chat for ann\/other:/);
+    assert.match(init.draft, /shows its plan first/);
+    assert.doesNotMatch(init.draft, /Claude Code/);
   });
 
   it("gives the first station steps to a user with no station anywhere", async () => {
@@ -165,7 +165,8 @@ describe("next_steps: each check, most important first", () => {
     assert.ok(action.draft.indexOf("https://cli.github.com") <
       action.draft.indexOf("gh auth login"));
     assert.match(action.draft, /gh nibfin station add claude/);
-    assert.match(action.draft, /gh nibfin init/);
+    // A repository is registered already, so adding the station is enough.
+    assert.doesNotMatch(action.draft, /gh nibfin init/);
     assert.doesNotMatch(action.draft, /template|nibfin-station/i);
   });
 
@@ -502,7 +503,8 @@ describe("next_steps: what is never guessed", () => {
     const found = await next(empty);
     assert.deepEqual(kinds(found), ["start"]);
     assert.equal(found.actions[0].rank, 1);
-    assert.match(found.actions[0].draft, /"Help me start a project on Nibfin\."/);
+    // The installation has a permission to accept first.
+    assert.match(found.actions[0].draft, /settings\/installations\/42/);
     assert.match(found.actions[0].reason, /connected with init/);
     for (const mine of ["timeout", "failed"] as const) {
       const lost = await started({ objects: { 42: { mine } } });

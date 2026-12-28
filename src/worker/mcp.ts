@@ -32,6 +32,7 @@ import { cardTextTool } from "./mcp-card-text-tool.ts";
 import { deliveredTool } from "./mcp-delivered-tool.ts";
 import { docsTools } from "./mcp-docs-tools.ts";
 import { hostTools } from "./mcp-host-tools.ts";
+import { instructions } from "./mcp-instructions.ts";
 import { argumentsOf } from "./mcp-issue-tool.ts";
 import { nextTool } from "./mcp-next-tool.ts";
 import { pauseTool, resumeTool } from "./mcp-pause.ts";
@@ -319,6 +320,7 @@ async function answer(
         protocolVersion: versions.find((known) => known === asked) ?? versions[0],
         capabilities: { tools: {}, resources: {} },
         serverInfo: { name: "nibfin", version: "1.0.0" },
+        instructions,
       });
     }
     case "ping":

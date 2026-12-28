@@ -70,9 +70,18 @@ function pendingOf(
   return { permissions, events };
 }
 
+/** Whether the installation has yet to accept something the App asks for. */
+export function waitsForAcceptance(
+  app: { permissions: Record<string, string>; events: string[] },
+  installation: UserInstallation,
+): boolean {
+  const { permissions, events } = pendingOf(app, installation);
+  return Object.keys(permissions).length + events.length > 0;
+}
+
 /**
- * What the token's user sees of the App on `account`, with which of the repositories
- * `repos` its installation covers.
+ * What the token's user sees of the App on `account`, whose installation is looked up
+ * in `reached`, with which of the repositories `repos` that installation covers.
  */
 export async function installedState(
   deps: GitHubDeps,
@@ -80,27 +89,26 @@ export async function installedState(
   token: string,
   account: string,
   repos: string[],
-): Promise<object> {
+  reached: readonly UserInstallation[],
+) {
   const wanted = account.toLowerCase();
-  const found = (await userInstallations(deps, token))
-    .find((item) => item.account.login.toLowerCase() === wanted);
+  const found = reached.find((item) => item.account.login.toLowerCase() === wanted);
   if (found === undefined) {
-    return { account, installed: false };
+    return { account, installed: false as const };
   }
-  const pending = pendingOf(await appRegistration(deps, config), found);
+  const app = await appRegistration(deps, config);
   const covered = await coveredRepos(deps, token, found.id, repos);
-  const waiting = Object.keys(pending.permissions).length + pending.events.length > 0;
   return {
     account: found.account.login,
-    installed: true,
+    installed: true as const,
     installation: {
       id: found.id,
       account: found.account,
       repository_selection: found.repositorySelection,
     },
     ...covered,
-    pending,
-    ...(waiting ? { accept_url: found.htmlUrl } : {}),
+    pending: pendingOf(app, found),
+    ...(waitsForAcceptance(app, found) ? { accept_url: found.htmlUrl } : {}),
   };
 }
 
@@ -111,5 +119,7 @@ export async function installed(
 ): Promise<Response> {
   const token = userToken(request);
   const { account, repos } = asked(new URL(request.url).searchParams);
-  return json(200, await installedState(deps, config, token, account, repos));
+  const reached = await userInstallations(deps, token);
+  return json(200,
+    await installedState(deps, config, token, account, repos, reached));
 }

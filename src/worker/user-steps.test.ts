@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { claudeCodeStep, firstStationSteps, userOnlyStep } from "./user-steps.ts";
+import {
+  claudeCodeStep,
+  firstStationSteps,
+  pluginPage,
+  userOnlyStep,
+} from "./user-steps.ts";
 
 /** A rule id after "Proposal ", or anywhere inside parentheses. */
 const citation = /Proposal R\d+\.\d+|\([^()]*\bR\d+\.\d+[^()]*\)/;
@@ -11,6 +16,8 @@ describe("claudeCodeStep", () => {
       { what: "Creating a repository", say: "Create repo x.", maintenancePr: false });
     assert.match(text, /own Claude Code with the Nibfin MCP plugin installed/);
     assert.ok(text.includes('"Create repo x."'));
+    assert.ok(text.indexOf(`(${pluginPage})`) < text.indexOf("Say to it"));
+    assert.match(text, /If it is not installed yet/);
     assert.doesNotMatch(text, /maintenance/);
   });
 
@@ -32,7 +39,7 @@ describe("userOnlyStep", () => {
 
 describe("firstStationSteps", () => {
   it("gives the steps in order, with no rule id, template or station plugin", () => {
-    const text = firstStationSteps("acme").join("\n");
+    const text = firstStationSteps("acme", false).join("\n");
     const order = ["https://cli.github.com", "gh auth login",
       "gh extension install taco3064/gh-nibfin", "gh nibfin station add claude",
       "gh nibfin init"].map((part) => text.indexOf(part));
@@ -41,5 +48,13 @@ describe("firstStationSteps", () => {
     assert.ok(text.includes("acme"));
     assert.doesNotMatch(text, citation);
     assert.doesNotMatch(text, /template|nibfin-station/i);
+  });
+
+  it("says first what a station needs, and leaves out init once registered", () => {
+    const [needs, ...steps] = firstStationSteps("acme", true);
+    assert.match(needs, /stays on, with `gh` and Podman/);
+    assert.match(needs, /sign in to Claude there/);
+    assert.doesNotMatch(steps.join("\n"), /gh nibfin init/);
+    assert.ok(steps.join("\n").includes("https://podman.io/docs/installation"));
   });
 });

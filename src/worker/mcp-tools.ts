@@ -25,7 +25,6 @@ import {
 } from "./github-user.ts";
 import { type GitHubDeps, perPage } from "./github.ts";
 import { WorkerError } from "./http.ts";
-import { installedState } from "./installed.ts";
 import { askInstallation, queueOf } from "./installation-object.ts";
 import { ObjectQuota } from "./mcp-ask.ts";
 import { init, initTool } from "./mcp-init.ts";
@@ -35,6 +34,7 @@ import {
   publishPlan,
   publishPlanTool,
 } from "./mcp-publish.ts";
+import { setup } from "./mcp-setup.ts";
 import { registrationsIn } from "./my-installations.ts";
 import { firstStationSteps } from "./user-steps.ts";
 import type { Subrequests } from "./subrequests.ts";
@@ -240,17 +240,6 @@ async function whoami({ deps }: ToolContext, token: string): Promise<object> {
   });
 }
 
-async function setup(
-  { deps, app }: ToolContext,
-  token: string,
-  args: Arguments,
-): Promise<object> {
-  const account = args.org ?? (await userOf(deps, token)).login;
-  const state = await installedState(deps, app, token, account, []);
-  const install_url = await installLink(deps, app);
-  return toolResult({ install_url, ...state });
-}
-
 /** The link that installs the Nibfin App on an account. */
 export async function installLink(deps: GitHubDeps, app: Config): Promise<string> {
   const { slug } = await appRegistration(deps, app);
@@ -312,11 +301,22 @@ async function stations(
   // Only a user with no station anywhere is told to set up a first one.
   const none = complete && !found.some((item) => item.hosts.length > 0) &&
     !hosts.some((host) => host.user_id === user.id);
+  // The steps depend on whether the user already registered a repository here.
+  let next: string[] | undefined;
+  if (none) {
+    const here = await registrationsIn(
+      origin, user.id, [shown], (id, mine) => queueOf(env, id).fetch(mine));
+    if (here instanceof Response) {
+      throw new ObjectQuota(here);
+    }
+    const registered = here.some((item) => item.repos.length > 0);
+    next = firstStationSteps(shown.account.login, registered);
+  }
   return toolResult({
     installation: named(shown),
     hosts: hosts.map((host) => ({ ...host, serves: serves(host) })),
     complete,
-    ...(none ? { next: firstStationSteps(shown.account.login) } : {}),
+    ...(next === undefined ? {} : { next }),
   });
 }
 
@@ -525,9 +525,18 @@ export const tools: readonly Tool[] = [
     definition: {
       name: "setup",
       title: "Check Nibfin App installation",
-      description: "The Nibfin App's install link, and whether the App is installed " +
-        "for an account, with any permissions its installation has yet to accept.",
-      inputSchema: inputs({ org }),
+      description: "The Nibfin App's install link, whether the App is installed for " +
+        "an account and what its installation has yet to accept, with `repo` " +
+        "whether it covers that repository, the next setup step, the steps left, " +
+        "what could not be read, and the Claude Code plugin's directory page.",
+      inputSchema: inputs({
+        org,
+        repo: {
+          type: "string",
+          minLength: 1,
+          description: "OWNER/REPO the setup is for; its owner is the account",
+        },
+      }),
       annotations: { readOnlyHint: true },
     },
     run: setup,
