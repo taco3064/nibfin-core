@@ -91,7 +91,8 @@ describe("setup: the next step in each state", () => {
     assert.equal(found.install_url, installUrl);
     assert.equal(found.next_step!.step, "install");
     assert.match(textOf(found), /^Only you can take this step/);
-    assert.ok(textOf(found).includes(installUrl));
+    assert.match(textOf(found),
+      /: open https:\/\/github\.com\/apps\/nibfin\/installations\/new\.$/);
     assert.doesNotMatch(textOf(found), /`org`|Claude Code/);
     assert.deepEqual(left(found), ["init", "station", "first_issue"]);
     assert.deepEqual(found.unread, []);
@@ -123,7 +124,8 @@ describe("setup: the next step in each state", () => {
       objects: { 42: registered([]) },
     });
     assert.equal(found.next_step!.step, "permissions");
-    assert.ok(textOf(found).includes("https://github.com/settings/installations/42"));
+    assert.match(textOf(found),
+      /: open https:\/\/github\.com\/settings\/installations\/42\.$/);
     assert.deepEqual(left(found), ["init", "station", "first_issue"]);
   });
 
@@ -297,7 +299,8 @@ describe("setup: what was not read", () => {
     const found = await setup({ installs: many(300) }, { org: "acme" });
     assert.equal(found.next_step, null);
     assert.deepEqual(codes(found), ["INSTALLATIONS_CUT"]);
-    assert.ok(found.message!.includes(installUrl));
+    assert.match(found.message!,
+      /install it from https:\/\/github\.com\/apps\/nibfin\/installations\/new \.$/);
     assert.deepEqual(left(found), ["install", "init", "station", "first_issue"]);
   });
 
