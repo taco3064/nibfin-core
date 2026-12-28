@@ -12,18 +12,20 @@ import { GitHubError } from "../github/index.ts";
 import { NoProgressError, StageError, type StageErrorCode } from "./errors.ts";
 import { fakeIssue, fakeIssues } from "./fake-job.test.ts";
 import {
+  readCause,
+  readPendingCause,
+  readPendingMessage,
+  stopLine,
+  temporarySentence,
+} from "./cause-format.ts";
+import {
   codeOf,
   describeFailure,
   pendingBody,
   pendingCauseOf,
   pendingCommentKey,
-  readCause,
-  readPendingCause,
-  readPendingMessage,
   requestPerson,
-  stopLine,
   temporaryCodes,
-  temporarySentence,
   upsertCauseComment,
 } from "./pending.ts";
 import { scopeRequestCommentKey } from "./repair-record.ts";

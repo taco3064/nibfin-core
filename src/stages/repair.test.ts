@@ -17,15 +17,13 @@ import {
 } from "./fake-job.test.ts";
 import { parseChoice, readChoice } from "./choice.ts";
 import { decide, permissions, writeOptionsRecord } from "./fake-choice.test.ts";
+import { type CauseFacts, stopLine, temporarySentence } from "./cause-format.ts";
 import {
-  type CauseFacts,
   pendingBody,
   pendingCauseOf,
   pendingCommentKey,
   readRepairInput,
   requestPerson,
-  stopLine,
-  temporarySentence,
   upsertCauseComment,
 } from "./pending.ts";
 import {
