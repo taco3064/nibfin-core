@@ -405,6 +405,11 @@ newest, you}`:
   removes `pending` with `resume` (R9.55);
 - `record` is `{id, url, for, ref}` of the record that covers the stop, and `cause` is
   `{key, url}` of the comment that explains it;
+- of a stop with a current comment that no record covers, the MCP tool `exclusion` alone
+  adds `older_record: {url, note, advice?, steps?}` when Nibfin's repair record is on the
+  Issue and was last written before that comment. `note` says it may not fit this stop;
+  `advice` and `steps` are there only for a `needs-person` record that has them. `record`,
+  `advice` and `steps` stay null or empty, and neither this route nor the views carry it;
 - `newest` is `{id, url, author, option}`, the newest comment after the record that Core
   can take as the decision (`option` null for the author's own words). The author's
   write access is not read;
@@ -1401,7 +1406,7 @@ definition; `tools/list` gives it both at the top level and as `annotations.titl
 | `station_code` | `org?`, `repos?`, `yes?` | preview; with `yes`, `code` (shown this once) and `expires_at`, with `repos` when named; admin only. Without `repos` the code registers a verification-only station; with `repos` (each `owner/name`, registered by the user) a station limited to those repositories, which runs all their jobs, while their agent jobs go only to such stations. The preview says so. A user's own station is added with `gh nibfin station add` |
 | `station_revoke` | `host` as `<user id>:<name>`, `org?`, `yes?` | preview with the station; with `yes`, `{state: "revoked", host, still_listed: false}` after reading the list back |
 | `init` | `repo` as `OWNER/REPO`, `hash?`, `discovery?` | the plan of "Init" with its hash; with `hash`, what was applied and, where the subrequests allow, the read-back |
-| `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"), named `repairing`, `choose` or `act`; with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back; a confirmed answer removes `pending` itself. A read adds `next` for a closed Issue (nothing to answer), for `choose` when the user can answer (the record's advice is for answering on GitHub; a confirmed answer here posts it and removes `pending`, so the user removes nothing) and for `act`: follow the steps; else, with a current comment, answer with `answer` (and, if it refuses, a GitHub comment then `resume`), and without one, `resume` when the user wants Nibfin to go on |
+| `exclusion` | `repo`, `issue`, `option?` or `reply?`, `ref?`, `yes?` | without `option` and `reply`, the state (see "Exclusion"), named `repairing`, `choose` or `act`; with one, a preview of each change with the record's `ref`; with `yes` and that `ref`, the answer written and read back; a confirmed answer removes `pending` itself. A read adds `next` for a closed Issue (nothing to answer), for `choose` when the user can answer (the record's advice is for answering on GitHub; a confirmed answer here posts it and removes `pending`, so the user removes nothing) and for `act`: follow the steps; else, with a current comment whose code a person has to fix first (`CONFIG_INVALID`, `STAGE_IMAGE_BUILD_FAILED`, `AGENT_LOGIN_PROTECTION_FAILED`), fix what it names then `resume`, without `answer`; else, with a current comment, answer with `answer` (and, if it refuses, a GitHub comment then `resume`), and without one, `resume` when the user wants Nibfin to go on. With an older repair record that does not cover the current comment, a read also has `older_record`, and `next` first says that record may not fit this stop |
 | `publish_plan` | `manifest` | "Publishing a plan": `ready` with the `writes`, the steps `left` and the `hash`; `refused` with every reason; or `partial` without a hash. Writes nothing |
 | `publish_apply` | `manifest`, `hash` | `published` with every key and URL; `partial`, `refused` or `unconfirmed` with the URLs created and the steps `left` |
 | `projects` | `org?` | the readable projects: `id`, `name`, `repos`, `latest` version |

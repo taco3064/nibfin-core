@@ -219,7 +219,8 @@ wake of the Issue reaches the stage.
 
 ### Reading the cause comment
 
-`readCause({ key, body })` reads the comment that explains the stop, `body` as stored
+`readCause({ key, body })` (in `cause-format.ts`, the module the Nibfin Worker shares
+for reading this comment) reads the comment that explains the stop, `body` as stored
 (marker line included). For a `pending` comment it is `readPendingCause(body)`,
 which reads only Core's own lines: the header before the first ` ```text ` line and the trailer after
 the last ` ``` ` line (the whole body without a fence). It gives `code` (the
@@ -255,7 +256,8 @@ id from the Issue record, then `GET …/issues/comments/{id}` for `body` and
 
 A new stop is decided in this order:
 
-1. no current comment → `not classified`, advice;
+1. no current comment → `not classified`, advice that says there is no comment to read
+   and to remove `pending` (or run `gh nibfin resume`) to let Nibfin go on;
 2. no code → the repair agent;
 3. `CONFIG_INVALID` (an invalid `.nibfin/settings.json` or `.nibfin/Containerfile`,
    whichever the diagnosis names) → advice, category `F, operation or manual action`
@@ -275,7 +277,9 @@ A new stop is decided in this order:
    check: a person fixes the cause and removes `pending`; nothing is retried.
    `AGENT_LOGIN_PROTECTION_FAILED` (the station could not start the protection of the
    Claude login, so the job stopped; R6.42) gets the same, with advice to update the
-   station or run the Issue on another one;
+   station or run the Issue on another one.
+   The MCP tool `exclusion` reads these same three codes (`cause-format.ts`) and names
+   fixing the cause as the next step of such a stop that no record covers;
 4. a second `AGENT_USAGE_LIMIT` stop (the code is in the record's `handled` list) →
    advice: the second stop for that code (R4.47). The usage limit never reaches the
    agent (R4.43);
