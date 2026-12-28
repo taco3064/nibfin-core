@@ -77,15 +77,19 @@ test("the station skill exists only in the station plugin", () => {
 });
 
 // The plugin directory refuses a plugin that installs or runs its publisher's own tool,
-// or that steers users to another plugin that does.
-test("the submitted plugin runs no gh command and does not mention the station", () => {
+// or that steers users to another plugin that does. A station is added in the user's own
+// terminal, so the plugin may name and link that step of the website's Get started page.
+const stationStep =
+  /"Add a station" step|<https:\/\/nibfin\.com\/quick-start\/#4-add-a-station>/g;
+
+test("the submitted plugin runs no gh command and only links the station step", () => {
   const files = entries("plugin").filter((name) =>
     !name.endsWith(".png") && lstatSync(join(root, "plugin", name)).isFile());
   for (const file of files) {
     const text = read(join("plugin", file));
     assert.doesNotMatch(text, /\bgh\s+(extension|nibfin)\b/, file);
     // Also covers the station plugin's name and folder.
-    assert.doesNotMatch(text, /station/i, file);
+    assert.doesNotMatch(text.replace(stationStep, ""), /station/i, file);
   }
 });
 
