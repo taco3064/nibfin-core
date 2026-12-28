@@ -4,6 +4,7 @@
 // `pending` Issue's state with `exclusionState` too. Every read and write of the
 // Issue is made with the user's own token, so it never does more than the user may
 // (R14.1); only the App's slug is read as the App. Nothing is stored (R2.12).
+import { isFixFirstCode, readCause } from "../stages/cause-format.ts";
 import {
   currentCause,
   formatDecision,
@@ -113,6 +114,27 @@ export interface Exclusion {
   you: { login: string; can_answer: boolean };
 }
 
+/**
+ * Nibfin's repair record written before the current comment, which it therefore does
+ * not cover. Its texts are data: they were written for an earlier state of the Issue.
+ */
+export interface OlderRecord {
+  url: string;
+  /** With `steps`, only of a record that asks a person to act. */
+  advice?: string;
+  steps?: Step[];
+}
+
+/**
+ * What is known of a stop with a current comment that no record covers, for the MCP
+ * tool only: the HTTP route and the views do not carry it.
+ */
+export interface Uncovered {
+  /** Whether the comment names a cause a person has to fix before Nibfin goes on. */
+  fixFirst: boolean;
+  older?: OlderRecord;
+}
+
 /** What one read of an Issue gives: the answer and what a write needs besides. */
 interface Snapshot {
   view: Exclusion;
@@ -121,6 +143,22 @@ interface Snapshot {
   latest: { text: string; userId: number } | undefined;
   /** The record's `updated_at`; a decision is created after it. */
   since: string;
+  uncovered: Uncovered | undefined;
+}
+
+/** The older record as the MCP tool shows it, from a comment with a state line. */
+function olderRecord({ url, body }: Comment, status: RepairStatus): OlderRecord {
+  // Only a person's record has advice that can fit a person's next step: that of a
+  // `repairing` record says to do nothing.
+  if (status !== "needs-person") {
+    return { url };
+  }
+  const { advice, steps } = parseRecordText(body);
+  return {
+    url,
+    ...(advice === "" ? {} : { advice }),
+    ...(steps.length === 0 ? {} : { steps }),
+  };
 }
 
 const textOf = (value: unknown) => (typeof value === "string" ? value : "");
@@ -285,7 +323,12 @@ export async function exclusionState(
     cause: null as Exclusion["cause"],
     newest: null as Newest | null,
   };
-  const found = { view, latest: undefined as Snapshot["latest"], since: "" };
+  const found = {
+    view,
+    latest: undefined as Snapshot["latest"],
+    since: "",
+    uncovered: undefined as Uncovered | undefined,
+  };
   if (!pending) {
     return found;
   }
@@ -314,6 +357,16 @@ export async function exclusionState(
   ) {
     view.state = "needs-person";
     view.reason = cause === null ? noCauseReason : noRecordReason;
+    if (cause !== null) {
+      found.uncovered = { fixFirst: isFixFirstCode(readCause(cause).code) };
+      // Only a record strictly earlier than the comment can be said to precede it.
+      if (
+        record !== undefined && state !== undefined &&
+        Date.parse(record.updatedAt) < Date.parse(cause.updatedAt)
+      ) {
+        found.uncovered.older = olderRecord(record, state.status);
+      }
+    }
     return found;
   }
   const text = parseRecordText(record.body);
@@ -337,7 +390,7 @@ export async function exclusionState(
   const newest = candidate(comments, record.updatedAt);
   view.newest = newest === undefined ? null : describe(newest);
   const latest = newest && { text: normalize(newest.body), userId: newest.userId };
-  return { view, latest, since: record.updatedAt };
+  return { ...found, latest, since: record.updatedAt };
 }
 
 async function snapshot(
@@ -352,7 +405,7 @@ async function snapshot(
   const bot = `${await appSlug(deps, config)}[bot]`;
   const unlabeled = await lastUnlabeled(deps, token, target);
   const comments = await readComments(deps, token, target);
-  const { view, latest, since } = await exclusionState({
+  const { view, latest, since, uncovered } = await exclusionState({
     pending: issue.pending,
     comments,
     unlabeledAt: unlabeled,
@@ -369,6 +422,7 @@ async function snapshot(
     userId: user.id,
     latest,
     since,
+    uncovered,
   };
 }
 
@@ -380,6 +434,16 @@ export async function readExclusion(
   target: Target,
 ): Promise<Exclusion> {
   return (await snapshot(deps, config, token, target)).view;
+}
+
+/** `readExclusion` with what the MCP tool alone says of an uncovered stop. */
+export async function readExclusionForTool(
+  deps: GitHubDeps,
+  config: Config,
+  token: string,
+  target: Target,
+): Promise<{ view: Exclusion; uncovered: Uncovered | undefined }> {
+  return snapshot(deps, config, token, target);
 }
 
 const replyInvalid = (message: string) =>
