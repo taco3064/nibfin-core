@@ -124,9 +124,10 @@ run on a pull request, so the branch rules require those checks.
 
 Call `view_hosts` for the installation. Nibfin delivers an Issue only when its first
 Assignee has a machine serving the installation. If the user has none, send them to
-the Requirements and steps 1 to 3 of <https://nibfin.com/quick-start/>
-to set one up and sign in to Claude there. When they say it is done, call `view_hosts`
-again to confirm.
+Get started on the website: its Requirements
+(<https://nibfin.com/quick-start/#requirements>) and its "Add a station" step
+(<https://nibfin.com/quick-start/#4-add-a-station>), to set one up and sign in to
+Claude there. When they say it is done, call `view_hosts` again to confirm.
 
 ## 8. Plan and publish the first work
 
