@@ -293,7 +293,8 @@ export async function setup(
         .toSorted((a, b) => a.id - b.id),
     ]);
     found.unread.push(...found.registrations.unread);
-    if (found.covered === false && registeredOf(found) !== true) {
+    // A registration keeps the old name, so a registered one is looked up too.
+    if (found.covered === false) {
       await readNewName(found, deps, token);
     }
   }
