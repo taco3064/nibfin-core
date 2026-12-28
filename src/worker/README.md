@@ -1669,7 +1669,12 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `running`, `succeeded`, `failed`, `stopped` (its newest job ended `ISSUE_CLOSED`;
   successful `route` jobs are left out, see "Jobs of an Issue"),
   `none` (no running job and no such finished job in the last 24 hours that the user may
-  see) or, when its jobs were not read, `null`; `summary.runs` counts them.
+  see) or, when its jobs were not read, `null`. `summary.runs` counts the listed Issues by
+  `latestRun` (`running`, `succeeded`, `failed`, `stopped`; `none` and `null` are not
+  counted), not by their `runs`; its `complete` is `false` when not all Issues and jobs
+  were read. `state` in `summary.issues` is a `pending` Issue's exclusion state
+  (`repairing`, `choose`, `act`), not open or closed; it is `null` without `pending` or
+  when not read.
   `nibfinRepos` is under "Nibfin repositories" below.
 - **Manual issues** (R14.38, R3.75). The person view also answers `manualIssues`, the
   open Issues that Nibfin never runs and the user does: assigned to the user, in one of
@@ -1723,8 +1728,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   queue counts). `health.runs` is the outcome of the repository's last Nibfin job in the
   last 24 hours that the user may see, and `null` when the status was not read. It and
   `lastJob` take a job of any stage, a successful `route` included. `summary.blocked` and
-  `openBlockers` and `nextJob` are as for the person view. It answers `nibfinRepos`
-  too.
+  `openBlockers`, `nextJob` and `state` in `summary.issues` are as for the person view.
+  There is no `summary.runs`. It answers `nibfinRepos` too.
 - **Hosts.** The installation's stations, queue, running and waiting jobs with why they
   wait, the diagnostics and the records of the last 24 hours (see "Records"). `repos`
   holds the installation's registrations as `{repo, worker}`, `worker` being the Worker's origin,
@@ -1758,7 +1763,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   page of 50 matching records, newest first by `endedAt`; `recordsTotal` counts all that
   match and `next`, absent on the last page, is sent back as `cursor`. Without filters,
   the records whose result is not `success` match. `repo` (`OWNER/REPO`, without case),
-  `jobStage` (a job's stage) and `result` (`success`, `failed` for every failure,
+  `jobStage` (a job's stage; Accept has no job of its own, it runs inside `deliver` jobs
+  and is found under `deliver`) and `result` (`success`, `failed` for every failure,
   `ISSUE_CLOSED` or one exact code) replace that default and must all hold. A cursor is
   `<endedAt>.<hash>.<n>`: the end time and a hash of the last record given, and how many
   with both have been given, so the pages stay right while the 24-hour window moves;
