@@ -1807,8 +1807,10 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   match and `next`, absent on the last page, is sent back as `cursor`. Without filters,
   the records whose result is not `success` match. `repo` (`OWNER/REPO`, without case),
   `jobStage` (a job's stage; Accept has no job of its own, it runs inside `deliver` jobs
-  and is found under `deliver`) and `result` (`success`, `failed` for every failure,
-  `ISSUE_CLOSED` or one exact code) replace that default and must all hold. A cursor is
+  and is found under `deliver`; a rejection by Accept sends the work back to the Writer
+  within the same job, so it does not by itself fail that job and the records do not show
+  it) and `result` (`success`, `failed` for every failure, `ISSUE_CLOSED` or one exact
+  code) replace that default and must all hold. A cursor is
   `<endedAt>.<hash>.<n>`: the end time and a hash of the last record given, and how many
   with both have been given, so the pages stay right while the 24-hour window moves;
   another form is `422 CURSOR_INVALID`. A record of an Issue job has `issueUrl`, built
