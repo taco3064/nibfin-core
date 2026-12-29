@@ -1274,6 +1274,11 @@ manual Issues are to be read) does not count. A client that merges parts says th
 exist when any part has it true or when merging left out an action. It does not change
 `complete` or `nothing_to_do`.
 
+The text of a `pending` action follows the Issue's repair state. For `choose` it says that
+the Issue waits for your answer, and its draft asks for help answering it. For `act` it
+says only that the Issue stopped and needs you, since the step differs from stop to stop;
+its draft asks why it stopped and what to do next, which `exclusion` answers in `next`.
+
 Manual Issues (`mcp-next-manual.ts`) are those of `view_person`'s `manualIssues` with
 `ready: true`: no open blocker, `pending` or `pause` (see "Views"). They count in the
 targets that the installation covers and the user registered, under their current names, so

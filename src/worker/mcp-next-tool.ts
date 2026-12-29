@@ -541,13 +541,18 @@ async function nextSteps(
           lack("pending", issue.pendingCommentError);
         } else if (waits.includes(String(issue.repair?.state))) {
           // A repair that is still running is left to Nibfin; only a stop that waits
-          // for the user is an action.
+          // for the user is an action. Only a choice is known to wait for an answer;
+          // other stops need different steps, so their text only asks what to do next.
+          const name = `${repo}#${issue.number}`;
+          const choosing = issue.repair?.state === "choose";
           push({
             kind: "pending",
             repo,
-            reason: `${repo}#${issue.number} stopped and is waiting for your answer.`,
-            draft: `Say to Claude: "Show me why ${repo}#${issue.number} stopped and ` +
-              "help me answer it.\"",
+            reason: choosing
+              ? `${name} stopped and is waiting for your answer.`
+              : `${name} stopped and needs you.`,
+            draft: `Say to Claude: "Show me why ${name} stopped and ` +
+              `${choosing ? "help me answer it" : "what to do next"}."`,
           });
         }
       }
