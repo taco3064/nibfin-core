@@ -157,6 +157,7 @@ describe("setup: the next step in each state", () => {
     assert.doesNotMatch(text, /gh nibfin init|Claude Code|could not be read/);
     assert.match(text, /`next_steps` checks whether it is online/);
     assert.deepEqual(left(found), ["first_issue"]);
+    assert.doesNotMatch(found.steps_left[0].text, /Proposal/);
   });
 
   it("has a station elsewhere serve this account", async () => {
@@ -189,10 +190,15 @@ describe("setup: the next step in each state", () => {
     assert.match(textOf(found), /If you have none:/);
   });
 
-  it("ends with the Proposal and the first Issue", async () => {
+  it("ends with the first Issue, which needs no Proposal", async () => {
     const found = await setup({}, { repo: "github.com/ann/app" });
     assert.equal(found.next_step!.step, "first_issue");
-    assert.match(textOf(found), /Proposal in this chat/);
+    assert.match(textOf(found), /^Publish the first Issue in this chat/);
+    assert.match(textOf(found), /can start without a Proposal/);
+    assert.match(textOf(found), /can also be written later/);
+    assert.match(textOf(found),
+      /first is recommended for longer development, or when many Issues are planned at/);
+    assert.match(textOf(found), /spec is kept elsewhere.*skip the Proposal/);
     assert.match(textOf(found), /`publish_plan`.*`publish_apply`/);
     assert.match(textOf(found), /`next_steps` checks whether it is online/);
     assert.deepEqual(found.steps_left, []);

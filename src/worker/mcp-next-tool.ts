@@ -56,6 +56,7 @@ import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
 import {
   firstStationSteps,
   initStep,
+  proposalAdvice,
   serveStationStep,
   userOnlyStep,
 } from "./user-steps.ts";
@@ -744,8 +745,7 @@ async function nextSteps(
         push({
           kind: "proposal",
           repo,
-          reason: `${repo} has no Proposal in Nibfin yet, so Nibfin has no spec to ` +
-            "build against. You can skip this when the product spec is kept elsewhere.",
+          reason: `${repo} has no Proposal in Nibfin yet. ${proposalAdvice}`,
           draft: `Say to Claude: "Help me write the Proposal for ${repo} in Nibfin."`,
         });
       }

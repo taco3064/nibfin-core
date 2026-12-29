@@ -2,11 +2,18 @@
 // a repository, changes repository settings or changes a protected path (done in the
 // user's own Claude Code with the Nibfin MCP plugin, as a maintenance pull request for
 // a protected path), and a step only the user can take (a page link or a terminal
-// command). Pure string builders, so every reply words these steps the same way.
+// command). Also the advice on when to write a Proposal, which several replies give.
+// Pure strings and string builders, so every reply words these the same way.
 
 /** The Nibfin MCP plugin's page in the Claude plugin directory. */
 export const pluginPage = "https://claude.ai/customize/plugins/id/" +
   "9d673008-814c-47be-8563-b7cfa7d05827%40anthropic-plugin-directory";
+
+/** That a Proposal is not needed to start, and when writing one first helps. */
+export const proposalAdvice = "A project can start without a Proposal, which can also " +
+  "be written later in this chat. Writing it first is recommended for longer " +
+  "development, or when many Issues are planned at once. If the product spec is kept " +
+  "elsewhere, it can stay there: skip the Proposal then.";
 
 /** A step done in the user's own Claude Code, with the sentence to say to it. */
 export function claudeCodeStep(

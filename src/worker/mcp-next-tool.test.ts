@@ -213,8 +213,13 @@ describe("next_steps: each check, most important first", () => {
         assert.deepEqual(kinds(found), ["proposal"]);
         assert.equal(found.actions[0].rank, 7);
         assert.match(found.actions[0].draft, /Help me write the Proposal for ann\/app/);
-        assert.match(
-          found.actions[0].reason, /skip this when the product spec is kept elsewhere/);
+        const { reason } = found.actions[0];
+        assert.match(reason, /can start without a Proposal/);
+        assert.match(reason, /can also be written later/);
+        assert.match(reason,
+          /first is recommended for longer development, or when many Issues are planned/);
+        assert.match(reason, /spec is kept elsewhere.*skip the Proposal/);
+        assert.doesNotMatch(reason, /no spec to build against/);
       }
       const written = await started({
         objects: {

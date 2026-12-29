@@ -1142,7 +1142,8 @@ before any tool runs.
 **`initialize`.** The answer carries `instructions` (`mcp-instructions.ts`), a fixed text of
 at most 2,000 characters that ships with the Worker and is the same with and without a
 sign-in. It applies only when the user wants to install, set up or start using Nibfin, and
-gives the setup order, what a station needs and what needs the Claude Code plugin. Some
+gives the setup order, what a station needs and what needs the Claude Code plugin, and says
+that a Proposal is optional before the first Issue. Some
 clients do not pass it to the model, so the replies of `setup` and `next_steps` lead a user
 through the setup on their own.
 
@@ -1400,7 +1401,11 @@ kept in Nibfin is not a protected path and stays an edit made in the chat. The t
 from `user-steps.ts` (`claudeCodeStep`, `userOnlyStep`, `initStep`, `serveStationStep`,
 `firstStationSteps`), which words the steps the replies name: a Claude Code step, which
 also says where to add the plugin if it is not installed, a step in this chat, and a step
-only the user can take, given as a link or a terminal command. The first-station steps
+only the user can take, given as a link or a terminal command. It also holds the advice on
+the Proposal that `initialize`, `setup` and `next_steps` give: a project can start without
+one, which can be written later; writing it first is recommended for longer development or
+when many Issues are planned at once; a spec kept elsewhere makes it unnecessary. The
+first-station steps
 start with what a station needs, and end with `gh nibfin init` only for a user who has no
 repository registered in that installation. It never offers a
 template repository and never asks Claude Code to run `gh` or `gh nibfin`.
@@ -1410,7 +1415,7 @@ done, in this order: `install` (the App on the account), `permissions` (somethin
 be accepted), `cover` (the named repository is outside the installation, or the user cannot
 access it), `init` (no registered repository, or not the named one), `station` (none of the
 user's stations is registered in this installation; whether it is online is checked by
-`next_steps`) and `first_issue` (write a Proposal, then publish the first Issue). The
+`next_steps`) and `first_issue` (publish the first Issue; a Proposal is optional). The
 account's installation is asked for registrations first, then the others up to 14
 (`mcp-registrations.ts`, shared with `next_steps`). A state that could not be read is
 listed in `unread` and never guessed: when the next step depends on it, `next_step` is

@@ -27,6 +27,7 @@ import {
   firstStationSteps,
   initStep,
   pluginPage,
+  proposalAdvice,
   serveStationStep,
   userOnlyStep,
 } from "./user-steps.ts";
@@ -44,7 +45,7 @@ const shortTexts: Record<Step, string> = {
   cover: "Add the repository to the Nibfin App's installation.",
   init: "Run `init` in this chat.",
   station: "Add a station on your own machine.",
-  first_issue: "Write a Proposal and publish the first Issue in this chat.",
+  first_issue: "Publish the first Issue in this chat.",
 };
 
 const plugin = {
@@ -192,9 +193,9 @@ function textOf(step: Step, found: Found): string {
     case "station":
       return stationText(found);
     case "first_issue":
-      return "Write a Proposal in this chat (skip this when the product spec is " +
-        "kept elsewhere), then publish the first Issue here: `publish_plan` previews " +
-        "it and `publish_apply` publishes it after you confirm.\n" + onlineNote;
+      return "Publish the first Issue in this chat: `publish_plan` previews it and " +
+        `\`publish_apply\` publishes it after you confirm. ${proposalAdvice}\n` +
+        onlineNote;
   }
 }
 
