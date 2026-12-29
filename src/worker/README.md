@@ -327,9 +327,12 @@ It covers only the installation's account user, the Owner:
   user's job shows as idle. The busy and idle job slots
   are those of `shared`: `busy`, and `total` less `busy` (never below 0), see "Job
   counts".
+- A job that waits on its station for a place (`STATION_FULL`, see "Status jobs")
+  counts in `queued`, not in `running` or any busy count, and `jobs` does not list it.
 - `queued`, `running` and `jobs`: only jobs of repositories the Owner registered that are
   the Owner's (the first Assignee, or the user whose host a job was taken back from), have
-  no Assignee, or are verification stages. A running one counts only on an Owner's host.
+  no Assignee, or are verification stages. A running one counts only on an Owner's host;
+  one that waits on a station counts as queued, whoever the station's user is.
   Another user's job is never counted or listed, also in a repository both registered.
 - `jobs` lists each busy job slot, in arrival order, with its job's `provider`.
   `title` is absent when the Worker has none: the wake came through a nibfin-host or an
@@ -1760,7 +1763,9 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
 - **Next job.** Each Issue of `summary.issues` in both views has `nextJob`: `running`;
   `queued` (its next job has nothing blocking it); `waiting` (something does; the reason
   is under `liveJobs`); or `null` (no running or queued job, or the jobs were not read,
-  and then `latestRun` is `null` too). `latestRun` is `running` while a job runs and
+  and then `latestRun` is `null` too). A job that waits on its station
+  (`STATION_FULL`) makes `nextJob` `waiting` and is not a running job. `latestRun` is
+  `running` while a job runs and
   otherwise the last finished job's outcome (successful `route` jobs left out), also beside a queued or waiting
   `nextJob`, so a `succeeded` one does not mean that the Issue's work is finished. The text summary
   counts the listed Issues whose `nextJob` is `queued` or `waiting`.
@@ -1793,7 +1798,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   older per-provider form of that total, which `shared` replaces. `verification` is its
   number of places for verification stages, apart from `shared`, and its `busy` is its
   running jobs of every kind, verification stages and light jobs (which use no agent)
-  included. A station's jobs and both `busy` counts are only those of the installation
+  included. A job that waits on the station for a place (`STATION_FULL`, see "Status
+  jobs") is in neither `busy` count. A station's jobs and both `busy` counts are only those of the installation
   asked for. A station tells each installation it serves the places free for it, so
   `shared.total` can be lower, even 0, while it works for another one: it can look idle
   here while it is busy there, and a call with that account as `org` can show that work,
@@ -1802,10 +1808,13 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   visible online stations. The text summary counts the records
   that succeeded, failed and stopped (`ISSUE_CLOSED`) apart, from `summary`.
 - **Waiting note.** When a job listed in the answer of any of the three views waits with
-  `NO_FREE_SLOT`, the answer has a top-level `waitingNote`, a short text for the model
-  to pass on; otherwise, and when the jobs were not read, the field is absent. It says
-  that the job starts by itself when a place becomes free on a connected station that may
-  run it; that a station's total counts only the places this account's jobs use or could
+  `NO_FREE_SLOT` or `STATION_FULL`, the answer has a top-level `waitingNote`, a short
+  text for the model to pass on; otherwise, and when the jobs were not read, the field is
+  absent. It explains only the codes that are listed: with `NO_FREE_SLOT`, that the job
+  starts by itself when a place becomes free on a connected station that may run it; with
+  `STATION_FULL`, that the job was sent to the station named in `station`, which has no
+  free place for it now, and starts there by itself when one becomes free. For both it
+  says that a station's total counts only the places this account's jobs use or could
   take now, so it can be 0 while the station works for another account it also serves;
   and that a total that stays 0 while the station does no other work calls for checking
   the station with `gh nibfin status`. The other account is only a possibility: a total
@@ -2252,7 +2261,9 @@ that fails, it answers as for a member and logs `ADMIN_UNREADABLE`.
     { "repo": "acme/app", "issue": 6, "stage": "shape", "state": "running",
       "host": "desktop", "online": true },
     { "repo": "acme/app", "sha": "<commit>", "stage": "route", "state": "queued",
-      "waiting": "NO_HOST" }
+      "waiting": "NO_HOST" },
+    { "repo": "acme/app", "issue": 7, "stage": "deliver", "state": "queued",
+      "station": "desktop", "waiting": "STATION_FULL" }
   ]
 }
 ```
@@ -2268,24 +2279,32 @@ that fails, it answers as for a member and logs `ADMIN_UNREADABLE`.
   neither `issue` nor `sha`.
 - `host` (the host's name) and `online` are present exactly when `state` is `running`.
   `online` agrees with `hosts` of the same answer.
+- `station` (the station's name) is present exactly with `STATION_FULL`.
 - `waiting` is present for every queued job, and for a running job whose host is
-  offline. It is absent for a running job whose host is online. The Worker does not know
-  whether a connected host has begun a job, so such a job is listed as running.
+  offline. It is absent for a running job whose host is online. A connected station names
+  in `hello` the jobs that wait on it for a place, and those are listed as queued with
+  `STATION_FULL`. A station of an earlier version names none, and the Worker does not
+  know whether it has begun a job, so such a job is listed as running. So is a job just
+  sent, until the station's next `hello`.
 
 | `waiting` | Meaning |
 | --- | --- |
 | `EARLIER_JOB` | Another job of the same Issue, commit or verification line is running or is ahead in the queue. That job's own item says what it waits for. |
 | `NO_HOST` | No host that may run the job is connected. This includes a job of a repository that only its stations limited to repositories may run while none is connected, a job taken back from an offline host that waits for a host of the same user, and a job without an Assignee, or a verification stage, while no user of its repository has a host connected. |
 | `NO_FREE_SLOT` | Stations that may run it are connected, but none has room for another job. This includes stations whose number of concurrent jobs is 0. `route`, `finish` and a `verify` pass take no place and never have it; a verification stage job has it while no station has a free verification place. |
+| `STATION_FULL` | The job was sent to the station named in `station`, which has no free place for it now; it starts there by itself when a place becomes free. It takes a verification stage job too, and one held back only by the station's limit for this installation. |
 | `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
-| `INSTALLATION_SUSPENDED` | The installation is suspended, so no job starts. Every queued job has it, before any other reason. |
+| `INSTALLATION_SUSPENDED` | The installation is suspended, so no job starts. Every queued job has it, before any other reason, except one with `STATION_FULL`, which was already sent. |
 | `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |
 
 A code never changes its meaning. A later version may add codes, so a reader shows an
 unknown one as it is.
 
-The codes are decided by the walk over the queue that starts jobs (see "Queue"), so they
-cannot disagree with it. A running job has `HOST_OFFLINE` or no reason. For a queued
+The codes but `STATION_FULL` are decided by the walk over the queue that starts jobs
+(see "Queue"), so they cannot disagree with it. `STATION_FULL` comes from the station and
+changes only what is shown: for dispatch the job is still started. It holds its place,
+later jobs of its Issue have `EARLIER_JOB`, and it can be taken back while its station is
+offline, when it is listed as before, with `HOST_OFFLINE`. A running job has `HOST_OFFLINE` or no reason. For a queued
 job of an installation that is not suspended, the first that holds, in this order, is its reason: `EARLIER_JOB` (also when no host
 is connected), `NO_HOST`, `NO_FREE_SLOT`, and otherwise `NEXT_EVENT`.
 
@@ -2294,7 +2313,7 @@ GitHub for none of the items. A job past the offline limit therefore stays `runn
 `HOST_OFFLINE` until the next event (see "Offline hosts"). It does start reads of
 repositories' settings in the background, without waiting for them (see "Offline
 limit"). A held back job whose host is connected is listed as running, with no
-`waiting`.
+`waiting`, unless its station says that it waits for a place.
 
 ### Status with a user token
 
@@ -2346,7 +2365,8 @@ A host's `hello` may declare `"verification": <0 to 64>`, its verification slots
 job. Any other value closes the socket like invalid `slots`. `/status` counts
 them apart from `shared` and `slots`, as `verification: {total, busy}` over every
 connected host, hosted, limited to repositories and `verifyOnly` ones included, and each host of `/status` has its own count as
-`verification`.
+`verification`. While a stage job waits on a host ("Job counts"), that host's count is no
+higher than the stages running there.
 
 ## Job counts
 
@@ -2367,6 +2387,14 @@ host) is the older, per-provider form of these counts. For a host that sends an 
 repeats the shared count under each of its providers, so adding its providers up
 over-counts. It is answered until the Nibfin release after the switch to the shared App
 (R5.105); readers use `shared` and `providers`, which replace it.
+
+A job that waits on its station for a place (`STATION_FULL`, see "Status jobs") is
+counted as queued: it is in no busy count, the host's own `busy` included. The count a
+station declares includes its waiting jobs, so while an agent job waits on it, its
+`total` is the smaller of that count and the agent jobs running there, and no place
+looks free; the per-provider `slots` are capped the same way. Verification places follow
+the same rule by themselves. These totals are worked out over all of the installation's
+jobs, so they are the same for every reader.
 
 ## Queue
 
@@ -2702,8 +2730,15 @@ slots". `verifyOnly` is optional and must be `true` when present: the host takes
 verification stages, as a nibfin-host does for a connection it serves as a hosting
 operator; any other value closes the socket like invalid `slots`.
 
+`waitingJobs` is optional: the ids of the jobs sent to this host on this installation
+that wait on it for a place, left out when none does. The Worker keeps with the socket
+the distinct ids in the form of its job ids, at most 128, and drops the rest; a value
+that is no list counts as no report, and never closes the socket. An id counts only for a
+job started on that host. It affects only what is shown ("Status jobs"): it frees no
+place, starts no job and changes no token. A Worker of an earlier version ignores it.
+
 A host sends `hello` again on the same socket when the count it has for this Worker
-changes, as when it shares them with other Workers. Each `hello` replaces what the last
+changes, as when it shares them with other Workers, or when its waiting jobs change. Each `hello` replaces what the last
 one declared and is otherwise handled like the first: stops and started jobs are sent
 again, which the host ignores for what it already has, and a read round of the offline
 limits starts, which still reads a repository only when it is due ("Offline limit").
