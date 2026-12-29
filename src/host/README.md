@@ -223,16 +223,19 @@ hosting one without the answer, or with a shared login) gets no agent turn.
 
 Each Worker counts only its own jobs, so each is told its connection's running, held and
 waiting jobs plus what is still free for it and not kept for another connection's turn,
-never more than the total. When that count changes, the link sends `hello` again. With
-one connection and no limit it never does.
+never more than the total. Each Worker is also told the ids of its connection's jobs that
+wait for a place, of both kinds, so that it does not show them as running. When the count
+or those jobs change, the link sends `hello` again. With one connection and no limit the
+count never changes, but the waiting jobs can.
 
 ## Worker link
 
 - One per connection. Connects to
   `wss://<worker>/installations/<installation>/hosts/connect` and sends `hello` with
   `"station": {"jobs": <n>, "providers": [...]}`, `"slots"`, `"verification": <places>`,
-  `"alive": true`, `"waiting": true` (it takes notices of waiting jobs) and, for a
-  hosting connection without the Worker's answer, `"verifyOnly": true`; the counts are
+  `"alive": true`, `"waiting": true` (it takes notices of waiting jobs), for a
+  hosting connection without the Worker's answer `"verifyOnly": true` and, while jobs
+  wait on the station, their ids in `"waitingJobs"`; the counts are
   those of "Shared places" above. `slots` gives the first provider `<n>` and the others
   0, so a Worker that does not read `station` sends no more than `<n>` jobs. When the
   connection may take no agent job there is no `station` and `slots` is `{}`.
