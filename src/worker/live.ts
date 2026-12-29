@@ -17,6 +17,7 @@ import {
 } from "./queue.ts";
 import { registrantsOf } from "./registry.ts";
 import { slotCounts } from "./slot-counts.ts";
+import { shownState } from "./station-waits.ts";
 
 /** For how long a failed read of the account is not repeated. */
 const retryAfterMs = 60 * 1000;
@@ -54,8 +55,9 @@ export class OwnerAccount {
 
 /**
  * The summary of the hosts of the user `owner` and of the jobs that are theirs (see
- * `ownersJob`); a running one counts only on one of those hosts. A busy slot is listed
- * with its repository, Issue, title when one is known and stage.
+ * `ownersJob`); a running one counts only on one of those hosts, and one that waits on
+ * its station for a place counts as queued. A busy slot is listed with its repository,
+ * Issue, title when one is known and stage.
  */
 export async function liveSummary(
   storage: DurableObjectStorage,
@@ -65,9 +67,10 @@ export async function liveSummary(
 ) {
   const registered = await listHosts(storage, owner);
   const own = new Set(registered.map((host) => host.id));
-  const online = connected.filter((host) => host.userId === owner);
+  const current = shownState(jobs, connected);
+  const online = current.hosts.filter((host) => host.userId === owner);
   const registrants = await registrantsOf(storage, jobs.map((job) => job.repo));
-  const shown = jobs.filter((job) =>
+  const shown = current.jobs.filter((job) =>
     ownersJob(job, owner, registrants) && (!isStarted(job) || own.has(job.host!)));
   const working = new Set(
     online.filter((host) => !stagesOnly(host)).map((host) => host.id),

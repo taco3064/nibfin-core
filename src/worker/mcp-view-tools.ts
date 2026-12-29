@@ -179,23 +179,24 @@ const repeatedNote = "A job's `success` means only that the run ended normally, 
 
 const personNote = "`summary.runs` counts the listed Issues by `latestRun` " +
   "(`running`, `succeeded`, `failed`, `stopped`), not by their `runs`; `complete` " +
-  "is false when not all Issues and jobs were read. `summary.stations` is your " +
-  "online stations (`count`) and their job slots (`total`, `busy`); null without a " +
-  "station status. `blockedBy` lists only open blockers.";
+  "is false when not all Issues and jobs were read. `summary.stations`: your " +
+  "online stations (`count`), their job slots (`total`, `busy`); null without " +
+  "status. `blockedBy` lists only open blockers.";
 
 const manualNote = "`manualIssues` lists open Issues Nibfin never runs; you do " +
   "them: assigned to you, in `nibfinRepos`, without `scope`, with open Issues " +
-  "waiting (`blocking`) or written as manual Issues. `ready` ones can be done now. " +
-  "`summary` does not count them. Null means not read; with " +
-  "`manualIssuesTruncated`, more may exist.";
+  "waiting (`blocking`) or written as manual Issues. " +
+  "`summary` omits them. Null: not read; `manualIssuesTruncated`: more may " +
+  "exist.";
 
 const nextNote = "`nextJob` in `summary.issues` is `running`, `queued` (nothing " +
-  "blocks its start), `waiting` (something does) or null (no such job, or jobs not " +
-  "read: then `latestRun` is null too). `latestRun` is `running` while a job runs, " +
+  "blocks its start), `waiting` (something does) or null (no such job; or jobs not " +
+  "read, `latestRun` null too). `latestRun` is `running` while a job runs, " +
   "else the outcome of the last finished job, except successful `route` jobs, also " +
   "while `nextJob` is `queued` or `waiting`, so it does not mean that the Issue's " +
   "work is finished. `none` means no running job and no such finished job in the " +
-  "last 24 hours that you may see.";
+  "last 24 hours that you may see. `STATION_FULL`: no place on its `station` yet; " +
+  "queued, not running or busy.";
 
 const repoNote = "`summary.stages` counts the open Issues listed by stage, with " +
   "`none` for those without a stage. `health.runs` is the outcome " +
@@ -239,7 +240,10 @@ export const viewTools: readonly Tool[] = [
       description: "The stations view of an installation: stations with their " +
         "concurrent and busy jobs, the queue, running and waiting jobs with why " +
         "they wait, and the records of the jobs finished in the last 24 hours, as " +
-        "far as you may see them. `summary` counts all those records by outcome " +
+        "far as you may see them. A job with `STATION_FULL` was sent to the station " +
+        "named in `station`, which has no free place for it now; it starts there by " +
+        "itself when one becomes free. It counts as queued, not as running or busy. " +
+        "`summary` counts all those records by outcome " +
         "(`success`, `failed`, `ISSUE_CLOSED`), whatever the filters; `recent` " +
         "holds the newest 20 of any result. `records` is one page of 50 matching " +
         "records, newest first, and `recordsTotal` how many match. Without " +

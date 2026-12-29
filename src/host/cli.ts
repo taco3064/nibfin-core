@@ -127,6 +127,7 @@ function declaredTo(
     jobs: agents ? pool.declared(owner, agentKind) : 0,
     providers: agents ? settings.providers.map(({ name }) => name) : [],
     verificationSlots: pool.declared(owner, verificationKind),
+    waitingJobs: pool.waiting(owner),
     ...(verifyOnly ? { verifyOnly: true as const } : {}),
   };
 }
