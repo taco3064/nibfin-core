@@ -1,6 +1,8 @@
 // The `next_steps` tool's checks, the 3-action limit and what it never guesses.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { optionsRecordBody } from "../stages/fake-choice.test.ts";
+import { pendingDigest } from "../stages/repair-record.ts";
 import "./fake-cloudflare.test.ts";
 import { call, harness, rpc } from "./fake-mcp.test.ts";
 import {
@@ -232,9 +234,11 @@ describe("next_steps: each check, most important first", () => {
       assert.deepEqual(kinds(await next(written)), []);
     });
 
-  it("offers an answer for a pending Issue that waits, oldest first, not a repairing one",
+  it("names a pending Issue that waits, oldest first, not a repairing one",
     async () => {
-      const choose = await record("waiting-for-choice", "person");
+      // Only a record that lists options waits for a choice.
+      const choose = "<!-- nibfin:repair -->\n" +
+        optionsRecordBody(pendingDigest(pendingBody));
       const repairing = await record("repairing", "agent");
       const session = await started({
         search: search([
@@ -258,7 +262,14 @@ describe("next_steps: each check, most important first", () => {
       assert.deepEqual(
         found.actions.map(({ draft }) => /#(\d+)/.exec(draft)![1]), ["1", "3", "5"]);
       assert.equal(found.actions[0].rank, 5);
-      assert.match(found.actions[0].draft, /"Show me why ann\/app#1 stopped and help me/);
+      // Issue 1 waits for a choice; Issue 3 has a repair record that only needs the user.
+      assert.deepEqual(
+        found.actions.slice(0, 2).map(({ reason, draft }) => [reason, draft]), [
+          ["ann/app#1 stopped and is waiting for your answer.",
+            'Say to Claude: "Show me why ann/app#1 stopped and help me answer it."'],
+          ["ann/app#3 stopped and needs you.",
+            'Say to Claude: "Show me why ann/app#3 stopped and what to do next."'],
+        ]);
       assert.doesNotMatch(JSON.stringify(found), /Secret title/);
     });
 
@@ -273,15 +284,21 @@ describe("next_steps: each check, most important first", () => {
     assert.equal(found.nothing_to_do, false);
   });
 
-  it("leaves a search hit that is not pending alone, and offers an answer for a stop " +
-    "with no repair record", async () => {
+  it("leaves a search hit that is not pending alone, and names a stop with no repair " +
+    "record without speaking of an answer", async () => {
     const session = await started({ search: search([node("ann/app", 1, ["scope"])]) });
     assert.equal((await next(session)).nothing_to_do, true);
     const stopped = await started({
       search: search([node("ann/app", 1)]),
       history: histories([said(1, "an unrelated comment")]),
     });
-    assert.deepEqual(kinds(await next(stopped)), ["pending"]);
+    const found = await next(stopped);
+    assert.deepEqual(kinds(found), ["pending"]);
+    const [{ reason, draft }] = found.actions;
+    assert.equal(reason, "ann/app#1 stopped and needs you.");
+    assert.equal(draft,
+      'Say to Claude: "Show me why ann/app#1 stopped and what to do next."');
+    assert.doesNotMatch(`${reason} ${draft}`, /answer/i);
   });
 
   it("makes pending unresolved for every target when the search is cut or fails",
