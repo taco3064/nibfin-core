@@ -277,7 +277,8 @@ export const viewTools: readonly Tool[] = [
           pattern: `^(${stages.join("|")})$`,
           description: `Only the records of this job stage: ${stages.join(", ")}. ` +
             "Accept has no job of its own: it runs inside `deliver` jobs, so use " +
-            "`deliver`",
+            "`deliver`. A rejection by Accept does not by itself fail the job, so " +
+            "these records do not show whether Accept rejected work",
         },
         result: {
           type: "string",
