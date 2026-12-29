@@ -118,6 +118,20 @@ describe("the note about jobs that wait for a place", () => {
     });
   }
 
+  it("explains only the codes of the listed jobs", async () => {
+    const sent = { ...queued("STATION_FULL"), station: "laptop" };
+    const one = await view("view_repo", statusWith([sent]));
+    assert.match(one.waitingNote as string,
+      /^A job with `STATION_FULL` was sent to the station named in `station`/);
+    assert.doesNotMatch(one.waitingNote as string, /NO_FREE_SLOT/);
+    const summary = one.summary as { issues: Array<{ nextJob: string }> };
+    assert.equal(summary.issues[0].nextJob, "waiting");
+    const both = await view("view_hosts",
+      statusWith([queued("NO_FREE_SLOT"), sent]));
+    assert.match(both.waitingNote as string,
+      /`NO_FREE_SLOT` starts by itself.*`STATION_FULL` was sent.*station's total/);
+  });
+
   it("is not in view_person for a job it does not list", async () => {
     const data = await view("view_person", statusWith([queued("NO_FREE_SLOT", 2)]));
     assert.deepEqual(data.liveJobs, []);

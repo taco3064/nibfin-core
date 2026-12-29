@@ -423,6 +423,9 @@ describe("nibfin host run with a named connection", () => {
     assert.equal(own.sent.length, 1);
     const other = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
     acme.events.message(stage(other));
+    // It waits for the slot, and only its own Worker is told.
+    assert.ok(acme.sent.at(-1)!.endsWith(`,"waitingJobs":["${other}"]}`));
+    assert.equal(own.sent.length, 1);
     const status = JSON.parse(await readFile(join(dir, "status.json"), "utf8")) as {
       worker: { state: string };
       connections: Array<{ id: string; slotLimit: number; worker: { state: string } }>;
