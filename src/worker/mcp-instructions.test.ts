@@ -25,6 +25,14 @@ describe("the server instructions", () => {
     assert.equal(await told(await rpc(h, access, call("initialize"))), instructions);
   });
 
+  it("say that a Proposal is not needed to start, and when to write one first", () => {
+    assert.match(instructions, /can start without a Proposal/);
+    assert.match(instructions, /can also be written later/);
+    assert.match(instructions,
+      /first is recommended for longer development, or when many Issues are planned/);
+    assert.match(instructions, /spec is kept elsewhere.*skip the Proposal/);
+  });
+
   it("give the order and what to say up front, in at most 2,000 characters", () => {
     assert.ok(instructions.length <= 2000, `${instructions.length}`);
     const order = ["Nibfin App", "`init` runs in this chat", "Station:", "First Issue"]
