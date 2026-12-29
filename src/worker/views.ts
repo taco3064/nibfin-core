@@ -375,6 +375,8 @@ export interface LiveJob {
   state: string;
   host?: string;
   online?: boolean;
+  /** The station a job was sent to, which has no free place for it yet. */
+  station?: string;
   waiting?: string;
 }
 

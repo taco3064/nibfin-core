@@ -196,6 +196,11 @@ export interface HostView {
   repos?: readonly NamedRepo[];
   /** Set for a host whose `hello` said that it takes only verification stages. */
   verifyOnly?: true;
+  /**
+   * The jobs the host says wait on it for a place. Only what is shown reads it
+   * (`station-waits.ts`), never what starts.
+   */
+  waitingJobs?: readonly string[];
 }
 
 /** Whether `host` takes only verification stages, by its record or its `hello`. */
@@ -288,7 +293,12 @@ export type Waiting =
   | "HOST_OFFLINE"
   | "NEXT_EVENT"
   /** The installation is suspended; the walk below never answers it. */
-  | "INSTALLATION_SUSPENDED";
+  | "INSTALLATION_SUSPENDED"
+  /**
+   * The job was sent to its station, which has no free place for it yet. It comes from
+   * the station's report; the walk below never answers it.
+   */
+  | "STATION_FULL";
 
 /**
  * What the queue rules say about one job: a queued job either has a `start` or the

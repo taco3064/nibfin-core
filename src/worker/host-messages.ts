@@ -22,6 +22,8 @@ export interface Attachment {
   verifyOnly?: true;
   /** The runner `hello` declared, which the host's commands go to. */
   runner?: Runner;
+  /** The jobs the last `hello` named as waiting on the station for a place. */
+  waitingJobs?: string[];
   /** When `hello` came. Worker code before the sign of life did not store it. */
   helloAt?: number;
   /** Whether the host said that it sends signs of life. */

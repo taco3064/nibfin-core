@@ -222,6 +222,16 @@ export class SlotPool {
   }
 
   /**
+   * The ids of `owner`'s jobs that wait for a place, of both kinds, in the order of the
+   * line. A turn is no job, so it is not among them.
+   */
+  waiting(owner: string): string[] {
+    return this.#line.filter(isJob)
+      .filter((waiter) => waiter.owner === owner)
+      .map(({ id }) => id);
+  }
+
+  /**
    * The places of `kind` to declare to `owner`'s Worker, which counts only its own jobs:
    * those jobs, waiting ones included, plus what is still free for it and not kept for
    * another connection's turn, never more than the total. With one connection and no

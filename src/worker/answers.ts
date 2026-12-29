@@ -15,6 +15,7 @@ import {
 import { pruneOld, readRecords } from "./record-chunks.ts";
 import { registrantsOf } from "./registry.ts";
 import { slotCounts } from "./slot-counts.ts";
+import { shownState } from "./station-waits.ts";
 
 /** Where an answer reads the Worker's state from. */
 export interface Sources {
@@ -65,14 +66,16 @@ export async function statusAnswer(
   // reading the reader's other registrations.
   const visible = ({ repo }: { repo: string }) =>
     admin || registrants.users.get(repo.toLowerCase())?.has(userId) === true;
-  const online = connected.filter((host) => admin || host.userId === userId);
-  const { slots, shared, providers, verification } = slotCounts(queue, online);
+  // What is counted takes a job that waits on its station as queued.
+  const shown = shownState(queue, connected);
+  const online = shown.hosts.filter((host) => admin || host.userId === userId);
+  const { slots, shared, providers, verification } = slotCounts(shown.jobs, online);
   const listed = await listHosts(storage, admin ? undefined : userId);
   const hosts = listed.map((host) => {
     const view = online.find((item) => item.id === host.id);
     // A host that is offline or takes only stages has no job count to give.
     const total = view === undefined || stagesOnly(view) ? 0 : view.station.jobs;
-    const running = queue.filter((job) => job.host === host.id);
+    const running = shown.jobs.filter((job) => job.host === host.id);
     const agents = running.filter((job) => job.provider !== undefined).length;
     return {
       name: host.name,
