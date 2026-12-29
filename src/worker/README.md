@@ -1866,8 +1866,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `status.Registration`. The additions that the schema does not have (R14.17) are
   `manualIssues` with its error and truncation flag, `summary`, `recent`, `recordsTotal` and `next` of `view_hosts`; `issueUrl`,
   `issueState`, `issueStateReason` and `issueStateError` of its records, those of
-  `recent` included; `stage` of an Issue; and
-  `waitingNote`. `records` is a page, not every record
+  `recent` included; `stage` of an Issue;
+  `station` of a `status.WorkerJob`; and `waitingNote`. `records` is a page, not every record
   (R14.22). The person and repo answers as a whole are the tools' own, as `PersonView`
   and `RepoView` require local data. `testdata/status.schema.json` is a copy of
   gh-nibfin's at commit `04a6c7f`, which the tests check against.
@@ -2292,7 +2292,7 @@ that fails, it answers as for a member and logs `ADMIN_UNREADABLE`.
 | `EARLIER_JOB` | Another job of the same Issue, commit or verification line is running or is ahead in the queue. That job's own item says what it waits for. |
 | `NO_HOST` | No host that may run the job is connected. This includes a job of a repository that only its stations limited to repositories may run while none is connected, a job taken back from an offline host that waits for a host of the same user, and a job without an Assignee, or a verification stage, while no user of its repository has a host connected. |
 | `NO_FREE_SLOT` | Stations that may run it are connected, but none has room for another job. This includes stations whose number of concurrent jobs is 0. `route`, `finish` and a `verify` pass take no place and never have it; a verification stage job has it while no station has a free verification place. |
-| `STATION_FULL` | The job was sent to the station named in `station`, which has no free place for it now; it starts there by itself when a place becomes free. It takes a verification stage job too, and one held back only by the station's limit for this installation. |
+| `STATION_FULL` | The job was sent to the station named in `station`, which has no free place for it now; it starts there by itself when a place becomes free. A verification stage job can have it too, and a job held back only by the station's limit for this installation. |
 | `HOST_OFFLINE` | The job was started on a host that is now offline. It waits for that host, or to be taken back by the first event after its repository's offline limit. |
 | `INSTALLATION_SUSPENDED` | The installation is suspended, so no job starts. Every queued job has it, before any other reason, except one with `STATION_FULL`, which was already sent. |
 | `NEXT_EVENT` | Nothing blocks the job. It starts with the next event the Worker handles that moves the queue on. This is rare, for example after an interrupted request. |
