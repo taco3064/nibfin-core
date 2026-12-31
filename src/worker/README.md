@@ -200,7 +200,10 @@ installation, and its users reinstall for the shared App anyway (the Owner's dec
 
 ## Request shape
 
-Apart from the MCP and OAuth paths (see "MCP"), only six paths are at the root: `POST /webhook`, `GET /live`, `GET /installations`
+Apart from the MCP and OAuth paths (see "MCP"), only seven paths are at the root:
+`GET /` (and `HEAD /`), which redirects to the website's
+[Use with Claude](https://nibfin.com/mcp/) page, `POST /webhook`, `GET /live`,
+`GET /installations`
 (see "Users of an installation"), `GET /installed` (see "Installation read-back"),
 `GET /usage` (see "Usage counts") and `/exclusion` (see "Exclusion"). **Every other endpoint
 names the installation it is for in its path**:
@@ -251,16 +254,17 @@ The one exception is a user revoking the App (see "Webhooks").
 
 ## Endpoints
 
-`/webhook`, `/live`, `/installations`, `/installed`, `/usage` and `/exclusion` are at the
-root; every other path below comes after
+`/`, `/webhook`, `/live`, `/installations`, `/installed`, `/usage` and `/exclusion` are at
+the root; every other path below comes after
 `/installations/{installation_id}`. A deployment that names one user (the preview Worker)
 serves only `GET /live` and the paths of "MCP", and answers every other path
 `404 NOT_FOUND`.
 
 | Method and path | Credential | Answer |
 | --- | --- | --- |
+| `GET /` and `HEAD /` | none | `301` to `https://nibfin.com/mcp/`; every other method is `404 NOT_FOUND` |
 | `POST /webhook` | signature | `202 {state: "queued" \| "merged", id}` or `200 {state: "ignored", code}` |
-| `GET /live` | none | `{build}`, with the fields of "Live summary" when one is shown |
+| `GET /live` | none | `{build}`, with the fields of "Live summary" when one is shown; `X-Robots-Tag: noindex` keeps it out of search engines |
 | `GET /installed?account=&repo=` | user token | see "Installation read-back" |
 | `GET /usage?from=&to=` | the App owner's user token | see "Usage counts" |
 | `GET /exclusion?repo=<owner>/<name>&issue=<n>` | user token | see "Exclusion" |

@@ -1,7 +1,8 @@
 // The Nibfin Worker's entry. One deployment serves many installations of the shared
 // App, and each installation has its own `NibfinQueue` object, so no request for one
 // reads another's rows (Proposal R2.13). The entry checks webhook signatures (R4.54)
-// with the secret only it holds, answers `/live`, a user's `/installations`,
+// with the secret only it holds, sends a reader of its root to the website, answers
+// `/live`, which it keeps out of search engines, a user's `/installations`,
 // `/installed` and `/exclusion` and the Owner's `/usage` itself, serves `/mcp` with its
 // sign-in paths (`mcp.ts`) and hands every other request to the object of the
 // installation it names, with the count of its subrequests so far, which `init` keeps
@@ -29,6 +30,12 @@ import { usageRead } from "./usage-read.ts";
 import { usageObject } from "./usage-store.ts";
 
 export { NibfinQueue } from "./object.ts";
+
+/**
+ * The website page that explains Nibfin MCP, where a browser opening the Worker's root
+ * is sent (Proposal R2.17). It is fixed: nothing of the request goes into it.
+ */
+const rootTarget = "https://nibfin.com/mcp/";
 
 /**
  * The commit this bundle was built from, or null for a bundle built without one; the
@@ -140,12 +147,20 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   if (onlyUserOf(env) !== undefined && !live && !isMcpPath(pathname)) {
     throw notFound();
   }
+  // Only reading methods: an MCP client set to the root by mistake posts, and must see
+  // an error rather than a web page.
+  if (pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
+    return new Response(null, { status: 301, headers: { location: rootTarget } });
+  }
   if (pathname === "/webhook") {
     return webhook(request, env, config.webhookSecret);
   }
   if (live) {
     const summary = await liveSummaryOf(request, env);
-    return json(200, { build: bundleBuild(), ...summary });
+    // The JSON is no page for readers, so search engines are told not to index it.
+    return json(200, { build: bundleBuild(), ...summary }, {
+      "x-robots-tag": "noindex",
+    });
   }
   if (request.method === "GET" && pathname === "/installed") {
     return installed(realDeps, config, request);
