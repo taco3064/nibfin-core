@@ -121,12 +121,13 @@ export class HostSockets {
         const kind = repos !== undefined
           ? { repos }
           : record.code === true ? { hosted: true as const } : {};
-        const { verification, verifyOnly, waitingJobs } = attachment;
+        const { verification, verifyOnly, waitingJobs, whole } = attachment;
         const only = verifyOnly === true ? { verifyOnly } : {};
         const waits = waitingJobs === undefined ? {} : { waitingJobs };
         const counts = declaredCounts(slots, attachment.station);
-        hosts.set(
-          id, { id, userId, ...counts, verification, ...kind, ...only, ...waits });
+        const all = whole === undefined ? {} : { whole };
+        hosts.set(id,
+          { id, userId, ...counts, verification, ...kind, ...only, ...waits, ...all });
       }
     }
     for (const [id, since] of lost) {

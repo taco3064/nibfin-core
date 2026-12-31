@@ -228,6 +228,12 @@ wait for a place, of both kinds, so that it does not show them as running. When 
 or those jobs change, the link sends `hello` again. With one connection and no limit the
 count never changes, but the waiting jobs can.
 
+Each Worker is also told the station's whole job limit and whether the station serves
+more than one installation, so that its views can say that the places are shared and a
+reader can count the station once. It is shared when the connections name more than one
+`installation`: several Workers for one installation do not make it so. Nothing says
+which other installations there are, how many, or anything about their jobs.
+
 ## Worker link
 
 - One per connection. Connects to
@@ -236,7 +242,10 @@ count never changes, but the waiting jobs can.
   `"alive": true`, `"waiting": true` (it takes notices of waiting jobs), for a
   hosting connection without the Worker's answer `"verifyOnly": true` and, while jobs
   wait on the station, their ids in `"waitingJobs"`; the counts are
-  those of "Shared places" above. `slots` gives the first provider `<n>` and the others
+  those of "Shared places" above. Every connection also sends
+  `"whole": {"jobs": <n>, "shared": <boolean>}`: the station's job limit (0 without a
+  provider) and whether its connections name more than one installation; several
+  connections to one installation on different Workers leave `shared` `false`. `slots` gives the first provider `<n>` and the others
   0, so a Worker that does not read `station` sends no more than `<n>` jobs. When the
   connection may take no agent job there is no `station` and `slots` is `{}`.
 - A `{"type": "station", "agentJobs": true}` message is the Worker's answer that a

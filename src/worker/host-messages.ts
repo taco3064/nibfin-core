@@ -3,6 +3,7 @@
 import type { HostSocket } from "cloudflare:workers";
 import type { Runner } from "./command.ts";
 import { type HostView, type Job, type Station, subjectFields } from "./queue.ts";
+import type { Whole } from "./station-whole.ts";
 import type { WaitingNotice } from "./waiting-notices.ts";
 
 /** What a socket keeps across hibernation: its host and what its `hello` said. */
@@ -24,6 +25,8 @@ export interface Attachment {
   runner?: Runner;
   /** The jobs the last `hello` named as waiting on the station for a place. */
   waitingJobs?: string[];
+  /** The station's whole job limit and whether it is shared, when `hello` said so. */
+  whole?: Whole;
   /** When `hello` came. Worker code before the sign of life did not store it. */
   helloAt?: number;
   /** Whether the host said that it sends signs of life. */

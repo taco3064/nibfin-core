@@ -7,6 +7,7 @@ import { labels } from "./mcp-card-text.ts";
 import { inputs, org, type Tool, type ToolContext } from "./mcp-tools.ts";
 import { stages } from "./queue.ts";
 import { repository } from "./repo-name.ts";
+import { sharesPlacesOf } from "./station-whole.ts";
 import { personIssue, withNewestJob } from "./view-issue.ts";
 import {
   hostsText,
@@ -58,6 +59,10 @@ async function viewPerson(context: ToolContext, token: string): Promise<object> 
       ? []
       : [`Your stations: ${stations.count} online, ${stations.busy} of ` +
         `${stations.total} job slots busy.`]),
+    ...(stations?.sharesPlaces === true
+      ? ["Some of these places are shared with another account, whose jobs may not " +
+        "all be counted here."]
+      : []),
     ...manualLine(view),
     ...notRead([
       ["Issues", issuesError],
@@ -71,7 +76,8 @@ async function viewPerson(context: ToolContext, token: string): Promise<object> 
     repos: view.repos.map((group) =>
       ({ ...group, issues: group.issues.map(personIssue) })),
     liveJobs,
-    ...waitingNoteOf(liveJobs),
+    ...waitingNoteOf(liveJobs, sharesPlacesOf(
+      view.statuses.flatMap((status) => status.hosts)).sharesPlaces),
     truncated,
     issuesError,
     nibfinRepos,
@@ -128,7 +134,7 @@ async function viewRepo(
     issues: issues.map(({ issue }) => withNewestJob(issue)),
     permission: view.permission,
     liveJobs,
-    ...waitingNoteOf(liveJobs),
+    ...waitingNoteOf(liveJobs, queue?.sharesPlaces),
     truncated,
     issuesError,
     lastJob,
@@ -159,17 +165,17 @@ const issueNote = "Each Issue's `stage` comes from its labels alone: without " +
   "`delivered`, else `deliver` with `shaped`, else `shape`. Each Issue's `runs` is " +
   "always null. Its `jobs` holds only its newest finished job of the last 24 hours, " +
   "except successful `route` jobs; `view_hosts` with `repo`, and with `org` when " +
-  "another account owns it, lists all of them, 50 a page. Unfinished jobs are under " +
+  "another account owns it, lists all of them, 50 a page. Unfinished ones: " +
   "`liveJobs`. Tools for an Issue: `answer` when `pending`, or `exclusion` with an " +
-  "exclusion record; `pause` and `resume`. " +
+  "exclusion; `pause` and `resume`. " +
   `${closedNote} \`latestRun\` is then \`stopped\`. ${dataNote}`;
 
 const summaryNote = "`state` in `summary.issues` is a `pending` Issue's exclusion " +
   "state (`repairing`, `choose`, `act`), not open or closed; null without `pending` " +
   "or when not read. `summary.needs_you` counts Issues with `pending` but not " +
   "`repairing`, `summary.paused` other Issues with `pause`. `summary.blocked` counts " +
-  "Issues with an open blocker (`openBlockers`), also counted under their stage; " +
-  "when `blockedByComplete` is false, counts may be low.";
+  "Issues with an open blocker (`openBlockers`), also under their stage; counts " +
+  "may be low if `blockedByComplete` is false.";
 
 const repeatedNote = "A job's `success` means only that the run ended normally, " +
   "not that the Issue was delivered. `summary.repeated` lists Issues without " +
@@ -180,13 +186,14 @@ const repeatedNote = "A job's `success` means only that the run ended normally, 
 const personNote = "`summary.runs` counts the listed Issues by `latestRun` " +
   "(`running`, `succeeded`, `failed`, `stopped`), not by their `runs`; `complete` " +
   "is false when not all Issues and jobs were read. `summary.stations`: your " +
-  "online stations (`count`), their job slots (`total`, `busy`); null without " +
-  "status. `blockedBy` lists only open blockers.";
+  "online stations, each once (`count`, job slots `total`, `busy`; " +
+  "`sharesPlaces`: shared with other accounts); null: no status. " +
+  "`blockedBy` lists only open blockers.";
 
 const manualNote = "`manualIssues` lists open Issues Nibfin never runs; you do " +
   "them: assigned to you, in `nibfinRepos`, without `scope`, with open Issues " +
-  "waiting (`blocking`) or written as manual Issues. " +
-  "`summary` omits them. Null: not read; `manualIssuesTruncated`: more may " +
+  "waiting (`blocking`) or written as such. " +
+  "Not in `summary`. Null: not read; `manualIssuesTruncated`: more may " +
   "exist.";
 
 const nextNote = "`nextJob` in `summary.issues` is `running`, `queued` (nothing " +
@@ -202,7 +209,8 @@ const repoNote = "`summary.stages` counts the open Issues listed by stage, with 
   "`none` for those without a stage. `health.runs` is the outcome " +
   "of the repository's last Nibfin job in the last 24 hours that you may see: " +
   "`success`, `failed`, `stopped`, `none in 24 h`, or null when the status was " +
-  "not read.";
+  "not read. `sharesPlaces` in `queue`: whether an online station shares its " +
+  "places with another account.";
 
 export const viewTools: readonly Tool[] = [
   {
@@ -264,10 +272,14 @@ export const viewTools: readonly Tool[] = [
         "of every kind, verifications and short jobs without an agent included. A " +
         "station's jobs and both `busy` counts are only those of the installation " +
         "asked for. `shared.total` can be lower, even 0, while the station works for " +
-        "another installation it serves, so it can look idle here while it is busy " +
-        "there: a call with that account as `org` can show that work, if the user " +
-        "has access to that account. In `queue`, `shared` and `verification` are " +
-        "the `total` and `busy` places over the online stations listed.",
+        "another installation it serves; a call with that account as `org` can show " +
+        "that work, if the user has access to that account. `jobLimit` is its whole " +
+        "job limit, `sharesPlaces` whether it serves more than one installation; " +
+        "both absent when not known. To count a shared station once over accounts, " +
+        "add up `shared.busy` and take `jobLimit` once; never add up " +
+        "`shared.total`. In `queue`, `shared` and `verification` are the " +
+        "`total` and `busy` places over the online stations listed, and " +
+        "`sharesPlaces` whether any of them shares.",
       inputSchema: inputs({
         org,
         labels,
@@ -305,8 +317,10 @@ export const viewTools: readonly Tool[] = [
         result,
         cursor,
       });
-      const jobs = "jobs" in report ? report.jobs : undefined;
-      return viewResult(hostsText(report), { ...report, ...waitingNoteOf(jobs) });
+      const note = "queue" in report
+        ? waitingNoteOf(report.jobs, report.queue.sharesPlaces)
+        : {};
+      return viewResult(hostsText(report), { ...report, ...note });
     },
   },
 ];

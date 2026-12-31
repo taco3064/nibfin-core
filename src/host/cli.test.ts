@@ -173,7 +173,8 @@ describe("nibfin host run", () => {
     assert.deepEqual(sent, [
       '{"type":"hello","station":{"jobs":3,"providers":["scripted","claude"]},' +
         '"slots":{"scripted":3,"claude":0},' +
-        '"verification":1,"alive":true,"waiting":true}',
+        '"verification":1,"alive":true,"waiting":true,' +
+        '"whole":{"jobs":3,"shared":false}}',
     ]);
     assert.equal((await status()).worker.state, "connected");
     assert.deepEqual((await status()).slots, {
@@ -413,18 +414,19 @@ describe("nibfin host run with a named connection", () => {
       `{"type":"hello",${extra},"alive":true,"waiting":true`;
     const station = '"station":{"jobs":3,"providers":["scripted","claude"]},' +
       '"slots":{"scripted":3,"claude":0}';
-    assert.deepEqual(own.sent, [`${hello(`${station},"verification":1`)}}`]);
+    const whole = `"whole":{"jobs":3,"shared":true}`;
+    assert.deepEqual(own.sent, [`${hello(`${station},"verification":1`)},${whole}}`]);
     assert.deepEqual(acme.sent,
-      [`${hello('"slots":{},"verification":1')},"verifyOnly":true}`]);
+      [`${hello('"slots":{},"verification":1')},"verifyOnly":true,${whole}}`]);
     own.events.message(stage(jobId));
     // The only verification slot is taken: the other Worker is told it has none.
     assert.equal(acme.sent[1],
-      `${hello('"slots":{},"verification":0')},"verifyOnly":true}`);
+      `${hello('"slots":{},"verification":0')},"verifyOnly":true,${whole}}`);
     assert.equal(own.sent.length, 1);
     const other = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
     acme.events.message(stage(other));
     // It waits for the slot, and only its own Worker is told.
-    assert.ok(acme.sent.at(-1)!.endsWith(`,"waitingJobs":["${other}"]}`));
+    assert.ok(acme.sent.at(-1)!.endsWith(`,"waitingJobs":["${other}"],${whole}}`));
     assert.equal(own.sent.length, 1);
     const status = JSON.parse(await readFile(join(dir, "status.json"), "utf8")) as {
       worker: { state: string };
@@ -571,16 +573,17 @@ describe("nibfin host run with a named connection", () => {
     for (const link of links.values()) {
       link.events.open();
     }
+    const whole = `"whole":{"jobs":3,"shared":true}`;
     const hello = (said: string) =>
       `{"type":"hello",${said},"verification":1,"alive":true,"waiting":true`;
     const owned = [`${hello(
       '"station":{"jobs":3,"providers":["scripted","claude"]},' +
-      '"slots":{"scripted":3,"claude":0}')}}`];
+      '"slots":{"scripted":3,"claude":0}')},${whole}}`];
     for (const key of ["key-own", "key-org", "key-team"]) {
       assert.deepEqual(links.get(key)!.sent, owned);
     }
     assert.deepEqual(links.get("key-acme")!.sent,
-      [`${hello('"slots":{}')},"verifyOnly":true}`]);
+      [`${hello('"slots":{}')},"verifyOnly":true,${whole}}`]);
     stop!();
     assert.equal(await running, 0);
   });
