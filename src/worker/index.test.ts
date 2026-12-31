@@ -158,6 +158,11 @@ describe("Worker entry", () => {
       (await worker.fetch(new Request("https://w.example/live"), env))
         .json() as Promise<unknown>;
     assert.deepEqual(await live(), { build: null });
+    const got = await worker.fetch(new Request("https://w.example/live"), env);
+    assert.equal(got.status, 200);
+    assert.equal(got.headers.get("x-robots-tag"), "noindex");
+    assert.equal(got.headers.get("content-type"), "application/json");
+    assert.equal(got.headers.get("cache-control"), "no-store");
     scope.NIBFIN_BUILD = commit;
     try {
       assert.deepEqual(await live(), { build: commit });
@@ -167,6 +172,38 @@ describe("Worker entry", () => {
     assert.equal(names.length, 0);
     const posted = new Request("https://w.example/live", { method: "POST" });
     assert.equal((await worker.fetch(posted, env)).status, 404);
+  });
+
+  it("redirects GET and HEAD on the root to the website, asking no object", async () => {
+    const { env, names } = fakeEnv();
+    for (const method of ["GET", "HEAD"]) {
+      for (const path of ["/", "/?next=https://evil.example/"]) {
+        const request = new Request(`https://w.example${path}`, { method });
+        const response = await worker.fetch(request, env);
+        assert.equal(response.status, 301, `${method} ${path}`);
+        assert.equal(response.headers.get("location"), "https://nibfin.com/mcp/");
+        assert.equal(await response.text(), "");
+      }
+    }
+    assert.equal(names.length, 0);
+  });
+
+  it("answers 404 to other methods on the root and to an unknown path", async () => {
+    const { env, names } = fakeEnv();
+    for (const [method, path] of [
+      ["POST", "/"],
+      ["PUT", "/"],
+      ["DELETE", "/"],
+      ["OPTIONS", "/"],
+      ["GET", "/unknown"],
+    ]) {
+      const request = new Request(`https://w.example${path}`, { method });
+      const response = await worker.fetch(request, env);
+      assert.equal(response.status, 404, `${method} ${path}`);
+      const answer = (await response.json()) as { code: string };
+      assert.equal(answer.code, "NOT_FOUND");
+    }
+    assert.equal(names.length, 0);
   });
 
   it("answers a missing setting before anything else", async () => {

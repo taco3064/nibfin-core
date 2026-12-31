@@ -101,6 +101,7 @@ const otherPaths: [string, RequestInit][] = [
   ["/usage", asUser],
   ["/live", { method: "POST" }],
   ["/", {}],
+  ["/", { method: "HEAD" }],
 ];
 
 describe("the entry of a deployment that names one user", () => {
