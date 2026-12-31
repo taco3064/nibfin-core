@@ -24,6 +24,7 @@ import { counted, OutOfRoom } from "./subrequests.ts";
 import { WorkerError } from "./http.ts";
 import { noRoom } from "./tool-scope.ts";
 import {
+  collaboratorsOnlyReminder,
   firstStationSteps,
   initStep,
   pluginPage,
@@ -195,7 +196,7 @@ function textOf(step: Step, found: Found): string {
     case "first_issue":
       return "Publish the first Issue in this chat: `publish_plan` previews it and " +
         `\`publish_apply\` publishes it after you confirm. ${proposalAdvice}\n` +
-        onlineNote;
+        `${collaboratorsOnlyReminder(repo)}\n${onlineNote}`;
   }
 }
 

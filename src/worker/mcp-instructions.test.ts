@@ -41,6 +41,9 @@ describe("the server instructions", () => {
     assert.deepEqual(order, order.toSorted((a, b) => a - b));
     assert.match(instructions, /^These notes apply only when/);
     assert.match(instructions, /machine that stays on, with `gh` and Podman/);
+    assert.match(instructions,
+      /signs in to Claude and then authorizes the Nibfin App a second time/);
+    assert.match(instructions, /Both are separate from the sign-in of this connector/);
     assert.ok(instructions.includes(pluginPage));
     assert.match(instructions, /Every confirmation a tool asks for still applies/);
     assert.doesNotMatch(instructions, /\bR\d+\.\d+\b/);
