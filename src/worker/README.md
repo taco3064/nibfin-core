@@ -1418,8 +1418,10 @@ the Proposal that `initialize`, `setup` and `next_steps` give: a project can sta
 one, which can be written later; writing it first is recommended for longer development or
 when many Issues are planned at once; a spec kept elsewhere makes it unnecessary. The
 first-station steps
-start with what a station needs, and end with `gh nibfin init` only for a user who has no
-repository registered in that installation. It never offers a
+start with what a station needs, include `podman machine init` after the Podman
+installation, for Windows and macOS only, and end with `gh nibfin init` only for a user
+who has no repository registered in that installation. `user-steps.ts` also holds the
+reminder to let only collaborators open Issues. It never offers a
 template repository and never asks Claude Code to run `gh` or `gh nibfin`.
 
 **Setup steps.** `setup` (`mcp-setup.ts`, read-only) names the first step not known to be
@@ -1428,6 +1430,8 @@ be accepted), `cover` (the named repository is outside the installation, or the 
 access it), `init` (no registered repository, or not the named one), `station` (none of the
 user's stations is registered in this installation; whether it is online is checked by
 `next_steps`) and `first_issue` (publish the first Issue; a Proposal is optional). The
+`first_issue` text also reminds of the "Collaborators only" setting for creating Issues,
+which `setup` cannot read and never lists as a step. The
 account's installation is asked for registrations first, then the others up to 14
 (`mcp-registrations.ts`, shared with `next_steps`). A state that could not be read is
 listed in `unread` and never guessed: when the next step depends on it, `next_step` is

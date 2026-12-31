@@ -203,6 +203,27 @@ describe("setup: the next step in each state", () => {
     assert.match(textOf(found), /`next_steps` checks whether it is online/);
     assert.deepEqual(found.steps_left, []);
   });
+
+  it("reminds of the Collaborators only setting with the first Issue", async () => {
+    const named = await setup({}, { repo: "github.com/ann/app" });
+    assert.match(textOf(named), /\nBefore the first Issue, a reminder:.*only/);
+    assert.match(textOf(named), / https:\/\/github\.com\/ann\/app\/settings\n/);
+    const unnamed = await setup();
+    assert.equal(unnamed.next_step!.step, "first_issue");
+    assert.match(textOf(unnamed), /Creation allowed by: Collaborators only/);
+    assert.doesNotMatch(textOf(unnamed), /https:\/\/github\.com/);
+    for (const found of [named, unnamed]) {
+      assert.deepEqual(found.steps_left, []);
+      assert.deepEqual(found.unread, []);
+    }
+  });
+
+  it("keeps that reminder out of every other next step", async () => {
+    const found = await setup({ objects: { 42: registered() } });
+    assert.equal(found.next_step!.step, "station");
+    assert.doesNotMatch(JSON.stringify(found), /Collaborators only/);
+    assert.deepEqual(left(found), ["first_issue"]);
+  });
 });
 
 describe("setup: a named repository", () => {

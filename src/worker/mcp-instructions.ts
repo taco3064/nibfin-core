@@ -22,8 +22,8 @@ export const instructions = [
   "",
   "At the start, tell the user two things:",
   "- A station needs a machine that stays on, with `gh` and Podman installed. In " +
-    "its terminal the user authorizes the Nibfin App a second time and signs in to " +
-    "Claude. Both are separate from the sign-in of this connector.",
+    "its terminal the user signs in to Claude and then authorizes the Nibfin App a " +
+    "second time. Both are separate from the sign-in of this connector.",
   "- Drafting a Proposal from local code, creating a repository, and changing " +
     "protected files or repository settings other than those `init` sets are done " +
     "in Claude Code with the Nibfin MCP plugin. It is recommended to add it during " +
