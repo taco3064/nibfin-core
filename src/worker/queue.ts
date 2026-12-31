@@ -12,6 +12,7 @@
 
 import type { VerifyStageName } from "../verify/line.ts";
 import { holdsRepo, type NamedRepo, servesRepo } from "./named-repos.ts";
+import type { Whole } from "./station-whole.ts";
 
 /** The stages a job runs; `route`, `finish` and `verify` run no agent. */
 export const stages = [
@@ -201,6 +202,11 @@ export interface HostView {
    * (`station-waits.ts`), never what starts.
    */
   waitingJobs?: readonly string[];
+  /**
+   * The station's job limit over all installations it serves, and whether it serves
+   * more than one. Only the answers read it, never what starts.
+   */
+  whole?: Whole;
 }
 
 /** Whether `host` takes only verification stages, by its record or its `hello`. */

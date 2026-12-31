@@ -25,6 +25,7 @@ import { type JobOutcome, outcomeOf } from "./job-outcome.ts";
 import { manualIssuesOf } from "./manual-issues.ts";
 import { chosenInstallation, type ToolContext } from "./mcp-tools.ts";
 import { type NibfinRepo, nibfinRepos, registeredIn } from "./nibfin-repos.ts";
+import { sharesPlacesOf } from "./station-whole.ts";
 import { counted, OutOfRoom, subrequestLimit } from "./subrequests.ts";
 import { type OpError, outOfRoom, unread } from "./view-errors.ts";
 import { newestResultJob } from "./view-issue.ts";
@@ -404,6 +405,10 @@ interface StatusHost {
   verification: number;
   shared: Count;
   busy: number;
+  /** The station's job limit over all installations; absent when not known. */
+  jobLimit?: number;
+  /** Whether it serves more than one installation; absent when not known. */
+  sharesPlaces?: boolean;
 }
 
 /** The parts of an installation's `/status` that the views show. */
@@ -651,6 +656,7 @@ function queueOf({ hosts, shared, verification }: Status, jobs: readonly LiveJob
     hostsTotal: hosts.length,
     verification,
     shared,
+    ...sharesPlacesOf(hosts),
   };
 }
 

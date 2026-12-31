@@ -41,6 +41,7 @@ import {
   verifyOnlyOf,
 } from "./host-messages.ts";
 import { waitingJobsOf } from "./station-waits.ts";
+import { wholeOf } from "./station-whole.ts";
 import { checkInByCode, hostList, namedHost, newCode } from "./host-owner.ts";
 import { HostSockets } from "./host-sockets.ts";
 import {
@@ -802,6 +803,7 @@ export class Service {
       runner?: unknown;
       waiting?: unknown;
       waitingJobs?: unknown;
+      whole?: unknown;
     };
     const slots = message.type === "hello" ? slotsOf(message.slots) : undefined;
     const station = stationOf(message.station);
@@ -840,6 +842,7 @@ export class Service {
     }
     // An undefined value is not stored with the socket.
     said.waitingJobs = waitingJobsOf(message.waitingJobs);
+    said.whole = wholeOf(message.whole);
     socket.serializeAttachment(said);
     this.hostSockets.closeHost(hostId, 4000, "HOST_RECONNECTED", socket);
     if (alive) {

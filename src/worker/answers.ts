@@ -16,6 +16,7 @@ import { pruneOld, readRecords } from "./record-chunks.ts";
 import { registrantsOf } from "./registry.ts";
 import { slotCounts } from "./slot-counts.ts";
 import { shownState } from "./station-waits.ts";
+import { wholeFields } from "./station-whole.ts";
 
 /** Where an answer reads the Worker's state from. */
 export interface Sources {
@@ -85,6 +86,7 @@ export async function statusAnswer(
       verification: view?.verification ?? 0,
       shared: { total, busy: agents },
       busy: running.length,
+      ...wholeFields(view?.whole),
     };
   });
   const time = now();

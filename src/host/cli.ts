@@ -114,6 +114,8 @@ function slotPool(settings: HostSettings): SlotPool {
 /**
  * What `connection`'s Worker is told now: agent places and providers only while
  * `access` allows agent jobs, and `verifyOnly` while it takes verification stages only.
+ * Every connection is told the station's whole job limit and whether the station serves
+ * more than one installation; several Workers for one installation do not make it so.
  */
 function declaredTo(
   settings: HostSettings,
@@ -123,11 +125,13 @@ function declaredTo(
 ): Declared {
   const owner = id ?? "";
   const { agents, verifyOnly } = access;
+  const installations = new Set(settings.connections.map((one) => one.installation));
   return {
     jobs: agents ? pool.declared(owner, agentKind) : 0,
     providers: agents ? settings.providers.map(({ name }) => name) : [],
     verificationSlots: pool.declared(owner, verificationKind),
     waitingJobs: pool.waiting(owner),
+    whole: { jobs: settings.slots, shared: installations.size > 1 },
     ...(verifyOnly ? { verifyOnly: true as const } : {}),
   };
 }

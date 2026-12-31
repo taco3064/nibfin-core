@@ -282,7 +282,7 @@ serves only `GET /live` and the paths of "MCP", and answers every other path
 | `POST /jobs/{id}/limit` `{minutes}` | host key | `{state: "limit"}`, for a verification pass running on that host (see "Stage limits"); else `JOB_NOT_YOURS` or `JOB_INVALID` |
 | `POST /jobs/{id}/token` | host key | `{token, expires_at, bot: {login, id}}`; the token's repositories are below |
 | `GET /jobs/{id}/proposal` | host key | `{proposal: null}` or `{proposal: {project: {id, name}, version, markdown}}`, see "Projects and Proposals" |
-| `GET /status` | host key or user token | `{hosts: [{name, login, online, slots, verification, shared, busy}], slots, shared, providers, verification, queued, running, jobs, records, diagnostics}`, see "Job counts", "Status jobs", "Status with a user token" and "Offline limit" |
+| `GET /status` | host key or user token | `{hosts: [{name, login, online, slots, verification, shared, busy, jobLimit?, sharesPlaces?}], slots, shared, providers, verification, queued, running, jobs, records, diagnostics}`, see "Job counts", "Status jobs", "Status with a user token" and "Offline limit" |
 | `PUT /repos/{owner}/{repo}` | user token | `{state: "registered", repo}` |
 | `DELETE /repos/{owner}/{repo}` | user token | `{state: "unregistered", repo}` |
 | `GET /repos` | user token | `{repos: [{repo, by, at}]}` |
@@ -1718,7 +1718,13 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   conclusions and the user's own
   online stations: `stations.count` is the stations, `total` and `busy` the job slots
   across them. For a station that serves several installations, `busy` adds up their
-  jobs and `total` is that plus the largest number of free places one of them was told.
+  jobs and `total` is that plus the largest number of free places one of them was told,
+  but never more than the station's `jobLimit` when one is told (the smallest, if they
+  differ), while `busy` stays the sum and can pass it for a short time (see "Job
+  counts"). `stations.sharesPlaces` is `true` when any counted station shares its places
+  with another account, `false` when all say that they do not, else absent; when `true`
+  the text summary says that some places are shared, and that account's jobs may not all
+  be counted.
   Each Issue of `summary.issues` has `openBlockers`, its open blockers, and `nextJob`
   (see "Next job").
   An Issue's `latestRun` is
@@ -1803,9 +1809,12 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   asked for. A station tells each installation it serves the places free for it, so
   `shared.total` can be lower, even 0, while it works for another one: it can look idle
   here while it is busy there, and a call with that account as `org` can show that work,
-  if the user has access to that account. In
+  if the user has access to that account. `jobLimit` and `sharesPlaces` say whether
+  its places are shared and give its whole limit (see "Job counts"). In
   `queue`, `shared` and `verification` are the `total` and `busy` places over the
-  visible online stations. The text summary counts the records
+  visible online stations, and `sharesPlaces` is `true` when any of them shares its
+  places, `false` when there is at least one and all say that they do not, else absent.
+  The text summary adds a line when places are shared. The text summary counts the records
   that succeeded, failed and stopped (`ISSUE_CLOSED`) apart, from `summary`.
 - **Waiting note.** When a job listed in the answer of any of the three views waits with
   `NO_FREE_SLOT` or `STATION_FULL`, the answer has a top-level `waitingNote`, a short
@@ -1815,11 +1824,15 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `STATION_FULL`, that the job was sent to the station named in `station`, which has no
   free place for it now, and starts there by itself when one becomes free. For both it
   says that a station's total counts only the places this account's jobs use or could
-  take now, so it can be 0 while the station works for another account it also serves;
-  and that a total that stays 0 while the station does no other work calls for checking
-  the station with `gh nibfin status`. The other account is only a possibility: a total
-  can be 0 for other reasons too, such as a station that takes no agent jobs, and the
-  Worker cannot tell them apart.
+  take now, and that a total that stays 0 while the station does no other work calls for
+  checking the station with `gh nibfin status`. What it says of another account follows
+  `sharesPlaces` over the stations of the answer (for the person view, all stations of
+  the statuses read): when `true`, that a station shares its places with another account,
+  so a total can be 0 while it works for that account; when absent, that the total can be
+  0 while the station works for another account it also serves, which is only a
+  possibility; when `false`, nothing about another account. A total can be 0 for other
+  reasons too, such as a station that takes no agent jobs, and the Worker cannot tell
+  them apart.
 - **Records** (R14.22). `summary` is `{success, failed, ISSUE_CLOSED}` over all visible
   records, whatever the filters. `recent` is the newest 20 of any result. `records` is a
   page of 50 matching records, newest first by `endedAt`; `recordsTotal` counts all that
@@ -1867,7 +1880,8 @@ it ran, R4.58) is not a failure: the views tell it apart as stopped.
   `manualIssues` with its error and truncation flag, `summary`, `recent`, `recordsTotal` and `next` of `view_hosts`; `issueUrl`,
   `issueState`, `issueStateReason` and `issueStateError` of its records, those of
   `recent` included; `stage` of an Issue;
-  `station` of a `status.WorkerJob`; and `waitingNote`. `records` is a page, not every record
+  `station` of a `status.WorkerJob`; `jobLimit` of a host and `sharesPlaces` of a
+  host, of `queue` and of `summary.stations`; and `waitingNote`. `records` is a page, not every record
   (R14.22). The person and repo answers as a whole are the tools' own, as `PersonView`
   and `RepoView` require local data. `testdata/status.schema.json` is a copy of
   gh-nibfin's at commit `04a6c7f`, which the tests check against.
@@ -2396,6 +2410,34 @@ looks free; the per-provider `slots` are capped the same way. Verification place
 the same rule by themselves. These totals are worked out over all of the installation's
 jobs, so they are the same for every reader.
 
+**The station as a whole.** A station can serve several installations with one job
+limit. Each installation is told only the places its own jobs use plus those still free,
+so adding up two installations counts the free places twice. Each connected host of
+`/status` therefore also has:
+
+- `jobLimit`: the station's whole job limit, over all installations it serves.
+- `sharesPlaces`: whether it serves more than one installation.
+
+Both are absent when the station is offline or has not sent them (a station of an earlier
+release). Neither names another account, says how many there are or says anything about
+their jobs. `shared` keeps its meaning.
+
+**Counting a shared station once.** Entries with the same `name` and `login` are the
+same station. Add up their `shared.busy` over the accounts and take `jobLimit` once;
+never add up their `shared.total`. For example, a station with 5 places that runs 3 jobs
+for one account and 1 for another is shown as 3 of 4 busy to the first and 1 of 2 to the
+second, both with `jobLimit: 5` and `sharesPlaces: true`: it runs 4 jobs of 5, not 4
+of 6. The numbers have limits:
+
+- `jobLimit` covers agent jobs only, and is the whole station's limit even where this
+  account gets no agent job or fewer places.
+- `jobLimit` less the busy jobs of the accounts that were read is not a promise of free
+  places: an account may be unread or have a limit of its own. Jobs that the same
+  installation runs through another Worker are not in this Worker's answer either, also
+  when `sharesPlaces` is `false`.
+- Busy jobs can briefly add up to more than the limit, because accounts are read one
+  after the other, or while jobs finish after the limit was lowered.
+
 ## Queue
 
 - A job's subject is its repository and Issue, its repository and commit, or its
@@ -2736,6 +2778,12 @@ the distinct ids in the form of its job ids, at most 128, and drops the rest; a 
 that is no list counts as no report, and never closes the socket. An id counts only for a
 job started on that host. It affects only what is shown ("Status jobs"): it frees no
 place, starts no job and changes no token. A Worker of an earlier version ignores it.
+
+`whole` is optional: `{"jobs": <n>, "shared": <boolean>}`, the station's whole job limit,
+an integer from 0 to 64, and whether it serves more than one installation. Anything else
+counts as not sent and never closes the socket, and a later `hello` without it clears
+it. It changes only what is shown ("Job counts"): it frees no place and starts no job. A
+Worker of an earlier version ignores it.
 
 A host sends `hello` again on the same socket when the count it has for this Worker
 changes, as when it shares them with other Workers, or when its waiting jobs change. Each `hello` replaces what the last

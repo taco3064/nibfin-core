@@ -129,6 +129,11 @@ export interface Declared {
   verifyOnly?: true;
   /** The ids of the connection's jobs that wait on the station for a place. */
   waitingJobs?: readonly string[];
+  /**
+   * The station's job limit over all connections, and whether they serve more than one
+   * App installation.
+   */
+  whole?: { jobs: number; shared: boolean };
 }
 
 /**
@@ -137,13 +142,14 @@ export interface Declared {
  * host can send signs of life and takes notices of waiting jobs and, while the
  * connection takes only verification stages, `verifyOnly` (R5.102), the host's
  * runner when it has one and, while jobs wait on the station for a place, their ids in
- * `waitingJobs`, which only changes what the Worker shows. `slots` says the
+ * `waitingJobs`, which only changes what the Worker shows, as does `whole`, the
+ * station's limit and whether it is shared between installations. `slots` says the
  * same to a Worker that does not read `station`: it adds up the providers' counts, so
  * only the first one has the count. Without a job to take there is no `station`, whose
  * count must be at least 1.
  */
 export function helloMessage(
-  { jobs, providers, verificationSlots, verifyOnly, waitingJobs }: Declared,
+  { jobs, providers, verificationSlots, verifyOnly, waitingJobs, whole }: Declared,
   runner?: Runner,
 ): string {
   const takes = jobs > 0 && providers.length > 0;
@@ -156,6 +162,7 @@ export function helloMessage(
     waiting: true, verifyOnly, runner,
     // Left out while nothing waits.
     waitingJobs: waitingJobs?.length ? waitingJobs : undefined,
+    whole,
   });
 }
 

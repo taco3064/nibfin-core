@@ -1,6 +1,7 @@
 // The counts and the short text of the MCP views (Proposal R9.1, R14.3). The text
 // holds counts and codes only, never an Issue's own words.
 import { repeatedLine, repeatedOf } from "./repeated.ts";
+import { sharesPlacesOf } from "./station-whole.ts";
 import type { OpError } from "./view-errors.ts";
 import { isOpenBlocker } from "./view-issue.ts";
 import type { hostsView, Listed, Status } from "./views.ts";
@@ -51,29 +52,34 @@ export function runCounts(issues: readonly Listed[], truncated: boolean) {
 }
 
 /**
- * The number, concurrent jobs and busy jobs of the user's own online stations. A
- * station serving several installations is counted once. Each installation is told only
- * its own jobs and the places still free for it, so the busy jobs are added up over the
- * installations, and the free places, which they share, are counted once: the largest
- * number any of them was told. An installation with more busy jobs than places has none
- * free.
+ * The number, concurrent jobs and busy jobs of the user's own online stations, and
+ * whether any of them shares its places. A station serving several installations is
+ * counted once. Each installation is told only its own jobs and the places still free
+ * for it, so the busy jobs are added up over the installations, and the free places,
+ * which they share, are counted once: the largest number any of them was told. An
+ * installation with more busy jobs than places has none free. A station's places are
+ * never more than its job limit, the smallest one told, while its busy jobs stay the
+ * sum, which can pass the limit for a short time.
  */
 export function ownStations(statuses: readonly Status[], login: string) {
-  const found = new Map<string, { busy: number; free: number }>();
-  for (const host of statuses.flatMap((status) => status.hosts)) {
-    if (host.online && host.login.toLowerCase() === login.toLowerCase()) {
-      const known = found.get(host.name) ?? { busy: 0, free: 0 };
-      found.set(host.name, {
-        busy: known.busy + host.shared.busy,
-        free: Math.max(known.free, host.shared.total - host.shared.busy),
-      });
-    }
+  const own = statuses.flatMap((status) => status.hosts).filter(
+    (host) => host.online && host.login.toLowerCase() === login.toLowerCase());
+  const found = new Map<string, { busy: number; free: number; limit: number }>();
+  for (const host of own) {
+    const known = found.get(host.name) ?? { busy: 0, free: 0, limit: Infinity };
+    found.set(host.name, {
+      busy: known.busy + host.shared.busy,
+      free: Math.max(known.free, host.shared.total - host.shared.busy),
+      limit: Math.min(known.limit, host.jobLimit ?? Infinity),
+    });
   }
   const stations = [...found.values()];
   return {
     count: found.size,
-    total: stations.reduce((sum, { busy, free }) => sum + busy + free, 0),
+    total: stations.reduce(
+      (sum, { busy, free, limit }) => sum + Math.min(limit, busy + free), 0),
     busy: stations.reduce((sum, { busy }) => sum + busy, 0),
+    ...sharesPlacesOf(own),
   };
 }
 
@@ -129,6 +135,11 @@ export function hostsText(report: Awaited<ReturnType<typeof hostsView>>): string
   return [
     `Stations of ${owner}: ${queue.hostsOnline} of ${queue.hostsTotal} online, ` +
       `${queue.shared.busy} of ${queue.shared.total} concurrent jobs busy.`,
+    ...(queue.sharesPlaces === true
+      ? ["At least one online station shares its places with another account, so do " +
+        "not add these places up over accounts; a station's `jobLimit` is its whole " +
+        "limit."]
+      : []),
     `Queue: ${queue.queued} queued, ${queue.running} running.`,
     `Finished in 24 h: ${summary.success} succeeded, ${summary.failed} failed, ` +
       `${summary.ISSUE_CLOSED} stopped (Issue closed).`,
