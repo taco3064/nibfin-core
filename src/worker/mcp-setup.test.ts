@@ -129,6 +129,19 @@ describe("setup: the next step in each state", () => {
     assert.deepEqual(left(found), ["init", "station", "first_issue"]);
   });
 
+  it("asks only an organization to accept the Members permission", async () => {
+    const slug = ok({ slug: "nibfin", permissions: { members: "read" }, events: [] });
+    const personal = await setup({ slug, objects: { 42: registered([]) } });
+    assert.equal(personal.next_step!.step, "init");
+    assert.equal(personal.accept_url, undefined);
+    assert.deepEqual(left(personal), ["station", "first_issue"]);
+    const organization = await setup(
+      { slug, installs: [[41, "acme"]], objects: { 41: registered([]) } },
+      { org: "acme" });
+    assert.equal(organization.next_step!.step, "permissions");
+    assert.match(organization.accept_url!, /settings\/installations\/41$/);
+  });
+
   it("has a user with no registered repository run init in this chat", async () => {
     const found = await setup({ objects: { 42: registered([]) } });
     assert.equal(found.next_step!.step, "init");

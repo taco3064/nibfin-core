@@ -56,6 +56,16 @@ describe("next_steps: a user with no registered repository", () => {
     assert.match(draft, /settings\/installations\/41/);
   });
 
+  it("asks only an organization to accept the Members permission", async () => {
+    const slug = ok({ slug: "nibfin", permissions: { members: "read" }, events: [] });
+    const personal = await start({ slug, objects: { 42: nothing } });
+    assert.match(personal, /^Run `init` in this chat for a repository of ann:/);
+    const organization = await start(
+      { slug, installs: [[41, "acme"]], objects: { 41: nothing } });
+    assert.match(organization, /asks for on acme/);
+    assert.match(organization, /settings\/installations\/41/);
+  });
+
   it("names a failed read of the App, with no action", async () => {
     for (const world of [
       { slug: { status: 500 }, objects: { 42: nothing } },
