@@ -366,7 +366,7 @@ other query is `400 QUERY_INVALID`.
     "repository_selection": "selected" },
   "repos": ["octo/app"],
   "complete": true,
-  "pending": { "permissions": { "members": "read" }, "events": ["push"] },
+  "pending": { "permissions": { "issues": "write" }, "events": ["push"] },
   "accept_url": "https://github.com/settings/installations/123"
 }
 ```
@@ -378,8 +378,9 @@ other query is `400 QUERY_INVALID`.
   100). `complete` is `false` when an asked one was not found and not every repository
   was read.
 - `pending` holds what the App asks for now (`GET /app`) and the installation has not
-  accepted. `accept_url`, the installation's settings page, where its admin accepts it,
-  is present only when something is pending.
+  accepted. An organization permission ("Members: read") does not apply to a personal
+  account, so it is never pending there. `accept_url`, the installation's settings page,
+  where its admin accepts what is pending, is present only when something is.
 
 One request makes at most 28 GitHub requests, retries included, asks no installation's
 object and stores nothing.

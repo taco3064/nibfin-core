@@ -105,10 +105,30 @@ describe("GET /installed", () => {
     const deps = github({ "GET /app": { status: 200, body: wanted } });
     const found = await answer(deps, "?account=acme");
     assert.deepEqual(found.pending, {
-      permissions: { issues: "write", members: "read" },
+      permissions: { issues: "write" },
       events: ["push"],
     });
     assert.equal(found.accept_url, settingsPage);
+  });
+
+  it("asks only an organization to accept an organization permission", async () => {
+    const wanted = { ...app, permissions: { ...app.permissions, members: "read" } };
+    for (const [type, permissions, page] of [
+      ["User", {}, undefined],
+      ["Organization", { members: "read" }, settingsPage],
+    ] as const) {
+      const account = { login: "Acme", type };
+      const deps = github({
+        "GET /user/installations": {
+          status: 200,
+          body: { installations: [{ ...installation, account }] },
+        },
+        "GET /app": { status: 200, body: wanted },
+      });
+      const found = await answer(deps, "?account=acme");
+      assert.deepEqual(found.pending, { permissions, events: [] }, type);
+      assert.equal(found.accept_url, page, type);
+    }
   });
 
   it("takes an installation answered without its permissions", async () => {

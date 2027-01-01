@@ -57,20 +57,31 @@ const levels: Readonly<Record<string, number>> = { read: 1, write: 2, admin: 3 }
 const levelOf = (value: string | undefined) =>
   value === undefined ? 0 : (levels[value] ?? 0);
 
-/** What the App asks for that the installation has not accepted. */
+/**
+ * The organization permissions the App asks for. GitHub grants them only to an
+ * installation on an organization, so a personal account has nothing to accept there.
+ */
+const organizationPermissions: ReadonlySet<string> = new Set(["members"]);
+
+/**
+ * What the App asks for, and applies to the installation's account, that the
+ * installation has not accepted.
+ */
 function pendingOf(
   app: { permissions: Record<string, string>; events: string[] },
   installation: UserInstallation,
 ) {
+  const personal = installation.account.type === "User";
   const permissions = Object.fromEntries(
     Object.entries(app.permissions).filter(([name, level]) =>
+      !(personal && organizationPermissions.has(name)) &&
       levelOf(installation.permissions[name]) < levelOf(level)),
   );
   const events = app.events.filter((event) => !installation.events.includes(event));
   return { permissions, events };
 }
 
-/** Whether the installation has yet to accept something the App asks for. */
+/** Whether the installation has yet to accept something that applies to its account. */
 export function waitsForAcceptance(
   app: { permissions: Record<string, string>; events: string[] },
   installation: UserInstallation,
